@@ -81,7 +81,7 @@ pub(crate) fn start_network_training(
     let items = TrainingItems::Images(images.len());
     let job = DeepLearningTrainingJob::from_settings(&req.settings, images, req.z_stack_handling)
         .map_err(StartTrainingError::Failed)?;
-    let (handle, events, cancel) = job.run_async();
+    let (handle, events, cancel, stop) = job.run_async();
     Ok(RunningTraining::from_parts(
         events,
         CancelHandle::new(cancel),
@@ -90,7 +90,8 @@ pub(crate) fn start_network_training(
             let trained = join_job(handle, "Network training worker")?;
             trained.model.to_bytes().map(TrainedNetworkModel)
         }),
-    ))
+    )
+    .with_stop(CancelHandle::new(stop)))
 }
 
 #[cfg(test)]

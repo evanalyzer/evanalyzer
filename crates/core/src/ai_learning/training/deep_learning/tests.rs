@@ -244,7 +244,11 @@ fn a_job_trains_a_spotnet_and_saves_it() {
     );
     let (tx, rx) = std::sync::mpsc::channel();
     let trained = job(vec![image], 3)
-        .run(tx, Arc::new(AtomicBool::new(false)))
+        .run(
+            tx,
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+        )
         .unwrap();
     let TrainingStats::Network {
         epochs_run, check, ..
@@ -280,7 +284,11 @@ fn a_job_without_annotations_of_its_classes_says_so() {
     let (tx, _rx) = std::sync::mpsc::channel();
     let other = annotation(ObjectClass::Global(9), [1, 1, 2, 2]);
     let error = job(vec![one_image(&dir, vec![other])], 1)
-        .run(tx, Arc::new(AtomicBool::new(false)))
+        .run(
+            tx,
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+        )
         .unwrap_err()
         .to_string();
     assert!(error.contains("No annotations"), "{error}");
@@ -291,7 +299,11 @@ fn a_cancelled_job_stops() {
     let dir = tempfile::tempdir().unwrap();
     let image = one_image(&dir, vec![annotation(AREA, [0, 0, 63, 47]), spot(10, 10)]);
     let (tx, _rx) = std::sync::mpsc::channel();
-    let result = job(vec![image], 5).run(tx, Arc::new(AtomicBool::new(true)));
+    let result = job(vec![image], 5).run(
+        tx,
+        Arc::new(AtomicBool::new(true)),
+        Arc::new(AtomicBool::new(false)),
+    );
     assert!(matches!(result, Err(InternalErrors::Cancelled)));
 }
 

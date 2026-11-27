@@ -20,6 +20,7 @@ pub(crate) fn with_control<T>(seed: u64, f: impl FnOnce(&TrainControl<'_>) -> T)
     let control = TrainControl {
         progress: &progress,
         cancel: &cancel,
+        stop: None,
         seed,
         device: TrainDevice::Cpu,
         cores: 1,

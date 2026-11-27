@@ -75,6 +75,11 @@ pub struct AiLearningController {
     /// The model last trained and saved, with what it learned - for "Add to
     /// pipeline".
     last_model: std::sync::Mutex<Option<(PathBuf, AiLearningClassifierSettings)>>,
+    /// The network last trained and saved, with its spot class and channels
+    /// - for "Add to pipeline" on the Deep-Learning tab.
+    last_network: std::sync::Mutex<Option<deep_learning::TrainedSpotNet>>,
+    /// The running network training's "Stop and keep best".
+    training_stop: std::sync::Mutex<Option<CancelHandle>>,
 }
 
 impl AiLearningController {
@@ -84,6 +89,8 @@ impl AiLearningController {
             app_state,
             training_cancel_flag: std::sync::Mutex::new(None),
             last_model: std::sync::Mutex::new(None),
+            last_network: std::sync::Mutex::new(None),
+            training_stop: std::sync::Mutex::new(None),
             features: std::sync::Mutex::new(Features {
                 pixel: PixelFeatureTable::preset(Preset::Recommended),
                 channels: Vec::new(),
@@ -904,6 +911,13 @@ impl AiLearningController {
     /// `pipeline_for_model`) - one undo step; the pipelines panel shows and
     /// selects it, the auto preview runs it.
     fn add_to_pipeline(self: &Arc<Self>) {
+        let deep_learning = self
+            .ui
+            .upgrade()
+            .is_some_and(|ui| ui.global::<AiLearningState>().get_settings().mode == 2);
+        if deep_learning {
+            return self.add_network_to_pipeline();
+        }
         let Some((model, classifier)) = self.last_model.lock().expect("Poisoned").clone() else {
             return;
         };
@@ -2699,6 +2713,42 @@ mod tests {
         assert!(
             s.get_training_status()
                 .starts_with("Added the pipeline 'AI · cells'")
+        );
+    }
+
+    /// On the Deep-Learning tab "Add to pipeline" adds the network last
+    /// trained as an AI SpotNet step, with its class and reference channel.
+    #[test]
+    fn add_to_pipeline_on_the_deep_learning_tab_adds_a_spotnet_pipeline() {
+        let d = opened(labeled_project());
+        let s = d.state();
+        let mut settings = s.get_settings();
+        settings.mode = 2;
+        s.set_settings(settings);
+        *d.controller.last_network.lock().unwrap() = Some(deep_learning::TrainedSpotNet {
+            model: PathBuf::from("/study/models/spots.evanet"),
+            spot_class: ObjectClass::Global(2),
+            spot_channel: 1,
+            reference_channel: Some(0),
+        });
+        let before = d.ui_state.get_project().settings.pipelines.len();
+
+        s.invoke_add_to_pipeline_clicked();
+        drain_ui_queue();
+        let project = d.ui_state.get_project();
+        let pipelines = &project.settings.pipelines;
+        assert_eq!(pipelines.len(), before + 1);
+        let added = pipelines.last().unwrap();
+        assert_eq!(added.name, "AI · spots");
+        use evanalyzer_cfg::settings::pipeline_command::PipelineCommand;
+        let Some(PipelineCommand::Spotnet(step)) = added.steps[0].command() else {
+            panic!("a SpotNet step")
+        };
+        assert_eq!(step.model_path, PathBuf::from("/study/models/spots.evanet"));
+        drop(project);
+        assert!(
+            s.get_training_status()
+                .starts_with("Added the pipeline 'AI · spots'")
         );
     }
 

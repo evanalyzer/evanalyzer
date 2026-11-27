@@ -19,6 +19,10 @@ pub struct TrainControl<'a> {
     pub progress: &'a (dyn Fn(TrainProgress) + Sync),
     /// Set to stop: the training ends with `NnError::Cancelled`.
     pub cancel: &'a AtomicBool,
+    /// Set to finish early: a network's training ends after the current
+    /// epoch and keeps its best model so far ("Stop and keep best"). `None`:
+    /// not offered (the classifiers).
+    pub stop: Option<&'a AtomicBool>,
     /// The same seed and data give the same model.
     pub seed: u64,
     pub device: TrainDevice,
@@ -29,6 +33,11 @@ pub struct TrainControl<'a> {
 impl TrainControl<'_> {
     pub fn is_cancelled(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
+    }
+
+    /// Whether to finish after this epoch, keeping the best model.
+    pub fn is_stopped(&self) -> bool {
+        self.stop.is_some_and(|stop| stop.load(Ordering::Relaxed))
     }
 }
 

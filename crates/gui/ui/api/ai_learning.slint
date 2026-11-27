@@ -250,6 +250,19 @@ export global AiLearningState {
     in property <[string]> dl_class_choices: [];
     // "None", then the image channels - for the reference channel.
     in property <[string]> dl_reference_choices: [];
+    // -- Board B: the training while it runs (Rust) --
+    // Epochs done and in all; 0 / 0 before the first.
+    in property <int> dl_epoch: 0;
+    in property <int> dl_total_epochs: 0;
+    // The losses as path commands in a 100 x 100 view.
+    in property <string> dl_train_curve: "";
+    in property <string> dl_held_curve: "";
+    // "18 of 20" held-back spots found, "1" found wrongly; "" unchecked.
+    in property <string> dl_found: "";
+    in property <string> dl_wrong: "";
+    // "Stop and keep best" offered (a local training), and pressed.
+    in property <bool> dl_can_stop: false;
+    in property <bool> dl_stopping: false;
 
     // -- Features (built by Rust; changed through the callbacks below) --
     // The image channels the pixel classifier reads (several: features of
@@ -370,6 +383,8 @@ export global AiLearningState {
     callback dl_changed();
     // "Fine-tune a model file": pick the `.evanet`.
     callback dl_browse_start_clicked();
+    // "Stop and keep best".
+    callback dl_stop_clicked();
 
     public function trigger_train() {
         train_clicked(root.settings, root.class_selection);

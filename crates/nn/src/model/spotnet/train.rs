@@ -223,7 +223,9 @@ pub fn train(
             held_back: epoch_score,
         });
         let best_so_far = best.as_ref().map(|(e, score, _)| (*e, score.f1()));
-        if stop_early(common.patience, epoch, best_so_far) {
+        // Early stop, or the user's "Stop and keep best": the best model so
+        // far is kept below either way.
+        if stop_early(common.patience, epoch, best_so_far) || control.is_stopped() {
             break;
         }
     }
@@ -755,6 +757,7 @@ mod tests {
         f(&TrainControl {
             progress: &progress,
             cancel: &cancel,
+            stop: None,
             seed,
             device: TrainDevice::Cpu,
             cores: 1,
@@ -909,6 +912,26 @@ mod tests {
     }
 
     #[test]
+    fn a_stopped_training_ends_after_the_epoch_and_keeps_its_model() {
+        let data = one_image(16, vec![Spot { x: 8.5, y: 8.5 }]);
+        let progress = |_| {};
+        let (cancel, stop) = (AtomicBool::new(false), AtomicBool::new(true));
+        let control = TrainControl {
+            progress: &progress,
+            cancel: &cancel,
+            stop: Some(&stop),
+            seed: 1,
+            device: TrainDevice::Cpu,
+            cores: 1,
+        };
+        let trained = train(None, &data, &params(50), &control).unwrap();
+        let crate::TrainStats::Epochs { epochs_run, .. } = trained.stats else {
+            panic!()
+        };
+        assert_eq!(epochs_run, 1, "the first epoch finishes, then it stops");
+    }
+
+    #[test]
     fn a_cancelled_training_stops() {
         let data = one_image(16, vec![Spot { x: 8.5, y: 8.5 }]);
         let result = with_control(1, true, |c| train(None, &data, &params(5), c));
@@ -928,6 +951,7 @@ mod tests {
         let control = TrainControl {
             progress: &progress,
             cancel: &cancel,
+            stop: None,
             seed: 1,
             device: TrainDevice::Cpu,
             cores: 1,
@@ -1142,6 +1166,7 @@ mod tests {
         let control = TrainControl {
             progress: &progress,
             cancel: &cancel,
+            stop: None,
             seed: 1,
             device: TrainDevice::Cpu,
             cores: 1,

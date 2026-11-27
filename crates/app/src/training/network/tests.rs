@@ -194,6 +194,28 @@ fn a_network_is_trained_on_the_project_and_saved_in_its_models_folder() {
 }
 
 #[test]
+fn a_stopped_training_still_gives_its_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = project(
+        dir.path(),
+        vec![(
+            "a.tif",
+            vec![annotation(AREA, [0, 0, 47, 39]), spot(10, 10)],
+        )],
+    );
+    let training = start_network_training(request(project, 500)).unwrap();
+    training
+        .stop_handle()
+        .expect("a network can be stopped")
+        .cancel();
+    for _ in training.events() {}
+    let model = training
+        .wait()
+        .expect("stopped, not cancelled: the model comes back");
+    assert!(!model.0.is_empty());
+}
+
+#[test]
 fn wrong_settings_are_refused_before_anything_runs() {
     let dir = tempfile::tempdir().unwrap();
     let project = project(

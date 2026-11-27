@@ -161,6 +161,10 @@ pub type TrainingCompletion<T = TrainedClassifier> =
 pub struct RunningTraining<T = TrainedClassifier> {
     events: Receiver<TrainingProgressEvent>,
     cancel: CancelHandle,
+    /// "Stop and keep best": ends a network's training after the current
+    /// epoch with its best model so far; `None` where not offered (the
+    /// classifiers, a training on a server).
+    stop: Option<CancelHandle>,
     items: TrainingItems,
     completion: TrainingCompletion<T>,
 }
@@ -177,9 +181,22 @@ impl<T> RunningTraining<T> {
         Self {
             events,
             cancel,
+            stop: None,
             items,
             completion,
         }
+    }
+
+    /// With a stop handle (see [`Self::stop_handle`]).
+    pub fn with_stop(mut self, stop: CancelHandle) -> Self {
+        self.stop = Some(stop);
+        self
+    }
+
+    /// Ends the training after the current epoch, keeping the best model
+    /// so far (setting it is "cancel" of the handle); `None`: not offered.
+    pub fn stop_handle(&self) -> Option<CancelHandle> {
+        self.stop.clone()
     }
 
     /// Progress events, in order. The channel closes once the training

@@ -323,6 +323,128 @@ component DeepLearningBody inherits VerticalLayout {
     }
     spacing: 12px;
 
+    // -- Progress (board B): while training and after, until the next --
+    if AiLearningState.dl_total_epochs > 0: VerticalLayout {
+        spacing: 8px;
+        SectionHead {
+            title: "PROGRESS";
+            summary: "Epoch " + AiLearningState.dl_epoch + " of " + AiLearningState.dl_total_epochs;
+        }
+        // The losses: training and held back, over the epochs.
+        Rectangle {
+            height: 90px;
+            background: Ink.ground;
+            border-width: 1px;
+            border-color: Ink.border-soft;
+            border-radius: Ink.radius-md;
+            if AiLearningState.dl_train_curve != "": Path {
+                x: 6px;
+                y: 6px;
+                width: parent.width - 12px;
+                height: parent.height - 12px;
+                viewbox-width: 100;
+                viewbox-height: 100;
+                commands: AiLearningState.dl_train_curve;
+                stroke: Ink.focus;
+                stroke-width: 1.5px;
+                fill: transparent;
+            }
+            if AiLearningState.dl_held_curve != "": Path {
+                x: 6px;
+                y: 6px;
+                width: parent.width - 12px;
+                height: parent.height - 12px;
+                viewbox-width: 100;
+                viewbox-height: 100;
+                commands: AiLearningState.dl_held_curve;
+                stroke: Ink.ok;
+                stroke-width: 1.5px;
+                fill: transparent;
+            }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 4px;
+                Rectangle {
+                    width: 10px;
+                    height: 2px;
+                    y: (parent.height - self.height) / 2;
+                    background: Ink.focus;
+                }
+                Text {
+                    text: "Training";
+                    font-size: Ink.fs-secondary;
+                    color: Ink.text-dim;
+                }
+            }
+            if AiLearningState.dl_held_curve != "": HorizontalLayout {
+                spacing: 4px;
+                Rectangle {
+                    width: 10px;
+                    height: 2px;
+                    y: (parent.height - self.height) / 2;
+                    background: Ink.ok;
+                }
+                Text {
+                    text: "Held back";
+                    font-size: Ink.fs-secondary;
+                    color: Ink.text-dim;
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: "loss";
+                font-size: Ink.fs-secondary;
+                color: Ink.text-mute;
+            }
+        }
+        if AiLearningState.dl_found != "": HorizontalLayout {
+            spacing: 12px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                FormLabel {
+                    text: "Found in held-back areas";
+                }
+                Text {
+                    text: AiLearningState.dl_found;
+                    font-size: Ink.fs-body;
+                    color: Ink.text;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                FormLabel {
+                    text: "Wrongly found";
+                }
+                Text {
+                    text: AiLearningState.dl_wrong;
+                    font-size: Ink.fs-body;
+                    color: Ink.text;
+                }
+            }
+        }
+        if AiLearningState.training_in_progress: Text {
+            text: "Stops early when the held-back spots stop getting better. The best epoch so far is kept.";
+            font-size: Ink.fs-secondary;
+            color: Ink.text-mute;
+            wrap: word-wrap;
+        }
+        if AiLearningState.training_in_progress && AiLearningState.dl_can_stop: HorizontalLayout {
+            alignment: start;
+            InkButton {
+                small: true;
+                text: AiLearningState.dl_stopping ? "Stopping after this epoch…" : "Stop and keep best";
+                enabled: !AiLearningState.dl_stopping;
+                clicked => {
+                    AiLearningState.dl_stop_clicked();
+                }
+            }
+        }
+    }
+
     // -- Model --
     VerticalLayout {
         spacing: 6px;

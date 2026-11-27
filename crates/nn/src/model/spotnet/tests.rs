@@ -159,6 +159,7 @@ fn trained() -> (SpotNetModel, OwnedImage) {
     let control = TrainControl {
         progress: &progress,
         cancel: &cancel,
+        stop: None,
         seed: 7,
         device: TrainDevice::Cpu,
         cores: 1,
@@ -214,6 +215,7 @@ fn quiet_training(
     let control = TrainControl {
         progress: &progress,
         cancel: &cancel,
+        stop: None,
         seed: 3,
         device: TrainDevice::Cpu,
         cores: 1,

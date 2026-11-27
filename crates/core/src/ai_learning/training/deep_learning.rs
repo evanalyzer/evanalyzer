@@ -198,11 +198,13 @@ impl DeepLearningTrainingJob {
     }
 
     /// Runs synchronously on the calling thread - use [`Self::run_async`]
-    /// to run in the background.
+    /// to run in the background. `cancel`: end without a model; `stop`: end
+    /// after the current epoch with the best model so far.
     pub fn run(
         &self,
         progress: Sender<TrainingProgressEvent>,
         cancel: Arc<AtomicBool>,
+        stop: Arc<AtomicBool>,
     ) -> Result<TrainedNetwork, InternalErrors> {
         if self.z_stack_handling == ZStackHandling::Volume3d {
             return Err(InternalErrors::InvalidArgument(
@@ -212,21 +214,29 @@ impl DeepLearningTrainingJob {
         match &self.model {
             DeepLearningModel::SpotNet(params) => {
                 let halo = self.spotnet_halo(params)?;
-                self.train::<SpotNetModel>(params, halo, spot_labels, progress, &cancel)
+                self.train::<SpotNetModel>(params, halo, spot_labels, progress, &cancel, &stop)
             }
         }
     }
 
     /// Runs in a background thread (progress channel + shared cancel flag,
-    /// as the classifier trainings).
+    /// as the classifier trainings) - plus the stop flag ("Stop and keep
+    /// best").
     pub fn run_async(
         self,
     ) -> (
         JoinHandle<Result<TrainedNetwork, InternalErrors>>,
         Receiver<TrainingProgressEvent>,
         Arc<AtomicBool>,
+        Arc<AtomicBool>,
     ) {
-        training_job::spawn_training_job(self, |job, progress, cancel| job.run(progress, cancel))
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_job = Arc::clone(&stop);
+        let (handle, events, cancel) =
+            training_job::spawn_training_job(self, move |job, progress, cancel| {
+                job.run(progress, cancel, stop_job)
+            });
+        (handle, events, cancel, stop)
     }
 
     /// Half the receptive field of the network that will be trained: the
@@ -253,6 +263,7 @@ impl DeepLearningTrainingJob {
         labels: fn(&Region, &DeepLearningClasses) -> M::Target,
         progress: Sender<TrainingProgressEvent>,
         cancel: &AtomicBool,
+        stop: &AtomicBool,
     ) -> Result<TrainedNetwork, InternalErrors> {
         let regions = self.regions(halo)?;
         if regions.is_empty() {
@@ -294,6 +305,7 @@ impl DeepLearningTrainingJob {
         let control = TrainControl {
             progress: &report,
             cancel,
+            stop: Some(stop),
             seed: self.seed,
             device: TrainDevice::Cpu,
             cores: std::thread::available_parallelism().map_or(1, |n| n.get()),

@@ -95,6 +95,7 @@ pub fn fit_classifier(
     let control = |seed: u64| TrainControl {
         progress: &report,
         cancel,
+        stop: None,
         seed,
         device: TrainDevice::Cpu,
         cores: rayon::current_num_threads(),

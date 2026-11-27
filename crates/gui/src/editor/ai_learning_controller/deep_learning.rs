@@ -34,6 +34,42 @@ use std::sync::Arc;
 /// Below this many spots a network learns little (the panel warns).
 const FEW_SPOTS: usize = 20;
 
+/// A network trained and saved: its file, what it finds, what it reads -
+/// for "Add to pipeline".
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct TrainedSpotNet {
+    pub(super) model: PathBuf,
+    pub(super) spot_class: ObjectClass,
+    pub(super) spot_channel: i32,
+    pub(super) reference_channel: Option<i32>,
+}
+
+/// One epoch's losses for the curve.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct EpochPoint {
+    pub(super) train: f32,
+    pub(super) held_back: Option<f32>,
+}
+
+/// The curve of `values` (one per epoch) as path commands in a 100 x 100
+/// view: epoch 0 at the left, `total` epochs across, 0 at the bottom and
+/// `max` at the top. Empty for no values.
+pub(super) fn curve(values: impl Iterator<Item = f32>, total: usize, max: f32) -> String {
+    let across = total.saturating_sub(1).max(1) as f32;
+    let top = if max > 0.0 { max } else { 1.0 };
+    values
+        .enumerate()
+        .map(|(i, v)| {
+            let (x, y) = (
+                i as f32 / across * 100.0,
+                100.0 - (v / top).clamp(0.0, 1.0) * 100.0,
+            );
+            format!("{} {x:.2} {y:.2}", if i == 0 { "M" } else { "L" })
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// What the project's annotations give for the tab's classes.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(super) struct DlCounts {
@@ -285,6 +321,109 @@ pub(super) fn result_line(stats: Option<&TrainingStats>) -> String {
 }
 
 impl AiLearningController {
+    /// Adds a pipeline running the network last trained (see
+    /// `pipeline_for_network`) - one undo step; the pipelines panel shows
+    /// and selects it.
+    pub(super) fn add_network_to_pipeline(self: &Arc<Self>) {
+        let Some(trained) = self.last_network.lock().unwrap().clone() else {
+            return;
+        };
+        self.app_state.begin_undo_step();
+        let (id, name) = {
+            let mut project = self.app_state.get_project_write();
+            let id = project.pipelines.iter().map(|p| p.id.0).max().unwrap_or(0) + 1;
+            let pipeline = evanalyzer_app::ai::learning::pipeline_for_network(
+                &trained.model,
+                trained.spot_class,
+                trained.spot_channel,
+                trained.reference_channel,
+                evanalyzer_cfg::core_types::PipelineId(id),
+            );
+            let name = pipeline.name.clone();
+            project.add_pipeline(pipeline);
+            (id, name)
+        };
+        self.app_state.mark_dirty();
+        self.app_state.pipeline_added(id);
+        self.set_can_add_to_pipeline(false);
+        self.set_training_status(
+            &format!(
+                "Added the pipeline '{name}' - the preview shows its spots with auto preview on."
+            ),
+            false,
+        );
+    }
+
+    /// Board B emptied for a new training; `can_stop`: "Stop and keep best"
+    /// offered.
+    fn reset_progress(self: &Arc<Self>, can_stop: bool) {
+        let ui_weak = self.ui.clone();
+        if let Err(e) = crate::helper::ui_thread::invoke_from_event_loop(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let state = ui.global::<AiLearningState>();
+                state.set_dl_epoch(0);
+                state.set_dl_total_epochs(0);
+                state.set_dl_train_curve("".into());
+                state.set_dl_held_curve("".into());
+                state.set_dl_found("".into());
+                state.set_dl_wrong("".into());
+                state.set_dl_can_stop(can_stop);
+                state.set_dl_stopping(false);
+            }
+        }) {
+            warn!("Failed to reset the training progress: {e}");
+        }
+    }
+
+    /// Board B after an epoch: its number, the curves, the held-back check.
+    fn push_progress(
+        self: &Arc<Self>,
+        epoch: usize,
+        total: usize,
+        points: &[EpochPoint],
+        held_back: Option<evanalyzer_cfg::core_types::HeldBackCount>,
+    ) {
+        let max = points
+            .iter()
+            .flat_map(|p| [Some(p.train), p.held_back])
+            .flatten()
+            .fold(0.0f32, f32::max)
+            * 1.05;
+        let train = curve(points.iter().map(|p| p.train), total, max);
+        let held = curve(points.iter().filter_map(|p| p.held_back), total, max);
+        let (found, wrong) = match held_back {
+            Some(h) => (
+                format!("{} of {}", h.matched, h.annotated),
+                (h.found - h.matched).to_string(),
+            ),
+            None => (String::new(), String::new()),
+        };
+        let ui_weak = self.ui.clone();
+        if let Err(e) = crate::helper::ui_thread::invoke_from_event_loop(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let state = ui.global::<AiLearningState>();
+                state.set_dl_epoch(epoch as i32 + 1);
+                state.set_dl_total_epochs(total as i32);
+                state.set_dl_train_curve(train.into());
+                state.set_dl_held_curve(held.into());
+                state.set_dl_found(found.into());
+                state.set_dl_wrong(wrong.into());
+            }
+        }) {
+            warn!("Failed to show the training progress: {e}");
+        }
+    }
+
+    /// "Stop and keep best": the training ends after this epoch.
+    fn stop_training(self: &Arc<Self>) {
+        if let Some(stop) = self.training_stop.lock().unwrap().as_ref() {
+            stop.cancel();
+        }
+        if let Some(ui) = self.ui.upgrade() {
+            ui.global::<AiLearningState>().set_dl_stopping(true);
+        }
+    }
+
     /// The Deep-Learning callbacks.
     pub(super) fn attach_deep_learning_callbacks(self: &Arc<Self>, ui: &crate::AppWindow) {
         let manager = self.clone();
@@ -294,6 +433,9 @@ impl AiLearningController {
         let manager = self.clone();
         ui.global::<AiLearningState>()
             .on_dl_browse_start_clicked(move || manager.browse_start_model());
+        let manager = self.clone();
+        ui.global::<AiLearningState>()
+            .on_dl_stop_clicked(move || manager.stop_training());
     }
 
     /// The model file a fine-tuning starts from.
@@ -424,18 +566,46 @@ impl AiLearningController {
         self.set_training_status("Training started...", false);
         self.set_training_in_progress(true);
         *self.training_cancel_flag.lock().unwrap() = Some(training.cancel_handle());
+        *self.training_stop.lock().unwrap() = training.stop_handle();
+        *self.last_network.lock().unwrap() = None;
+        self.reset_progress(training.stop_handle().is_some());
+        let trained = TrainedSpotNet {
+            model: PathBuf::new(),
+            spot_class: classes
+                .get(dl.objects_class.max(0) as usize)
+                .copied()
+                .unwrap_or(ObjectClass::Unset),
+            spot_channel: dl.spot_channel.max(0),
+            reference_channel: (dl.reference_channel >= 0).then_some(dl.reference_channel),
+        };
         let manager = self.clone();
         crate::helper::ui_thread::spawn(move || {
             let mut stats = None;
+            let mut points: Vec<EpochPoint> = Vec::new();
             for event in training.events() {
                 if let TrainingProgressEvent::Finished { stats: s } = event {
                     stats = Some(s);
                     continue;
                 }
+                if let TrainingProgressEvent::Epoch {
+                    epoch,
+                    total_epochs,
+                    train_loss,
+                    val_loss,
+                    held_back,
+                } = &event
+                {
+                    points.push(EpochPoint {
+                        train: *train_loss,
+                        held_back: *val_loss,
+                    });
+                    manager.push_progress(*epoch, *total_epochs, &points, *held_back);
+                }
                 if let Some(line) = super::describe_training_progress(&event) {
                     manager.set_training_status(&line, false);
                 }
             }
+            *manager.training_stop.lock().unwrap() = None;
             let (message, is_error) = match training.wait() {
                 Ok(network) => {
                     let line = result_line(stats.as_ref());
@@ -447,11 +617,25 @@ impl AiLearningController {
                         Ok(path) => {
                             info!("Network training completed: {}", path.display());
                             manager.app_state.model_saved();
+                            let used = evanalyzer_app::ai::learning::model_is_used(
+                                &manager.app_state.get_project().settings,
+                                &path,
+                            );
+                            *manager.last_network.lock().unwrap() = Some(TrainedSpotNet {
+                                model: path.clone(),
+                                ..trained
+                            });
+                            manager.set_can_add_to_pipeline(!used);
                             (
                                 format!(
-                                    "Training complete. {line} Model saved to {} - the step \
-                                     \"AI SpotNet Spot Detection\" runs it.",
-                                    path.display()
+                                    "Training complete. {line} Model saved to {}.{}",
+                                    path.display(),
+                                    if used {
+                                        " The preview shows it with auto preview on."
+                                    } else {
+                                        " No pipeline uses it yet - \"Add to pipeline\" adds one \
+                                         with the step \"AI SpotNet Spot Detection\"."
+                                    }
                                 ),
                                 false,
                             )
@@ -648,6 +832,17 @@ mod tests {
             "the spot channel as reference"
         );
         assert_eq!(readiness(&DlCounts::default(), &dl()).1, 0, "no spots");
+    }
+
+    #[test]
+    fn a_curve_runs_across_the_epochs_from_the_bottom() {
+        assert_eq!(
+            curve([1.0, 0.5, 0.0].into_iter(), 3, 1.0),
+            "M 0.00 0.00 L 50.00 50.00 L 100.00 100.00"
+        );
+        assert_eq!(curve(std::iter::empty(), 10, 1.0), "");
+        // 2 of 5 epochs so far: they fill a quarter of the width.
+        assert!(curve([0.2, 0.2].into_iter(), 5, 0.4).ends_with("L 25.00 50.00"));
     }
 
     #[test]

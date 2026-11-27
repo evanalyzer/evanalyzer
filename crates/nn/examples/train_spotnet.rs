@@ -159,6 +159,7 @@ fn main() {
     let control = TrainControl {
         progress: &progress,
         cancel: &cancel,
+        stop: None,
         seed,
         device: TrainDevice::Cpu,
         cores: std::thread::available_parallelism().map_or(1, |n| n.get()),

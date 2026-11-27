@@ -126,6 +126,7 @@ pub fn model_is_used(project: &ProjectSettings, model: &Path) -> bool {
         let path = match command {
             PipelineCommand::PixelClassifier(s) => &s.model_path,
             PipelineCommand::AiObjectClassifier(s) => &s.model_path,
+            PipelineCommand::Spotnet(s) => &s.model_path,
             _ => return false,
         };
         path.file_name() == Some(name)
@@ -259,6 +260,67 @@ pub fn pipeline_for_model(
         image_source,
         enabled: true,
         steps,
+    }
+}
+
+/// A pipeline applying the trained SpotNet `model`: the spot channel
+/// through "AI SpotNet Spot Detection" (with its reference channel, if the
+/// model has one), the spots as objects of `spot_class` - named after the
+/// model file.
+pub fn pipeline_for_network(
+    model: &Path,
+    spot_class: ObjectClass,
+    spot_channel: i32,
+    reference_channel: Option<i32>,
+    id: evanalyzer_cfg::core_types::PipelineId,
+) -> evanalyzer_cfg::settings::pipeline_settings::PipelineSettings {
+    use evanalyzer_cfg::core_types::{ImageAddress, ImageChannelIdx};
+    use evanalyzer_cfg::settings::pipeline_command::PipelineCommand;
+    use evanalyzer_cfg::settings::pipeline_command_settings::{
+        AiSegmentationSpotnetSpotReferenceSettings, ExtractObjectsSettings, SpotnetSettings,
+    };
+    use evanalyzer_cfg::settings::pipeline_settings::{
+        PipelineSettings, PipelineStepSettings, StepContent,
+    };
+    let step = |command| PipelineStepSettings {
+        id: Default::default(),
+        enabled: true,
+        content: StepContent::Command(command),
+    };
+    let class = match spot_class {
+        ObjectClass::Global(n) => SegmentationClass(n),
+        _ => SegmentationClass(1),
+    };
+    let reference = match reference_channel {
+        Some(channel) => AiSegmentationSpotnetSpotReferenceSettings::Channel {
+            channel: ImageChannelIdx(channel.max(0) as u32),
+        },
+        None => AiSegmentationSpotnetSpotReferenceSettings::None,
+    };
+    let name = format!(
+        "AI · {}",
+        model
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default()
+    );
+    PipelineSettings {
+        id,
+        name,
+        description: Some("Added by the AI training panel.".into()),
+        image_source: ImageAddress::Channel(spot_channel),
+        enabled: true,
+        steps: vec![
+            step(PipelineCommand::Spotnet(SpotnetSettings {
+                model_path: model.to_path_buf(),
+                segmentation_class: class,
+                reference,
+                ..Default::default()
+            })),
+            step(PipelineCommand::ExtractObjects(
+                ExtractObjectsSettings::default(),
+            )),
+        ],
     }
 }
 
@@ -921,5 +983,42 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_network_gets_a_spotnet_pipeline_that_uses_it() {
+        use evanalyzer_cfg::core_types::{ImageAddress, ImageChannelIdx, PipelineId};
+        use evanalyzer_cfg::settings::pipeline_command::PipelineCommand;
+        use evanalyzer_cfg::settings::pipeline_command_settings::AiSegmentationSpotnetSpotReferenceSettings;
+        use evanalyzer_cfg::settings::pipeline_settings::StepContent;
+        let model = Path::new("/data/study/models/spots.evanet");
+        let p = pipeline_for_network(model, ObjectClass::Global(4), 1, Some(3), PipelineId(9));
+        assert_eq!(p.name, "AI · spots");
+        assert_eq!(p.image_source, ImageAddress::Channel(1));
+        let commands: Vec<&PipelineCommand> = p
+            .steps
+            .iter()
+            .map(|s| match &s.content {
+                StepContent::Command(c) => c,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        let PipelineCommand::Spotnet(spotnet) = commands[0] else {
+            panic!("{:?}", commands[0])
+        };
+        assert_eq!(spotnet.model_path, model);
+        assert_eq!(spotnet.segmentation_class, SegmentationClass(4));
+        assert_eq!(
+            spotnet.reference,
+            AiSegmentationSpotnetSpotReferenceSettings::Channel {
+                channel: ImageChannelIdx(3)
+            }
+        );
+        assert!(matches!(commands[1], PipelineCommand::ExtractObjects(_)));
+
+        let mut project = ProjectSettings::default();
+        assert!(!model_is_used(&project, model));
+        project.pipelines.push(p);
+        assert!(model_is_used(&project, model));
     }
 }
