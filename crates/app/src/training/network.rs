@@ -34,7 +34,7 @@ fn gather_images(
 ) -> Result<Vec<TrainingImage>, InternalErrors> {
     let ours = |object: &ObjectMetricSettings| {
         let has = |class: ObjectClass| object.object_class.contains(&class);
-        has(classes.objects) || has(classes.area) || classes.validation.is_some_and(has)
+        has(classes.objects) || classes.area.is_some_and(has) || classes.validation.is_some_and(has)
     };
     let mut images = Vec::new();
     for (rel_path, entry) in project.images.list.iter() {

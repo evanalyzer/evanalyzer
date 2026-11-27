@@ -466,7 +466,7 @@ fn spotnet_request(project: ProjectSettings) -> NetworkTrainingRequest {
     };
     let mut settings = DeepLearningSettings::default();
     settings.classes.objects = ObjectClass::Global(1);
-    settings.classes.area = ObjectClass::Global(2);
+    settings.classes.area = Some(ObjectClass::Global(2));
     settings.training = NetworkTrainingSettings {
         epochs: 2,
         patches_per_epoch: 1,

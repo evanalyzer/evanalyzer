@@ -47,6 +47,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// A class with fewer examples than this gets a hint (it still trains).
+mod deep_learning;
+
 const FEW_EXAMPLES: i32 = 5;
 
 /// The feature tables the panel shows, kept here (Slint gets copies).
@@ -298,8 +300,13 @@ impl AiLearningController {
         let manager = self.clone();
         ui.global::<AiLearningState>()
             .on_train_clicked(move |settings, class_selection| {
-                manager.train(settings, class_selection);
+                if settings.mode == 2 {
+                    manager.train_network(settings.model_name.trim().to_string());
+                } else {
+                    manager.train(settings, class_selection);
+                }
             });
+        self.attach_deep_learning_callbacks(&ui);
     }
 
     // -- Features ----------------------------------------------------------
@@ -979,6 +986,7 @@ impl AiLearningController {
         self.sync_training_images_to_slint(keep);
         self.sync_training_objects_to_slint();
         self.sync_class_selection_to_slint(keep);
+        self.sync_deep_learning_to_slint();
     }
 
     pub fn sync_class_names_to_slint(self: &Arc<Self>) {
@@ -1094,6 +1102,10 @@ impl AiLearningController {
             state.set_readiness_tone(tone);
             // Pixel or object classifier: the feature count says which.
             manager.push_features_to_slint();
+            // The Deep-Learning tab has its own.
+            if state.get_settings().mode == 2 {
+                manager.sync_deep_learning_to_slint();
+            }
         }) {
             warn!("Failed to sync AI classifier readiness to Slint: {}", e);
         }
@@ -1562,9 +1574,9 @@ fn describe_training_progress(event: &TrainingProgressEvent) -> Option<String> {
             total_epochs,
             train_loss,
             val_loss,
-            ..
+            held_back,
         } => {
-            let line = match val_loss {
+            let mut line = match val_loss {
                 Some(v) => format!(
                     "Epoch {}/{total_epochs} - train loss {train_loss:.4}, validation loss {v:.4}",
                     epoch + 1
@@ -1574,6 +1586,15 @@ fn describe_training_progress(event: &TrainingProgressEvent) -> Option<String> {
                     epoch + 1
                 ),
             };
+            // A network's check: what a user can judge, unlike a loss.
+            if let Some(h) = held_back {
+                line.push_str(&format!(
+                    " - held back: found {} of {}, {} wrongly",
+                    h.matched,
+                    h.annotated,
+                    h.found - h.matched
+                ));
+            }
             info!("{line}");
             Some(line)
         }

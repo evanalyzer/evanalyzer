@@ -82,8 +82,11 @@ pub struct DeepLearningClassSettings {
     /// What the network learns to find (SpotNet: its one-pixel annotations
     /// are the spots).
     pub objects: ObjectClass,
-    /// The training areas: inside every object must be annotated.
-    pub area: ObjectClass,
+    /// The training areas: inside every object must be annotated, outside
+    /// nothing is learned. An image without one counts as fully annotated;
+    /// `None`: every image does.
+    #[serde(default)]
+    pub area: Option<ObjectClass>,
     /// The validation areas: never trained on, the training checks itself
     /// there; `None` without them.
     #[serde(default)]
@@ -94,7 +97,7 @@ impl Default for DeepLearningClassSettings {
     fn default() -> Self {
         Self {
             objects: ObjectClass::Unset,
-            area: ObjectClass::Unset,
+            area: None,
             validation: None,
         }
     }
@@ -190,7 +193,7 @@ mod tests {
         let mut settings = DeepLearningSettings::default();
         settings.classes = DeepLearningClassSettings {
             objects: ObjectClass::Global(1),
-            area: ObjectClass::Global(2),
+            area: Some(ObjectClass::Global(2)),
             validation: Some(ObjectClass::Global(3)),
         };
         settings.channels = vec![0, 4];

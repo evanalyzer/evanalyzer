@@ -73,7 +73,7 @@ fn project(dir: &Path, images: Vec<(&str, Vec<ObjectMetricSettings>)>) -> Projec
 fn settings(epochs: usize) -> DeepLearningSettings {
     let mut settings = DeepLearningSettings::default();
     settings.classes.objects = SPOT;
-    settings.classes.area = AREA;
+    settings.classes.area = Some(AREA);
     settings.training = NetworkTrainingSettings {
         epochs,
         patches_per_epoch: 1,
@@ -204,7 +204,7 @@ fn wrong_settings_are_refused_before_anything_runs() {
         )],
     );
     let mut req = request(project, 1);
-    req.settings.classes.area = SPOT;
+    req.settings.classes.area = Some(SPOT);
     let Err(StartTrainingError::Failed(error)) = start_network_training(req) else {
         panic!("not refused")
     };

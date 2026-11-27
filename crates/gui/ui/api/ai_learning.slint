@@ -83,7 +83,7 @@ export struct ClassSelectionRowSlint {
 }
 
 export struct AiTrainingSettingsSlint {
-    // 0 = Pixel Classifier, 1 = Object Classifier
+    // 0 = Pixel Classifier, 1 = Object Classifier, 2 = Deep-Learning
     mode: int,
     // 0 = Random Forest, 1 = K-Nearest Neighbors, 2 = Neural Network (MLP)
     algorithm: int,
@@ -130,6 +130,37 @@ export struct AiTrainingSettingsSlint {
     // -- Object features --
     // Width in px of the ring around each object for the ring features.
     ring_width: int,
+}
+
+// The Deep-Learning tab's choices (mode 2): which network, how it starts,
+// its inputs, what it learns from, how it trains. Indexes into the
+// panel's `class_names` / `channel_names`; -1: none.
+export struct DeepLearningSlint {
+    // 0 = SpotNet
+    model: int,
+    // 0 = a new model, 1 = fine-tune `start_file`
+    start: int,
+    start_file: string,
+    spot_channel: int,
+    // -1: SpotNet sees the spot channel alone
+    reference_channel: int,
+    objects_class: int,
+    // -1: every image counts as fully annotated
+    area_class: int,
+    validation_class: int,
+    epochs: int,
+    // side of a training crop, px
+    patch_size: int,
+    // 0 = automatic (drawn validation areas, else a share of the images),
+    // 1 = only drawn validation areas, 2 = none
+    validation: int,
+    held_back_percent: int,
+    // epochs without a better check before stopping; 0: every epoch runs
+    patience: int,
+    seed: int,
+    augment: bool,
+    // how far the reference channel may lie off, px (0: not trained for)
+    max_shift: int,
 }
 
 // A class of the prediction overlay's legend: its name and colour.
@@ -190,6 +221,35 @@ export global AiLearningState {
         validation_split: 0.2,
         use_other_images: false,
     };
+
+    // -- The Deep-Learning tab (mode 2) --
+    in-out property <DeepLearningSlint> dl: {
+        model: 0,
+        start: 0,
+        start_file: "",
+        spot_channel: 0,
+        reference_channel: -1,
+        objects_class: -1,
+        area_class: -1,
+        validation_class: -1,
+        epochs: 200,
+        patch_size: 128,
+        validation: 0,
+        held_back_percent: 20,
+        patience: 20,
+        seed: 1,
+        augment: true,
+        max_shift: 3,
+    };
+    // "184 spots on 6 images" (Rust, from the project's annotations).
+    in property <string> dl_objects_text: "";
+    // "9 areas on 6 images · 12 spots outside are left out".
+    in property <string> dl_area_text: "";
+    in property <string> dl_validation_text: "";
+    // "None", then the project's classes - for the area classes.
+    in property <[string]> dl_class_choices: [];
+    // "None", then the image channels - for the reference channel.
+    in property <[string]> dl_reference_choices: [];
 
     // -- Features (built by Rust; changed through the callbacks below) --
     // The image channels the pixel classifier reads (several: features of
@@ -306,6 +366,10 @@ export global AiLearningState {
     callback toggle_object_excluded(int); // training_objects index
     // The features come from the tables above (Rust has them).
     callback train_clicked(AiTrainingSettingsSlint, [ClassSelectionRowSlint]);
+    // A Deep-Learning choice changed: Rust recounts and says if it's ready.
+    callback dl_changed();
+    // "Fine-tune a model file": pick the `.evanet`.
+    callback dl_browse_start_clicked();
 
     public function trigger_train() {
         train_clicked(root.settings, root.class_selection);

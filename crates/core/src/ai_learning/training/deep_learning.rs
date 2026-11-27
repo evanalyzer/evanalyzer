@@ -67,8 +67,9 @@ pub struct DeepLearningClasses {
     /// annotations are the spots).
     pub objects: ObjectClass,
     /// The training areas: inside every object must be annotated; outside
-    /// nothing is learned.
-    pub area: ObjectClass,
+    /// nothing is learned. An image plane without one counts as fully
+    /// annotated; `None`: every plane does.
+    pub area: Option<ObjectClass>,
     /// The validation areas the user drew - never trained on; `None`
     /// without a class for them.
     pub validation: Option<ObjectClass>,
@@ -132,6 +133,9 @@ struct Region {
     z: Option<i32>,
     t: i32,
     tile: ImageTile,
+    /// The whole plane, no training area on it: every pixel counts as
+    /// annotated (its spots all marked).
+    fully_marked: bool,
     /// The annotations of the job's classes reaching into the rectangle.
     annotations: Vec<ObjectMetricSettings>,
 }
@@ -147,14 +151,16 @@ impl DeepLearningTrainingJob {
     ) -> Result<Self, InternalErrors> {
         let bad = |what: String| Err(InternalErrors::InvalidArgument(what));
         let classes = settings.classes;
-        if classes.objects == ObjectClass::Unset || classes.area == ObjectClass::Unset {
-            return bad("Choose the class to learn and the class of the training areas".into());
+        if classes.objects == ObjectClass::Unset {
+            return bad("Choose the class to learn".into());
         }
-        if classes.objects == classes.area
-            || classes
-                .validation
-                .is_some_and(|v| v == classes.objects || v == classes.area)
-        {
+        let mut used = vec![classes.objects];
+        used.extend(classes.area);
+        used.extend(classes.validation);
+        let mut distinct = used.clone();
+        distinct.sort_unstable();
+        distinct.dedup();
+        if distinct.len() != used.len() {
             return bad(
                 "The class to learn, the training areas and the validation areas need \
                  different classes"
@@ -251,9 +257,7 @@ impl DeepLearningTrainingJob {
         let regions = self.regions(halo)?;
         if regions.is_empty() {
             return Err(InternalErrors::InvalidArgument(
-                "No training area: draw at least one around annotated objects, in the class \
-                 chosen as training area."
-                    .into(),
+                "No annotations of the classes chosen to learn from".into(),
             ));
         }
         let _ = progress.send(TrainingProgressEvent::Started {
@@ -315,7 +319,8 @@ impl DeepLearningTrainingJob {
 
     /// The samples: per image and plane, the rectangles around its
     /// training and validation areas plus `halo` (within the image),
-    /// overlapping ones joined.
+    /// overlapping ones joined - or, on a plane without a training area,
+    /// the whole plane, fully marked.
     fn regions(&self, halo: usize) -> Result<Vec<Region>, InternalErrors> {
         let per_z_plane = self.z_stack_handling.z_projection() == ZProjection::None;
         let mut regions = Vec::new();
@@ -326,12 +331,22 @@ impl DeepLearningTrainingJob {
             }
             let (width, height) = image_size(training_image)?;
             for ((z, t), annotations) in planes {
-                let areas: Vec<[usize; 4]> = annotations
-                    .iter()
-                    .filter(|a| self.is_area(a))
-                    .map(|a| around(a.bbox, halo, width, height))
-                    .collect();
-                for [x0, y0, x1, y1] in join_overlapping(areas) {
+                let has_training_area = self
+                    .classes
+                    .area
+                    .is_some_and(|area| annotations.iter().any(|a| a.object_class.contains(&area)));
+                let rects = if has_training_area {
+                    join_overlapping(
+                        annotations
+                            .iter()
+                            .filter(|a| self.is_area(a))
+                            .map(|a| around(a.bbox, halo, width, height))
+                            .collect(),
+                    )
+                } else {
+                    vec![[0, 0, width - 1, height - 1]]
+                };
+                for [x0, y0, x1, y1] in rects {
                     let tile = ImageTile {
                         offset_x: x0,
                         offset_y: y0,
@@ -348,6 +363,7 @@ impl DeepLearningTrainingJob {
                         z,
                         t,
                         tile,
+                        fully_marked: !has_training_area,
                         annotations,
                     });
                 }
@@ -367,7 +383,7 @@ impl DeepLearningTrainingJob {
         let mut planes: BTreeMap<(Option<i32>, i32), Vec<ObjectMetricSettings>> = BTreeMap::new();
         for a in annotations.iter().filter(|a| !a.exclude_from_training) {
             let ours = a.object_class.contains(&classes.objects)
-                || a.object_class.contains(&classes.area)
+                || classes.area.is_some_and(|c| a.object_class.contains(&c))
                 || classes
                     .validation
                     .is_some_and(|v| a.object_class.contains(&v));
@@ -381,7 +397,9 @@ impl DeepLearningTrainingJob {
 
     /// A training or validation area.
     fn is_area(&self, a: &ObjectMetricSettings) -> bool {
-        a.object_class.contains(&self.classes.area)
+        self.classes
+            .area
+            .is_some_and(|c| a.object_class.contains(&c))
             || self
                 .classes
                 .validation
@@ -586,7 +604,10 @@ fn spot_labels(region: &Region, classes: &DeepLearningClasses) -> SpotLabels {
         width: tile.width,
         height: tile.height,
         spots,
-        area: area_mask(region, classes.area),
+        area: match classes.area {
+            Some(area) if !region.fully_marked => area_mask(region, area),
+            _ => vec![true; tile.width * tile.height],
+        },
         validation: classes.validation.map_or_else(
             || vec![false; tile.width * tile.height],
             |v| area_mask(region, v),

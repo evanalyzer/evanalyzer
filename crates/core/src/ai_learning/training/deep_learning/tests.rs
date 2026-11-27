@@ -77,7 +77,7 @@ fn job(images: Vec<TrainingImage>, epochs: usize) -> DeepLearningTrainingJob {
         images,
         classes: DeepLearningClasses {
             objects: SPOT,
-            area: AREA,
+            area: Some(AREA),
             validation: Some(VALIDATION),
         },
         channels: vec![0],
@@ -131,13 +131,46 @@ fn overlapping_areas_are_one_region_far_ones_two() {
 }
 
 #[test]
-fn an_image_without_areas_gives_no_region_and_spots_elsewhere_stay_out() {
+fn an_image_without_a_training_area_is_one_fully_marked_region() {
     let dir = tempfile::tempdir().unwrap();
-    let regions = job(vec![one_image(&dir, vec![spot(10, 10)])], 1)
-        .regions(17)
-        .unwrap();
-    assert!(regions.is_empty());
+    let job = job(vec![one_image(&dir, vec![spot(10, 10)])], 1);
+    let regions = job.regions(17).unwrap();
+    assert_eq!(regions.len(), 1);
+    let tile = regions[0].tile;
+    assert_eq!(
+        (tile.offset_x, tile.offset_y, tile.width, tile.height),
+        (0, 0, 64, 48)
+    );
+    let labels = spot_labels(&regions[0], &job.classes);
+    assert!(
+        labels.area.iter().all(|&a| a),
+        "every pixel counts as annotated"
+    );
+    assert_eq!(labels.spots.len(), 1);
+}
 
+#[test]
+fn without_an_area_class_every_image_is_fully_marked() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut job = job(
+        vec![one_image(
+            &dir,
+            vec![annotation(AREA, [2, 2, 6, 6]), spot(10, 10)],
+        )],
+        1,
+    );
+    job.classes.area = None;
+    let regions = job.regions(17).unwrap();
+    assert_eq!(regions.len(), 1);
+    assert_eq!(
+        regions[0].tile.width, 64,
+        "the area annotation is not an area now"
+    );
+}
+
+#[test]
+fn spots_outside_every_training_area_stay_out() {
+    let dir = tempfile::tempdir().unwrap();
     let image = one_image(&dir, vec![annotation(AREA, [2, 2, 6, 6]), spot(50, 30)]);
     let regions = job(vec![image], 1).regions(2).unwrap();
     assert_eq!(
@@ -242,14 +275,15 @@ fn a_job_trains_a_spotnet_and_saves_it() {
 }
 
 #[test]
-fn a_job_without_a_training_area_says_so() {
+fn a_job_without_annotations_of_its_classes_says_so() {
     let dir = tempfile::tempdir().unwrap();
     let (tx, _rx) = std::sync::mpsc::channel();
-    let error = job(vec![one_image(&dir, vec![spot(10, 10)])], 1)
+    let other = annotation(ObjectClass::Global(9), [1, 1, 2, 2]);
+    let error = job(vec![one_image(&dir, vec![other])], 1)
         .run(tx, Arc::new(AtomicBool::new(false)))
         .unwrap_err()
         .to_string();
-    assert!(error.contains("No training area"), "{error}");
+    assert!(error.contains("No annotations"), "{error}");
 }
 
 #[test]
@@ -271,7 +305,7 @@ mod from_settings {
         let mut settings = DeepLearningSettings::default();
         settings.classes = DeepLearningClassSettings {
             objects: SPOT,
-            area: AREA,
+            area: Some(AREA),
             validation: Some(VALIDATION),
         };
         settings.channels = vec![0, 4];
@@ -298,7 +332,7 @@ mod from_settings {
     #[test]
     fn unset_or_repeated_classes_are_refused() {
         let mut unset = settings();
-        unset.classes.area = ObjectClass::Unset;
+        unset.classes.objects = ObjectClass::Unset;
         assert!(
             job_of(&unset)
                 .unwrap_err()
