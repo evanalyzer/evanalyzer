@@ -191,7 +191,7 @@ fn a_regions_labels_are_its_spots_areas_and_validation_areas() {
             annotation(AREA, [4, 4, 11, 11]),
             annotation(VALIDATION, [12, 4, 15, 11]),
             spot(6, 7),
-            // Not one pixel: no spot.
+            // A drawn shape: a spot at its centre.
             annotation(SPOT, [8, 8, 9, 9]),
         ],
     );
@@ -202,10 +202,16 @@ fn a_regions_labels_are_its_spots_areas_and_validation_areas() {
     assert_eq!((x0, y0), (2, 2));
     assert_eq!(
         labels.spots,
-        vec![Spot {
-            x: (6 - x0) as f32 + 0.5,
-            y: (7 - y0) as f32 + 0.5
-        }]
+        vec![
+            Spot {
+                x: (6 - x0) as f32 + 0.5,
+                y: (7 - y0) as f32 + 0.5
+            },
+            Spot {
+                x: (9 - x0) as f32,
+                y: (9 - y0) as f32
+            },
+        ]
     );
     let at = |mask: &[bool], x: usize, y: usize| mask[(y - y0) * labels.width + (x - x0)];
     assert!(at(&labels.area, 4, 4) && at(&labels.area, 11, 11) && !at(&labels.area, 12, 4));

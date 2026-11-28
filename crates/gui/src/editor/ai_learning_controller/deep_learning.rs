@@ -77,8 +77,11 @@ pub(super) fn curve(values: impl Iterator<Item = f32>, total: usize, max: f32) -
 /// What the project's annotations give for the tab's classes.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(super) struct DlCounts {
-    /// One-pixel annotations of the class to learn.
+    /// Annotations of the class to learn: its spots.
     pub(super) spots: usize,
+    /// Those of them drawn as a shape (not with the Spot tool): a spot at
+    /// their centre.
+    pub(super) shapes: usize,
     /// Images with at least one of them.
     pub(super) spot_images: usize,
     /// Training areas, and the images with one.
@@ -89,9 +92,10 @@ pub(super) struct DlCounts {
     pub(super) validation_areas: usize,
 }
 
-/// Whether the one-pixel `spot` lies in the annotation `area` (its mask).
+/// Whether `spot`'s centre lies in the annotation `area` (its mask).
 fn inside(spot: &ObjectMetricSettings, area: &ObjectMetricSettings) -> bool {
-    let ([x, y, ..], [x0, y0, x1, y1]) = (spot.bbox, area.bbox);
+    let [x, y] = spot.centre().map(|c| c as u32);
+    let [x0, y0, x1, y1] = area.bbox;
     if x < x0 || x > x1 || y < y0 || y > y1 {
         return false;
     }
@@ -121,9 +125,8 @@ pub(super) fn count(
                     .copied()
                     .filter(move |o| class.is_some_and(|c| o.object_class.contains(&c)))
             };
-            let spots: Vec<&ObjectMetricSettings> = of(objects)
-                .filter(|o| o.bbox[0] == o.bbox[2] && o.bbox[1] == o.bbox[3])
-                .collect();
+            let spots: Vec<&ObjectMetricSettings> = of(objects).collect();
+            counts.shapes += spots.iter().filter(|s| !s.is_point()).count();
             let areas: Vec<&ObjectMetricSettings> = of(area).collect();
             counts.spots += spots.len();
             counts.areas += areas.len();
@@ -159,8 +162,16 @@ pub(super) fn texts(counts: &DlCounts, dl: &DeepLearningSlint) -> (String, Strin
     } else if counts.spots == 0 {
         "No spots of this class yet – mark them with the Spot tool (X).".to_string()
     } else {
+        let shapes = match counts.shapes {
+            0 => String::new(),
+            n => format!(
+                " ({} as a spot at {} centre)",
+                plural(n, "drawn shape", "drawn shapes"),
+                if n == 1 { "its" } else { "their" }
+            ),
+        };
         format!(
-            "{} on {} – mark more with the Spot tool (X).",
+            "{} on {}{shapes} – mark more with the Spot tool (X).",
             plural(counts.spots, "spot", "spots"),
             plural(counts.spot_images, "image", "images")
         )
@@ -827,7 +838,7 @@ mod tests {
                 annotation(AREA, [0, 0, 9, 9]),
                 spot(2, 2),
                 spot(20, 20),                   // outside the area
-                annotation(SPOT, [4, 4, 5, 5]), // no spot: more than one pixel
+                annotation(SPOT, [4, 4, 5, 5]), // a drawn shape: a spot too
             ],
             vec![spot(1, 1)], // no area: fully marked, not "outside"
             vec![annotation(VALIDATION, [0, 0, 3, 3])],
@@ -836,7 +847,8 @@ mod tests {
         assert_eq!(
             counts,
             DlCounts {
-                spots: 3,
+                spots: 4,
+                shapes: 1,
                 spot_images: 2,
                 areas: 1,
                 area_images: 1,
@@ -861,6 +873,7 @@ mod tests {
     fn the_texts_say_what_the_annotations_give() {
         let counts = DlCounts {
             spots: 184,
+            shapes: 0,
             spot_images: 6,
             areas: 9,
             area_images: 6,
@@ -879,6 +892,11 @@ mod tests {
         assert!(
             validation.contains("20 % of the 6 images held back"),
             "{validation}"
+        );
+        let drawn = DlCounts { shapes: 3, ..counts };
+        assert_eq!(
+            texts(&drawn, &dl()).0,
+            "184 spots on 6 images (3 drawn shapes as a spot at their centre) – mark more with the Spot tool (X)."
         );
         let mut none = dl();
         none.area_class = -1;

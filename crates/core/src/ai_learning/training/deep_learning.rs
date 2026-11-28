@@ -24,7 +24,7 @@
 //! - progress, cancel, the stats and the trained model.
 //!
 //! Per network only the step from a sample's annotations to the network's
-//! labels (SpotNet: its one-pixel annotations as spots).
+//! labels (SpotNet: its annotations as spots, a shape at its centre).
 
 use crate::ZProjection;
 use crate::ai_learning::training_job::{self, TrainingImage};
@@ -64,8 +64,8 @@ pub enum DeepLearningModel {
 /// The annotation classes a training reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DeepLearningClasses {
-    /// What the network learns to find (SpotNet: its one-pixel
-    /// annotations are the spots).
+    /// What the network learns to find (SpotNet: every annotation is a
+    /// spot, a drawn shape one at its centre).
     pub objects: ObjectClass,
     /// The training areas: inside every object must be annotated; outside
     /// nothing is learned. An image plane without one counts as fully
@@ -690,20 +690,22 @@ fn area_mask(region: &Region, class: ObjectClass) -> Vec<bool> {
     mask
 }
 
-/// SpotNet's labels of a region: the one-pixel annotations of the objects
-/// class as spots (at their pixel's centre), the training and validation
-/// areas as masks.
+/// SpotNet's labels of a region: every annotation of the objects class as a
+/// spot at its centre (a one-pixel one at its pixel's centre, a drawn shape
+/// at the centre of its pixels), the training and validation areas as
+/// masks.
 fn spot_labels(region: &Region, classes: &DeepLearningClasses) -> SpotLabels {
     let tile = &region.tile;
     let spots = region
         .annotations
         .iter()
         .filter(|a| a.object_class.contains(&classes.objects))
-        .filter(|a| a.bbox[0] == a.bbox[2] && a.bbox[1] == a.bbox[3])
-        .filter(|a| overlaps(a.bbox, tile))
-        .map(|a| Spot {
-            x: (a.bbox[0] as usize - tile.offset_x) as f32 + 0.5,
-            y: (a.bbox[1] as usize - tile.offset_y) as f32 + 0.5,
+        .filter_map(|a| {
+            let [x, y] = a.centre();
+            let (x, y) = (x - tile.offset_x as f32, y - tile.offset_y as f32);
+            let inside = (0.0..tile.width as f32).contains(&x)
+                && (0.0..tile.height as f32).contains(&y);
+            inside.then_some(Spot { x, y })
         })
         .collect();
     SpotLabels {

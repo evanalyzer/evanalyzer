@@ -93,8 +93,8 @@ pub enum DeepLearningModelKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DeepLearningClassSettings {
-    /// What the network learns to find (SpotNet: its one-pixel annotations
-    /// are the spots).
+    /// What the network learns to find (SpotNet: every annotation is a spot,
+    /// a drawn shape one at its centre).
     pub objects: ObjectClass,
     /// The training areas: inside every object must be annotated, outside
     /// nothing is learned. An image without one counts as fully annotated;
