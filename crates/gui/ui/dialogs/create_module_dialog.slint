@@ -6,7 +6,7 @@ import { InkTextField, InkButton, InkButtonKind, InkBanner, InkCaption, InkChip,
 import { ModuleParamRow, ModuleSettingsState, ModuleUpdateState, CreateModuleState, ExposeChoiceState, InPlaceCopyState } from "../api/create_module.slint";
 import { ScrollView, TextEdit } from "std-widgets.slint";
 import { LineEdit, ComboBox } from "../ink/std_compat.slint";
-import { InkSettingsHead, InkSettingsCard, InkSettingRow, InkSettingBlock, InkTab } from "../ink/ink.slint";
+import { InkSettingsCard, InkSettingRow, InkSettingBlock, InkTab } from "../ink/ink.slint";
 import { Ink } from "../ink/palette.slint";
 
 // "Create module": turns consecutive steps of a pipeline into a module.
@@ -431,7 +431,7 @@ export component ModuleSettingsDialog inherits InkDialog {
     anchor-x: Places.beside-left;
     placement: InkDialogPlacement.sheet;
     title: ModuleSettingsState.name;
-    subtitle: "◆ module settings";
+    subtitle: "module settings";
     card-width: 700px;
     content-padding: 0px;
     close => {
@@ -593,7 +593,7 @@ export component ModuleSettingsDialog inherits InkDialog {
                     if !root.has-param: HorizontalLayout {
                         padding: 14px;
                         InkHint {
-                            text: "None yet - ◇ next to a setting of the opened module makes it a parameter.";
+                            text: "None yet - the hollow diamond next to a setting of the opened module makes it a parameter.";
                         }
                     }
                 }

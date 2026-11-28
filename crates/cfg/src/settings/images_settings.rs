@@ -377,7 +377,10 @@ mod tests {
         let none = serde_json::to_value(ImageReview::default()).unwrap();
         assert!(none.get("training").is_none());
         for role in [TrainingRole::Training, TrainingRole::Validation] {
-            assert_eq!(TrainingRole::from_number(i64::from(role.number())), Some(role));
+            assert_eq!(
+                TrainingRole::from_number(i64::from(role.number())),
+                Some(role)
+            );
         }
         assert_eq!(TrainingRole::from_number(0), None);
     }

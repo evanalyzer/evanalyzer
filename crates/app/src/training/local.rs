@@ -19,13 +19,13 @@ use crate::training::{
     PixelTrainingParams, RunningTraining, StartTrainingError, TrainedClassifier, TrainingImages,
     TrainingItems,
 };
-use evanalyzer_cfg::settings::images_settings::TrainingRole;
 use evanalyzer_cfg::core_types::{
     InternalErrors, ObjectClass, SegmentationClass, TrainingProgressEvent,
 };
 use evanalyzer_cfg::settings::ai_learning_settings::{
     AiLearningClassifierSettings, AiLearningSettings, PixelClassLabel,
 };
+use evanalyzer_cfg::settings::images_settings::TrainingRole;
 use evanalyzer_cfg::settings::object_settings::ObjectMetricSettings;
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
 use evanalyzer_core::{ObjectTrainingJob, PixelTrainingJob, SavedClassifier, TrainingImage};
@@ -354,7 +354,10 @@ mod tests {
         ] {
             entry.rel_path = PathBuf::from(name);
             entry.review.training = role;
-            project.images.list.insert(PathBuf::from(name), entry.clone());
+            project
+                .images
+                .list
+                .insert(PathBuf::from(name), entry.clone());
         }
         let names = |project: &ProjectSettings, chosen: &TrainingImages| -> Vec<PathBuf> {
             gather_labeled_objects(project, chosen)
@@ -368,7 +371,10 @@ mod tests {
             "unmarked and validation images (classifiers don't check) left out"
         );
         assert_eq!(
-            names(&project, &TrainingImages::Only(PathBuf::from("unmarked.tif"))),
+            names(
+                &project,
+                &TrainingImages::Only(PathBuf::from("unmarked.tif"))
+            ),
             vec![PathBuf::from("unmarked.tif")],
             "only this image, whatever is marked"
         );
@@ -446,7 +452,8 @@ mod tests {
 
         let selected = HashSet::from([ObjectClass::Global(1)]);
         let class_labels = pixel_class_labels_from_project(&project, &selected);
-        let images = gather_pixel_training_images(&project, &class_labels, &TrainingImages::Marked).unwrap();
+        let images =
+            gather_pixel_training_images(&project, &class_labels, &TrainingImages::Marked).unwrap();
 
         assert_eq!(images.len(), 1);
         assert_eq!(images[0].path, PathBuf::from("/data/images/a.tif"));
@@ -484,7 +491,9 @@ mod tests {
 
         let selected = HashSet::from([ObjectClass::Global(1)]);
         let class_labels = pixel_class_labels_from_project(&project, &selected);
-        let Err(err) = gather_pixel_training_images(&project, &class_labels, &TrainingImages::Marked) else {
+        let Err(err) =
+            gather_pixel_training_images(&project, &class_labels, &TrainingImages::Marked)
+        else {
             panic!("labeled data with no image root must error, not train on 0 samples");
         };
         let InternalErrors::InvalidArgument(msg) = err else {
@@ -586,7 +595,8 @@ mod tests {
 
         let selected = HashSet::from([ObjectClass::Global(1)]);
         let class_labels = pixel_class_labels_from_project(&project, &selected);
-        let images = gather_pixel_training_images(&project, &class_labels, &TrainingImages::Marked).unwrap();
+        let images =
+            gather_pixel_training_images(&project, &class_labels, &TrainingImages::Marked).unwrap();
 
         assert!(
             images.is_empty(),

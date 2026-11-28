@@ -1011,9 +1011,16 @@ impl AiLearningController {
                 .iter()
                 .map(|c| c.name.clone().into())
                 .collect();
+            let colors: Vec<slint::Color> = project
+                .classification
+                .classes()
+                .iter()
+                .map(|c| slint::Color::from_argb_encoded(c.color | 0xff00_0000))
+                .collect();
             drop(project);
-            ui.global::<AiLearningState>()
-                .set_class_names(ModelRc::new(VecModel::from(names)));
+            let state = ui.global::<AiLearningState>();
+            state.set_class_names(ModelRc::new(VecModel::from(names)));
+            state.set_class_colors(ModelRc::new(VecModel::from(colors)));
         }) {
             warn!("Failed to sync AI classifier class names to Slint: {}", e);
         }
@@ -1033,7 +1040,8 @@ impl AiLearningController {
             };
             let project = app_state.get_project();
             let used = evanalyzer_app::ai::learning::used_object_classes(&project.settings);
-            // Hand-drawn objects per class, and the images that have any.
+            // Hand-drawn objects per class on the images a training learns
+            // from, and how many of those images have any.
             let mut counts: std::collections::HashMap<_, i32> = std::collections::HashMap::new();
             let mut annotated_images = 0;
             let mut examples = 0;
@@ -1138,14 +1146,12 @@ impl AiLearningController {
             let Some(ui) = ui_weak.upgrade() else {
                 return;
             };
-            let names: Vec<slint::SharedString> = ui
-                .global::<ChannelState>()
-                .get_channels()
-                .iter()
-                .map(|c| c.name.clone())
-                .collect();
-            ui.global::<AiLearningState>()
-                .set_channel_names(ModelRc::new(VecModel::from(names)));
+            let channels = ui.global::<ChannelState>().get_channels();
+            let names: Vec<slint::SharedString> = channels.iter().map(|c| c.name.clone()).collect();
+            let colors: Vec<slint::Color> = channels.iter().map(|c| c.color).collect();
+            let state = ui.global::<AiLearningState>();
+            state.set_channel_names(ModelRc::new(VecModel::from(names)));
+            state.set_channel_colors(ModelRc::new(VecModel::from(colors)));
         }) {
             warn!("Failed to sync AI classifier channel names to Slint: {}", e);
         }

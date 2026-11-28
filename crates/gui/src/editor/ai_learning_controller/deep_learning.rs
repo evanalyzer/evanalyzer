@@ -602,6 +602,16 @@ impl AiLearningController {
             let channels: Vec<_> = none.chain(state.get_channel_names().iter()).collect();
             state.set_dl_class_choices(ModelRc::new(VecModel::from(classes)));
             state.set_dl_reference_choices(ModelRc::new(VecModel::from(channels)));
+            // "None" without a dot, then each one's color.
+            let none_first = |colors: ModelRc<slint::Color>| -> ModelRc<slint::Color> {
+                let all: Vec<slint::Color> =
+                    std::iter::once(slint::Color::from_argb_u8(0, 0, 0, 0))
+                        .chain(colors.iter())
+                        .collect();
+                ModelRc::new(VecModel::from(all))
+            };
+            state.set_dl_class_choice_colors(none_first(state.get_class_colors()));
+            state.set_dl_reference_choice_colors(none_first(state.get_channel_colors()));
             if state.get_settings().mode != 2 {
                 return;
             }

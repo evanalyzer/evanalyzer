@@ -12,7 +12,7 @@ import { ViewportState } from "../api/viewport.slint";
 import { ViewportObjectState } from "../api/viewport.slint";
 import { ImageMetaData } from "../api/image_meta.slint";
 import { LayoutState } from "../api/layout.slint";
-import { Ink, InkIcons, InkIconButton, InkSelect, InkCaption, InkTipZone, InkTipSide } from "../ink/ink.slint";
+import { Ink, InkIcons, InkIconButton, InkSelect, InkCaption, InkTipZone, InkTipSide, InkCaret, InkCaretDir } from "../ink/ink.slint";
 
 // One step through the slices or the frames: the bar's ◀ ▶ and the keys.
 export global StackSteps {
@@ -122,7 +122,6 @@ component PlaneText inherits Text {
     vertical-alignment: center;
     min-width: 56px;
 }
-
 
 export global OverlaySet {
     public function opacity(percent: int) {
@@ -314,10 +313,9 @@ component BarChip inherits Rectangle {
         padding-right: 6px;
         spacing: 6px;
         @children
-        Text {
-            text: "▸";
-            color: Ink.text-mute;
-            vertical-alignment: center;
+        InkCaret {
+            dir: InkCaretDir.right;
+            tint: Ink.text-mute;
         }
     }
     ta := TouchArea {

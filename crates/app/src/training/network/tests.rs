@@ -9,13 +9,13 @@
 
 use super::*;
 use crate::files::LocalFileSystem;
-use evanalyzer_cfg::settings::images_settings::TrainingRole;
 use crate::training::TrainedArtifact;
 use bitvec::prelude::*;
 use evanalyzer_cfg::core_types::TrainingProgressEvent;
 use evanalyzer_cfg::settings::deep_learning_settings::{
     DeepLearningSettings, NetworkTrainingSettings, ValidationSettings,
 };
+use evanalyzer_cfg::settings::images_settings::TrainingRole;
 use evanalyzer_cfg::settings::images_settings::{ImageEntry, SeriesSettings, ZStackHandling};
 use std::path::{Path, PathBuf};
 
@@ -160,7 +160,11 @@ fn the_marked_images_are_gathered_with_their_annotations_of_the_classes() {
         &TrainingImages::Only(PathBuf::from("d.tif")),
     )
     .unwrap();
-    assert_eq!(paths(&only), vec![dir.path().join("d.tif")], "whatever is marked");
+    assert_eq!(
+        paths(&only),
+        vec![dir.path().join("d.tif")],
+        "whatever is marked"
+    );
     assert!(none.is_empty());
 }
 
@@ -176,9 +180,13 @@ fn annotations_without_an_image_folder_are_an_error() {
         },
     );
     project.images.list.insert(PathBuf::from("a.tif"), entry);
-    let error = gather_images(&project, &settings(1).classes, &TrainingImages::Only(PathBuf::from("a.tif")))
-        .unwrap_err()
-        .to_string();
+    let error = gather_images(
+        &project,
+        &settings(1).classes,
+        &TrainingImages::Only(PathBuf::from("a.tif")),
+    )
+    .unwrap_err()
+    .to_string();
     assert!(error.contains("No image folder"), "{error}");
 }
 
@@ -209,7 +217,10 @@ fn marked_images_without_a_spot_to_learn_say_so() {
         panic!("trained without a spot");
     };
     let error = error.to_string();
-    assert!(error.contains("No annotations of the class to learn"), "{error}");
+    assert!(
+        error.contains("No annotations of the class to learn"),
+        "{error}"
+    );
 }
 
 #[test]

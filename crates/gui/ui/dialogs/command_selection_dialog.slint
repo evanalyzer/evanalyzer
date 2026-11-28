@@ -48,13 +48,14 @@ import {
     InkButton,
     InkButtonKind,
     InkDialog,
-    InkDialogFooter,
     InkCaption,
     InkHint,
     InkDivider,
     InkDialogPlacement,
     InkMarkdown,
     InkMarkdownText,
+    InkDiamond,
+    InkStar,
 } from "../ink/ink.slint";
 import { StepCategory } from "../api/pipelines.slint";
 import { CommandDef, PickerStyle } from "../api/command_selection.slint";
@@ -254,20 +255,14 @@ component CommandRow inherits Rectangle {
             background: Ink.ground;
             border-width: 1px;
             border-color: Ink.border-soft;
-            // The module diamond is drawn: as a glyph, the font's metrics
-            // put it off centre.
-            if cmd.icon-glyph == "◆": Path {
-                x: (parent.width - self.width) / 2;
-                y: (parent.height - self.height) / 2;
-                width: 12px;
-                height: 12px;
-                viewbox-width: 12;
-                viewbox-height: 12;
-                commands: "M 6 0 L 12 6 L 6 12 L 0 6 Z";
-                fill: PickerStyle.cmd-color(cmd);
+            // A module: its diamond (drawn - not in the UI font); a
+            // built-in command: ƒ.
+            if cmd.is-module: InkDiamond {
+                size: 12px;
+                tint: PickerStyle.cmd-color(cmd);
             }
-            if cmd.icon-glyph != "◆": Text {
-                text: cmd.icon-glyph;
+            if !cmd.is-module: Text {
+                text: "ƒ";
                 color: PickerStyle.cmd-color(cmd);
                 font-size: Ink.fs-heading;
                 horizontal-alignment: center;
@@ -330,12 +325,10 @@ component CommandRow inherits Rectangle {
             y: (parent.height - 26px) / 2;
             border-radius: 4px;
             background: fav-ta.has-hover ? Ink.ground : transparent;
-            Text {
-                text: cmd.favorite ? "★" : "☆";
-                color: cmd.favorite ? Ink.favorite : Ink.text-faint;
-                font-size: Ink.fs-heading;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+            InkStar {
+                filled: cmd.favorite;
+                size: 13px;
+                tint: cmd.favorite ? Ink.favorite : Ink.text-faint;
             }
 
             fav-ta := TouchArea {

@@ -7,7 +7,7 @@
 // on and around it: the head over the image, the selected object's card, the hint, the well's filmstrip, and the divider.
 
 import { ResultsRailMode, ResultsState } from "../api/results.slint";
-import { ViewportState } from "../api/viewport.slint";
+
 import { ChannelState } from "../api/state.slint";
 import { Ink, InkIcons, InkTipZone } from "../ink/ink.slint";
 
@@ -364,7 +364,7 @@ export component SplitSelection inherits Rectangle {
                     vertical-alignment: center;
                 }
                 HudButton {
-                    text: root.folded ? "⌄" : "⌃";
+                    icon: root.folded ? InkIcons.caret-down : InkIcons.caret-up;
                     label: root.folded ? "Show the facts" : "Fold the facts";
                     y: (parent.height - self.height) / 2;
                     clicked => {

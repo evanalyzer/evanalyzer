@@ -537,8 +537,7 @@ fn a_training_whose_client_disconnected_saves_its_model_itself() {
     }
     let mut entry = ImageEntry::default();
     entry.series.insert(0, series);
-    entry.review.training =
-        Some(evanalyzer_cfg::settings::images_settings::TrainingRole::Training);
+    entry.review.training = Some(evanalyzer_cfg::settings::images_settings::TrainingRole::Training);
     let mut project = evanalyzer_cfg::settings::project_settings::ProjectSettings::default();
     project.images.list.insert(PathBuf::from("img.tif"), entry);
     let label = |class, name: &str| ObjectClassLabel {

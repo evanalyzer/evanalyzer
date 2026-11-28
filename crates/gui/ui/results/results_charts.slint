@@ -11,14 +11,12 @@ import { QuickExportState } from "../api/quick_export.slint";
 import { ExportsState } from "../api/exports.slint";
 import { InkScheme } from "../ink/palette.slint";
 import { InkSegmented, InkHint, InkNumberField, InkSwitch, InkButton, InkButtonKind } from "../ink/ink.slint";
-import { ColocCountRow, SettingsGroup } from "results_common.slint";
-import { ComboBox } from "../ink/std_compat.slint";
 
 import { ScrollView } from "std-widgets.slint";
 import { Ink } from "../ink/palette.slint";
 
-import { InkMultiSelect, InkIcons } from "../ink/ink.slint";
-import { ViewBar, BarChip, BarLabel, BarSpacer, BarFolded, ViewPanel } from "results_view_bar.slint";
+import { InkIcons } from "../ink/ink.slint";
+import { ViewBar, BarLabel, BarSpacer, BarFolded, ViewPanel } from "results_view_bar.slint";
 import { ColumnPicker, ChoiceList, IndexChoiceList, TickList } from "results_panel.slint";
 
 component ChartErrorOrEmpty inherits Text {
@@ -694,7 +692,7 @@ component ChartsPanel inherits ViewPanel {
             }
         }
         if root.kind == ResultsChartKind2.boxplot: InkSwitch {
-            text: "Mean (◇)";
+            text: "Mean (diamond)";
             checked: ResultsState.chart-box-look.mean;
             toggled(on) => {
                 ResultsState.chart-box-look.mean = on;

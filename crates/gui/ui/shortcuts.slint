@@ -40,7 +40,6 @@ import { StackSteps } from "editor/viewport_stack_bar.slint";
 import { PipelineDeleteConfirmState, PipelineEditState } from "api/pipeline_edit.slint";
 import { TemplateMetaState } from "api/template_meta.slint";
 import { RunAnalysisState } from "api/run_analysis.slint";
-import { AiLearningState } from "api/ai_learning.slint";
 import { ProjectSettingsState } from "api/project_settings.slint";
 import { ClassificationSettingsState } from "api/classification_class_edit.slint";
 import { CommandPickerState } from "api/command_selection.slint";
@@ -456,7 +455,9 @@ export global DialogEscape {
         } else if (GlobalAppState.active_dialog == DialogType.run_analysis_confirm) {
             RunAnalysisState.cancel();
         } else if (GlobalAppState.active_dialog == DialogType.ai_learning) {
-            AiLearningState.cancel_clicked();
+            // The training panel stays open: it is worked in beside the
+            // image (annotating, training), Esc there is for the image.
+            return false;
         } else if (GlobalAppState.active_dialog == DialogType.module_settings) {
             // Like its Cancel: the module as it was when it opened.
             ModuleSettingsState.parameter-edit-cancelled();

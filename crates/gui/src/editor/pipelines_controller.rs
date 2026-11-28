@@ -5488,7 +5488,8 @@ impl PipelinesController {
                 _ => String::new(),
             },
         };
-        // "Outer › ◆ Inner" for a module opened inside another.
+        // "Outer › Inner" for a module opened inside another (the panel draws
+        // the module diamond before it).
         let open_module_name: String = {
             let project = self.app_state.get_project();
             path.iter()
@@ -5500,7 +5501,7 @@ impl PipelinesController {
                         .map_or_else(|| level.key.clone(), |d| d.meta.name.clone())
                 })
                 .collect::<Vec<_>>()
-                .join(" › ◆ ")
+                .join(" › ")
         };
         // The opened module's own classes - its class settings may take them.
         let module_classes: Vec<evanalyzer_cfg::settings::classification_settings::Class> =
@@ -6760,7 +6761,8 @@ fn step_marks(
 
 /// Where `problem` is, for the panel's problem list: "Channel1 · #3" (the
 /// step's id, as its card shows it), "Channel1" for the pipeline itself,
-/// "◆ Coloc 3CH" for a module.
+/// "Module Coloc 3CH" for a module (a word: the diamond glyph isn't in the
+/// UI font).
 fn problem_place(
     project: &ProjectSettings,
     problem: &evanalyzer_app::modules::ModuleProblem,
@@ -6786,7 +6788,7 @@ fn problem_place(
                 .iter()
                 .find(|d| &d.key == key)
                 .map_or_else(|| key.clone(), |d| d.meta.name.clone());
-            format!("◆ {name}")
+            format!("Module {name}")
         })
         .unwrap_or_default()
 }
@@ -6922,7 +6924,6 @@ fn to_command_def(m: &CommandMeta) -> CommandDef {
         summary: m.summary.into(),
         description: m.description.into(),
         category: cat,
-        icon_glyph: "ƒ".into(),
         keywords: m.name.to_ascii_lowercase().into(),
         source: "built-in".into(),
         favorite: false,
@@ -7067,7 +7068,6 @@ fn library_module_to_command_def(idx: usize, path: &Path, template: &ModuleTempl
         },
         description: definition.meta.description.clone().into(),
         category: StepCategory::Module,
-        icon_glyph: "◆".into(),
         keywords: definition.meta.name.to_ascii_lowercase().into(),
         source: format!(
             "library · {}{version}",
@@ -7147,7 +7147,6 @@ fn module_to_command_def(
         summary: summary.into(),
         description: definition.meta.description.clone().into(),
         category: StepCategory::Module,
-        icon_glyph: "◆".into(),
         keywords: format!(
             "{} {}",
             definition.meta.name.to_ascii_lowercase(),
@@ -10445,13 +10444,16 @@ mod tests {
             card.expanded = true;
             commands.set_row_data(index, card);
         }
-        let count = |label: &str| ElementHandle::find_by_accessible_label(&ui, label).count();
         assert_eq!(
             ElementHandle::find_by_element_type_name(&ui, "InkPickerField").count(),
             2,
             "the channel and the output class field"
         );
-        assert_eq!(count("▾"), 1, "only the input class list");
+        assert_eq!(
+            ElementHandle::find_by_element_type_name(&ui, "MultiClassDropdown").count(),
+            1,
+            "only the input class list"
+        );
     }
 
     /// A class list shows its selected classes as chips while they fit - not
@@ -10570,7 +10572,7 @@ mod tests {
 
         panel.invoke_open_module(1);
         drain_ui_queue();
-        assert_eq!(panel.get_open_module_name(), "Outer › ◆ Smooth");
+        assert_eq!(panel.get_open_module_name(), "Outer › Smooth");
         assert_eq!(card_names(&ui), ["Blur", "Blur"]);
 
         // Edits go to the nested module's definition.
@@ -10604,7 +10606,7 @@ mod tests {
 
         panel.invoke_view_module(1);
         drain_ui_queue();
-        assert_eq!(panel.get_open_module_name(), "Outer › ◆ Smooth");
+        assert_eq!(panel.get_open_module_name(), "Outer › Smooth");
         assert!(panel.get_open_module_read_only());
     }
 
@@ -10637,7 +10639,7 @@ mod tests {
         panel.invoke_open_module(1);
         drain_ui_queue();
         assert_eq!(active_dialog(&ui), DialogType::None, "nothing asked");
-        assert_eq!(panel.get_open_module_name(), "Outer › ◆ Smooth");
+        assert_eq!(panel.get_open_module_name(), "Outer › Smooth");
         panel.invoke_close_module();
         drain_ui_queue();
         assert_eq!(panel.get_open_module_name(), "Outer");
@@ -10648,7 +10650,7 @@ mod tests {
         assert_eq!(active_dialog(&ui), DialogType::InPlaceCopy);
         ui.global::<InPlaceCopyState>().invoke_confirm();
         drain_ui_queue();
-        assert_eq!(panel.get_open_module_name(), "Outer › ◆ Smooth (2)");
+        assert_eq!(panel.get_open_module_name(), "Outer › Smooth (2)");
         panel.invoke_param_changed(0, "kernel_size".into(), "9".into());
         drain_ui_queue();
         assert_eq!(smooth_kernel_size(&ui_state, "SMOOTH_2"), 9);
@@ -11640,7 +11642,7 @@ mod tests {
         ui.global::<PipelinesPanelState>().invoke_open_module(1);
         drain_ui_queue();
         fits(
-            "Editing the module: its steps and the defaults of every step that uses it - their own values are kept · ◇ exposes a setting",
+            "Editing the module: its steps and the defaults of every step that uses it - their own values are kept · the hollow diamond by a setting exposes it",
         );
         fits("Settings");
 

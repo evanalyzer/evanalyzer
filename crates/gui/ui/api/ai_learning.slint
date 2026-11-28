@@ -4,7 +4,6 @@
 // api/ai_learning.slint — the Rust interface of dialogs/ai_learning_dialog.slint: the state Rust
 // sets, the callbacks it answers.
 
-
 // An image channel the pixel classifier may read (a chip above the
 // feature table).
 export struct ChannelChipSlint {
@@ -40,7 +39,6 @@ export struct BrightnessRowSlint {
     hint: string,
     cells: [bool],
 }
-
 
 // One manually-annotated (painted) object available as a training sample.
 // `assigned_class_index` is an index into `AiLearningState.class_names`;
@@ -254,6 +252,9 @@ export global AiLearningState {
     in property <[string]> dl_class_choices: [];
     // "None", then the image channels - for the reference channel.
     in property <[string]> dl_reference_choices: [];
+    // Their dots: none for "None", then each class's / channel's color.
+    in property <[color]> dl_class_choice_colors: [];
+    in property <[color]> dl_reference_choice_colors: [];
     // -- Board B: the training while it runs (Rust) --
     // Epochs done and in all; 0 / 0 before the first.
     in property <int> dl_epoch: 0;
@@ -300,11 +301,15 @@ export global AiLearningState {
     // Which project classes to train on - see `ClassSelectionRowSlint`'s doc
     // comment. Shared by both pixel- and object-classifier training.
     in-out property <[ClassSelectionRowSlint]> class_selection: [];
-    // Images with hand-drawn objects of a class - what training learns from.
+    // The images a training learns from that have hand-drawn objects of a
+    // class.
     in property <int> annotated-image-count: 0;
     // Project's ObjectClass names, used as the label picker's options for
     // each training object row.
     in property <[string]> class_names: [];
+    // Their colors (class_names / channel_names order): the dropdowns' dots.
+    in property <[color]> class_colors: [];
+    in property <[color]> channel_colors: [];
     // Project's image channel names (the brightness table's columns).
     in property <[string]> channel_names: [];
 
@@ -356,11 +361,8 @@ export global AiLearningState {
     // (drawing, class edits, another image, ...): while the dialog is open it
     // refreshes its lists, keeping what the user ticked.
     callback project_changed();
-    callback cancel_clicked();
-    // Distinct from `cancel_clicked` (fired by the Close button, which just
-    // hides the dialog) - this asks Rust to actually stop the in-flight
-    // training job via its `Arc<AtomicBool>` cancel flag, same mechanism the
-    // pipeline-run dialog's Cancel button uses.
+    // Stops the in-flight training job (its cancel flag), as the pipeline
+    // run dialog's Cancel does - closing the panel doesn't.
     callback cancel_training_clicked();
     callback browse_existing_model_clicked();
     callback add_to_pipeline_clicked();

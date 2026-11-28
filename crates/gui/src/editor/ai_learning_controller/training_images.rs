@@ -86,7 +86,7 @@ pub(super) fn section_texts(
         Some(TrainingImages::Marked) if training == 0 && validation == 0 => (
             "none marked".into(),
             "No image is marked for training. Mark images in the images list (image card › Use \
-             for training, or ticked rows / a folder’s ⋯), or train on this image only."
+             for training, or a folder’s menu), or train on this image only."
                 .into(),
         ),
         Some(TrainingImages::Marked) => {

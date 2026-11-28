@@ -19,9 +19,9 @@ use crate::training::{
     NetworkTrainingRequest, RunningTraining, StartTrainingError, TrainedNetworkModel,
     TrainingImages, TrainingItems,
 };
-use evanalyzer_cfg::settings::images_settings::TrainingRole;
 use evanalyzer_cfg::core_types::{InternalErrors, ObjectClass};
 use evanalyzer_cfg::settings::deep_learning_settings::DeepLearningClassSettings;
+use evanalyzer_cfg::settings::images_settings::TrainingRole;
 use evanalyzer_cfg::settings::object_settings::ObjectMetricSettings;
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
 use evanalyzer_core::{DeepLearningTrainingJob, PreviewPlane, TrainingImage};

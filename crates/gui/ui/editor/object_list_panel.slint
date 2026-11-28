@@ -17,7 +17,6 @@ import {
     Ink,
     InkIcons,
     InkPanelHead,
-    InkListRow,
     InkBusy,
     InkButton,
     InkButtonKind,
@@ -33,11 +32,9 @@ import {
     InkSearchField,
     InkPickerRow,
     InkSwatchName,
-    InkSegmented,
 } from "../ink/ink.slint";
 import { ClassificationState } from "../api/classification.slint";
 import { AnnotationState } from "../api/annotations.slint";
-
 
 // The widths of the table's fixed columns; the channels share the rest.
 global TableCols {
@@ -130,8 +127,8 @@ component ObjectFilter inherits HorizontalLayout {
     spacing: 6px;
     InkChip {
         text: (ObjectListState.filter-class < 0 ? "All classes" : root.class-name)
-            + (ObjectListState.filter-source == 1 ? " · manual" : ObjectListState.filter-source == 2 ? " · detections" : "")
-            + (ObjectListState.filter-class < 0 ? " ▾" : "");
+            + (ObjectListState.filter-source == 1 ? " · manual" : ObjectListState.filter-source == 2 ? " · detections" : "");
+        caret: ObjectListState.filter-class < 0;
         swatch: ObjectListState.filter-class < 0 ? transparent : root.class-color;
         removable: ObjectListState.filter-class >= 0 || ObjectListState.filter-source != 0;
         clicked => {

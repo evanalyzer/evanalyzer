@@ -158,7 +158,11 @@ fn an_image_marked_without_annotations_is_learned_as_having_no_spots() {
     let job = job(vec![one_image(&dir, Vec::new())], 1);
     let regions = job.regions(17).unwrap();
     assert_eq!(regions.len(), 1);
-    assert_eq!((regions[0].z, regions[0].t), (Some(0), 0), "its first plane");
+    assert_eq!(
+        (regions[0].z, regions[0].t),
+        (Some(0), 0),
+        "its first plane"
+    );
     let labels = spot_labels(&regions[0], &job.classes);
     assert!(labels.spots.is_empty());
     assert!(labels.area.iter().all(|&a| a), "fully marked");
@@ -380,7 +384,10 @@ fn a_job_without_annotations_of_its_classes_says_so() {
         )
         .unwrap_err()
         .to_string();
-    assert!(error.contains("No annotations of the class to learn"), "{error}");
+    assert!(
+        error.contains("No annotations of the class to learn"),
+        "{error}"
+    );
 }
 
 #[test]

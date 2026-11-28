@@ -304,9 +304,9 @@ component MarkerFilterDot inherits Rectangle {
     in property <bool> on;
     callback toggled;
 
-    width: 22px;
-    height: 22px;
-    border-radius: 11px;
+    width: 20px;
+    height: 20px;
+    border-radius: 10px;
     border-width: root.on ? 2px : 1px;
     border-color: root.on ? Ink.text : ta.has-hover ? Ink.text-mute : Ink.border;
     background: Ink.field;
@@ -318,9 +318,9 @@ component MarkerFilterDot inherits Rectangle {
     }
 
     Rectangle {
-        width: 12px;
-        height: 12px;
-        border-radius: 6px;
+        width: 10px;
+        height: 10px;
+        border-radius: 5px;
         background: Ink.markers[root.marker - 1];
     }
 
@@ -345,9 +345,9 @@ component FilterChip inherits Rectangle {
     in property <bool> on;
     callback toggled;
 
-    height: 22px;
-    width: chip-row.preferred-width + 16px;
-    border-radius: 11px;
+    height: 20px;
+    width: chip-row.preferred-width + 12px;
+    border-radius: 10px;
     border-width: root.on ? 2px : 1px;
     border-color: root.on ? Ink.text : chip-ta.has-hover ? Ink.text-mute : Ink.border;
     background: Ink.field;
@@ -359,7 +359,7 @@ component FilterChip inherits Rectangle {
     }
 
     chip-row := HorizontalLayout {
-        x: 8px;
+        x: 6px;
         spacing: 4px;
         Image {
             source: root.icon;
@@ -392,15 +392,8 @@ component FilterChip inherits Rectangle {
 // "Marked:" and the six colours (design N5): narrows the images list and
 // the chip's picker to the images with one of the colours turned on.
 export component MarkerFilterRow inherits HorizontalLayout {
-    spacing: 6px;
+    spacing: 4px;
     alignment: start;
-
-    Text {
-        text: "Show:";
-        font-size: Ink.fs-caption;
-        color: Ink.text-dim;
-        vertical-alignment: center;
-    }
     for marker in [1, 2, 3, 4, 5, 6]: VerticalLayout {
         alignment: center;
         MarkerFilterDot {
@@ -443,21 +436,33 @@ export component MarkerFilterRow inherits HorizontalLayout {
             }
         }
     }
-    if ImagesListState.marker-filter != 0: Text {
-        text: "Show all";
-        font-size: Ink.fs-caption;
-        color: clear-ta.has-hover ? Ink.text : Ink.text-mute;
-        vertical-alignment: center;
+    // ✕: every filter off - an icon, the row is narrow.
+    if ImagesListState.marker-filter != 0: Rectangle {
+        width: 20px;
+        height: 20px;
+        y: (parent.height - self.height) / 2;
+        border-radius: Ink.radius-sm;
+        background: clear-ta.has-hover ? Ink.row-button-hover : transparent;
         accessible-role: button;
-        accessible-label: "Show all images, not only marked ones";
+        accessible-label: "Show all images";
         accessible-action-default => {
             ImagesListState.marker-filter-toggled(0);
+        }
+        Image {
+            source: InkIcons.close;
+            width: 10px;
+            height: 10px;
+            colorize: clear-ta.has-hover ? Ink.text : Ink.text-mute;
         }
         clear-ta := TouchArea {
             mouse-cursor: pointer;
             clicked => {
                 ImagesListState.marker-filter-toggled(0);
             }
+        }
+        InkTipZone {
+            wanted: clear-ta.has-hover;
+            text: "Show all images";
         }
     }
 }

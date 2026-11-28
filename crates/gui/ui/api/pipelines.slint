@@ -355,7 +355,7 @@ export global ClassHelper {
             n < 10 ? "0\{n}" : "\{n}"
         }
         pure public function label(val: string, prefix: string) -> string {
-            val == "-1" ? "Unset" : val == "4294967295" ? "Manual annotation" : val == "0" ? "Background" : !val.is-float() ? "◆ Module class " + val : prefix + " class " + ClassHelper.zeropad2(round(val.to-float()))
+            val == "-1" ? "Unset" : val == "4294967295" ? "Manual annotation" : val == "0" ? "Background" : !val.is-float() ? "Module class " + val : prefix + " class " + ClassHelper.zeropad2(round(val.to-float()))
         }
     }
 

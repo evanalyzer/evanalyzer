@@ -19,6 +19,7 @@ import {
 import { AppInfoState, DialogType, GlobalAppState } from "../api/state.slint";
 import { ScrollView } from "std-widgets.slint";
 import { Ink } from "../ink/palette.slint";
+import { InkCaret, InkCaretDir } from "../ink/ink.slint";
 
 struct Person {
     initials: string,
@@ -324,12 +325,10 @@ component LicenseRow inherits Rectangle {
                 padding-left: 10px;
                 padding-right: 10px;
                 spacing: 10px;
-                Text {
-                    width: 8px;
-                    text: root.expanded ? "▾" : "▸";
-                    font-size: 9px;
-                    color: Ink.text-faint;
-                    vertical-alignment: center;
+                InkCaret {
+                    dir: root.expanded ? InkCaretDir.down : InkCaretDir.right;
+                    size: 9px;
+                    tint: Ink.text-faint;
                 }
 
                 Text {

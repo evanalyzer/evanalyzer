@@ -10,8 +10,8 @@
 // tree view" (boards 1-4).
 
 import { ResultsState } from "../api/results.slint";
-import { Ink, InkSegmented } from "../ink/ink.slint";
-import { ViewBar, BarChip, BarSpacer, BarCount, BarFolded, ViewPanel } from "results_view_bar.slint";
+import { Ink, InkCaret } from "../ink/ink.slint";
+import { ViewBar, BarSpacer, BarCount, BarFolded, ViewPanel } from "results_view_bar.slint";
 import { IndexChoiceList } from "results_panel.slint";
 import { ListView } from "std-widgets.slint";
 
@@ -23,15 +23,24 @@ component SortHead inherits Rectangle {
     in property <bool> numeric: true;
     width: root.col-width;
     height: 24px;
-    Text {
+    // The header, a caret after it when sorted by it (drawn: ▾ is not in
+    // the UI font).
+    HorizontalLayout {
         width: 100%;
-        text: root.text + (ResultsState.trees-sort == root.column ? " ▾" : "");
-        font-size: Ink.fs-secondary;
-        font-weight: 600;
-        color: ResultsState.trees-sort == root.column ? Ink.text : Ink.text-dim;
-        horizontal-alignment: root.numeric ? right : left;
-        vertical-alignment: center;
-        overflow: elide;
+        alignment: root.numeric ? end : start;
+        spacing: 3px;
+        Text {
+            text: root.text;
+            font-size: Ink.fs-secondary;
+            font-weight: 600;
+            color: ResultsState.trees-sort == root.column ? Ink.text : Ink.text-dim;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if ResultsState.trees-sort == root.column: InkCaret {
+            size: 8px;
+            tint: Ink.text;
+        }
     }
     TouchArea {
         mouse-cursor: pointer;

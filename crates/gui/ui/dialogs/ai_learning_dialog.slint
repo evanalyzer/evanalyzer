@@ -1,7 +1,7 @@
 // Copyright 2026 Joachim Danmayr.
 // Licensed under the PolyForm Noncommercial License 1.0.0.
 
-import { InkButton, InkButtonKind, InkIconButton, InkCaption, InkChip, InkDialog, InkIcons, InkDialogPlacement, InkSegmented, InkHint, InkBanner, InkTone, InkDivider, InkSelect, InkNumberField } from "../ink/ink.slint";
+import { InkButton, InkButtonKind, InkCaption, InkChip, InkDialog, InkIcons, InkDialogPlacement, InkSegmented, InkHint, InkBanner, InkTone, InkDivider, InkSelect, InkNumberField, InkCaret, InkCaretDir } from "../ink/ink.slint";
 import { DialogType, GlobalAppState } from "../api/state.slint";
 import { AiLearningState, ClassSelectionRowSlint, FeatureGridRowSlint, BrightnessRowSlint, TrainingObjectRowSlint } from "../api/ai_learning.slint";
 import { ImagesListState } from "../api/images_list.slint";
@@ -40,11 +40,10 @@ component SectionHead inherits Rectangle {
     }
     HorizontalLayout {
         spacing: 6px;
-        Text {
-            text: root.open ? "▾" : "▸";
-            font-size: 9px;
-            color: Ink.text-mute;
-            vertical-alignment: center;
+        InkCaret {
+            dir: root.open ? InkCaretDir.down : InkCaretDir.right;
+            size: 9px;
+            tint: Ink.text-mute;
         }
         InkCaption {
             text: root.title;
@@ -255,12 +254,16 @@ component TrainingObjectRow inherits Rectangle {
             }
         }
 
-        ComboBox {
+        InkSelect {
             width: 140px;
+            horizontal-stretch: 0;
+            label: "Class of " + root.data.label;
             model: AiLearningState.class_names;
-            current-index: root.data.assigned_class_index;
-            selected(v) => {
-                AiLearningState.assign_object_class(root.row_index, self.current-index);
+            swatches: AiLearningState.class_colors;
+            selected: root.data.assigned_class_index;
+            placeholder: "No class";
+            picked(index) => {
+                AiLearningState.assign_object_class(root.row_index, index);
             }
         }
     }
@@ -551,6 +554,7 @@ component DeepLearningBody inherits VerticalLayout {
             InkSelect {
                 label: "Spot channel";
                 model: AiLearningState.channel_names;
+                swatches: AiLearningState.channel_colors;
                 selected: AiLearningState.dl.spot_channel;
                 enabled: !AiLearningState.training_in_progress;
                 picked(i) => {
@@ -564,6 +568,7 @@ component DeepLearningBody inherits VerticalLayout {
             InkSelect {
                 label: "Reference channel";
                 model: AiLearningState.dl_reference_choices;
+                swatches: AiLearningState.dl_reference_choice_colors;
                 selected: AiLearningState.dl.reference_channel + 1;
                 enabled: !AiLearningState.training_in_progress;
                 picked(i) => {
@@ -594,6 +599,7 @@ component DeepLearningBody inherits VerticalLayout {
             InkSelect {
                 label: "Spot class";
                 model: AiLearningState.class_names;
+                swatches: AiLearningState.class_colors;
                 selected: AiLearningState.dl.objects_class;
                 placeholder: "Choose a class…";
                 enabled: !AiLearningState.training_in_progress;
@@ -623,6 +629,7 @@ component DeepLearningBody inherits VerticalLayout {
             InkSelect {
                 label: "Area class";
                 model: AiLearningState.dl_class_choices;
+                swatches: AiLearningState.dl_class_choice_colors;
                 selected: AiLearningState.dl.area_class + 1;
                 enabled: !AiLearningState.training_in_progress;
                 picked(i) => {
@@ -707,6 +714,7 @@ component DeepLearningBody inherits VerticalLayout {
                 InkSelect {
                     label: "Validation class";
                     model: AiLearningState.dl_class_choices;
+                    swatches: AiLearningState.dl_class_choice_colors;
                     selected: AiLearningState.dl.validation_class + 1;
                     enabled: !AiLearningState.training_in_progress;
                     picked(i) => {
@@ -855,7 +863,6 @@ export component AiLearningDialog inherits InkDialog {
     property <bool> adding-size: false;
     property <int> shape-rows: floor((AiLearningState.shape_metrics.length + 2) / 3);
     close => {
-        AiLearningState.cancel_clicked();
         GlobalAppState.active-dialog = DialogType.none;
     }
 
@@ -1012,7 +1019,7 @@ export component AiLearningDialog inherits InkDialog {
                                             horizontal-alignment: center;
                                             vertical-alignment: center;
                                         }
-                                        for size[col] in AiLearningState.feature_sizes: Rectangle {
+                                        for size[col] in AiLearningState.feature_sizes: size-cell := Rectangle {
                                             width: pixel-table.cw;
                                             property <bool> removable: AiLearningState.feature_sizes.length > 1;
                                             st := TouchArea {
@@ -1023,13 +1030,21 @@ export component AiLearningDialog inherits InkDialog {
                                                     }
                                                 }
                                             }
-                                            Text {
-                                                text: st.has-hover && parent.removable ? "✕" : size;
+                                            // Hovered: ✕ (drawn, not in the UI font) to
+                                            // remove the size.
+                                            if !(st.has-hover && size-cell.removable): Text {
+                                                text: size;
                                                 font-size: Ink.fs-caption;
                                                 font-weight: 600;
-                                                color: st.has-hover && parent.removable ? Ink.err : Ink.text-mute;
+                                                color: Ink.text-mute;
                                                 horizontal-alignment: center;
                                                 vertical-alignment: center;
+                                            }
+                                            if st.has-hover && size-cell.removable: Image {
+                                                source: InkIcons.close;
+                                                width: 10px;
+                                                height: 10px;
+                                                colorize: Ink.err;
                                             }
                                         }
                                     }
