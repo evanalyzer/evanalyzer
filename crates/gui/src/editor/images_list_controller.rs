@@ -1562,30 +1562,30 @@ fn has_annotations(entry: &evanalyzer_cfg::settings::images_settings::ImageEntry
         .any(|series| !series.objects.is_empty())
 }
 
-/// The current image's pen from the project, after its annotations changed
-/// outside the image list (e.g. deleted in the object list) - its one row
-/// patched, not the list rebuilt. On the UI thread.
-pub(crate) fn sync_current_row_annotations(ui: &AppWindow, app_state: &UiState) {
+/// Every listed image's pen from the project, after annotations changed
+/// outside the image list (copied, deleted, imported - on one image or on
+/// all): only rows whose pen differs are patched, the list isn't rebuilt.
+/// On the UI thread.
+pub(crate) fn sync_annotation_pens(ui: &AppWindow, app_state: &UiState) {
     let project = app_state.get_project();
-    let Some(path) = project.get_current_rel_image_path_cloned() else {
-        return;
-    };
-    let Some(pen) = project.images.list.get(&path).map(has_annotations) else {
-        return;
-    };
-    drop(project);
-    let path = slint::SharedString::from(path.to_string_lossy().as_ref());
-    let list = ui.global::<ImagesListState>().get_images_list();
-    for row in 0..list.row_count() {
-        if let Some(mut item) = list.row_data(row)
-            && !item.folder
-            && item.path == path
-        {
+    let state = ui.global::<ImagesListState>();
+    for list in [state.get_images_list(), state.get_quick_images()] {
+        for row in 0..list.row_count() {
+            let Some(mut item) = list.row_data(row) else {
+                continue;
+            };
+            if item.folder {
+                continue;
+            }
+            let pen = project
+                .images
+                .list
+                .get(std::path::Path::new(item.path.as_str()))
+                .is_some_and(has_annotations);
             if item.has_annotations != pen {
                 item.has_annotations = pen;
                 list.set_row_data(row, item);
             }
-            return;
         }
     }
 }

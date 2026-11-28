@@ -163,7 +163,7 @@ impl ClassificationController {
                     manager.viewport_controller.trigger_image_redraw_objects();
                     // The last one gone: the image list's pen too.
                     if let Some(ui) = manager.ui.upgrade() {
-                        crate::editor::images_list_controller::sync_current_row_annotations(
+                        crate::editor::images_list_controller::sync_annotation_pens(
                             &ui,
                             &manager.app_state,
                         );
