@@ -57,3 +57,4 @@ CLAUDE.local.md
 *.bfmemo
 # 3D reference images (Fiji samples, ...), local only - licences unchecked.
 tests/3D/
+tests/SVI_InSerum

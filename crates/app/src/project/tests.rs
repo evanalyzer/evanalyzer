@@ -2311,7 +2311,14 @@ fn a_rescan_keeps_the_annotations_of_unchanged_images_only() {
         series.channels.get_mut(&0).unwrap().name = "renamed".into();
     }
     let mut resized = meta.clone();
-    resized.series.get_mut(&0).unwrap().resolutions.get_mut(&0).unwrap().width = 8;
+    resized
+        .series
+        .get_mut(&0)
+        .unwrap()
+        .resolutions
+        .get_mut(&0)
+        .unwrap()
+        .width = 8;
 
     project.apply_scanned_images(vec![
         (at("same.tif"), meta.clone()),
@@ -2321,10 +2328,16 @@ fn a_rescan_keeps_the_annotations_of_unchanged_images_only() {
     let image = |name: &str| project.images.list.get(Path::new(name)).cloned();
     let same = image("same.tif").unwrap();
     assert_eq!(same.series[&0].objects.len(), 1, "its annotation kept");
-    assert_eq!(same.series[&0].channels[&0].name, "renamed", "its settings kept");
+    assert_eq!(
+        same.series[&0].channels[&0].name, "renamed",
+        "its settings kept"
+    );
     assert_eq!(same.review.note, "note of same.tif");
     let resized = image("resized.tif").unwrap();
-    assert!(resized.series[&0].objects.is_empty(), "changed: annotations dropped");
+    assert!(
+        resized.series[&0].objects.is_empty(),
+        "changed: annotations dropped"
+    );
     assert_eq!(resized.series[&0].image_width, 8, "the new size");
     assert_eq!(resized.review.note, "note of resized.tif", "the note stays");
     assert!(image("gone.tif").is_none());
@@ -2341,8 +2354,17 @@ fn a_new_image_folder_takes_no_annotations_of_the_old_one() {
     project.images.root = Some(old.path().to_path_buf());
     let meta = sample_image_meta("Ch0", 400.0);
     project.apply_scanned_images(vec![(old.path().join("img_001.tif"), meta.clone())]);
-    let image = project.images.list.get_mut(Path::new("img_001.tif")).unwrap();
-    image.series.get_mut(&0).unwrap().objects.push(ObjectMetricSettings::default());
+    let image = project
+        .images
+        .list
+        .get_mut(Path::new("img_001.tif"))
+        .unwrap();
+    image
+        .series
+        .get_mut(&0)
+        .unwrap()
+        .objects
+        .push(ObjectMetricSettings::default());
     image.review.note = "old".into();
 
     project.change_images_root(&new.path().to_path_buf());

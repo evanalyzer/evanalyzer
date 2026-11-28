@@ -486,13 +486,17 @@ pub enum SelectNewProjectRootAction {
 fn same_image(old: &ImageEntry, new: &ImageEntry) -> bool {
     old.file_size == new.file_size
         && old.series.len() == new.series.len()
-        && old.series.iter().zip(&new.series).all(|((oi, o), (ni, n))| {
-            oi == ni
-                && o.image_width == n.image_width
-                && o.image_height == n.image_height
-                && o.rgb == n.rgb
-                && o.channels.keys().eq(n.channels.keys())
-        })
+        && old
+            .series
+            .iter()
+            .zip(&new.series)
+            .all(|((oi, o), (ni, n))| {
+                oi == ni
+                    && o.image_width == n.image_width
+                    && o.image_height == n.image_height
+                    && o.rgb == n.rgb
+                    && o.channels.keys().eq(n.channels.keys())
+            })
 }
 
 pub fn collect_images_at_root(backend: &dyn Backend, dir: &Path) -> Vec<(PathBuf, ImageMeta)> {
