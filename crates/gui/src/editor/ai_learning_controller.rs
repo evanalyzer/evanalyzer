@@ -82,6 +82,9 @@ pub struct AiLearningController {
     training_stop: std::sync::Mutex<Option<CancelHandle>>,
     /// The backend was asked for its GPU (once, for the Deep-Learning tab).
     gpu_looked_up: std::sync::atomic::AtomicBool,
+    /// The images unticked in the Deep-Learning tab's list (relative paths):
+    /// left out of its training - every other one is trained on.
+    dl_excluded: std::sync::Mutex<std::collections::BTreeSet<PathBuf>>,
 }
 
 impl AiLearningController {
@@ -94,6 +97,7 @@ impl AiLearningController {
             last_network: std::sync::Mutex::new(None),
             training_stop: std::sync::Mutex::new(None),
             gpu_looked_up: std::sync::atomic::AtomicBool::new(false),
+            dl_excluded: std::sync::Mutex::new(Default::default()),
             features: std::sync::Mutex::new(Features {
                 pixel: PixelFeatureTable::preset(Preset::Recommended),
                 channels: Vec::new(),
@@ -2754,6 +2758,61 @@ mod tests {
         assert!(
             s.get_training_status()
                 .starts_with("Added the pipeline 'AI · spots'")
+        );
+    }
+
+    /// The Deep-Learning tab lists the images with annotations of its
+    /// classes; unticking one leaves it out, "tick all" brings it back.
+    #[test]
+    fn the_deep_learning_image_list_ticks_and_unticks_images() {
+        let d = opened(labeled_project());
+        let s = d.state();
+        let mut settings = s.get_settings();
+        settings.mode = 2;
+        s.set_settings(settings);
+        let mut dl = s.get_dl();
+        dl.objects_class = 1; // Cell (after Background)
+        dl.area_class = -1;
+        s.set_dl(dl);
+        s.invoke_dl_changed();
+        drain_ui_queue();
+        let rows = |s: &AiLearningState| -> Vec<(String, bool)> {
+            s.get_dl_images()
+                .iter()
+                .map(|r| (r.name.to_string(), r.included))
+                .collect()
+        };
+        assert_eq!(
+            rows(&s),
+            vec![("img.tif".into(), true), ("other.tif".into(), true)]
+        );
+        assert_eq!(s.get_dl_images_summary(), "2 images");
+
+        s.invoke_dl_image_toggled(1);
+        drain_ui_queue();
+        assert_eq!(
+            rows(&s),
+            vec![("img.tif".into(), true), ("other.tif".into(), false)]
+        );
+        assert_eq!(s.get_dl_images_summary(), "1 of 2");
+        assert_eq!(s.get_dl_images_ticked(), 1);
+        assert!(
+            d.controller
+                .dl_excluded
+                .lock()
+                .unwrap()
+                .contains(std::path::Path::new("other.tif"))
+        );
+
+        s.invoke_dl_all_images_toggled(true);
+        drain_ui_queue();
+        assert!(rows(&s).iter().all(|(_, included)| *included));
+        s.invoke_dl_all_images_toggled(false);
+        drain_ui_queue();
+        assert!(rows(&s).iter().all(|(_, included)| !*included));
+        assert_eq!(
+            s.get_readiness_text(),
+            "Every image with spots is left out."
         );
     }
 

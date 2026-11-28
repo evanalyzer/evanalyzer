@@ -23,14 +23,16 @@ use evanalyzer_cfg::settings::deep_learning_settings::DeepLearningClassSettings;
 use evanalyzer_cfg::settings::object_settings::ObjectMetricSettings;
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
 use evanalyzer_core::{DeepLearningTrainingJob, PreviewPlane, TrainingImage};
+use std::path::PathBuf;
 
 /// The images with annotations of the training's classes (objects, training
 /// areas, validation areas), each with just those annotations - the ones
-/// excluded from training left out. An image of the project is opened by
-/// its path joined to the project's image folder.
+/// excluded from training left out, and the `excluded` images. An image of
+/// the project is opened by its path joined to the project's image folder.
 fn gather_images(
     project: &ProjectSettings,
     classes: &DeepLearningClassSettings,
+    excluded: &[PathBuf],
 ) -> Result<Vec<TrainingImage>, InternalErrors> {
     let ours = |object: &ObjectMetricSettings| {
         let has = |class: ObjectClass| object.object_class.contains(&class);
@@ -38,6 +40,9 @@ fn gather_images(
     };
     let mut images = Vec::new();
     for (rel_path, entry) in project.images.list.iter() {
+        if excluded.contains(rel_path) {
+            continue;
+        }
         let active = entry.active_series(&project.images.settings);
         let Some(series) = entry.series.get(&active) else {
             continue;
@@ -73,8 +78,12 @@ fn gather_images(
 pub(crate) fn start_network_training(
     req: NetworkTrainingRequest,
 ) -> Result<RunningTraining<TrainedNetworkModel>, StartTrainingError> {
-    let images =
-        gather_images(&req.project, &req.settings.classes).map_err(StartTrainingError::Failed)?;
+    let images = gather_images(
+        &req.project,
+        &req.settings.classes,
+        &req.settings.excluded_images,
+    )
+    .map_err(StartTrainingError::Failed)?;
     if images.is_empty() {
         return Err(StartTrainingError::NoTrainingData);
     }

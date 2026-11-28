@@ -163,10 +163,7 @@ impl ObjectMetricSettings {
             n += 1;
         }
         if n == 0 {
-            return [
-                (x0 + x1) as f32 / 2.0 + 0.5,
-                (y0 + y1) as f32 / 2.0 + 0.5,
-            ];
+            return [(x0 + x1) as f32 / 2.0 + 0.5, (y0 + y1) as f32 / 2.0 + 0.5];
         }
         [
             x0 as f32 + sx as f32 / n as f32 + 0.5,

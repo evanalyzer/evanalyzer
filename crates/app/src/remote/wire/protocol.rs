@@ -86,7 +86,9 @@ use std::sync::Arc;
 // `TrainingStats::Network`, `TrainingProgressEvent::Epoch::held_back`.
 // 64: `TrainingProgressEvent::BestSpots`, `NetworkTrainingRequest::preview`
 // (a network's best spots so far on the image shown), `DeepLearningSettings::device`.
-pub const PROTOCOL_VERSION: u32 = 64;
+// 65: `DeepLearningSettings::excluded_images` (images left out of a
+// network's training).
+pub const PROTOCOL_VERSION: u32 = 65;
 
 pub(crate) const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 

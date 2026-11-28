@@ -1,9 +1,9 @@
 // Copyright 2026 Joachim Danmayr.
 // Licensed under the PolyForm Noncommercial License 1.0.0.
 
-import { InkButton, InkButtonKind, InkCaption, InkChip, InkDialog, InkIcons, InkDialogPlacement, InkSegmented, InkHint, InkBanner, InkTone, InkDivider, InkSelect, InkNumberField } from "../ink/ink.slint";
+import { InkButton, InkButtonKind, InkIconButton, InkCaption, InkChip, InkDialog, InkIcons, InkDialogPlacement, InkSegmented, InkHint, InkBanner, InkTone, InkDivider, InkSelect, InkNumberField } from "../ink/ink.slint";
 import { DialogType, GlobalAppState } from "../api/state.slint";
-import { AiLearningState, ClassSelectionRowSlint, FeatureGridRowSlint, BrightnessRowSlint, TrainingImageRowSlint, TrainingObjectRowSlint } from "../api/ai_learning.slint";
+import { AiLearningState, ClassSelectionRowSlint, FeatureGridRowSlint, BrightnessRowSlint, TrainingImageRowSlint, TrainingObjectRowSlint, DlImageRowSlint } from "../api/ai_learning.slint";
 import { ListView, ScrollView } from "std-widgets.slint";
 import { LineEdit, ComboBox, SpinBox, CheckBox } from "../ink/std_compat.slint";
 
@@ -300,6 +300,52 @@ component TrainingObjectRow inherits Rectangle {
     }
 }
 
+// One image of the Deep-Learning tab's list: ticked = trained on; what it
+// gives, or that it counts as fully marked.
+component DlImageRow inherits Rectangle {
+    in property <DlImageRowSlint> data;
+    in property <int> row_index;
+
+    height: 32px;
+
+    HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 8px;
+        spacing: 8px;
+        alignment: stretch;
+
+        CheckBox {
+            text: root.data.name;
+            checked: root.data.included;
+            enabled: !AiLearningState.training_in_progress;
+            toggled => {
+                AiLearningState.dl_image_toggled(root.row_index);
+            }
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+
+        Text {
+            text: root.data.fully_marked ? "no area – fully marked" : "";
+            color: Ink.warn;
+            font-size: Ink.fs-secondary;
+            vertical-alignment: center;
+        }
+
+        Text {
+            text: root.data.spots + " spots"
+                + (root.data.areas > 0 ? " · " + root.data.areas + " areas" : "")
+                + (root.data.validation_areas > 0 ? " · " + root.data.validation_areas + " valid." : "");
+            color: root.data.included ? Ink.text-mute : Ink.text-dim;
+            font-size: Ink.fs-secondary;
+            font-family: Ink.font-mono;
+            vertical-alignment: center;
+        }
+    }
+}
+
 // A form row: its label on the left, the field on the right.
 component DlRow inherits HorizontalLayout {
     in property <string> label;
@@ -317,6 +363,7 @@ component DlRow inherits HorizontalLayout {
 // inputs, what it learns from, how it trains - one tab for every network.
 component DeepLearningBody inherits VerticalLayout {
     property <bool> training-open: false;
+    property <bool> images-open: true;
     // A number field's text into the setting `set` writes.
     function int-of(text: string, fallback: int) -> int {
         text.is-float() ? round(text.to-float()) : fallback
@@ -615,6 +662,52 @@ component DeepLearningBody inherits VerticalLayout {
         }
         InkHint {
             text: "Inside an area mark every spot – an unmarked one is learned as background. An image without an area counts as fully marked; “None”: every image does.";
+        }
+    }
+
+    // -- Images: every one with annotations of the classes, untick to
+    // leave one out --
+    if AiLearningState.dl_images.length > 0: VerticalLayout {
+        spacing: 6px;
+        SectionHead {
+            title: "IMAGES";
+            summary: AiLearningState.dl_images_summary;
+            open <=> root.images-open;
+        }
+        if root.images-open: VerticalLayout {
+            spacing: 6px;
+            HorizontalLayout {
+                property <bool> all: AiLearningState.dl_images_ticked == AiLearningState.dl_images.length;
+                spacing: 6px;
+                Text {
+                    text: "Untick an image to leave it out.";
+                    font-size: Ink.fs-secondary;
+                    color: Ink.text-dim;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                InkIconButton {
+                    size: 22px;
+                    icon: parent.all ? InkIcons.tick-none : InkIcons.tick-all;
+                    label: parent.all ? "Untick all images" : "Tick all images";
+                    enabled: !AiLearningState.training_in_progress;
+                    clicked => {
+                        AiLearningState.dl_all_images_toggled(!parent.all);
+                    }
+                }
+            }
+            Rectangle {
+                height: min(AiLearningState.dl_images.length, 5) * 32px + 2px;
+                border-width: 1px;
+                border-color: Ink.border-soft;
+                border-radius: Ink.radius-sm;
+                ListView {
+                    for data[index] in AiLearningState.dl_images: DlImageRow {
+                        data: data;
+                        row_index: index;
+                    }
+                }
+            }
         }
     }
 

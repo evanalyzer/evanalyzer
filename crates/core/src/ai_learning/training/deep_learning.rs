@@ -703,8 +703,8 @@ fn spot_labels(region: &Region, classes: &DeepLearningClasses) -> SpotLabels {
         .filter_map(|a| {
             let [x, y] = a.centre();
             let (x, y) = (x - tile.offset_x as f32, y - tile.offset_y as f32);
-            let inside = (0.0..tile.width as f32).contains(&x)
-                && (0.0..tile.height as f32).contains(&y);
+            let inside =
+                (0.0..tile.width as f32).contains(&x) && (0.0..tile.height as f32).contains(&y);
             inside.then_some(Spot { x, y })
         })
         .collect();

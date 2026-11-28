@@ -117,7 +117,7 @@ fn only_images_with_annotations_of_the_trainings_classes_are_gathered() {
             ("b.tif", vec![annotation(OTHER, [1, 1, 2, 2]), excluded]),
         ],
     );
-    let images = gather_images(&project, &settings(1).classes).unwrap();
+    let images = gather_images(&project, &settings(1).classes, &[]).unwrap();
     assert_eq!(images.len(), 1);
     assert_eq!(images[0].path, dir.path().join("a.tif"));
     assert_eq!(
@@ -125,6 +125,18 @@ fn only_images_with_annotations_of_the_trainings_classes_are_gathered() {
         2,
         "the other class left out"
     );
+}
+
+#[test]
+fn an_excluded_image_is_not_gathered() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = project(
+        dir.path(),
+        vec![("a.tif", vec![spot(1, 1)]), ("b.tif", vec![spot(2, 2)])],
+    );
+    let images = gather_images(&project, &settings(1).classes, &[PathBuf::from("a.tif")]).unwrap();
+    assert_eq!(images.len(), 1);
+    assert_eq!(images[0].path, dir.path().join("b.tif"));
 }
 
 #[test]
@@ -139,7 +151,7 @@ fn annotations_without_an_image_folder_are_an_error() {
         },
     );
     project.images.list.insert(PathBuf::from("a.tif"), entry);
-    let error = gather_images(&project, &settings(1).classes)
+    let error = gather_images(&project, &settings(1).classes, &[])
         .unwrap_err()
         .to_string();
     assert!(error.contains("no image folder"), "{error}");
