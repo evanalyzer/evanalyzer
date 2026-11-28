@@ -1472,6 +1472,42 @@ fn analysed_in_folder(
         .count() as i32
 }
 
+/// Whether the image has hand-drawn annotations: its row's pen.
+fn has_annotations(entry: &evanalyzer_cfg::settings::images_settings::ImageEntry) -> bool {
+    entry
+        .series
+        .values()
+        .any(|series| !series.objects.is_empty())
+}
+
+/// The current image's pen from the project, after its annotations changed
+/// outside the image list (e.g. deleted in the object list) - its one row
+/// patched, not the list rebuilt. On the UI thread.
+pub(crate) fn sync_current_row_annotations(ui: &AppWindow, app_state: &UiState) {
+    let project = app_state.get_project();
+    let Some(path) = project.get_current_rel_image_path_cloned() else {
+        return;
+    };
+    let Some(pen) = project.images.list.get(&path).map(has_annotations) else {
+        return;
+    };
+    drop(project);
+    let path = slint::SharedString::from(path.to_string_lossy().as_ref());
+    let list = ui.global::<ImagesListState>().get_images_list();
+    for row in 0..list.row_count() {
+        if let Some(mut item) = list.row_data(row)
+            && !item.folder
+            && item.path == path
+        {
+            if item.has_annotations != pen {
+                item.has_annotations = pen;
+                list.set_row_data(row, item);
+            }
+            return;
+        }
+    }
+}
+
 fn image_list_item(
     entry: &evanalyzer_cfg::settings::images_settings::ImageEntry,
     states: &ImageStates,
@@ -1487,10 +1523,7 @@ fn image_list_item(
         path: entry.rel_path.to_string_lossy().to_string().into(),
         image_dimension: dimension_text(entry).into(),
         image_size: format!("{}", format_bytes(entry.file_size as f64)).into(),
-        has_annotations: entry
-            .series
-            .values()
-            .any(|series| !series.objects.is_empty()),
+        has_annotations: has_annotations(entry),
         state: image_state(&entry.rel_path, states, image_root),
         head: -1,
         marker: entry
