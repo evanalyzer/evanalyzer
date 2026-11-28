@@ -250,4 +250,19 @@ pub struct NetworkTrainingRequest {
     pub settings: evanalyzer_cfg::settings::deep_learning_settings::DeepLearningSettings,
     pub z_stack_handling: ZStackHandling,
     pub save_to: Option<ModelDestination>,
+    /// The image plane the user looks at: whenever a better epoch is
+    /// found, its spots there arrive as `TrainingProgressEvent::BestSpots`.
+    #[serde(default)]
+    pub preview: Option<NetworkPreview>,
+}
+
+/// An image plane of the project for [`NetworkTrainingRequest::preview`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NetworkPreview {
+    /// As the project's image list has it (relative to its image folder).
+    pub image: PathBuf,
+    pub series: i32,
+    /// `None`: the z-projection.
+    pub z: Option<i32>,
+    pub t: i32,
 }

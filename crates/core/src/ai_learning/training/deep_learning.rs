@@ -35,7 +35,8 @@ use evanalyzer_cfg::core_types::{
     HeldBackCount, InternalErrors, NetworkCheck, ObjectClass, TrainingProgressEvent, TrainingStats,
 };
 use evanalyzer_cfg::settings::deep_learning_settings::{
-    DeepLearningModelKind, DeepLearningSettings, NetworkTrainingSettings, ValidationSettings,
+    DeepLearningDevice, DeepLearningModelKind, DeepLearningSettings, NetworkTrainingSettings,
+    ValidationSettings,
 };
 use evanalyzer_cfg::settings::images_settings::ZStackHandling;
 use evanalyzer_cfg::settings::object_settings::ObjectMetricSettings;
@@ -91,7 +92,26 @@ pub struct DeepLearningTrainingJob {
     pub z_stack_handling: ZStackHandling,
     /// The same images, annotations, settings and seed give the same model.
     pub seed: u64,
+    /// The CPU or a GPU (the CPU when it doesn't exist).
+    pub device: TrainDevice,
+    /// The image plane the user looks at: whenever a better epoch is found,
+    /// its objects there are sent (`TrainingProgressEvent::BestSpots`).
+    pub preview: Option<PreviewPlane>,
 }
+
+/// An image plane to show a training's best model on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PreviewPlane {
+    pub path: PathBuf,
+    pub series: i32,
+    /// `None`: the z-projection.
+    pub z: Option<i32>,
+    pub t: i32,
+}
+
+/// Up to this many pixels a preview plane is run on (a whole slide is not -
+/// each better epoch would read and run it all).
+const PREVIEW_MAX_PIXELS: usize = 4096 * 4096;
 
 /// A trained model, ready to be saved.
 pub trait TrainedModel: Send {
@@ -194,6 +214,11 @@ impl DeepLearningTrainingJob {
             channels: settings.channels.clone(),
             z_stack_handling,
             seed: settings.seed,
+            device: match settings.device {
+                DeepLearningDevice::Gpu => TrainDevice::Gpu(0),
+                DeepLearningDevice::Cpu => TrainDevice::Cpu,
+            },
+            preview: None,
         })
     }
 
@@ -214,7 +239,15 @@ impl DeepLearningTrainingJob {
         match &self.model {
             DeepLearningModel::SpotNet(params) => {
                 let halo = self.spotnet_halo(params)?;
-                self.train::<SpotNetModel>(params, halo, spot_labels, progress, &cancel, &stop)
+                self.train::<SpotNetModel>(
+                    params,
+                    halo,
+                    spot_labels,
+                    spotnet_preview,
+                    progress,
+                    &cancel,
+                    &stop,
+                )
             }
         }
     }
@@ -261,6 +294,7 @@ impl DeepLearningTrainingJob {
         params: &M::TrainParams,
         halo: usize,
         labels: fn(&Region, &DeepLearningClasses) -> M::Target,
+        preview: Preview,
         progress: Sender<TrainingProgressEvent>,
         cancel: &AtomicBool,
         stop: &AtomicBool,
@@ -302,12 +336,28 @@ impl DeepLearningTrainingJob {
                 });
             }
         };
+        // The best model so far on the plane the user looks at.
+        let shown = self.shown_plane()?;
+        let show_best = |bytes: &[u8]| {
+            let Some((plane, tile)) = &shown else {
+                return;
+            };
+            match preview(self, plane, tile, bytes) {
+                Ok(spots) => {
+                    let _ = progress.send(TrainingProgressEvent::BestSpots { spots });
+                }
+                Err(e) => log::warn!("The best model so far couldn't run on the image shown: {e}"),
+            }
+        };
         let control = TrainControl {
             progress: &report,
             cancel,
             stop: Some(stop),
+            best: shown
+                .as_ref()
+                .map(|_| &show_best as &(dyn Fn(&[u8]) + Sync)),
             seed: self.seed,
-            device: TrainDevice::Cpu,
+            device: self.device,
             cores: std::thread::available_parallelism().map_or(1, |n| n.get()),
         };
         let trained = M::train(self.start.as_deref(), &samples, params, &control);
@@ -327,6 +377,30 @@ impl DeepLearningTrainingJob {
             model: Box::new(model),
             stats,
         })
+    }
+
+    /// The preview plane and its whole extent - `None` without one, or for
+    /// one too large to run on every better epoch.
+    fn shown_plane(&self) -> Result<Option<(PreviewPlane, ImageTile)>, InternalErrors> {
+        let Some(plane) = &self.preview else {
+            return Ok(None);
+        };
+        let (width, height) = image_size(&TrainingImage {
+            path: plane.path.clone(),
+            series: plane.series,
+            labeled_objects: Vec::new(),
+        })?;
+        if width * height > PREVIEW_MAX_PIXELS {
+            log::info!("The image shown is too large to show the training's spots on");
+            return Ok(None);
+        }
+        let tile = ImageTile {
+            offset_x: 0,
+            offset_y: 0,
+            width,
+            height,
+        };
+        Ok(Some((plane.clone(), tile)))
     }
 
     /// The samples: per image and plane, the rectangles around its
@@ -534,20 +608,40 @@ fn read_region(
     region: &Region,
 ) -> Result<OwnedImage, InternalErrors> {
     let training_image = &job.images[region.image];
-    let path = training_image.path.display();
-    let reader = ImageReader::new(&training_image.path, ReadMode::Default).map_err(|_| {
+    read_plane(
+        job,
+        &training_image.path,
+        training_image.series,
+        region.z,
+        region.t,
+        &region.tile,
+    )
+}
+
+/// The job's channels of `tile` of an image plane (`z` `None`: the
+/// z-projection), one plane after the other.
+fn read_plane(
+    job: &DeepLearningTrainingJob,
+    image: &Path,
+    series: i32,
+    z: Option<i32>,
+    t: i32,
+    tile: &ImageTile,
+) -> Result<OwnedImage, InternalErrors> {
+    let path = image.display();
+    let reader = ImageReader::new(&image.to_path_buf(), ReadMode::Default).map_err(|_| {
         InternalErrors::InvalidArgument(format!("The training image '{path}' can't be read"))
     })?;
     let loaded = reader.read_image_tile_combined(
-        training_image.series,
+        series,
         0,
         job.z_stack_handling.z_projection(),
-        &region.z.map(|z| z..=z),
-        region.t,
+        &z.map(|z| z..=z),
+        t,
         Some(&job.channels),
-        &region.tile,
+        tile,
     )?;
-    let (width, height) = (region.tile.width, region.tile.height);
+    let (width, height) = (tile.width, tile.height);
     let mut data = Vec::with_capacity(job.channels.len() * width * height);
     for &channel in &job.channels {
         let Some(found) = loaded.iter().find(|l| l.c_stack == channel) else {
@@ -625,6 +719,43 @@ fn spot_labels(region: &Region, classes: &DeepLearningClasses) -> SpotLabels {
             |v| area_mask(region, v),
         ),
     }
+}
+
+/// A model's file run on a preview plane: the objects it finds, `[x, y]`.
+type Preview = fn(
+    &DeepLearningTrainingJob,
+    &PreviewPlane,
+    &ImageTile,
+    &[u8],
+) -> Result<Vec<[u32; 2]>, InternalErrors>;
+
+/// SpotNet's spots on a preview plane (on the CPU, as the AI step runs it).
+fn spotnet_preview(
+    job: &DeepLearningTrainingJob,
+    plane: &PreviewPlane,
+    tile: &ImageTile,
+    bytes: &[u8],
+) -> Result<Vec<[u32; 2]>, InternalErrors> {
+    use evanalyzer_nn::model::spotnet::SpotNetParams;
+    let model =
+        SpotNetModel::from_bytes(bytes, &evanalyzer_nn::Device::flex()).map_err(nn_error)?;
+    let image = read_plane(job, &plane.path, plane.series, plane.z, plane.t, tile)?;
+    let params = SpotNetParams {
+        normalization: evanalyzer_nn::Normalization::ModelDefault,
+        pieces: evanalyzer_nn::Pieces::fixed(1024),
+        threshold: 0.5,
+    };
+    let (input, run) = <SpotNetModel as Model>::pre(&model.to_header(), image.view(), &params)
+        .map_err(nn_error)?;
+    let raw = model.infer(&input).map_err(nn_error)?;
+    let mut labels = vec![0u32; image.width * image.height];
+    <SpotNetModel as Model>::post(raw, run, &params, &mut labels).map_err(nn_error)?;
+    Ok(labels
+        .iter()
+        .enumerate()
+        .filter(|&(_, &id)| id != 0)
+        .map(|(i, _)| [(i % image.width) as u32, (i / image.width) as u32])
+        .collect())
 }
 
 /// nn's stats and check as the panel's.

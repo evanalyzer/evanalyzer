@@ -80,6 +80,8 @@ pub struct AiLearningController {
     last_network: std::sync::Mutex<Option<deep_learning::TrainedSpotNet>>,
     /// The running network training's "Stop and keep best".
     training_stop: std::sync::Mutex<Option<CancelHandle>>,
+    /// The backend was asked for its GPU (once, for the Deep-Learning tab).
+    gpu_looked_up: std::sync::atomic::AtomicBool,
 }
 
 impl AiLearningController {
@@ -91,6 +93,7 @@ impl AiLearningController {
             last_model: std::sync::Mutex::new(None),
             last_network: std::sync::Mutex::new(None),
             training_stop: std::sync::Mutex::new(None),
+            gpu_looked_up: std::sync::atomic::AtomicBool::new(false),
             features: std::sync::Mutex::new(Features {
                 pixel: PixelFeatureTable::preset(Preset::Recommended),
                 channels: Vec::new(),
@@ -1612,6 +1615,8 @@ fn describe_training_progress(event: &TrainingProgressEvent) -> Option<String> {
             info!("{line}");
             Some(line)
         }
+        // Shown on the image, not in the banner.
+        TrainingProgressEvent::BestSpots { .. } => None,
         TrainingProgressEvent::Finished { stats } => {
             info!("Training finished: {stats:?}");
             None

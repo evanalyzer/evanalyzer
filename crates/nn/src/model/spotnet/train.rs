@@ -130,7 +130,10 @@ pub fn train(
     let patches_per_image = common.patches_per_epoch.div_ceil(plan.train.len());
     let margin = config.receptive_field() / 2;
 
-    let device = Device::flex().autodiff();
+    // The CPU or a GPU; the network's weights and every batch on it, with
+    // gradients, the checks on held-back areas without.
+    let base = crate::runtime::training_device(control.device);
+    let device = base.clone().autodiff();
     let mut model = match start {
         // The file's weights onto the training device (with gradients).
         Some(start) => SpotNetModel::from_bytes(&start.to_bytes()?, &device)?.network,
@@ -191,7 +194,7 @@ pub fn train(
                 network: model.valid(),
                 settings: settings.clone(),
                 info: BTreeMap::new(),
-                device: Device::flex(),
+                device: base.clone(),
             };
             let mut tally = Tally::default();
             for &index in &plan.validate {
@@ -211,8 +214,27 @@ pub fn train(
                 final_val_loss = Some(score.loss);
                 epoch_score = Some(score);
                 if best.as_ref().is_none_or(|(_, b, _)| better(&score, b)) {
+                    if let Some(report) = control.best
+                        && let Ok(bytes) = checked.to_bytes()
+                    {
+                        report(&bytes);
+                    }
                     best = Some((epoch, score, checked));
                 }
+            }
+        }
+        // Unchecked: the model of every epoch is the one kept.
+        if plan.validate.is_empty()
+            && let Some(report) = control.best
+        {
+            let current = SpotNetModel {
+                network: model.valid(),
+                settings: settings.clone(),
+                info: BTreeMap::new(),
+                device: base.clone(),
+            };
+            if let Ok(bytes) = current.to_bytes() {
+                report(&bytes);
             }
         }
         (control.progress)(TrainProgress::Epoch {
@@ -245,7 +267,7 @@ pub fn train(
                 network: model.valid(),
                 settings,
                 info: BTreeMap::new(),
-                device: Device::flex(),
+                device: base,
             },
             plan.outcome,
         ),
@@ -758,6 +780,7 @@ mod tests {
             progress: &progress,
             cancel: &cancel,
             stop: None,
+            best: None,
             seed,
             device: TrainDevice::Cpu,
             cores: 1,
@@ -912,6 +935,36 @@ mod tests {
     }
 
     #[test]
+    fn every_better_epoch_hands_its_model_to_the_watcher() {
+        let mut data = one_image(32, vec![Spot { x: 8.5, y: 6.5 }, Spot { x: 12.5, y: 24.5 }]);
+        for i in 0..32 * 32 {
+            data.0[0].1.validation[i] = i / 32 >= 16;
+        }
+        let mut training = params(5);
+        training.common.validation = Validation::Areas;
+        let models = std::sync::Mutex::new(Vec::new());
+        let watch = |bytes: &[u8]| models.lock().unwrap().push(bytes.to_vec());
+        let progress = |_| {};
+        let cancel = AtomicBool::new(false);
+        let control = TrainControl {
+            progress: &progress,
+            cancel: &cancel,
+            stop: None,
+            best: Some(&watch),
+            seed: 1,
+            device: TrainDevice::Cpu,
+            cores: 1,
+        };
+        let trained = train(None, &data, &training, &control).unwrap();
+        let models = models.into_inner().unwrap();
+        assert!(!models.is_empty(), "the first check is the best so far");
+        // The kept one - its file only adds how it was trained.
+        let mut last = SpotNetModel::from_bytes(models.last().unwrap(), &Device::flex()).unwrap();
+        last.info = trained.model.info.clone();
+        assert_eq!(last.to_bytes().unwrap(), trained.model.to_bytes().unwrap());
+    }
+
+    #[test]
     fn a_stopped_training_ends_after_the_epoch_and_keeps_its_model() {
         let data = one_image(16, vec![Spot { x: 8.5, y: 8.5 }]);
         let progress = |_| {};
@@ -920,6 +973,7 @@ mod tests {
             progress: &progress,
             cancel: &cancel,
             stop: Some(&stop),
+            best: None,
             seed: 1,
             device: TrainDevice::Cpu,
             cores: 1,
@@ -952,6 +1006,7 @@ mod tests {
             progress: &progress,
             cancel: &cancel,
             stop: None,
+            best: None,
             seed: 1,
             device: TrainDevice::Cpu,
             cores: 1,
@@ -1167,6 +1222,7 @@ mod tests {
             progress: &progress,
             cancel: &cancel,
             stop: None,
+            best: None,
             seed: 1,
             device: TrainDevice::Cpu,
             cores: 1,

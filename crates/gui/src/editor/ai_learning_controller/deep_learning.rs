@@ -13,15 +13,19 @@
 //! backend and saved into the project's models folder as `.evanet`.
 
 use super::AiLearningController;
-use crate::{AiLearningState, DeepLearningSlint};
+use crate::{AiLearningState, DeepLearningSlint, MarkerData, ViewportObjectState};
+use evanalyzer_app::project::ImageEntryExt;
 use evanalyzer_app::project::ImageListExt;
-use evanalyzer_app::training::{ModelDestination, NetworkTrainingRequest, TrainedArtifact};
+use evanalyzer_app::training::{
+    ModelDestination, NetworkPreview, NetworkTrainingRequest, TrainedArtifact,
+};
 use evanalyzer_cfg::core_types::{
     InternalErrors, ObjectClass, TrainingProgressEvent, TrainingStats,
 };
 use evanalyzer_cfg::settings::deep_learning_settings::{
     AugmentationSettings, CURRENT_DEEP_LEARNING_SETTINGS_SCHEMA_VERSION, DeepLearningClassSettings,
-    DeepLearningModelKind, DeepLearningSettings, NetworkTrainingSettings, ValidationSettings,
+    DeepLearningDevice, DeepLearningModelKind, DeepLearningSettings, NetworkTrainingSettings,
+    ValidationSettings,
 };
 use evanalyzer_cfg::settings::meta_data::MetaData;
 use evanalyzer_cfg::settings::object_settings::ObjectMetricSettings;
@@ -312,6 +316,11 @@ pub(super) fn settings_of(
             ..NetworkTrainingSettings::default()
         },
         seed: dl.seed.max(0) as u64,
+        device: if dl.gpu {
+            DeepLearningDevice::Gpu
+        } else {
+            DeepLearningDevice::Cpu
+        },
     }
 }
 
@@ -369,6 +378,8 @@ impl AiLearningController {
                 state.set_dl_wrong("".into());
                 state.set_dl_can_stop(can_stop);
                 state.set_dl_stopping(false);
+                ui.global::<ViewportObjectState>()
+                    .set_training_spots(ModelRc::new(VecModel::default()));
             }
         }) {
             warn!("Failed to reset the training progress: {e}");
@@ -414,6 +425,36 @@ impl AiLearningController {
         }
     }
 
+    /// The best model's spots on the image - if it is still the one shown.
+    fn show_spots(self: &Arc<Self>, image: Option<PathBuf>, spots: &[[u32; 2]]) {
+        let still_shown = image.is_some()
+            && self
+                .app_state
+                .get_project()
+                .get_current_rel_image_path_cloned()
+                == image;
+        if !still_shown {
+            return;
+        }
+        let markers: Vec<MarkerData> = spots
+            .iter()
+            .map(|&[x, y]| MarkerData {
+                image_x: x as f32,
+                image_y: y as f32,
+                label: "".into(),
+            })
+            .collect();
+        let ui_weak = self.ui.clone();
+        if let Err(e) = crate::helper::ui_thread::invoke_from_event_loop(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.global::<ViewportObjectState>()
+                    .set_training_spots(ModelRc::new(VecModel::from(markers)));
+            }
+        }) {
+            warn!("Failed to show the training's spots: {e}");
+        }
+    }
+
     /// "Stop and keep best": the training ends after this epoch.
     fn stop_training(self: &Arc<Self>) {
         if let Some(stop) = self.training_stop.lock().unwrap().as_ref() {
@@ -436,6 +477,32 @@ impl AiLearningController {
         let manager = self.clone();
         ui.global::<AiLearningState>()
             .on_dl_stop_clicked(move || manager.stop_training());
+    }
+
+    /// The backend's GPU for the DEVICE row - asked once, when the tab is
+    /// first shown (looking opens the GPU driver: not at start-up).
+    fn look_for_gpu(self: &Arc<Self>) {
+        if self
+            .gpu_looked_up
+            .swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
+            return;
+        }
+        let backend = self.app_state.backend();
+        let ui_weak = self.ui.clone();
+        crate::helper::ui_thread::spawn(move || {
+            let name = backend
+                .system_info()
+                .ok()
+                .and_then(|info| info.gpus.into_iter().find(|g| g.used))
+                .map(|g| g.name)
+                .unwrap_or_default();
+            let _ = crate::helper::ui_thread::invoke_from_event_loop(move || {
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.global::<AiLearningState>().set_dl_gpu_name(name.into());
+                }
+            });
+        });
     }
 
     /// The model file a fine-tuning starts from.
@@ -461,6 +528,7 @@ impl AiLearningController {
     /// The tab's choice lists, counts, texts and the footer's readiness -
     /// only while the tab is shown (the classifiers' readiness otherwise).
     pub(super) fn sync_deep_learning_to_slint(self: &Arc<Self>) {
+        let manager = self.clone();
         let ui_weak = self.ui.clone();
         let app_state = self.app_state.clone();
         if let Err(e) = crate::helper::ui_thread::invoke_from_event_loop(move || {
@@ -476,6 +544,7 @@ impl AiLearningController {
             if state.get_settings().mode != 2 {
                 return;
             }
+            manager.look_for_gpu();
             let dl = state.get_dl();
             let project = app_state.get_project();
             let project_classes: Vec<ObjectClass> = project
@@ -545,8 +614,27 @@ impl AiLearningController {
             .as_ref()
             .map(|z| z.z_projection.clone())
             .unwrap_or_default();
+        // The image the user looks at: the best spots so far are shown on it.
+        let preview = {
+            let project = self.app_state.get_project();
+            project
+                .get_current_rel_image_path_cloned()
+                .and_then(|image| {
+                    let entry = project.images.list.get(&image)?;
+                    let series = entry.active_series(&project.images.settings);
+                    let shown = project.get_shown_plane();
+                    Some(NetworkPreview {
+                        image,
+                        series,
+                        z: shown.z,
+                        t: shown.t,
+                    })
+                })
+        };
+        let shown_image = preview.as_ref().map(|p| p.image.clone());
         let request = NetworkTrainingRequest {
             project: project_settings,
+            preview,
             settings: settings_of(&dl, &model_name, &classes),
             z_stack_handling,
             save_to: Some(ModelDestination {
@@ -585,6 +673,10 @@ impl AiLearningController {
             for event in training.events() {
                 if let TrainingProgressEvent::Finished { stats: s } = event {
                     stats = Some(s);
+                    continue;
+                }
+                if let TrainingProgressEvent::BestSpots { spots } = &event {
+                    manager.show_spots(shown_image.clone(), spots);
                     continue;
                 }
                 if let TrainingProgressEvent::Epoch {
@@ -724,6 +816,7 @@ mod tests {
             seed: 1,
             augment: true,
             max_shift: 3,
+            gpu: true,
         }
     }
 

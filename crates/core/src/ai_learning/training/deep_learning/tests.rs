@@ -83,6 +83,8 @@ fn job(images: Vec<TrainingImage>, epochs: usize) -> DeepLearningTrainingJob {
         channels: vec![0],
         z_stack_handling: ZStackHandling::SingleStack,
         seed: 1,
+        device: TrainDevice::Cpu,
+        preview: None,
     }
 }
 
@@ -276,6 +278,50 @@ fn a_job_trains_a_spotnet_and_saves_it() {
     trained.model.save(&path).unwrap();
     let loaded = SpotNetModel::read(&path, &evanalyzer_nn::Device::flex()).unwrap();
     assert_eq!(loaded.info["seed"], "1");
+}
+
+#[test]
+fn every_better_epoch_shows_its_spots_on_the_image_looked_at() {
+    let dir = tempfile::tempdir().unwrap();
+    let image = one_image(
+        &dir,
+        vec![
+            annotation(AREA, [0, 0, 63, 23]),
+            annotation(VALIDATION, [0, 24, 63, 47]),
+            spot(10, 10),
+            spot(20, 12),
+            spot(50, 30),
+        ],
+    );
+    let path = image.path.clone();
+    let mut job = job(vec![image], 4);
+    let DeepLearningModel::SpotNet(params) = &mut job.model;
+    params.common.validation = Validation::Areas;
+    job.preview = Some(PreviewPlane {
+        path,
+        series: 0,
+        z: Some(0),
+        t: 0,
+    });
+    let (tx, rx) = std::sync::mpsc::channel();
+    job.run(
+        tx,
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    )
+    .unwrap();
+    let shown: Vec<Vec<[u32; 2]>> = rx
+        .try_iter()
+        .filter_map(|e| match e {
+            TrainingProgressEvent::BestSpots { spots } => Some(spots),
+            _ => None,
+        })
+        .collect();
+    assert!(!shown.is_empty(), "the first check is the best so far");
+    assert!(
+        shown.iter().flatten().all(|&[x, y]| x < 64 && y < 48),
+        "on the image: {shown:?}"
+    );
 }
 
 #[test]

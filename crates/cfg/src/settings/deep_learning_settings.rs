@@ -48,6 +48,19 @@ pub struct DeepLearningSettings {
     pub training: NetworkTrainingSettings,
     /// The same annotations, settings and seed give the same model.
     pub seed: u64,
+    /// Where it trains.
+    #[serde(default)]
+    pub device: DeepLearningDevice,
+}
+
+/// Where a network trains.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum DeepLearningDevice {
+    /// The first GPU AI runs on - the CPU when there is none.
+    #[default]
+    Gpu,
+    Cpu,
 }
 
 impl Default for DeepLearningSettings {
@@ -61,6 +74,7 @@ impl Default for DeepLearningSettings {
             channels: vec![0],
             training: NetworkTrainingSettings::default(),
             seed: 1,
+            device: DeepLearningDevice::Gpu,
         }
     }
 }

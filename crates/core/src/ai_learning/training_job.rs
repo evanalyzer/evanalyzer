@@ -96,6 +96,7 @@ pub fn fit_classifier(
         progress: &report,
         cancel,
         stop: None,
+        best: None,
         seed,
         device: TrainDevice::Cpu,
         cores: rayon::current_num_threads(),

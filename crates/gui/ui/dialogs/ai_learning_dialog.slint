@@ -776,18 +776,37 @@ component DeepLearningBody inherits VerticalLayout {
     }
 
     // -- Device --
-    HorizontalLayout {
-        spacing: 8px;
-        InkCaption {
-            text: "DEVICE";
+    VerticalLayout {
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 8px;
+            InkCaption {
+                text: "DEVICE";
+                vertical-alignment: center;
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            InkSegmented {
+                label: "Device";
+                model: ["GPU", "CPU"];
+                selected: AiLearningState.dl.gpu && AiLearningState.dl_gpu_name != "" ? 0 : 1;
+                disabled-index: AiLearningState.dl_gpu_name == "" ? 0 : -1;
+                disabled-why: "No GPU to train on";
+                enabled: !AiLearningState.training_in_progress;
+                picked(i) => {
+                    AiLearningState.dl.gpu = i == 0;
+                    AiLearningState.dl_changed();
+                }
+            }
         }
         Text {
-            horizontal-stretch: 1;
-            text: "CPU";
-            font-size: Ink.fs-body;
-            color: Ink.text;
-            horizontal-alignment: right;
-            vertical-alignment: center;
+            text: AiLearningState.dl.gpu && AiLearningState.dl_gpu_name != ""
+                ? AiLearningState.dl_gpu_name + " – about 3× as fast as the CPU, which stays free for you."
+                : AiLearningState.dl_gpu_name == "" ? "No GPU found – trains on the CPU." : "Trains on the CPU – every core.";
+            font-size: Ink.fs-secondary;
+            color: Ink.text-mute;
+            wrap: word-wrap;
         }
     }
 }

@@ -22,7 +22,7 @@ use evanalyzer_cfg::core_types::{InternalErrors, ObjectClass};
 use evanalyzer_cfg::settings::deep_learning_settings::DeepLearningClassSettings;
 use evanalyzer_cfg::settings::object_settings::ObjectMetricSettings;
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
-use evanalyzer_core::{DeepLearningTrainingJob, TrainingImage};
+use evanalyzer_core::{DeepLearningTrainingJob, PreviewPlane, TrainingImage};
 
 /// The images with annotations of the training's classes (objects, training
 /// areas, validation areas), each with just those annotations - the ones
@@ -79,8 +79,19 @@ pub(crate) fn start_network_training(
         return Err(StartTrainingError::NoTrainingData);
     }
     let items = TrainingItems::Images(images.len());
-    let job = DeepLearningTrainingJob::from_settings(&req.settings, images, req.z_stack_handling)
-        .map_err(StartTrainingError::Failed)?;
+    let mut job =
+        DeepLearningTrainingJob::from_settings(&req.settings, images, req.z_stack_handling)
+            .map_err(StartTrainingError::Failed)?;
+    // The plane the user looks at, opened like the training images.
+    job.preview = match (&req.preview, &req.project.images.root) {
+        (Some(p), Some(root)) => Some(PreviewPlane {
+            path: root.join(&p.image),
+            series: p.series,
+            z: p.z,
+            t: p.t,
+        }),
+        _ => None,
+    };
     let (handle, events, cancel, stop) = job.run_async();
     Ok(RunningTraining::from_parts(
         events,

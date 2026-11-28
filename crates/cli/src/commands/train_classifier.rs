@@ -172,6 +172,7 @@ fn print_training_progress(event: TrainingProgressEvent) {
             }
             std::io::stdout().flush().ok();
         }
+        TrainingProgressEvent::BestSpots { .. } => {}
         TrainingProgressEvent::Finished { stats } => {
             println!("\n{stats:?}");
         }

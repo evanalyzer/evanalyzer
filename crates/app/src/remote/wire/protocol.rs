@@ -84,7 +84,9 @@ use std::sync::Arc;
 // for its card, without the weights).
 // 63: `StartNetworkTraining` (a deep-learning network's training),
 // `TrainingStats::Network`, `TrainingProgressEvent::Epoch::held_back`.
-pub const PROTOCOL_VERSION: u32 = 63;
+// 64: `TrainingProgressEvent::BestSpots`, `NetworkTrainingRequest::preview`
+// (a network's best spots so far on the image shown), `DeepLearningSettings::device`.
+pub const PROTOCOL_VERSION: u32 = 64;
 
 pub(crate) const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 

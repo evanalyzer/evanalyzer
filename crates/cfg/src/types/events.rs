@@ -72,6 +72,12 @@ pub enum TrainingProgressEvent {
         #[serde(default)]
         held_back: Option<HeldBackCount>,
     },
+    /// A network's best model so far ran on the image the user looks at
+    /// (`NetworkTrainingRequest::preview`): the spots it finds there, each
+    /// `[x, y]` in px of the full image.
+    BestSpots {
+        spots: Vec<[u32; 2]>,
+    },
     Finished {
         stats: TrainingStats,
     },

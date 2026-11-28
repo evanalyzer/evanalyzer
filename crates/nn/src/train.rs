@@ -23,6 +23,11 @@ pub struct TrainControl<'a> {
     /// epoch and keeps its best model so far ("Stop and keep best"). `None`:
     /// not offered (the classifiers).
     pub stop: Option<&'a AtomicBool>,
+    /// Called with the model file's bytes whenever a network's check on its
+    /// held-back areas found a better epoch (the model it keeps) - without a
+    /// check after every epoch - e.g. to show what it finds so far. `None`:
+    /// nobody watches.
+    pub best: Option<&'a (dyn Fn(&[u8]) + Sync)>,
     /// The same seed and data give the same model.
     pub seed: u64,
     pub device: TrainDevice,

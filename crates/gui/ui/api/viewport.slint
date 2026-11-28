@@ -188,6 +188,9 @@ export global ViewportObjectState {
     callback spot-remove-at(length, length);
 
     in-out property <[MarkerData]> markers: [];
+    // A network training's best model so far, run on this image: the spots
+    // it finds (the Deep-Learning tab) - viewer-only, gone with the image.
+    in-out property <[MarkerData]> training-spots: [];
     // The Ruler tool's line, from (x0, y0) to (x1, y1) in image pixels,
     // shown while the tool is on; each change is told Rust
     // (`ruler-changed`), which sets its length as `ruler-label`.

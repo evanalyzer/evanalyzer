@@ -13,7 +13,7 @@
 //! "AI SpotNet Spot Detection" step in the app.
 //!
 //!   cargo build-linux -p evanalyzer_nn --example train_spotnet
-//!   target/x86_64-unknown-linux-gnu/release/examples/train_spotnet <out.evanet> [epochs] [seed]
+//!   target/x86_64-unknown-linux-gnu/release/examples/train_spotnet <out.evanet> [epochs] [seed] [cpu|gpu]
 //!
 //! Spot channel only (1 input channel); 6 images of 256 x 256, a fifth held
 //! back for validation, augmentation on, early stop after 20 epochs without
@@ -106,7 +106,7 @@ fn image(random: &mut Random) -> (OwnedImage, SpotLabels) {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let Some(out) = args.get(1) else {
-        eprintln!("usage: train_spotnet <out.evanet> [epochs] [seed]");
+        eprintln!("usage: train_spotnet <out.evanet> [epochs] [seed] [cpu|gpu]");
         std::process::exit(2);
     };
     let epochs: usize = args
@@ -115,6 +115,10 @@ fn main() {
     let seed: u64 = args
         .get(3)
         .map_or(1, |s| s.parse().expect("seed: a number"));
+    let device = match args.get(4).map(String::as_str) {
+        Some("gpu") => TrainDevice::Gpu(0),
+        _ => TrainDevice::Cpu,
+    };
 
     let mut random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15).max(1));
     let data = Generated((0..IMAGES).map(|_| image(&mut random)).collect());
@@ -160,8 +164,9 @@ fn main() {
         progress: &progress,
         cancel: &cancel,
         stop: None,
+        best: None,
         seed,
-        device: TrainDevice::Cpu,
+        device,
         cores: std::thread::available_parallelism().map_or(1, |n| n.get()),
     };
     let start = std::time::Instant::now();
