@@ -24,8 +24,7 @@ use evanalyzer_cfg::core_types::ImageDimensionality;
 use evanalyzer_cfg::core_types::InternalErrors;
 use evanalyzer_cfg::core_types::{ImageTile, ZProjection};
 use evanalyzer_cfg::settings::images_settings::ZStackHandling;
-use kornia_image::{Image, InterpolationMode};
-use kornia_imgproc::resize;
+use kornia_image::Image;
 use log::error;
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap};
@@ -1743,8 +1742,7 @@ pub(crate) fn scale_image(
                         Image::<f32, 1>::new(new_size, vec![0.0; new_size.width * new_size.height])
                             .map_err(InternalErrors::from_kornia)?;
 
-                    resize::resize(img, &mut dst, InterpolationMode::Nearest)
-                        .map_err(InternalErrors::from_kornia)?;
+                    evanalyzer_app::images::resize_nearest(img, &mut dst)?;
                     Ok::<ImageContainer, InternalErrors>(ImageContainer::F32Gray(ManagedImage {
                         data: dst,
                         tile_offset: channel.image.tile_offset(),
@@ -1759,8 +1757,7 @@ pub(crate) fn scale_image(
                     )
                     .map_err(InternalErrors::from_kornia)?;
 
-                    resize::resize(img, &mut dst, InterpolationMode::Nearest)
-                        .map_err(InternalErrors::from_kornia)?;
+                    evanalyzer_app::images::resize_nearest(img, &mut dst)?;
 
                     Ok::<ImageContainer, InternalErrors>(ImageContainer::F32Rgb(ManagedImage {
                         data: dst,

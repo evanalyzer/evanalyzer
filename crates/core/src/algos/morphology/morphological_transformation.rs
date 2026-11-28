@@ -11,6 +11,7 @@
 mod kernels;
 mod ops;
 
+use self::ops::PaddingMode;
 use crate::pipeline::pipeline_cache::GlobalPipelineCache;
 use crate::{
     algos::{ExecutionScope, ImageAlgorithm},
@@ -21,7 +22,6 @@ use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors};
 use evanalyzer_cfg::settings::pipeline_command::CommandCategory;
 use kernels::Kernel;
 use kornia_image::Image;
-use kornia_imgproc::padding::PaddingMode;
 use macros::CommandsMeta;
 
 /// The specific morphological transformation to perform.

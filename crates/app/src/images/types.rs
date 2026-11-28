@@ -21,7 +21,7 @@ use std::ops::RangeInclusive;
 pub use evanalyzer_core::{
     ChannelInfo as FileChannel, DeviceInfo, ElectronMicroscopyInfo, EnvironmentInfo,
     ExperimenterInfo, FilterInfo, ImageChannel, ImageContainer, ImageInfo, ImageMeta,
-    LightSourceInfo, ManagedImage, Point2d, PyramidInfo,
+    LightSourceInfo, ManagedImage, Point2d, PyramidInfo, resize_nearest,
 };
 
 /// Which tile to read, at which pyramid level and plane.

@@ -79,7 +79,7 @@ pub enum KernelShape {
 /// # Example
 ///
 /// ```rust
-/// use kornia_imgproc::morphology::{Kernel, KernelShape};
+/// use crate::algos::morphology::morphological_transformation::kernels::{Kernel, KernelShape};
 ///
 /// // Create a 3x3 box kernel
 /// let kernel = Kernel::new(KernelShape::Box { size: 3 });

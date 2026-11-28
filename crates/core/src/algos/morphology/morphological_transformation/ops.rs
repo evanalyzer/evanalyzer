@@ -18,8 +18,51 @@
 
 use super::kernels::{Kernel, Separable};
 use kornia_image::{Image, ImageError, ImageSize};
-use kornia_imgproc::padding::{Padding2D, PaddingMode, spatial_padding};
 use rayon::prelude::*;
+
+/// How the pixels outside the image are filled (`a b c d` the first image
+/// pixels of a row, `|` the image border).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaddingMode {
+    /// One constant value: `0 0 | a b c d`.
+    Constant,
+    /// The edge pixel repeated: `a a | a b c d`.
+    Replicate,
+    /// Mirrored without repeating the edge pixel: `c b | a b c d`.
+    Reflect101,
+    /// Mirrored with the edge pixel: `b a | a b c d`.
+    Reflect,
+    /// The image repeated: `... | a b c d | a b ...`.
+    Wrap,
+}
+
+impl PaddingMode {
+    /// The image index position `i` (outside `0..len` too) takes its pixel
+    /// from. [`PaddingMode::Constant`] has none and gives 0.
+    fn map_index(self, i: isize, len: usize) -> usize {
+        let n = len as isize;
+        match self {
+            PaddingMode::Constant => 0,
+            PaddingMode::Replicate => i.clamp(0, n - 1) as usize,
+            PaddingMode::Wrap => i.rem_euclid(n) as usize,
+            PaddingMode::Reflect | PaddingMode::Reflect101 if len == 1 => 0,
+            PaddingMode::Reflect | PaddingMode::Reflect101 => {
+                // Repeated until inside: a pad wider than the image mirrors
+                // back and forth.
+                let edge = if self == PaddingMode::Reflect { 1 } else { 0 };
+                let mut i = i;
+                while i < 0 || i >= n {
+                    i = if i < 0 {
+                        -i - edge
+                    } else {
+                        2 * n - i - 2 + edge
+                    };
+                }
+                i as usize
+            }
+        }
+    }
+}
 
 /// How the values inside a structuring element's window are combined into
 /// one output value.
@@ -507,20 +550,25 @@ fn padded_copy<T: Copy + Default + Send + Sync + PartialEq, const C: usize>(
         return Ok(padded_constant(src, kernel, constant_value, |_| (), |_, _| ())?.0);
     }
     let (pad_h, pad_w) = kernel.pad();
+    let (width, height) = (src.width(), src.height());
     let padded_size = ImageSize {
-        width: src.width() + 2 * pad_w,
-        height: src.height() + 2 * pad_h,
+        width: width + 2 * pad_w,
+        height: height + 2 * pad_h,
     };
-    let padded_buffer = vec![T::default(); padded_size.width * padded_size.height * C];
-    let mut padded = Image::new(padded_size, padded_buffer)?;
-    let padding = Padding2D {
-        top: pad_h,
-        bottom: pad_h,
-        left: pad_w,
-        right: pad_w,
-    };
-    spatial_padding(src, &mut padded, padding, padding_mode, constant_value)?;
-    Ok(padded)
+    let mut buffer = Vec::with_capacity(padded_size.width * padded_size.height * C);
+    let data = src.as_slice();
+    // Each padded pixel from its mapped row and column.
+    let columns: Vec<usize> = (0..padded_size.width)
+        .map(|x| padding_mode.map_index(x as isize - pad_w as isize, width))
+        .collect();
+    for y in 0..padded_size.height {
+        let sy = padding_mode.map_index(y as isize - pad_h as isize, height);
+        let row = &data[sy * width * C..(sy + 1) * width * C];
+        for &sx in &columns {
+            buffer.extend_from_slice(&row[sx * C..(sx + 1) * C]);
+        }
+    }
+    Image::new(padded_size, buffer)
 }
 
 /// Constant padding: the same buffer as kornia's `spatial_padding`, built
@@ -941,6 +989,29 @@ mod tests {
         (0..width * height)
             .map(|i| ((i * 37 + 11) % 256) as u8)
             .collect()
+    }
+
+    #[test]
+    fn padding_modes_fill_a_row_as_documented() {
+        // a b c d = 0 1 2 3, two pixels padded on each side.
+        let row =
+            |mode: PaddingMode| -> Vec<usize> { (-2..6).map(|i| mode.map_index(i, 4)).collect() };
+        assert_eq!(row(PaddingMode::Replicate), [0, 0, 0, 1, 2, 3, 3, 3]);
+        assert_eq!(row(PaddingMode::Reflect101), [2, 1, 0, 1, 2, 3, 2, 1]);
+        assert_eq!(row(PaddingMode::Reflect), [1, 0, 0, 1, 2, 3, 3, 2]);
+        assert_eq!(row(PaddingMode::Wrap), [2, 3, 0, 1, 2, 3, 0, 1]);
+        // Wider than the image: mirrored back and forth.
+        let far: Vec<usize> = (-5..0)
+            .map(|i| PaddingMode::Reflect101.map_index(i, 3))
+            .collect();
+        assert_eq!(far, [1, 0, 1, 2, 1]);
+        let far: Vec<usize> = (3..9)
+            .map(|i| PaddingMode::Reflect.map_index(i, 3))
+            .collect();
+        assert_eq!(far, [2, 1, 0, 0, 1, 2]);
+        // A single pixel is its own mirror.
+        assert_eq!(PaddingMode::Reflect101.map_index(-3, 1), 0);
+        assert_eq!(PaddingMode::Reflect.map_index(4, 1), 0);
     }
 
     #[test]
@@ -1451,27 +1522,23 @@ mod tests {
     }
 
     #[test]
-    fn constant_padding_builds_the_same_buffer_as_kornia() {
-        fn kornia<T: Copy + Default + Send + Sync, const C: usize>(
+    fn constant_padding_builds_the_same_buffer_as_a_plain_copy() {
+        /// The constant everywhere, the image copied into the middle.
+        fn reference<T: Copy + Default + Send + Sync, const C: usize>(
             src: &Image<T, C>,
             kernel: &Kernel,
             constant: [T; C],
         ) -> Vec<T> {
             let (pad_h, pad_w) = kernel.pad();
-            let size = ImageSize {
-                width: src.width() + 2 * pad_w,
-                height: src.height() + 2 * pad_h,
-            };
-            let mut padded =
-                Image::new(size, vec![T::default(); size.width * size.height * C]).unwrap();
-            let padding = Padding2D {
-                top: pad_h,
-                bottom: pad_h,
-                left: pad_w,
-                right: pad_w,
-            };
-            spatial_padding(src, &mut padded, padding, PaddingMode::Constant, constant).unwrap();
-            padded.as_slice().to_vec()
+            let width = src.width() + 2 * pad_w;
+            let mut padded: Vec<T> = (0..width * (src.height() + 2 * pad_h))
+                .flat_map(|_| constant)
+                .collect();
+            for (y, row) in src.as_slice().chunks_exact(src.width() * C).enumerate() {
+                let start = ((y + pad_h) * width + pad_w) * C;
+                padded[start..start + row.len()].copy_from_slice(row);
+            }
+            padded
         }
         for (w, h) in [(1usize, 1usize), (7, 5), (16, 3)] {
             for n in [1, 3, 7] {
@@ -1487,7 +1554,10 @@ mod tests {
                 for constant in [[0u8], [9u8]] {
                     let ours =
                         padded_copy(&gray, &kernel, PaddingMode::Constant, constant).unwrap();
-                    assert_eq!(ours.as_slice(), kornia(&gray, &kernel, constant).as_slice());
+                    assert_eq!(
+                        ours.as_slice(),
+                        reference(&gray, &kernel, constant).as_slice()
+                    );
                 }
                 let rgb_data: Vec<f32> = pattern_u8(w * 3, h).iter().map(|&v| v as f32).collect();
                 let rgb = Image::<f32, 3>::new(
@@ -1500,7 +1570,10 @@ mod tests {
                 .unwrap();
                 for constant in [[0.0f32; 3], [1.0, 2.0, 3.0]] {
                     let ours = padded_copy(&rgb, &kernel, PaddingMode::Constant, constant).unwrap();
-                    assert_eq!(ours.as_slice(), kornia(&rgb, &kernel, constant).as_slice());
+                    assert_eq!(
+                        ours.as_slice(),
+                        reference(&rgb, &kernel, constant).as_slice()
+                    );
                 }
             }
         }

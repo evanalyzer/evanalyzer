@@ -7,10 +7,10 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
+use crate::algos::libs::linear_filters::gaussian_blur;
 use crate::algos::{ExecutionScope, GlobalPipelineCache, ImageAlgorithm, PipelineContext};
 use crate::image::ImageContainer;
 use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors};
-use kornia_imgproc::filter::gaussian_blur;
 use macros::CommandsMeta;
 use std::sync::Arc;
 
@@ -63,8 +63,7 @@ impl ImageAlgorithm for GaussianBlur {
                     output,
                     (self.kernel_size, self.kernel_size),
                     (self.sigma, self.sigma),
-                )
-                .map_err(InternalErrors::from_kornia)?;
+                )?;
                 ctx.swap()?;
                 Ok(())
             }
@@ -75,8 +74,7 @@ impl ImageAlgorithm for GaussianBlur {
                     output,
                     (self.kernel_size, self.kernel_size),
                     (self.sigma, self.sigma),
-                )
-                .map_err(InternalErrors::from_kornia)?;
+                )?;
                 ctx.swap()?;
                 Ok(())
             }
@@ -91,13 +89,8 @@ impl ImageAlgorithm for GaussianBlur {
         "Gaussian Blur"
     }
 
-    /// Measured by `tests::tile_ram` (see the trait method).
-    fn ram_per_tile_pixel(&self) -> f64 {
-        4.0
-    }
-
     fn cite(&self) -> Vec<&'static CitationMetadata> {
-        vec![&CitationMetadata::KORNIA_RS]
+        vec![&CitationMetadata::DANMAYR]
     }
 
     fn execution_scope(&self) -> ExecutionScope {

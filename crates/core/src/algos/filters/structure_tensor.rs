@@ -7,6 +7,7 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
+use crate::algos::libs::linear_filters::{gaussian_blur, spatial_gradient};
 use crate::pipeline::pipeline_cache::GlobalPipelineCache;
 use crate::{
     algos::{ExecutionScope, ImageAlgorithm},
@@ -15,8 +16,6 @@ use crate::{
 };
 use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors};
 use kornia_image::Image;
-use kornia_imgproc::filter::gaussian_blur;
-use kornia_imgproc::filter::spatial_gradient_float;
 use macros::CommandsMeta;
 use rayon::iter::IntoParallelRefMutIterator;
 use rayon::prelude::*;
@@ -101,10 +100,8 @@ impl ImageAlgorithm for StructureTensor {
                 });
             }
         };
-        // spatial_gradient_float panics inside kornia itself (chunks_mut(0))
-        // for a zero-width image - the `?`/`map_err` calls below can't catch
-        // that, since the panic happens before any Result is produced. Guard
-        // explicitly instead.
+        // An empty image has no structure tensor - an error, not an empty
+        // result.
         let size = input.size();
         if size.width == 0 || size.height == 0 {
             return Err(InternalErrors::Generic(format!(
@@ -119,7 +116,7 @@ impl ImageAlgorithm for StructureTensor {
 
         let mut gy = Image::<f32, 1>::new(size, vec![0.0; size.width * size.height])
             .map_err(InternalErrors::from_kornia)?;
-        spatial_gradient_float(&input, &mut gx, &mut gy).map_err(InternalErrors::from_kornia)?;
+        spatial_gradient(&input, Some(&mut gx), Some(&mut gy))?;
 
         // Structure tensor components
         // Pre-allocate the images directly (no intermediate temp vectors)
@@ -144,14 +141,16 @@ impl ImageAlgorithm for StructureTensor {
                 *out_yy = val_y * val_y;
                 *out_xy = val_x * val_y;
             });
+        // The gradients aren't needed any more: free them before the blurs.
+        drop(gx);
+        drop(gy);
 
         gaussian_blur(
             &jxx,
             output,
             (self.kernel_size, self.kernel_size),
             (self.sigma, self.sigma),
-        )
-        .map_err(InternalErrors::from_kornia)?;
+        )?;
         std::mem::swap(&mut jxx, output);
 
         // Blur Jyy using scratch_pad, then swap data back
@@ -160,8 +159,7 @@ impl ImageAlgorithm for StructureTensor {
             output,
             (self.kernel_size, self.kernel_size),
             (self.sigma, self.sigma),
-        )
-        .map_err(InternalErrors::from_kornia)?;
+        )?;
         std::mem::swap(&mut jyy, output);
 
         //  Blur Jxy using scratch_pad, then swap data back
@@ -170,8 +168,7 @@ impl ImageAlgorithm for StructureTensor {
             output,
             (self.kernel_size, self.kernel_size),
             (self.sigma, self.sigma),
-        )
-        .map_err(InternalErrors::from_kornia)?;
+        )?;
         std::mem::swap(&mut jxy, output);
 
         // Eigenvalues λ1, λ2
@@ -216,7 +213,7 @@ impl ImageAlgorithm for StructureTensor {
 
     /// Measured by `tests::tile_ram` (see the trait method).
     fn ram_per_tile_pixel(&self) -> f64 {
-        24.0
+        20.0
     }
 
     fn cite(&self) -> Vec<&'static CitationMetadata> {

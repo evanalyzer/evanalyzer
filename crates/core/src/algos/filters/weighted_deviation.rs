@@ -8,6 +8,7 @@
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
 use crate::ImageDimensionality;
+use crate::algos::libs::linear_filters::gaussian_blur;
 use crate::{
     algos::{ExecutionScope, ImageAlgorithm},
     image::ImageContainer,
@@ -15,7 +16,6 @@ use crate::{
 };
 use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors};
 use kornia_image::Image;
-use kornia_imgproc::filter::gaussian_blur;
 use macros::CommandsMeta;
 use rayon::iter::{
     IndexedParallelIterator, IntoParallelRefIterator, IntoParallelRefMutIterator, ParallelIterator,
@@ -118,7 +118,7 @@ impl ImageAlgorithm for WeightedDeviation {
         // Compute E[X^2] using the scratchpad
         // We blur the squared image
         if let ImageContainer::F32Gray(scratch) = Arc::make_mut(&mut ctx.scratch_pad) {
-            gaussian_blur(&mean_sq, scratch, k_size, sigma).map_err(InternalErrors::from_kornia)?;
+            gaussian_blur(&mean_sq, scratch, k_size, sigma)?;
             std::mem::swap(&mut mean_sq, scratch);
         }
 
@@ -130,7 +130,7 @@ impl ImageAlgorithm for WeightedDeviation {
         if let (ImageContainer::F32Gray(input), ImageContainer::F32Gray(scratch)) =
             (ctx.image.as_ref(), Arc::make_mut(&mut ctx.scratch_pad))
         {
-            gaussian_blur(input, scratch, k_size, sigma).map_err(InternalErrors::from_kornia)?;
+            gaussian_blur(input, scratch, k_size, sigma)?;
             // Move blurred result from scratch to our 'mean' variable
             std::mem::swap(&mut mean, scratch);
         }
@@ -164,11 +164,11 @@ impl ImageAlgorithm for WeightedDeviation {
 
     /// Measured by `tests::tile_ram` (see the trait method).
     fn ram_per_tile_pixel(&self) -> f64 {
-        12.0
+        8.0
     }
 
     fn cite(&self) -> Vec<&'static CitationMetadata> {
-        vec![&CitationMetadata::KORNIA_RS, &CitationMetadata::DANMAYR]
+        vec![&CitationMetadata::DANMAYR]
     }
 
     fn execution_scope(&self) -> ExecutionScope {
@@ -321,7 +321,7 @@ mod tests {
             sigma: 1.0,
         };
         assert_eq!(algo.name(), "Weighted Deviation");
-        assert_eq!(algo.cite()[0].cite_key, "riba2025kornia");
+        assert_eq!(algo.cite()[0].cite_key, "danmayr2026");
         assert!(matches!(algo.execution_scope(), ExecutionScope::Tile));
     }
 }

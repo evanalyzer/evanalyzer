@@ -7,11 +7,10 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
+use crate::algos::libs::linear_filters::{gaussian_blur, spatial_gradient};
 use crate::algos::{ExecutionScope, GlobalPipelineCache, ImageAlgorithm, PipelineContext};
 use crate::image::ImageContainer;
 use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors};
-use kornia_imgproc::filter::gaussian_blur;
-use kornia_imgproc::filter::spatial_gradient_float;
 use macros::CommandsMeta;
 use std::f32::consts::PI;
 use std::sync::Arc;
@@ -86,8 +85,7 @@ impl ImageAlgorithm for EdgeDetectionCanny {
             output,
             (self.kernel_size, self.kernel_size),
             (sigma, sigma),
-        )
-        .map_err(InternalErrors::from_kornia)?;
+        )?;
 
         // Gradient Calculation (Sobel)
         let mut grad_x: kornia_image::Image<f32, 1> =
@@ -96,8 +94,7 @@ impl ImageAlgorithm for EdgeDetectionCanny {
         let mut grad_y: kornia_image::Image<f32, 1> =
             kornia_image::Image::from_size_val(input.size(), 0.0)
                 .expect("Failed to allocate scratch buffer");
-        spatial_gradient_float(&output, &mut grad_x, &mut grad_y)
-            .map_err(InternalErrors::from_kornia)?;
+        spatial_gradient(&output, Some(&mut grad_x), Some(&mut grad_y))?;
 
         let mut magnitude = vec![0.0f32; width * height];
         let mut direction = vec![0.0f32; width * height];

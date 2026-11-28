@@ -5958,7 +5958,7 @@ mod estimate_ram_per_worker_bytes_tests {
         let tile_pixels = (MAX_TILE_SIZE * MAX_TILE_SIZE) as u64;
         assert_eq!(
             with.working_set_bytes - without.working_set_bytes,
-            28 * tile_pixels
+            16 * tile_pixels
         );
         assert_eq!(with.min_image_cache_bytes, without.min_image_cache_bytes);
     }

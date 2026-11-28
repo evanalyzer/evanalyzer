@@ -8,6 +8,7 @@
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 //! Ported from ImageJ 1.x (public domain, https://imagej.net/ij/disclaimer.html).
 
+use crate::algos::libs::linear_filters::gaussian_blur;
 use crate::{
     algos::{
         ExecutionScope, ImageAlgorithm,
@@ -21,7 +22,6 @@ use crate::{
 };
 use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors};
 use kornia_image::Image;
-use kornia_imgproc::filter::gaussian_blur;
 use macros::CommandsMeta;
 use std::sync::Arc;
 
@@ -269,8 +269,7 @@ impl Watershed {
         let size = edm.size();
         let mut out = Image::<f32, 1>::new(size, vec![0.0; size.width * size.height])
             .map_err(InternalErrors::from_kornia)?;
-        gaussian_blur(edm, &mut out, (ksize, ksize), (sigma, sigma))
-            .map_err(InternalErrors::from_kornia)?;
+        gaussian_blur(edm, &mut out, (ksize, ksize), (sigma, sigma))?;
         Ok(out)
     }
 

@@ -7,10 +7,10 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
+use crate::algos::libs::linear_filters::sobel_magnitude;
 use crate::algos::{ExecutionScope, GlobalPipelineCache, ImageAlgorithm, PipelineContext};
 use crate::image::ImageContainer;
 use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors};
-use kornia_imgproc::filter::sobel;
 use macros::CommandsMeta;
 use std::sync::Arc;
 
@@ -59,18 +59,13 @@ impl ImageAlgorithm for EdgeDetectionSobel {
                 });
             }
         };
-        sobel(input, output, self.kernel_size).map_err(InternalErrors::from_kornia)?;
+        sobel_magnitude(input, output, self.kernel_size)?;
         ctx.swap()?;
         Ok(())
     }
 
     fn name(&self) -> &'static str {
         "Edge Detection Sobel"
-    }
-
-    /// Measured by `tests::tile_ram` (see the trait method).
-    fn ram_per_tile_pixel(&self) -> f64 {
-        12.0
     }
 
     fn cite(&self) -> Vec<&'static CitationMetadata> {

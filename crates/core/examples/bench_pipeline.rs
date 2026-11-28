@@ -17,7 +17,7 @@
 // `--classify N` adds N Classify Objects steps (class filtering by size).
 // `--max-ram MB` plans with that much RAM at most.
 // `--hessian N` adds N Hessian steps before the blur (an expensive command:
-// 28 bytes per tile pixel beyond the worker's buffers), then loads the
+// 16 bytes per tile pixel beyond the worker's buffers), then loads the
 // channel again. Without `--threads`: the app's planned threads.
 // `--source 1` starts from the scratchpad, `--source 2` from no image, both
 // with a Load Image Channel step first (0: the channel itself, the default).

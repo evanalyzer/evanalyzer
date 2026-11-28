@@ -47,7 +47,6 @@ resvg = { version = "0.49", default-features = false, features = ["gif", "image-
 png = "0.18"
 indexmap = "2.14.2"
 kornia-image = "0.2.0"
-kornia-imgproc = "0.2.0"
 slint = { version = "1.19", default-features = false }
 slint-build = { version = "1.19"}
 log = "0.4.35"
