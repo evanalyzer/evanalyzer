@@ -411,6 +411,7 @@ fn project_with_labeled_objects(classes: &[u32]) -> ProjectSettings {
     }
     let mut entry = ImageEntry::default();
     entry.series.insert(0, series);
+    entry.review.training = Some(evanalyzer_cfg::settings::images_settings::TrainingRole::Training);
     let mut project = ProjectSettings::default();
     project.images.list.insert(PathBuf::from("img.tif"), entry);
     project
@@ -423,6 +424,7 @@ fn training_without_labeled_data_maps_to_no_training_data() {
         project: ProjectSettings::default(),
         settings: two_class_object_settings(),
         pixel_params: PixelTrainingParams::default(),
+        images: Default::default(),
         save_to: None,
     });
     assert!(matches!(result, Err(StartTrainingError::NoTrainingData)));
@@ -436,6 +438,7 @@ fn a_remotely_trained_model_comes_back_and_saves_like_a_local_one() {
             project: project_with_labeled_objects(&[1, 2]),
             settings: two_class_object_settings(),
             pixel_params: PixelTrainingParams::default(),
+            images: Default::default(),
             save_to: None,
         })
         .unwrap();
@@ -481,6 +484,7 @@ fn spotnet_request(project: ProjectSettings) -> NetworkTrainingRequest {
     NetworkTrainingRequest {
         project,
         settings,
+        images: Default::default(),
         z_stack_handling: Default::default(),
         save_to: None,
         preview: None,
@@ -528,6 +532,7 @@ fn a_remotely_trained_network_comes_back_and_saves_as_a_model_file() {
             ..Default::default()
         },
     );
+    entry.review.training = Some(evanalyzer_cfg::settings::images_settings::TrainingRole::Training);
     project
         .images
         .list

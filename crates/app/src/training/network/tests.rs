@@ -9,6 +9,7 @@
 
 use super::*;
 use crate::files::LocalFileSystem;
+use evanalyzer_cfg::settings::images_settings::TrainingRole;
 use crate::training::TrainedArtifact;
 use bitvec::prelude::*;
 use evanalyzer_cfg::core_types::TrainingProgressEvent;
@@ -65,8 +66,21 @@ fn project(dir: &Path, images: Vec<(&str, Vec<ObjectMetricSettings>)>) -> Projec
                 ..Default::default()
             },
         );
+        entry.review.training = Some(TrainingRole::Training);
         project.images.list.insert(PathBuf::from(name), entry);
     }
+    project
+}
+
+/// `project` with the image `name` marked `role` (`None`: unmarked).
+fn mark(mut project: ProjectSettings, name: &str, role: Option<TrainingRole>) -> ProjectSettings {
+    project
+        .images
+        .list
+        .get_mut(Path::new(name))
+        .unwrap()
+        .review
+        .training = role;
     project
 }
 
@@ -92,6 +106,7 @@ fn request(project: ProjectSettings, epochs: usize) -> NetworkTrainingRequest {
     NetworkTrainingRequest {
         project,
         settings: settings(epochs),
+        images: TrainingImages::Marked,
         z_stack_handling: ZStackHandling::SingleStack,
         save_to: None,
         preview: None,
@@ -99,7 +114,7 @@ fn request(project: ProjectSettings, epochs: usize) -> NetworkTrainingRequest {
 }
 
 #[test]
-fn only_images_with_annotations_of_the_trainings_classes_are_gathered() {
+fn the_marked_images_are_gathered_with_their_annotations_of_the_classes() {
     let dir = tempfile::tempdir().unwrap();
     let mut excluded = spot(5, 5);
     excluded.exclude_from_training = true;
@@ -114,29 +129,39 @@ fn only_images_with_annotations_of_the_trainings_classes_are_gathered() {
                     annotation(OTHER, [1, 1, 2, 2]),
                 ],
             ),
+            // Marked without annotations of the classes: no spots on it.
             ("b.tif", vec![annotation(OTHER, [1, 1, 2, 2]), excluded]),
+            ("c.tif", vec![spot(3, 3)]),
+            ("d.tif", vec![spot(4, 4)]),
         ],
     );
-    let images = gather_images(&project, &settings(1).classes, &[]).unwrap();
-    assert_eq!(images.len(), 1);
-    assert_eq!(images[0].path, dir.path().join("a.tif"));
+    let project = mark(project, "c.tif", Some(TrainingRole::Validation));
+    let project = mark(project, "d.tif", None);
+    let (training, validation) =
+        gather_images(&project, &settings(1).classes, &TrainingImages::Marked).unwrap();
+    let paths = |images: &[TrainingImage]| -> Vec<PathBuf> {
+        images.iter().map(|i| i.path.clone()).collect()
+    };
     assert_eq!(
-        images[0].labeled_objects.len(),
+        paths(&training),
+        vec![dir.path().join("a.tif"), dir.path().join("b.tif")]
+    );
+    assert_eq!(
+        training[0].labeled_objects.len(),
         2,
         "the other class left out"
     );
-}
+    assert!(training[1].labeled_objects.is_empty());
+    assert_eq!(paths(&validation), vec![dir.path().join("c.tif")]);
 
-#[test]
-fn an_excluded_image_is_not_gathered() {
-    let dir = tempfile::tempdir().unwrap();
-    let project = project(
-        dir.path(),
-        vec![("a.tif", vec![spot(1, 1)]), ("b.tif", vec![spot(2, 2)])],
-    );
-    let images = gather_images(&project, &settings(1).classes, &[PathBuf::from("a.tif")]).unwrap();
-    assert_eq!(images.len(), 1);
-    assert_eq!(images[0].path, dir.path().join("b.tif"));
+    let (only, none) = gather_images(
+        &project,
+        &settings(1).classes,
+        &TrainingImages::Only(PathBuf::from("d.tif")),
+    )
+    .unwrap();
+    assert_eq!(paths(&only), vec![dir.path().join("d.tif")], "whatever is marked");
+    assert!(none.is_empty());
 }
 
 #[test]
@@ -151,23 +176,40 @@ fn annotations_without_an_image_folder_are_an_error() {
         },
     );
     project.images.list.insert(PathBuf::from("a.tif"), entry);
-    let error = gather_images(&project, &settings(1).classes, &[])
+    let error = gather_images(&project, &settings(1).classes, &TrainingImages::Only(PathBuf::from("a.tif")))
         .unwrap_err()
         .to_string();
-    assert!(error.contains("no image folder"), "{error}");
+    assert!(error.contains("No image folder"), "{error}");
 }
 
 #[test]
-fn a_project_without_annotations_of_the_classes_has_no_training_data() {
+fn nothing_marked_is_no_training_data() {
     let dir = tempfile::tempdir().unwrap();
-    let project = project(
-        dir.path(),
-        vec![("a.tif", vec![annotation(OTHER, [1, 1, 2, 2])])],
+    let project = mark(
+        project(dir.path(), vec![("a.tif", vec![spot(1, 1)])]),
+        "a.tif",
+        None,
     );
     assert!(matches!(
         start_network_training(request(project, 1)),
         Err(StartTrainingError::NoTrainingData)
     ));
+}
+
+#[test]
+fn marked_images_without_a_spot_to_learn_say_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = project(
+        dir.path(),
+        vec![("a.tif", vec![annotation(OTHER, [1, 1, 2, 2])])],
+    );
+    let training = start_network_training(request(project, 1)).unwrap();
+    for _ in training.events() {}
+    let Err(error) = training.wait() else {
+        panic!("trained without a spot");
+    };
+    let error = error.to_string();
+    assert!(error.contains("No annotations of the class to learn"), "{error}");
 }
 
 #[test]

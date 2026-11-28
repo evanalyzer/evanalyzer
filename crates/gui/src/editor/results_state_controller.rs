@@ -2554,6 +2554,8 @@ impl ResultsStateController {
                 .map_or(0, |marker| marker.number() as i32),
             left_out: image.is_some_and(|image| image.disabled),
             reason: reason.map_or(-1, |i| i as i32),
+            // The results' card shows no training role.
+            training: 0,
         });
         state.set_active_image_left_out_by(
             image

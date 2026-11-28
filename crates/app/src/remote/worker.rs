@@ -1442,6 +1442,7 @@ mod session_tests {
                     },
                 },
                 pixel_params: Default::default(),
+                images: Default::default(),
                 save_to: None,
             }),
         );

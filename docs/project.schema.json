@@ -2650,6 +2650,17 @@
         "note": {
           "description": "Free text, e.g. \"bubble in the lower left\".",
           "type": "string"
+        },
+        "training": {
+          "description": "What every training (classifiers, networks) uses it for; `None`: not\nused. Only images with a role are trained on. Not copied into the\nresults.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TrainingRole"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       }
     },
@@ -8384,6 +8395,21 @@
       "required": [
         "id",
         "objectIds"
+      ]
+    },
+    "TrainingRole": {
+      "description": "What a training uses an image for.",
+      "oneOf": [
+        {
+          "description": "Learned from.",
+          "type": "string",
+          "const": "TRAINING"
+        },
+        {
+          "description": "Never learned from: a training checks itself on it (networks; the\nclassifiers don't check themselves and leave it out).",
+          "type": "string",
+          "const": "VALIDATION"
+        }
       ]
     },
     "TransformObjectsSettings": {

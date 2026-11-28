@@ -14,6 +14,7 @@ use evanalyzer_app::project::load_project;
 use evanalyzer_app::training::PixelTrainingParams;
 use evanalyzer_app::training::StartTrainingError;
 use evanalyzer_app::training::TrainingItems;
+use evanalyzer_app::training::TrainingImages;
 use evanalyzer_app::training::TrainingRequest;
 use evanalyzer_cfg::core_types::{InternalErrors, TrainingProgressEvent};
 use evanalyzer_cfg::settings::ai_learning_settings::AiLearningSettings;
@@ -66,6 +67,10 @@ pub fn run(args: TrainClassifierArgs, backend: &dyn Backend) -> Result<(), Inter
             project: project.settings.clone(),
             settings,
             pixel_params,
+            images: args
+                .image
+                .clone()
+                .map_or(TrainingImages::Marked, TrainingImages::Only),
             save_to: Some(evanalyzer_app::training::ModelDestination {
                 project_dir: project_dir.clone(),
                 model_name: model_name.clone(),
@@ -242,6 +247,8 @@ mod tests {
         });
         let mut entry = ImageEntry::default();
         entry.series.insert(0, series);
+        entry.review.training =
+            Some(evanalyzer_cfg::settings::images_settings::TrainingRole::Training);
         project.images.list.insert(PathBuf::from("img.tif"), entry);
 
         project
@@ -276,6 +283,32 @@ mod tests {
     }
 
     #[test]
+    fn an_unmarked_image_trains_only_when_named_with_image() {
+        use evanalyzer_app::project::ImageListExt;
+        let mut project = project_with_two_labeled_objects();
+        for image in project.images.list.values_mut() {
+            image.review.training = None;
+        }
+        let file = TempProjectFile::new(&project);
+        let settings_path = file.path.parent().unwrap().join("settings.json");
+        std::fs::write(
+            &settings_path,
+            serde_json::to_string(&two_class_object_settings()).unwrap(),
+        )
+        .unwrap();
+        let args = |image: Option<PathBuf>| TrainClassifierArgs {
+            project: file.path.clone(),
+            settings: settings_path.clone(),
+            model_name: Some("only".into()),
+            image,
+            channel: 0,
+            z_stack_handling: ZStackHandlingArg::SingleStack,
+        };
+        assert!(run(args(None)).is_err(), "nothing marked: nothing to train");
+        run(args(Some(PathBuf::from("img.tif")))).expect("the one image named");
+    }
+
+    #[test]
     fn run_trains_and_saves_a_model_end_to_end() {
         let file = TempProjectFile::new(&project_with_two_labeled_objects());
         let settings_path = file.path.parent().unwrap().join("settings.json");
@@ -289,6 +322,7 @@ mod tests {
             project: file.path.clone(),
             settings: settings_path,
             model_name: Some("test-model".into()),
+            image: None,
             channel: 0,
             z_stack_handling: ZStackHandlingArg::SingleStack,
         });
@@ -322,6 +356,7 @@ mod tests {
             project: file.path.clone(),
             settings: settings_path,
             model_name: None,
+            image: None,
             channel: 0,
             z_stack_handling: ZStackHandlingArg::SingleStack,
         });
@@ -423,6 +458,7 @@ mod tests {
             project: file.path.clone(),
             settings: file.path.parent().unwrap().join("does_not_exist.json"),
             model_name: Some("test-model".into()),
+            image: None,
             channel: 0,
             z_stack_handling: ZStackHandlingArg::SingleStack,
         });
@@ -444,6 +480,7 @@ mod tests {
             project: file.path.clone(),
             settings: settings_path,
             model_name: Some("test-model".into()),
+            image: None,
             channel: 0,
             z_stack_handling: ZStackHandlingArg::SingleStack,
         });
@@ -473,6 +510,7 @@ mod tests {
             project: file.path.clone(),
             settings: settings_path,
             model_name: Some("   ".into()),
+            image: None,
             channel: 0,
             z_stack_handling: ZStackHandlingArg::SingleStack,
         });
@@ -498,6 +536,7 @@ mod tests {
             project: PathBuf::from("/nonexistent/does_not_exist.evaproj"),
             settings: settings_path,
             model_name: Some("test-model".into()),
+            image: None,
             channel: 0,
             z_stack_handling: ZStackHandlingArg::SingleStack,
         });
@@ -519,6 +558,7 @@ mod tests {
             project: file.path.clone(),
             settings: settings_path,
             model_name: Some("test-model".into()),
+            image: None,
             channel: 0,
             z_stack_handling: ZStackHandlingArg::SingleStack,
         });
@@ -527,7 +567,7 @@ mod tests {
         let InternalErrors::InvalidArgument(msg) = err else {
             panic!("expected InvalidArgument, got {err:?}");
         };
-        assert!(msg.contains("No labeled training data"));
+        assert!(msg.contains("No training data"));
     }
 
     #[test]
@@ -544,6 +584,7 @@ mod tests {
             project: file.path.clone(),
             settings: settings_path,
             model_name: None,
+            image: None,
             channel: 0,
             z_stack_handling: ZStackHandlingArg::SingleStack,
         });

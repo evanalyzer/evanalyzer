@@ -75,6 +75,7 @@ fn job(images: Vec<TrainingImage>, epochs: usize) -> DeepLearningTrainingJob {
         model: DeepLearningModel::SpotNet(params(epochs)),
         start: None,
         images,
+        validation_images: Vec::new(),
         classes: DeepLearningClasses {
             objects: SPOT,
             area: Some(AREA),
@@ -149,6 +150,42 @@ fn an_image_without_a_training_area_is_one_fully_marked_region() {
         "every pixel counts as annotated"
     );
     assert_eq!(labels.spots.len(), 1);
+}
+
+#[test]
+fn an_image_marked_without_annotations_is_learned_as_having_no_spots() {
+    let dir = tempfile::tempdir().unwrap();
+    let job = job(vec![one_image(&dir, Vec::new())], 1);
+    let regions = job.regions(17).unwrap();
+    assert_eq!(regions.len(), 1);
+    assert_eq!((regions[0].z, regions[0].t), (Some(0), 0), "its first plane");
+    let labels = spot_labels(&regions[0], &job.classes);
+    assert!(labels.spots.is_empty());
+    assert!(labels.area.iter().all(|&a| a), "fully marked");
+    assert!(labels.validation.iter().all(|&v| !v));
+}
+
+#[test]
+fn a_validation_image_is_held_back_whole_with_its_spots() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut job = job(vec![one_image(&dir, vec![spot(10, 10)])], 1);
+    let other = tempfile::tempdir().unwrap();
+    // Its training area doesn't count: the whole image is checked on.
+    job.validation_images = vec![one_image(
+        &other,
+        vec![annotation(AREA, [2, 2, 6, 6]), spot(20, 12)],
+    )];
+    let regions = job.regions(17).unwrap();
+    assert_eq!(regions.len(), 2);
+    let held = &regions[1];
+    assert!(held.held_back && !regions[0].held_back);
+    assert_eq!((held.tile.width, held.tile.height), (64, 48));
+    let labels = spot_labels(held, &job.classes);
+    assert!(labels.validation.iter().all(|&v| v));
+    assert_eq!(labels.spots.len(), 1);
+    // Read from the validation image's own file.
+    let read = read_region(&job, held).unwrap();
+    assert_eq!((read.width, read.height), (64, 48));
 }
 
 #[test]
@@ -343,7 +380,7 @@ fn a_job_without_annotations_of_its_classes_says_so() {
         )
         .unwrap_err()
         .to_string();
-    assert!(error.contains("No annotations"), "{error}");
+    assert!(error.contains("No annotations of the class to learn"), "{error}");
 }
 
 #[test]

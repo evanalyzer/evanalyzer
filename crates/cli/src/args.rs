@@ -223,10 +223,17 @@ pub struct AnalyzeArgs {
 pub struct TrainClassifierArgs {
     /// Project file (.evaproj) to train from
     ///
-    /// Every object with an assigned class, in every image of the project,
-    /// is training data - like `analyze`, which runs over every image.
+    /// The objects with an assigned class on the images marked for training
+    /// in the app's images list are training data (validation images left
+    /// out: a classifier doesn't check itself). No image marked: nothing.
     #[arg(long)]
     pub project: PathBuf,
+
+    /// Train on this one image instead of the marked ones
+    ///
+    /// As the project's image list has it (relative to its image folder).
+    #[arg(long)]
+    pub image: Option<PathBuf>,
 
     /// JSON file describing the model
     ///

@@ -41,6 +41,9 @@ export struct ImageItemData {
     marker: int,
     has_note: bool,
     left_out: bool,
+    // What every training uses it for: 0 not used, 1 training, 2
+    // validation.
+    training: int,
     // A group's head (listed by groups: the project's "Grouping"), not a
     // folder's: its box is ticked for this session only, not saved.
     group_head: bool,
@@ -95,6 +98,9 @@ export global ImagesListState {
     // A head's box: analyse its images or skip them (by its path; a
     // group's head: by its `group:` path).
     callback folder_skip_toggled(string);
+    // Every image of the folder / group head `path` gets the training role
+    // (0 not used, 1 training, 2 validation).
+    callback folder_training(string, int);
     // Every head of the open tab is ticked: the button unticks them all.
     in property <bool> all-ticked: true;
     // Unticks every head of the open tab, or ticks them all when one is

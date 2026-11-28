@@ -13,12 +13,35 @@
 use crate::jobs::CancelHandle;
 use evanalyzer_cfg::core_types::{InternalErrors, TrainingProgressEvent};
 use evanalyzer_cfg::settings::ai_learning_settings::AiLearningSettings;
-use evanalyzer_cfg::settings::images_settings::ZStackHandling;
+use evanalyzer_cfg::settings::images_settings::{ImageEntry, TrainingRole, ZStackHandling};
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
 use evanalyzer_core::SavedClassifier;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
+
+/// Which of the project's images a training uses.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TrainingImages {
+    /// The images marked in the images list (`ImageReview::training`):
+    /// learned from or checked on. None marked: none - never an implicit
+    /// "every annotated image".
+    #[default]
+    Marked,
+    /// Only this image (as the project's image list has it), learned from
+    /// whatever is marked - its own validation areas check it.
+    Only(PathBuf),
+}
+
+impl TrainingImages {
+    /// What the training uses the image at `rel` for; `None`: not used.
+    pub fn role(&self, rel: &Path, entry: &ImageEntry) -> Option<TrainingRole> {
+        match self {
+            Self::Marked => entry.review.training,
+            Self::Only(only) => (only == rel).then_some(TrainingRole::Training),
+        }
+    }
+}
 
 /// Extra parameters training needs that aren't part of the portable
 /// `AiLearningSettings` model descriptor. `channel` is pixel training's
@@ -67,7 +90,8 @@ impl std::fmt::Display for StartTrainingError {
         match self {
             StartTrainingError::NoTrainingData => write!(
                 f,
-                "No labeled training data found - assign a class to at least one object before training."
+                "No training data - mark images for training in the images list (or train on \
+                 only this image), with objects of a class on them."
             ),
             StartTrainingError::Failed(internal_errors) => write!(f, "{internal_errors}"),
         }
@@ -227,6 +251,10 @@ pub struct TrainingRequest {
     pub project: ProjectSettings,
     pub settings: AiLearningSettings,
     pub pixel_params: PixelTrainingParams,
+    /// The images learned from (the classifiers leave validation images
+    /// out: they don't check themselves).
+    #[serde(default)]
+    pub images: TrainingImages,
     /// Where the front end will save the model (with
     /// [`save_trained_model`](crate::ai::learning::save_trained_model)).
     /// On a server, a training with a destination keeps running when the
@@ -248,6 +276,9 @@ pub struct ModelDestination {
 pub struct NetworkTrainingRequest {
     pub project: ProjectSettings,
     pub settings: evanalyzer_cfg::settings::deep_learning_settings::DeepLearningSettings,
+    /// The images learned from and checked on.
+    #[serde(default)]
+    pub images: TrainingImages,
     pub z_stack_handling: ZStackHandling,
     pub save_to: Option<ModelDestination>,
     /// The image plane the user looks at: whenever a better epoch is

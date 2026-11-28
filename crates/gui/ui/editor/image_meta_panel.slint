@@ -312,6 +312,10 @@ export component ImageMetaPanel inherits Rectangle {
                         reason-picked(reason) => {
                             ImageReviewState.set-reason("", reason);
                         }
+                        training-shown: true;
+                        training-picked(role) => {
+                            ImageReviewState.set-training("", role);
+                        }
                     }
                 }
 

@@ -88,7 +88,10 @@ use std::sync::Arc;
 // (a network's best spots so far on the image shown), `DeepLearningSettings::device`.
 // 65: `DeepLearningSettings::excluded_images` (images left out of a
 // network's training).
-pub const PROTOCOL_VERSION: u32 = 65;
+// 66: `ImageReview::training` (an image's training role) and
+// `TrainingRequest::images` / `NetworkTrainingRequest::images` (the marked
+// images or only one) replace `DeepLearningSettings::excluded_images`.
+pub const PROTOCOL_VERSION: u32 = 66;
 
 pub(crate) const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 

@@ -13,11 +13,11 @@
 //! backend and saved into the project's models folder as `.evanet`.
 
 use super::AiLearningController;
-use crate::{AiLearningState, DeepLearningSlint, DlImageRowSlint, MarkerData, ViewportObjectState};
+use crate::{AiLearningState, DeepLearningSlint, MarkerData, ViewportObjectState};
 use evanalyzer_app::project::ImageEntryExt;
 use evanalyzer_app::project::ImageListExt;
 use evanalyzer_app::training::{
-    ModelDestination, NetworkPreview, NetworkTrainingRequest, TrainedArtifact,
+    ModelDestination, NetworkPreview, NetworkTrainingRequest, TrainedArtifact, TrainingImages,
 };
 use evanalyzer_cfg::core_types::{
     InternalErrors, ObjectClass, TrainingProgressEvent, TrainingStats,
@@ -27,12 +27,12 @@ use evanalyzer_cfg::settings::deep_learning_settings::{
     DeepLearningDevice, DeepLearningModelKind, DeepLearningSettings, NetworkTrainingSettings,
     ValidationSettings,
 };
+use evanalyzer_cfg::settings::images_settings::TrainingRole;
 use evanalyzer_cfg::settings::meta_data::MetaData;
 use evanalyzer_cfg::settings::object_settings::ObjectMetricSettings;
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
 use log::{info, warn};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
-use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -91,8 +91,11 @@ pub(super) struct DlCounts {
     /// Spots on an image with training areas but in none of them.
     pub(super) spots_outside: usize,
     pub(super) validation_areas: usize,
-    /// Images with annotations of the classes, unticked in the list.
-    pub(super) left_out: usize,
+    /// The images learned from, those of them without a spot (learned as
+    /// having none) and the images only checked on.
+    pub(super) training_images: usize,
+    pub(super) empty_images: usize,
+    pub(super) validation_images: usize,
 }
 
 /// Whether `spot`'s centre lies in the annotation `area` (its mask).
@@ -106,35 +109,35 @@ fn inside(spot: &ObjectMetricSettings, area: &ObjectMetricSettings) -> bool {
     area.mask_data.get(index).is_some_and(|bit| *bit)
 }
 
-/// One image of the tab's list: one with annotations of the classes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct DlImage {
-    /// As the project's image list has it.
-    pub(super) path: PathBuf,
-    /// Trained on (not unticked).
-    pub(super) included: bool,
-    pub(super) spots: usize,
-    pub(super) areas: usize,
-    pub(super) validation_areas: usize,
-}
-
-/// The counts the tab shows for `objects` / `area` / `validation` - over the
-/// images not `excluded`, each in the series it is trained in (annotations
-/// excluded from training left out) - and its list of images.
+/// The counts the tab shows for `objects` / `area` / `validation` over the
+/// `chosen` images, each in the series it is trained in (annotations
+/// excluded from training left out). A validation image's spots are only
+/// checked on: not counted.
 pub(super) fn count(
     project: &ProjectSettings,
     objects: Option<ObjectClass>,
     area: Option<ObjectClass>,
     validation: Option<ObjectClass>,
-    excluded: &BTreeSet<PathBuf>,
-) -> (DlCounts, Vec<DlImage>) {
+    chosen: Option<&TrainingImages>,
+) -> DlCounts {
     let mut counts = DlCounts::default();
-    let mut images = Vec::new();
+    let Some(chosen) = chosen else {
+        return counts;
+    };
     for (path, entry) in project.images.list.iter() {
+        match chosen.role(path, entry) {
+            None => continue,
+            Some(TrainingRole::Validation) => {
+                counts.validation_images += 1;
+                continue;
+            }
+            Some(TrainingRole::Training) => counts.training_images += 1,
+        }
         let Some(series) = entry
             .series
             .get(&entry.active_series(&project.images.settings))
         else {
+            counts.empty_images += 1;
             continue;
         };
         let used: Vec<&ObjectMetricSettings> = series
@@ -149,26 +152,10 @@ pub(super) fn count(
         };
         let spots: Vec<&ObjectMetricSettings> = of(objects).collect();
         let areas: Vec<&ObjectMetricSettings> = of(area).collect();
-        let validation_areas = of(validation).count();
-        if spots.is_empty() && areas.is_empty() && validation_areas == 0 {
-            continue;
-        }
-        let included = !excluded.contains(path);
-        images.push(DlImage {
-            path: path.clone(),
-            included,
-            spots: spots.len(),
-            areas: areas.len(),
-            validation_areas,
-        });
-        if !included {
-            counts.left_out += 1;
-            continue;
-        }
         counts.spots += spots.len();
         counts.shapes += spots.iter().filter(|s| !s.is_point()).count();
         counts.areas += areas.len();
-        counts.validation_areas += validation_areas;
+        counts.validation_areas += of(validation).count();
         if !areas.is_empty() {
             counts.spots_outside += spots
                 .iter()
@@ -180,31 +167,23 @@ pub(super) fn count(
                 .count();
         }
         counts.spot_images += usize::from(!spots.is_empty());
+        counts.empty_images += usize::from(spots.is_empty());
         counts.area_images += usize::from(!areas.is_empty());
     }
-    (counts, images)
+    counts
 }
 
-/// The list's rows; `area_chosen`: an image without an area is marked as
-/// fully marked.
-fn image_rows(images: &[DlImage], area_chosen: bool) -> Vec<DlImageRowSlint> {
-    images
-        .iter()
-        .map(|image| DlImageRowSlint {
-            name: image
-                .path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default()
-                .into(),
-            path: image.path.to_string_lossy().into_owned().into(),
-            included: image.included,
-            spots: image.spots as i32,
-            areas: image.areas as i32,
-            validation_areas: image.validation_areas as i32,
-            fully_marked: area_chosen && image.areas == 0 && image.spots > 0,
-        })
-        .collect()
+/// The IMAGES section's warning: training images without a spot.
+pub(super) fn empty_warning(counts: &DlCounts) -> String {
+    match counts.empty_images {
+        0 => String::new(),
+        n => format!(
+            "{} without spots – learned as having none. Mark {} spots, or set {} to “No”.",
+            plural(n, "training image", "training images"),
+            if n == 1 { "its" } else { "their" },
+            if n == 1 { "it" } else { "them" }
+        ),
+    }
 }
 
 fn plural(n: usize, one: &str, many: &str) -> String {
@@ -251,8 +230,16 @@ pub(super) fn texts(counts: &DlCounts, dl: &DeepLearningSlint) -> (String, Strin
         }
         text
     };
-    let images = counts.spot_images.max(counts.area_images);
+    let images = counts.training_images;
     let validation = match dl.validation {
+        _ if dl.validation != 2 && counts.validation_images > 0 => format!(
+            "Checked on {} – never trained on.",
+            plural(
+                counts.validation_images,
+                "validation image",
+                "validation images"
+            )
+        ),
         1 if dl.validation_class < 0 => "Choose the class of the validation areas.".to_string(),
         1 if counts.validation_areas == 0 => "No validation areas of this class yet.".to_string(),
         _ if dl.validation_class >= 0 && counts.validation_areas > 0 => format!(
@@ -282,8 +269,11 @@ pub(super) fn readiness(counts: &DlCounts, dl: &DeepLearningSlint) -> (String, i
     if dl.objects_class < 0 {
         return ("Choose the spot class to learn.".into(), 0);
     }
-    if counts.spots == 0 && counts.left_out > 0 {
-        return ("Every image with spots is left out.".into(), 0);
+    if counts.training_images == 0 {
+        return (
+            "No image to learn from – mark images for training.".into(),
+            0,
+        );
     }
     if counts.spots == 0 {
         return ("No spots to learn from yet.".into(), 0);
@@ -294,8 +284,8 @@ pub(super) fn readiness(counts: &DlCounts, dl: &DeepLearningSlint) -> (String, i
     if dl.reference_channel >= 0 && dl.reference_channel == dl.spot_channel {
         return ("The reference channel must be another channel.".into(), 0);
     }
-    if dl.validation == 1 && counts.validation_areas == 0 {
-        return ("No validation areas to check on.".into(), 0);
+    if dl.validation == 1 && counts.validation_areas == 0 && counts.validation_images == 0 {
+        return ("No validation areas or images to check on.".into(), 0);
     }
     let classes = [dl.objects_class, dl.area_class, dl.validation_class];
     let set: Vec<i32> = classes.into_iter().filter(|&c| c >= 0).collect();
@@ -324,12 +314,11 @@ pub(super) fn readiness(counts: &DlCounts, dl: &DeepLearningSlint) -> (String, i
 }
 
 /// The tab's choices as the training's settings; `classes`: the project's
-/// classes (indexes of `dl`'s choices), `excluded`: the unticked images.
+/// classes (indexes of `dl`'s choices).
 pub(super) fn settings_of(
     dl: &DeepLearningSlint,
     model_name: &str,
     classes: &[ObjectClass],
-    excluded: &BTreeSet<PathBuf>,
 ) -> DeepLearningSettings {
     let class = |index: i32| {
         usize::try_from(index)
@@ -359,7 +348,6 @@ pub(super) fn settings_of(
                 class(dl.validation_class)
             },
         },
-        excluded_images: excluded.iter().cloned().collect(),
         channels,
         training: NetworkTrainingSettings {
             epochs: dl.epochs.max(1) as usize,
@@ -550,50 +538,6 @@ impl AiLearningController {
         let manager = self.clone();
         ui.global::<AiLearningState>()
             .on_dl_stop_clicked(move || manager.stop_training());
-        let manager = self.clone();
-        ui.global::<AiLearningState>()
-            .on_dl_image_toggled(move |index| {
-                manager.toggle_image(index);
-            });
-        let manager = self.clone();
-        ui.global::<AiLearningState>()
-            .on_dl_all_images_toggled(move |tick| manager.tick_all_images(tick));
-    }
-
-    /// The list's image `index` ticked or unticked.
-    fn toggle_image(self: &Arc<Self>, index: i32) {
-        let Some(ui) = self.ui.upgrade() else {
-            return;
-        };
-        let rows = ui.global::<AiLearningState>().get_dl_images();
-        let Some(row) = usize::try_from(index).ok().and_then(|i| rows.row_data(i)) else {
-            return;
-        };
-        let path = PathBuf::from(row.path.as_str());
-        {
-            let mut excluded = self.dl_excluded.lock().unwrap();
-            if !excluded.remove(&path) {
-                excluded.insert(path);
-            }
-        }
-        self.sync_deep_learning_to_slint();
-    }
-
-    /// Every image of the list ticked (`tick`) or unticked.
-    fn tick_all_images(self: &Arc<Self>, tick: bool) {
-        let Some(ui) = self.ui.upgrade() else {
-            return;
-        };
-        let rows = ui.global::<AiLearningState>().get_dl_images();
-        {
-            let mut excluded = self.dl_excluded.lock().unwrap();
-            if tick {
-                excluded.clear();
-            } else {
-                excluded.extend(rows.iter().map(|r| PathBuf::from(r.path.as_str())));
-            }
-        }
-        self.sync_deep_learning_to_slint();
     }
 
     /// The backend's GPU for the DEVICE row - asked once, when the tab is
@@ -676,26 +620,16 @@ impl AiLearningController {
                     .and_then(|i| project_classes.get(i))
                     .copied()
             };
-            let excluded = manager.dl_excluded.lock().unwrap().clone();
-            let (counts, images) = count(
-                &project.settings,
+            drop(project);
+            let chosen = manager.chosen_images();
+            let counts = count(
+                &app_state.get_project().settings,
                 class(dl.objects_class),
                 class(dl.area_class),
                 class(dl.validation_class),
-                &excluded,
+                chosen.as_ref(),
             );
-            drop(project);
-            let rows = image_rows(&images, dl.area_class >= 0);
-            state.set_dl_images_summary(
-                if counts.left_out == 0 {
-                    plural(rows.len(), "image", "images")
-                } else {
-                    format!("{} of {}", rows.len() - counts.left_out, rows.len())
-                }
-                .into(),
-            );
-            state.set_dl_images_ticked((rows.len() - counts.left_out) as i32);
-            state.set_dl_images(ModelRc::new(VecModel::from(rows)));
+            state.set_images_warning(empty_warning(&counts).into());
             let (objects, area, validation) = texts(&counts, &dl);
             let (ready, tone) = readiness(&counts, &dl);
             state.set_dl_objects_text(objects.into());
@@ -762,15 +696,15 @@ impl AiLearningController {
                 })
         };
         let shown_image = preview.as_ref().map(|p| p.image.clone());
+        let Some(images) = self.chosen_images() else {
+            self.set_training_status("Open an image to train on it.", true);
+            return;
+        };
         let request = NetworkTrainingRequest {
             project: project_settings,
             preview,
-            settings: settings_of(
-                &dl,
-                &model_name,
-                &classes,
-                &self.dl_excluded.lock().unwrap(),
-            ),
+            images,
+            settings: settings_of(&dl, &model_name, &classes),
             z_stack_handling,
             save_to: Some(ModelDestination {
                 project_dir: project_dir.clone(),
@@ -926,6 +860,7 @@ mod tests {
                     ..Default::default()
                 },
             );
+            entry.review.training = Some(TrainingRole::Training);
             project
                 .images
                 .list
@@ -933,6 +868,8 @@ mod tests {
         }
         project
     }
+
+    const MARKED: Option<&TrainingImages> = Some(&TrainingImages::Marked);
 
     fn dl() -> DeepLearningSlint {
         DeepLearningSlint {
@@ -968,13 +905,7 @@ mod tests {
             vec![spot(1, 1)], // no area: fully marked, not "outside"
             vec![annotation(VALIDATION, [0, 0, 3, 3])],
         ]);
-        let (counts, _) = count(
-            &project,
-            Some(SPOT),
-            Some(AREA),
-            Some(VALIDATION),
-            &BTreeSet::new(),
-        );
+        let counts = count(&project, Some(SPOT), Some(AREA), Some(VALIDATION), MARKED);
         assert_eq!(
             counts,
             DlCounts {
@@ -985,7 +916,9 @@ mod tests {
                 area_images: 1,
                 spots_outside: 1,
                 validation_areas: 1,
-                left_out: 0,
+                training_images: 3,
+                empty_images: 1,
+                validation_images: 0,
             }
         );
     }
@@ -996,59 +929,59 @@ mod tests {
         ring.mask_data.set(4, false); // the middle pixel (1, 1)
         let project = project(vec![vec![ring, spot(1, 1)]]);
         assert_eq!(
-            count(&project, Some(SPOT), Some(AREA), None, &BTreeSet::new())
-                .0
-                .spots_outside,
+            count(&project, Some(SPOT), Some(AREA), None, MARKED).spots_outside,
             1
         );
     }
 
     #[test]
-    fn an_unticked_image_is_listed_but_not_counted() {
-        let project = project(vec![
+    fn only_the_images_learned_from_count_and_validation_images_check() {
+        let mut project = project(vec![
             vec![annotation(AREA, [0, 0, 9, 9]), spot(2, 2)],
             vec![spot(1, 1), spot(3, 3)],
-            vec![annotation(OTHER, [0, 0, 3, 3])], // nothing of the classes
+            vec![spot(5, 5)],
+            vec![annotation(OTHER, [0, 0, 3, 3])], // learned as no spots
         ]);
-        let excluded: BTreeSet<PathBuf> = [PathBuf::from("1.tif")].into();
-        let (counts, images) = count(&project, Some(SPOT), Some(AREA), None, &excluded);
+        for (name, role) in [("1.tif", None), ("2.tif", Some(TrainingRole::Validation))] {
+            project
+                .images
+                .list
+                .get_mut(std::path::Path::new(name))
+                .unwrap()
+                .review
+                .training = role;
+        }
+        let counts = count(&project, Some(SPOT), Some(AREA), None, MARKED);
         assert_eq!(
-            (counts.spots, counts.spot_images, counts.left_out),
-            (1, 1, 1)
+            (
+                counts.spots,
+                counts.training_images,
+                counts.empty_images,
+                counts.validation_images
+            ),
+            (1, 2, 1, 1)
         );
         assert_eq!(
-            images
-                .iter()
-                .map(|i| (i.path.to_string_lossy().into_owned(), i.included, i.spots))
-                .collect::<Vec<_>>(),
-            vec![("0.tif".into(), true, 1), ("1.tif".into(), false, 2)]
+            empty_warning(&counts),
+            "1 training image without spots – learned as having none. Mark its spots, or set it to “No”."
         );
-        let rows = image_rows(&images, true);
-        assert!(!rows[0].fully_marked, "it has an area");
-        assert!(rows[1].fully_marked, "spots but no area");
-        assert!(!image_rows(&images, false)[1].fully_marked, "no area class");
+        let only = TrainingImages::Only(PathBuf::from("1.tif"));
         assert_eq!(
-            readiness(
-                &count(
-                    &project,
-                    Some(SPOT),
-                    Some(AREA),
-                    None,
-                    &["0.tif".into(), "1.tif".into()].into()
-                )
-                .0,
-                &dl()
-            )
-            .0,
-            "Every image with spots is left out."
+            count(&project, Some(SPOT), Some(AREA), None, Some(&only)).spots,
+            2,
+            "only this image, whatever is marked"
         );
-    }
-
-    #[test]
-    fn the_unticked_images_go_into_the_settings() {
-        let excluded: BTreeSet<PathBuf> = [PathBuf::from("b.tif")].into();
-        let settings = settings_of(&dl(), "m", &[SPOT, AREA], &excluded);
-        assert_eq!(settings.excluded_images, vec![PathBuf::from("b.tif")]);
+        let mut checked = dl();
+        checked.validation = 1; // only drawn areas / validation images
+        assert_ne!(
+            readiness(&counts, &checked).0,
+            "No validation areas or images to check on.",
+            "a validation image is one"
+        );
+        assert_eq!(
+            readiness(&count(&project, Some(SPOT), Some(AREA), None, None), &dl()).0,
+            "No image to learn from – mark images for training."
+        );
     }
 
     #[test]
@@ -1061,7 +994,9 @@ mod tests {
             area_images: 6,
             spots_outside: 12,
             validation_areas: 0,
-            left_out: 0,
+            training_images: 6,
+            empty_images: 0,
+            validation_images: 0,
         };
         let (objects, area, validation) = texts(&counts, &dl());
         assert_eq!(
@@ -1100,6 +1035,7 @@ mod tests {
             spot_images: 3,
             areas: 4,
             area_images: 3,
+            training_images: 3,
             ..Default::default()
         };
         assert_eq!(
@@ -1128,7 +1064,12 @@ mod tests {
             0,
             "the spot channel as reference"
         );
-        assert_eq!(readiness(&DlCounts::default(), &dl()).1, 0, "no spots");
+        assert_eq!(readiness(&DlCounts::default(), &dl()).1, 0, "no image");
+        let no_spots = DlCounts {
+            training_images: 2,
+            ..Default::default()
+        };
+        assert_eq!(readiness(&no_spots, &dl()).0, "No spots to learn from yet.");
     }
 
     #[test]
@@ -1149,7 +1090,7 @@ mod tests {
         choice.reference_channel = 2;
         choice.validation_class = 2;
         choice.held_back_percent = 30;
-        let settings = settings_of(&choice, "spots", &classes, &BTreeSet::new());
+        let settings = settings_of(&choice, "spots", &classes);
         assert_eq!(settings.meta.name, "spots");
         assert_eq!(settings.channels, vec![0, 2]);
         assert_eq!(settings.classes.objects, SPOT);
@@ -1166,7 +1107,7 @@ mod tests {
         plain.augment = false;
         plain.validation = 2;
         plain.area_class = -1;
-        let settings = settings_of(&plain, "plain", &classes, &BTreeSet::new());
+        let settings = settings_of(&plain, "plain", &classes);
         assert_eq!(settings.classes.area, None);
         assert_eq!(settings.training.validation, ValidationSettings::Off);
         assert_eq!(settings.training.patience, None, "nothing to stop on");

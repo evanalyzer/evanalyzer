@@ -82,7 +82,12 @@ pub struct DeepLearningTrainingJob {
     pub model: DeepLearningModel,
     /// A model file to fine-tune; `None`: new weights.
     pub start: Option<PathBuf>,
+    /// The images learned from (with their annotations of the classes; an
+    /// image without any is learned as having no objects).
     pub images: Vec<TrainingImage>,
+    /// The images only checked on, never learned from: each whole as a
+    /// validation area (its annotations of the objects class the truth).
+    pub validation_images: Vec<TrainingImage>,
     pub classes: DeepLearningClasses,
     /// The image channels the network gets, in its input order (SpotNet:
     /// the spot channel, then the reference channel if the model has one).
@@ -148,6 +153,7 @@ impl std::fmt::Debug for TrainedNetwork {
 /// One sample: a rectangle of one image plane and the annotations on it.
 #[derive(Debug, Clone)]
 struct Region {
+    /// The job's images, then its validation images.
     image: usize,
     /// The plane (`None`: the z-projection) and frame.
     z: Option<i32>,
@@ -156,6 +162,8 @@ struct Region {
     /// The whole plane, no training area on it: every pixel counts as
     /// annotated (its spots all marked).
     fully_marked: bool,
+    /// The whole plane of a validation image: only checked on.
+    held_back: bool,
     /// The annotations of the job's classes reaching into the rectangle.
     annotations: Vec<ObjectMetricSettings>,
 }
@@ -206,6 +214,7 @@ impl DeepLearningTrainingJob {
             model,
             start: settings.start_from.clone(),
             images,
+            validation_images: Vec::new(),
             classes: DeepLearningClasses {
                 objects: classes.objects,
                 area: classes.area,
@@ -299,12 +308,19 @@ impl DeepLearningTrainingJob {
         cancel: &AtomicBool,
         stop: &AtomicBool,
     ) -> Result<TrainedNetwork, InternalErrors> {
-        let regions = self.regions(halo)?;
-        if regions.is_empty() {
+        // Images without objects teach "none here" - but only with some
+        // objects to learn from.
+        let objects = self
+            .images
+            .iter()
+            .flat_map(|image| &image.labeled_objects)
+            .any(|a| !a.exclude_from_training && a.object_class.contains(&self.classes.objects));
+        if !objects {
             return Err(InternalErrors::InvalidArgument(
-                "No annotations of the classes chosen to learn from".into(),
+                "No annotations of the class to learn on the training images".into(),
             ));
         }
+        let regions = self.regions(halo)?;
         let _ = progress.send(TrainingProgressEvent::Started {
             total: regions.len(),
         });
@@ -410,17 +426,25 @@ impl DeepLearningTrainingJob {
     fn regions(&self, halo: usize) -> Result<Vec<Region>, InternalErrors> {
         let per_z_plane = self.z_stack_handling.z_projection() == ZProjection::None;
         let mut regions = Vec::new();
-        for (image, training_image) in self.images.iter().enumerate() {
-            let planes = self.annotations_by_plane(&training_image.labeled_objects, per_z_plane);
+        let all = self
+            .images
+            .iter()
+            .map(|image| (image, false))
+            .chain(self.validation_images.iter().map(|image| (image, true)));
+        for (image, (training_image, held_back)) in all.enumerate() {
+            let mut planes =
+                self.annotations_by_plane(&training_image.labeled_objects, per_z_plane);
             if planes.is_empty() {
-                continue;
+                // Marked without annotations: no objects on it (its first
+                // plane, or the projection).
+                planes.insert((per_z_plane.then_some(0), 0), Vec::new());
             }
             let (width, height) = image_size(training_image)?;
             for ((z, t), annotations) in planes {
-                let has_training_area = self
-                    .classes
-                    .area
-                    .is_some_and(|area| annotations.iter().any(|a| a.object_class.contains(&area)));
+                let has_training_area = !held_back
+                    && self.classes.area.is_some_and(|area| {
+                        annotations.iter().any(|a| a.object_class.contains(&area))
+                    });
                 let rects = if has_training_area {
                     join_overlapping(
                         annotations
@@ -450,6 +474,7 @@ impl DeepLearningTrainingJob {
                         t,
                         tile,
                         fully_marked: !has_training_area,
+                        held_back,
                         annotations,
                     });
                 }
@@ -607,7 +632,12 @@ fn read_region(
     job: &DeepLearningTrainingJob,
     region: &Region,
 ) -> Result<OwnedImage, InternalErrors> {
-    let training_image = &job.images[region.image];
+    let training_image = job
+        .images
+        .iter()
+        .chain(&job.validation_images)
+        .nth(region.image)
+        .expect("a region's image is the job's");
     read_plane(
         job,
         &training_image.path,
@@ -716,10 +746,11 @@ fn spot_labels(region: &Region, classes: &DeepLearningClasses) -> SpotLabels {
             Some(area) if !region.fully_marked => area_mask(region, area),
             _ => vec![true; tile.width * tile.height],
         },
-        validation: classes.validation.map_or_else(
-            || vec![false; tile.width * tile.height],
-            |v| area_mask(region, v),
-        ),
+        validation: match classes.validation {
+            _ if region.held_back => vec![true; tile.width * tile.height],
+            Some(v) => area_mask(region, v),
+            None => vec![false; tile.width * tile.height],
+        },
     }
 }
 

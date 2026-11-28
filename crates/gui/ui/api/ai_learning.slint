@@ -41,12 +41,6 @@ export struct BrightnessRowSlint {
     cells: [bool],
 }
 
-export struct TrainingImageRowSlint {
-    name: string,
-    path: string,
-    selected: bool,
-    annotated_object_count: int,
-}
 
 // One manually-annotated (painted) object available as a training sample.
 // `assigned_class_index` is an index into `AiLearningState.class_names`;
@@ -124,9 +118,6 @@ export struct AiTrainingSettingsSlint {
     balance_classes: bool,
     validation_split: float, // fraction (0..1) held out to report accuracy
 
-    // -- Training data source --
-    use_other_images: bool,
-
     // -- Object features --
     // Width in px of the ring around each object for the ring features.
     ring_width: int,
@@ -135,20 +126,6 @@ export struct AiTrainingSettingsSlint {
 // The Deep-Learning tab's choices (mode 2): which network, how it starts,
 // its inputs, what it learns from, how it trains. Indexes into the
 // panel's `class_names` / `channel_names`; -1: none.
-// One image of the Deep-Learning tab's list: an image with annotations of
-// the chosen classes, ticked = trained on (Rust keeps who is unticked).
-export struct DlImageRowSlint {
-    name: string,
-    // As the project's image list has it.
-    path: string,
-    included: bool,
-    spots: int,
-    areas: int,
-    validation_areas: int,
-    // An area class is chosen but the image has no area: every spot on it
-    // must be marked (it counts as fully marked).
-    fully_marked: bool,
-}
 
 export struct DeepLearningSlint {
     // 0 = SpotNet
@@ -236,7 +213,6 @@ export global AiLearningState {
         ring_width: 5,
         balance_classes: true,
         validation_split: 0.2,
-        use_other_images: false,
     };
 
     // -- The Deep-Learning tab (mode 2) --
@@ -267,10 +243,13 @@ export global AiLearningState {
     // "9 areas on 6 images · 12 spots outside are left out".
     in property <string> dl_area_text: "";
     in property <string> dl_validation_text: "";
-    // The images with annotations of the chosen classes; "5 of 6" over them.
-    in property <[DlImageRowSlint]> dl_images: [];
-    in property <string> dl_images_summary: "";
-    in property <int> dl_images_ticked: 0;
+    // Which images every training uses: the marked ones, or only the image
+    // looked at; what they are ("6 training · 2 validation"), a line about
+    // them and a warning (empty: none). Rust fills them.
+    in-out property <bool> only_this_image: false;
+    in property <string> images_summary: "";
+    in property <string> images_text: "";
+    in property <string> images_warning: "";
     // "None", then the project's classes - for the area classes.
     in property <[string]> dl_class_choices: [];
     // "None", then the image channels - for the reference channel.
@@ -317,7 +296,6 @@ export global AiLearningState {
     in property <string> readiness_text: "";
     in property <int> readiness_tone: 0;
 
-    in-out property <[TrainingImageRowSlint]> training_images: [];
     in-out property <[TrainingObjectRowSlint]> training_objects: [];
     // Which project classes to train on - see `ClassSelectionRowSlint`'s doc
     // comment. Shared by both pixel- and object-classifier training.
@@ -399,7 +377,6 @@ export global AiLearningState {
     callback apply_object_preset(int);
     // A class ticked or unticked: the readiness hint follows.
     callback class_selection_changed();
-    callback toggle_image_selected(int);
     callback assign_object_class(int, int); // (training_objects index, class_names index)
     callback toggle_object_excluded(int); // training_objects index
     // The features come from the tables above (Rust has them).
@@ -410,9 +387,8 @@ export global AiLearningState {
     callback dl_browse_start_clicked();
     // "Stop and keep best".
     callback dl_stop_clicked();
-    // An image of the list ticked or unticked (its index), or all of them.
-    callback dl_image_toggled(int);
-    callback dl_all_images_toggled(bool);
+    // "Marked for training" / "Only this image" picked.
+    callback images_choice_changed();
 
     public function trigger_train() {
         train_clicked(root.settings, root.class_selection);

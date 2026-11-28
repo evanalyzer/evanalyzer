@@ -84,11 +84,50 @@ pub struct ImageReview {
     /// (the results show it disabled, with the reason).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub leave_out: Option<LeaveOut>,
+    /// What every training (classifiers, networks) uses it for; `None`: not
+    /// used. Only images with a role are trained on. Not copied into the
+    /// results.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub training: Option<TrainingRole>,
 }
 
 impl ImageReview {
     pub fn is_empty(&self) -> bool {
-        self.note.is_empty() && self.marker.is_none() && self.leave_out.is_none()
+        self.note.is_empty()
+            && self.marker.is_none()
+            && self.leave_out.is_none()
+            && self.training.is_none()
+    }
+}
+
+/// What a training uses an image for.
+#[derive(
+    Serialize, Deserialize, Debug, JsonSchema, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash,
+)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum TrainingRole {
+    /// Learned from.
+    Training,
+    /// Never learned from: a training checks itself on it (networks; the
+    /// classifiers don't check themselves and leave it out).
+    Validation,
+}
+
+impl TrainingRole {
+    /// 1 training, 2 validation - 0 is no role (the UI's number).
+    pub fn number(self) -> u8 {
+        match self {
+            Self::Training => 1,
+            Self::Validation => 2,
+        }
+    }
+
+    pub fn from_number(number: i64) -> Option<Self> {
+        match number {
+            1 => Some(Self::Training),
+            2 => Some(Self::Validation),
+            _ => None,
+        }
     }
 }
 
@@ -323,6 +362,25 @@ impl Default for PixelSizeSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_training_role_is_saved_and_an_image_without_one_saves_none() {
+        let review = ImageReview {
+            training: Some(TrainingRole::Validation),
+            ..Default::default()
+        };
+        assert!(!review.is_empty());
+        let json = serde_json::to_value(&review).unwrap();
+        assert_eq!(json["training"], "VALIDATION");
+        let back: ImageReview = serde_json::from_value(json).unwrap();
+        assert_eq!(back, review);
+        let none = serde_json::to_value(ImageReview::default()).unwrap();
+        assert!(none.get("training").is_none());
+        for role in [TrainingRole::Training, TrainingRole::Validation] {
+            assert_eq!(TrainingRole::from_number(i64::from(role.number())), Some(role));
+        }
+        assert_eq!(TrainingRole::from_number(0), None);
+    }
 
     #[test]
     fn per_plane_handlings_read_no_projection_and_projections_their_own() {

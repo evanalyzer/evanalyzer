@@ -15,7 +15,7 @@ use crate::editor::ai_learning_features::{
 use crate::{
     AiLearningState, AiTrainingSettingsSlint, AppWindow, BrightnessRowSlint, ChannelChipSlint,
     ChannelState, ClassSelectionRowSlint, DialogType, FeatureGridRowSlint, GlobalAppState,
-    ToggleRowSlint, TrainingImageRowSlint, TrainingObjectRowSlint,
+    ToggleRowSlint, TrainingObjectRowSlint,
 };
 use evanalyzer_app::jobs::CancelHandle;
 use evanalyzer_app::project::ImageEntryExt;
@@ -34,6 +34,7 @@ use evanalyzer_cfg::settings::ai_learning_settings::{
     RandomForestSettings, SplitCriterion,
 };
 use evanalyzer_cfg::settings::classification_settings::Class;
+use evanalyzer_cfg::settings::images_settings::TrainingRole;
 use evanalyzer_cfg::settings::meta_data::MetaData;
 use evanalyzer_cfg::settings::object_settings::ObjectMetricSettings;
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
@@ -48,6 +49,7 @@ use std::sync::Arc;
 
 /// A class with fewer examples than this gets a hint (it still trains).
 mod deep_learning;
+mod training_images;
 
 const FEW_EXAMPLES: i32 = 5;
 
@@ -82,9 +84,6 @@ pub struct AiLearningController {
     training_stop: std::sync::Mutex<Option<CancelHandle>>,
     /// The backend was asked for its GPU (once, for the Deep-Learning tab).
     gpu_looked_up: std::sync::atomic::AtomicBool,
-    /// The images unticked in the Deep-Learning tab's list (relative paths):
-    /// left out of its training - every other one is trained on.
-    dl_excluded: std::sync::Mutex<std::collections::BTreeSet<PathBuf>>,
 }
 
 impl AiLearningController {
@@ -97,7 +96,6 @@ impl AiLearningController {
             last_network: std::sync::Mutex::new(None),
             training_stop: std::sync::Mutex::new(None),
             gpu_looked_up: std::sync::atomic::AtomicBool::new(false),
-            dl_excluded: std::sync::Mutex::new(Default::default()),
             features: std::sync::Mutex::new(Features {
                 pixel: PixelFeatureTable::preset(Preset::Recommended),
                 channels: Vec::new(),
@@ -270,13 +268,8 @@ impl AiLearningController {
         ui.global::<AiLearningState>()
             .on_class_selection_changed(move || {
                 manager.sync_readiness_to_slint();
-            });
-
-        let manager = self.clone();
-        ui.global::<AiLearningState>()
-            .on_toggle_image_selected(move |index| {
-                manager.toggle_image_selected(index);
-                manager.sync_training_objects_to_slint();
+                // Another tab: the classifiers leave validation images out.
+                manager.sync_training_images_section();
             });
 
         let manager = self.clone();
@@ -321,6 +314,7 @@ impl AiLearningController {
                 }
             });
         self.attach_deep_learning_callbacks(&ui);
+        self.attach_training_images_callbacks(&ui);
     }
 
     // -- Features ----------------------------------------------------------
@@ -501,18 +495,6 @@ impl AiLearningController {
     }
 
     // -- Training data source / labeling -----------------------------------
-
-    fn toggle_image_selected(self: &Arc<Self>, index: i32) {
-        let Some(ui) = self.ui.upgrade() else {
-            return;
-        };
-        let state = ui.global::<AiLearningState>();
-        let mut rows: Vec<TrainingImageRowSlint> = state.get_training_images().iter().collect();
-        if let Some(row) = rows.get_mut(index as usize) {
-            row.selected = !row.selected;
-        }
-        state.set_training_images(ModelRc::new(VecModel::from(rows)));
-    }
 
     fn assign_object_class(self: &Arc<Self>, row_index: i32, class_index: i32) {
         let Some(ui) = self.ui.upgrade() else {
@@ -798,11 +780,16 @@ impl AiLearningController {
             z_stack_handling,
         };
 
+        let Some(images) = self.chosen_images() else {
+            self.set_training_status("Open an image to train on it.", true);
+            return;
+        };
         let classifier_settings = ai_settings.classifier.clone();
         let training = match self.app_state.backend().start_training(TrainingRequest {
             project: project_settings,
             settings: ai_settings,
             pixel_params,
+            images,
             save_to: Some(evanalyzer_app::training::ModelDestination {
                 project_dir: project_dir.clone(),
                 model_name: model_name.clone(),
@@ -1004,7 +991,7 @@ impl AiLearningController {
         self.sync_class_names_to_slint();
         self.sync_channel_names_to_slint();
         self.sync_features_to_slint(keep);
-        self.sync_training_images_to_slint(keep);
+        self.sync_training_images_section();
         self.sync_training_objects_to_slint();
         self.sync_class_selection_to_slint(keep);
         self.sync_deep_learning_to_slint();
@@ -1052,7 +1039,16 @@ impl AiLearningController {
             let mut examples = 0;
             let mut current_annotated = false;
             let current = project.get_current_rel_image_path_cloned();
+            let chosen = training_images::chosen_images(
+                ui.global::<AiLearningState>().get_only_this_image(),
+                current.clone(),
+            );
             for (path, image) in project.images.list.iter() {
+                // Only what a training learns from.
+                if chosen.as_ref().and_then(|c| c.role(path, image)) != Some(TrainingRole::Training)
+                {
+                    continue;
+                }
                 let mut any = false;
                 for series in image.series.values() {
                     for object in &series.objects {
@@ -1155,71 +1151,6 @@ impl AiLearningController {
         }
     }
 
-    pub fn sync_training_images_to_slint(self: &Arc<Self>, keep: bool) {
-        let ui_weak = self.ui.clone();
-        let app_state = self.app_state.clone();
-        if let Err(e) = crate::helper::ui_thread::invoke_from_event_loop(move || {
-            let Some(ui) = ui_weak.upgrade() else {
-                return;
-            };
-            let project = app_state.get_project();
-            // `images.list` is keyed by path *relative* to `images.root` -
-            // `get_current_image_path_cloned` returns the *absolute* path
-            // (see its doc comment vs. `get_current_rel_image_path_cloned`'s),
-            // so comparing against it directly here would never match,
-            // letting the current image sneak into "other images" too.
-            let current_path = project.get_current_rel_image_path_cloned();
-            let ticked: std::collections::HashSet<slint::SharedString> = if keep {
-                ui.global::<AiLearningState>()
-                    .get_training_images()
-                    .iter()
-                    .filter(|row| row.selected)
-                    .map(|row| row.path)
-                    .collect()
-            } else {
-                Default::default()
-            };
-
-            let rows: Vec<TrainingImageRowSlint> = project
-                .images
-                .list
-                .iter()
-                .filter(|(path, _)| Some((*path).clone()) != current_path)
-                .map(|(path, entry)| {
-                    let annotated = entry
-                        .series
-                        .get(&entry.active_series(&project.images.settings))
-                        .map(|s| {
-                            s.objects
-                                .iter()
-                                .filter(|o| !o.object_class.is_empty())
-                                .count()
-                        })
-                        .unwrap_or(0);
-                    TrainingImageRowSlint {
-                        name: path
-                            .file_name()
-                            .map(|n| n.to_string_lossy().into_owned())
-                            .unwrap_or_default()
-                            .into(),
-                        path: path.to_string_lossy().to_string().into(),
-                        selected: ticked.contains(path.to_string_lossy().as_ref()),
-                        annotated_object_count: annotated as i32,
-                    }
-                })
-                .collect();
-            drop(project);
-
-            ui.global::<AiLearningState>()
-                .set_training_images(ModelRc::new(VecModel::from(rows)));
-        }) {
-            warn!(
-                "Failed to sync AI classifier training images to Slint: {}",
-                e
-            );
-        }
-    }
-
     pub fn sync_training_objects_to_slint(self: &Arc<Self>) {
         let ui_weak = self.ui.clone();
         let app_state = self.app_state.clone();
@@ -1228,13 +1159,7 @@ impl AiLearningController {
                 return;
             };
             let state = ui.global::<AiLearningState>();
-            let selected_other_images: Vec<PathBuf> = state
-                .get_training_images()
-                .iter()
-                .filter(|row| row.selected)
-                .map(|row| PathBuf::from(row.path.as_str()))
-                .collect();
-
+            let only_this_image = state.get_only_this_image();
             let project = app_state.get_project();
             let classes = project.classification.classes().clone();
             // Must be the *relative* path - it becomes `TrainingObjectRowSlint::image_path`,
@@ -1251,8 +1176,14 @@ impl AiLearningController {
                     push_object_rows(&mut rows, path, objects, &classes);
                 }
             }
-            for path in &selected_other_images {
-                if let Some(entry) = project.images.list.get(path) {
+            // Then those of the other images it learns from.
+            if !only_this_image {
+                for (path, entry) in project.images.list.iter() {
+                    if Some(path) == current_path.as_ref()
+                        || entry.review.training != Some(TrainingRole::Training)
+                    {
+                        continue;
+                    }
                     let active = entry.active_series(&project.images.settings);
                     if let Some(series) = entry.series.get(&active) {
                         push_object_rows(&mut rows, path, &series.objects, &classes);
@@ -1304,6 +1235,14 @@ fn examples_summary(images: i32, current: bool, examples: i32) -> String {
 /// The footer's hint for the ticked classes: (text, tone - 0 can't train
 /// yet, 1 trains but weak, 2 ready).
 fn readiness(rows: &[ClassSelectionRowSlint], images: i32) -> (String, i32) {
+    if images == 0 {
+        return (
+            "Not yet: no examples on the images to train on – mark images for training in the \
+             images list and draw examples on them."
+                .into(),
+            0,
+        );
+    }
     let ticked: Vec<&ClassSelectionRowSlint> = rows.iter().filter(|r| r.selected).collect();
     let with_examples = ticked.iter().filter(|r| r.count > 0).count();
     if with_examples < 2 {
@@ -1929,35 +1868,6 @@ mod tests {
     }
 
     #[test]
-    fn attach_callbacks_toggle_image_selected_flips_only_the_given_row() {
-        let ui = test_ui_window();
-        let controller =
-            make_controller_with_ui(ui.as_weak(), crate::editor::test_support::test_ui_state());
-        controller.attach_callbacks();
-        let state = ui.global::<AiLearningState>();
-        state.set_training_images(ModelRc::new(VecModel::from(vec![
-            TrainingImageRowSlint {
-                name: "a".into(),
-                path: "a.tif".into(),
-                selected: false,
-                annotated_object_count: 0,
-            },
-            TrainingImageRowSlint {
-                name: "b".into(),
-                path: "b.tif".into(),
-                selected: false,
-                annotated_object_count: 0,
-            },
-        ])));
-
-        state.invoke_toggle_image_selected(1);
-
-        let rows: Vec<TrainingImageRowSlint> = state.get_training_images().iter().collect();
-        assert!(!rows[0].selected);
-        assert!(rows[1].selected);
-    }
-
-    #[test]
     fn attach_callbacks_assign_object_class_labels_the_project_object_and_updates_the_row() {
         let ui = test_ui_window();
         let mut project = project_with_one_image();
@@ -2222,6 +2132,14 @@ mod tests {
                 ..Default::default()
             });
         }
+        // The open image is marked for training, the other one not.
+        project
+            .images
+            .list
+            .get_mut(std::path::Path::new("img.tif"))
+            .unwrap()
+            .review
+            .training = Some(TrainingRole::Training);
         let mut other = project
             .images
             .list
@@ -2229,6 +2147,7 @@ mod tests {
             .unwrap()
             .clone();
         other.rel_path = PathBuf::from("other.tif");
+        other.review.training = None;
         for series in other.series.values_mut() {
             series.objects.truncate(1);
         }
@@ -2305,11 +2224,8 @@ mod tests {
                 .iter()
                 .all(|r| r.cells.row_count() == 1)
         );
-        // The current image is not offered as "another" image.
-        let images: Vec<TrainingImageRowSlint> = s.get_training_images().iter().collect();
-        assert_eq!(images.len(), 1);
-        assert_eq!(images[0].name, "other.tif");
-        assert_eq!(images[0].annotated_object_count, 1);
+        // The open image is marked for training, the other one not.
+        assert_eq!(s.get_images_summary(), "1 training");
         assert_eq!(s.get_training_objects().row_count(), 6);
         // Classes with labeled objects start checked.
         let selected: Vec<String> = s
@@ -2322,13 +2238,61 @@ mod tests {
         assert_eq!(s.get_training_status(), "");
     }
 
+    /// "Only this image" names the image looked at - after switching to
+    /// another one too (the list signals a project change).
     #[test]
-    fn selecting_another_image_adds_its_objects() {
+    fn only_this_image_follows_the_image_looked_at() {
         let d = opened(labeled_project());
-        d.state().invoke_toggle_image_selected(0);
+        let s = d.state();
+        s.set_only_this_image(true);
+        s.invoke_images_choice_changed();
+        drain_ui_queue();
+        assert_eq!(s.get_images_text(), "Only img.tif – whatever is marked.");
+        let other = {
+            let project = d.ui_state.get_project();
+            project
+                .images
+                .root
+                .clone()
+                .unwrap_or_default()
+                .join("other.tif")
+        };
+        d.ui_state
+            .get_project_runtime_write()
+            .set_current_image_path(&other);
+        s.invoke_project_changed();
+        drain_ui_queue();
+        assert_eq!(s.get_images_text(), "Only other.tif – whatever is marked.");
+    }
+
+    /// Marking another image for training adds its objects; "Only this
+    /// image" takes them out again.
+    #[test]
+    fn marking_another_image_adds_its_objects() {
+        let d = opened(labeled_project());
+        let mark = |role| {
+            d.ui_state
+                .get_project_write()
+                .images
+                .list
+                .get_mut(std::path::Path::new("other.tif"))
+                .unwrap()
+                .review
+                .training = role;
+        };
+        mark(Some(TrainingRole::Training));
+        d.state().invoke_images_choice_changed();
         drain_ui_queue();
         assert_eq!(d.state().get_training_objects().row_count(), 7);
-        d.state().invoke_toggle_image_selected(0);
+        assert_eq!(d.state().get_images_summary(), "2 training");
+        d.state().set_only_this_image(true);
+        d.state().invoke_images_choice_changed();
+        drain_ui_queue();
+        assert_eq!(d.state().get_training_objects().row_count(), 6);
+        assert_eq!(d.state().get_images_summary(), "this image");
+        d.state().set_only_this_image(false);
+        mark(None);
+        d.state().invoke_images_choice_changed();
         drain_ui_queue();
         assert_eq!(d.state().get_training_objects().row_count(), 6);
     }
@@ -2543,6 +2507,12 @@ mod tests {
             color: Default::default(),
             count,
         };
+        assert!(
+            readiness(&[row("Cell", 9, true), row("Spot", 9, true)], 0)
+                .0
+                .contains("mark images for training"),
+            "nothing to train on"
+        );
         assert_eq!(readiness(&[row("Cell", 9, true)], 1).1, 0, "one class");
         assert_eq!(
             readiness(&[row("Cell", 9, true), row("Spot", 9, false)], 1).1,
@@ -2761,59 +2731,57 @@ mod tests {
         );
     }
 
-    /// The Deep-Learning tab lists the images with annotations of its
-    /// classes; unticking one leaves it out, "tick all" brings it back.
+    /// The Deep-Learning tab counts only the images marked for training,
+    /// and warns about one without spots.
     #[test]
-    fn the_deep_learning_image_list_ticks_and_unticks_images() {
+    fn the_deep_learning_tab_counts_the_marked_images() {
         let d = opened(labeled_project());
         let s = d.state();
         let mut settings = s.get_settings();
         settings.mode = 2;
         s.set_settings(settings);
         let mut dl = s.get_dl();
-        dl.objects_class = 1; // Cell (after Background)
+        dl.objects_class = 2; // Nucleus (after Background, Cell)
         dl.area_class = -1;
         s.set_dl(dl);
         s.invoke_dl_changed();
         drain_ui_queue();
-        let rows = |s: &AiLearningState| -> Vec<(String, bool)> {
-            s.get_dl_images()
-                .iter()
-                .map(|r| (r.name.to_string(), r.included))
-                .collect()
-        };
-        assert_eq!(
-            rows(&s),
-            vec![("img.tif".into(), true), ("other.tif".into(), true)]
-        );
-        assert_eq!(s.get_dl_images_summary(), "2 images");
-
-        s.invoke_dl_image_toggled(1);
-        drain_ui_queue();
-        assert_eq!(
-            rows(&s),
-            vec![("img.tif".into(), true), ("other.tif".into(), false)]
-        );
-        assert_eq!(s.get_dl_images_summary(), "1 of 2");
-        assert_eq!(s.get_dl_images_ticked(), 1);
         assert!(
-            d.controller
-                .dl_excluded
-                .lock()
-                .unwrap()
-                .contains(std::path::Path::new("other.tif"))
+            s.get_dl_objects_text().starts_with("3 spots on 1 image"),
+            "{}",
+            s.get_dl_objects_text()
+        );
+        assert_eq!(s.get_images_warning(), "");
+
+        // The other image (one Cell, no Nucleus) marked too: no spots on it.
+        d.ui_state
+            .get_project_write()
+            .images
+            .list
+            .get_mut(std::path::Path::new("other.tif"))
+            .unwrap()
+            .review
+            .training = Some(TrainingRole::Training);
+        s.invoke_images_choice_changed();
+        drain_ui_queue();
+        assert!(
+            s.get_images_warning()
+                .starts_with("1 training image without spots"),
+            "{}",
+            s.get_images_warning()
         );
 
-        s.invoke_dl_all_images_toggled(true);
+        // Nothing marked: nothing to learn from.
+        for image in d.ui_state.get_project_write().images.list.values_mut() {
+            image.review.training = None;
+        }
+        s.invoke_images_choice_changed();
         drain_ui_queue();
-        assert!(rows(&s).iter().all(|(_, included)| *included));
-        s.invoke_dl_all_images_toggled(false);
-        drain_ui_queue();
-        assert!(rows(&s).iter().all(|(_, included)| !*included));
         assert_eq!(
             s.get_readiness_text(),
-            "Every image with spots is left out."
+            "No image to learn from – mark images for training."
         );
+        assert_eq!(s.get_images_summary(), "none marked");
     }
 
     #[test]

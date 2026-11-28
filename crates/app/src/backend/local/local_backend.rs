@@ -169,7 +169,12 @@ impl Backend for LocalBackend {
     fn start_training(&self, req: TrainingRequest) -> Result<RunningTraining, StartTrainingError> {
         self.check_project_paths(None, &req.project)
             .map_err(StartTrainingError::Failed)?;
-        crate::training::local::start_training(&req.project, req.settings, req.pixel_params)
+        crate::training::local::start_training(
+            &req.project,
+            req.settings,
+            req.pixel_params,
+            &req.images,
+        )
     }
 
     fn start_network_training(

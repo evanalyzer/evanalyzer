@@ -2301,6 +2301,8 @@ fn a_rescan_keeps_the_notes_of_the_images_found_again() {
     project.apply_scanned_images(found.clone());
     let review = ImageReview {
         note: "bubble".into(),
+        // A rescan keeps the training role too.
+        training: Some(evanalyzer_cfg::settings::images_settings::TrainingRole::Validation),
         ..Default::default()
     };
     project

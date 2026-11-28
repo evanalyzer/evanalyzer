@@ -42,11 +42,6 @@ pub struct DeepLearningSettings {
     #[serde(default)]
     pub start_from: Option<PathBuf>,
     pub classes: DeepLearningClassSettings,
-    /// The project's images left out (as its image list has them, relative
-    /// to its image folder) - every other image with annotations of the
-    /// classes is trained on, a new one too.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub excluded_images: Vec<PathBuf>,
     /// The image channels the network gets, in its input order (SpotNet:
     /// the spot channel, then the reference channel if there is one).
     pub channels: Vec<i32>,
@@ -76,7 +71,6 @@ impl Default for DeepLearningSettings {
             model: DeepLearningModelKind::SpotNet,
             start_from: None,
             classes: DeepLearningClassSettings::default(),
-            excluded_images: Vec::new(),
             channels: vec![0],
             training: NetworkTrainingSettings::default(),
             seed: 1,
@@ -217,13 +211,11 @@ mod tests {
             validation: Some(ObjectClass::Global(3)),
         };
         settings.channels = vec![0, 4];
-        settings.excluded_images = vec![PathBuf::from("a/b.tif")];
         settings.training.validation = ValidationSettings::Areas;
         let json = serde_json::to_string(&settings).unwrap();
         let back: DeepLearningSettings = serde_json::from_str(&json).unwrap();
         assert_eq!(back.classes, settings.classes);
         assert_eq!(back.channels, vec![0, 4]);
-        assert_eq!(back.excluded_images, settings.excluded_images);
         assert_eq!(back.training, settings.training);
         assert_eq!(back.model, settings.model);
     }
