@@ -21,10 +21,10 @@
 //! (whose rules are pinned by its CellProfiler parity), so either can change
 //! without the other.
 
+use crate::image::Image;
 use evanalyzer_cfg::core_types::{
     CitationMetadata, InternalErrors, PixelUnits, SegmentationClass, SizeUnits,
 };
-use kornia_image::Image;
 use macros::CommandsMeta;
 
 use crate::{
@@ -514,11 +514,7 @@ fn write_maps(
     let blank = |map: &mut Option<Image<u32, 1>>| -> Result<(), InternalErrors> {
         match map {
             Some(map) if map.size() == size => map.as_slice_mut().fill(0),
-            _ => {
-                *map = Some(
-                    Image::new(size, vec![0u32; pixels]).map_err(InternalErrors::from_kornia)?,
-                )
-            }
+            _ => *map = Some(Image::new(size, vec![0u32; pixels])?),
         }
         Ok(())
     };
@@ -549,7 +545,7 @@ fn write_maps(
 mod tests {
     use super::*;
     use crate::F32Gray;
-    use kornia_image::ImageSize;
+    use crate::image::ImageSize;
 
     /// The 12 x 7 example of the design discussion (values / 100 as the
     /// relative image): spots A (3,3) = 90 and B (6,3) = 80 touching, a weak

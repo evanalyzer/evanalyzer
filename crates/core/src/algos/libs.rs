@@ -17,6 +17,7 @@ pub(crate) mod channel_window;
 /// For every pixel the nearest marked pixel (SciPy's exact Euclidean
 /// feature transform).
 pub(crate) mod feature_transform;
+pub(crate) mod linear_filters;
 pub(crate) mod phase_correlation;
 pub(crate) mod robust_stats;
 pub(crate) mod row_runs;

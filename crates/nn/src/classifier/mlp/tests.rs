@@ -291,6 +291,8 @@ fn a_set_cancel_flag_stops_the_training() {
     let control = TrainControl {
         progress: &progress,
         cancel: &cancel,
+        stop: None,
+        best: None,
         seed: 0,
         device: crate::train::TrainDevice::Cpu,
         cores: 1,
@@ -322,6 +324,8 @@ fn the_last_epoch_is_reported() {
     let control = TrainControl {
         progress: &progress,
         cancel: &cancel,
+        stop: None,
+        best: None,
         seed: 0,
         device: crate::train::TrainDevice::Cpu,
         cores: 1,

@@ -126,13 +126,13 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+    use crate::image::{Image, ImageSize};
     use crate::{
         F32Gray,
         image::{ImageContainer, PixelSizes},
         pipeline::pipeline::PipelineImageMeta,
     };
     use evanalyzer_cfg::core_types::{MemoryId, MemorySlot};
-    use kornia_image::{Image, ImageSize};
 
     #[test]
     fn test_image_cache_store_and_load() -> Result<(), Box<dyn std::error::Error>> {

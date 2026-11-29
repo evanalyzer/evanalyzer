@@ -6,12 +6,14 @@
 // popover from a list row or the image chip, keys 1-6 / 0 and N.
 
 // What the user noted about an image. `marker` 0 none, 1 red .. 6 purple;
-// `reason` an index into `ImageReviewState.reasons`, -1 none.
+// `reason` an index into `ImageReviewState.reasons`, -1 none; `training`
+// 0 not used, 1 training, 2 validation.
 export struct ImageReviewData {
     note: string,
     marker: int,
     left-out: bool,
     reason: int,
+    training: int,
 }
 
 export global ImageReviewState {
@@ -37,6 +39,8 @@ export global ImageReviewState {
     callback set-note(string, string);
     callback set-left-out(string, bool);
     callback set-reason(string, int);
+    // 0 not used, 1 training, 2 validation.
+    callback set-training(string, int);
 
     public pure function marker-name(marker: int) -> string {
         marker >= 1 && marker <= 6 ? root.marker-names[marker - 1] : "No marker"

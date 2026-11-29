@@ -8,10 +8,10 @@
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
 use crate::algos::{ExecutionScope, GlobalPipelineCache, ImageAlgorithm, PipelineContext};
+use crate::image::Image;
 use crate::image::ImageContainer;
 use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors, is_file_name_part};
 use image::{DynamicImage, ImageBuffer, Luma, Rgb, RgbImage};
-use kornia_image::Image;
 use macros::CommandsMeta;
 
 #[derive(PartialEq)]
@@ -191,20 +191,19 @@ fn get_color(val: u32) -> [u8; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kornia_image::Image;
-    use kornia_image::ImageSize;
+    use crate::image::Image;
+    use crate::image::ImageSize;
     use std::fs;
 
     #[test]
     fn execute_errors_when_ctx_has_no_output_path() {
-        let img = Image::<f32, 1>::from_size_val(
+        let img = Image::<f32, 1>::filled(
             ImageSize {
                 width: 2,
                 height: 2,
             },
             0.0,
-        )
-        .unwrap();
+        );
         // `new_from_image_test` leaves `output_path: None` - never set here,
         // unlike every other test in this module.
         let mut ctx = PipelineContext::new_from_image_test(img).unwrap();
@@ -226,12 +225,12 @@ mod tests {
     fn test_save_command_execution() {
         // 1. Create a dummy 2x2 grayscale image (4 pixels)
         let image_data = vec![0.0f32, 0.5, 0.5, 1.0];
-        let input_img = Image::<f32, 1>::from_size_slice(
+        let input_img = Image::<f32, 1>::new(
             ImageSize {
                 width: 2,
                 height: 2,
             },
-            &image_data,
+            image_data.to_vec(),
         )
         .expect("Failed to create test image");
 
@@ -285,12 +284,12 @@ mod tests {
             1.0, 1.0, 1.0, // Pixel 3 (White)
         ];
 
-        let input_img = Image::<f32, 3>::from_size_slice(
+        let input_img = Image::<f32, 3>::new(
             ImageSize {
                 width: 2,
                 height: 2,
             },
-            &image_data,
+            image_data.to_vec(),
         )
         .expect("Failed to create test RGB image");
 
@@ -324,7 +323,7 @@ mod tests {
             height: 1,
         };
         let data = vec![0u32; 1];
-        let unsupported_img = Image::<u32, 1>::from_size_slice(size, &data).unwrap();
+        let unsupported_img = Image::<u32, 1>::new(size, data.to_vec()).unwrap();
 
         // 2. Setup context
         let dir = tempfile::tempdir().unwrap();
@@ -351,12 +350,12 @@ mod tests {
         // Create an image, but force the internal logic to think the buffer is the wrong size
         // by passing an invalid dimension.
         let _ctx = PipelineContext::new_from_image_test(
-            Image::<f32, 1>::from_size_slice(
+            Image::<f32, 1>::new(
                 ImageSize {
                     width: 1,
                     height: 1,
                 },
-                &[0.0f32],
+                vec![0.0f32],
             )
             .unwrap(),
         )
@@ -458,7 +457,7 @@ mod tests {
         };
         let data = vec![0.0f32; 1]; // 1 pixel, not the 4 a 2x2 image needs
 
-        let result = Image::<f32, 1>::from_size_slice(size, &data);
+        let result = Image::<f32, 1>::new(size, data.to_vec());
 
         assert!(
             result.is_err(),
@@ -471,12 +470,12 @@ mod tests {
         // `new_from_image_test` already seeds `ctx.instance_map`, so the
         // `ImageSource::InstanceMap` branch (untested before this) can reuse
         // the same fixture as the `ImageSource::Image` tests above.
-        let input_img = Image::<f32, 1>::from_size_slice(
+        let input_img = Image::<f32, 1>::new(
             ImageSize {
                 width: 2,
                 height: 2,
             },
-            &[0.0f32, 0.5, 0.5, 1.0],
+            vec![0.0f32, 0.5, 0.5, 1.0],
         )
         .unwrap();
         let dir = tempfile::tempdir().unwrap();
@@ -500,12 +499,12 @@ mod tests {
 
     #[test]
     fn test_save_segmentation_mask_command_execution() {
-        let input_img = Image::<f32, 1>::from_size_slice(
+        let input_img = Image::<f32, 1>::new(
             ImageSize {
                 width: 2,
                 height: 2,
             },
-            &[0.0f32, 0.5, 0.5, 1.0],
+            vec![0.0f32, 0.5, 0.5, 1.0],
         )
         .unwrap();
         let dir = tempfile::tempdir().unwrap();

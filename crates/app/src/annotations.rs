@@ -9,5 +9,7 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
+pub use evanalyzer_core::ObjectMetricSettingsExt;
+
 pub(crate) mod geojson;
 pub(crate) mod measure;

@@ -38,11 +38,11 @@
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
 
+use crate::image::ImageSize;
 use bitvec::prelude::{BitVec, Lsb0};
 use evanalyzer_cfg::core_types::{
     CitationMetadata, ImageChannelIdx, ImageTile, InternalErrors, ObjectClass, ObjectId, SizeUnits,
 };
-use kornia_image::ImageSize;
 use macros::CommandsMeta;
 use rayon::prelude::*;
 
@@ -688,12 +688,12 @@ fn trace_one(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::image::Image;
     use crate::image::{ImageContainer, ManagedImage, Point2d};
     use crate::object::ObjectInit;
     use crate::pipeline::pipeline::PipelineImageMeta;
     use crate::pipeline::scope::Scope;
     use bitvec::prelude::*;
-    use kornia_image::Image;
     use std::sync::Arc;
 
     const SIDE: usize = 120;

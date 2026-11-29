@@ -24,6 +24,7 @@
 
 use crate::ImageDimensionality;
 use crate::algos::ExecutionScope;
+use crate::image::{Image, ImageSize};
 use crate::image::{ImageContainer, ManagedImage, Point2d};
 use crate::job::algos_from_config::into_algorithm;
 use crate::object::{Object, ObjectInit};
@@ -36,7 +37,6 @@ use bitvec::prelude::*;
 use evanalyzer_cfg::core_types::{ImageChannelIdx, ImageTile, ObjectClass, ObjectId, SizeUnits};
 use evanalyzer_cfg::settings::pipeline_command::{PipelineCommand, default_command};
 use evanalyzer_cfg::settings::pipeline_command_settings::*;
-use kornia_image::{Image, ImageSize};
 use std::sync::Arc;
 
 /// The most RAM a whole-image command may need more per pixel of a larger

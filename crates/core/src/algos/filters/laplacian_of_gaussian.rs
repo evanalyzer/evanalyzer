@@ -151,7 +151,7 @@ fn laplacian_of_gaussian(src: &[f32], out: &mut [f32], width: usize, height: usi
 mod tests {
     use super::*;
     use crate::F32Gray;
-    use kornia_image::ImageSize;
+    use crate::image::ImageSize;
 
     fn context(width: usize, height: usize, f: impl Fn(f32, f32) -> f32) -> PipelineContext {
         let mut ctx = PipelineContext::new_test::<F32Gray>(ImageSize { width, height }).unwrap();

@@ -9,16 +9,16 @@
 
 use crate::ImageDimensionality;
 use crate::image::Point2d;
+use crate::image::image_container::{ImageContainer, ManagedImage};
 use crate::image::image_meta::{ImageMeta, ImagePlane, ImageTile};
 use crate::image::image_ome_parser::{build_image_meta, channel_select, is_signed, scopeio_err};
+use crate::image::{Image, ImageSize};
 use crate::utils::converters::wavelength_to_rgb_float;
 use evanalyzer_cfg::core_types::{InternalErrors, ZProjection};
-use kornia_image::{Image, ImageSize};
 use log::debug;
 use rayon::prelude::*;
 use scopeio::{ChannelSelect, OutputSpec, OutputType, Region, RegionRequest};
 use std::ops::RangeInclusive;
-use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
@@ -44,182 +44,6 @@ pub fn supported_image_formats() -> Vec<String> {
     extensions.sort();
     extensions.dedup();
     extensions
-}
-
-#[derive(Clone)]
-pub struct ManagedImage<T, const C: usize> {
-    pub data: Image<T, C>,
-    /// The x/y offset from the top left of the tile which was loaded
-    pub tile_offset: Point2d,
-    /// Image plane info this image was extracted from - of a volume, its
-    /// first plane.
-    pub plane: Option<ImagePlane>,
-    /// One plane or a volume. A volume's planes lie one below the other in
-    /// `data` (z-major): `data` is `depth` planes high.
-    pub dimensionality: ImageDimensionality,
-    ///// The size of the original image (not the tile)
-    //pub full_image_size: ImageSize,
-    ///// Image bit depth: 8, 16, 32
-    //pub nr_bits: u8,
-    //// Sizes of the image pixels in nm
-    //pub pixel_sizes: PixelSizes,
-}
-
-impl<T, const C: usize> Deref for ManagedImage<T, C> {
-    type Target = Image<T, C>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.data
-    }
-}
-
-impl<T, const C: usize> DerefMut for ManagedImage<T, C> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.data
-    }
-}
-
-#[derive(Clone)]
-pub enum ImageContainer {
-    F32Gray(ManagedImage<f32, 1>),
-    F32Rgb(ManagedImage<f32, 3>),
-    U32(ManagedImage<u32, 1>),
-}
-
-impl std::fmt::Debug for ImageContainer {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::F32Gray(img) => f
-                .debug_struct("F32Gray")
-                .field("width", &img.width())
-                .field("height", &img.height())
-                .field("channels", &1)
-                .finish(),
-            Self::F32Rgb(img) => f
-                .debug_struct("F32Rgb")
-                .field("width", &img.width())
-                .field("height", &img.height())
-                .field("channels", &3)
-                .finish(),
-            Self::U32(img) => f
-                .debug_struct("U32")
-                .field("width", &img.width())
-                .field("height", &img.height())
-                .field("channels", &3)
-                .finish(),
-        }
-    }
-}
-
-impl ImageContainer {
-    pub fn clone_empty(&self) -> Self {
-        match self {
-            ImageContainer::F32Gray(img) => {
-                let new_img = kornia_image::Image::from_size_val(img.size(), 0.0)
-                    .expect("Failed to allocate scratch buffer");
-                ImageContainer::F32Gray(ManagedImage {
-                    data: new_img,
-                    tile_offset: img.tile_offset.clone(),
-                    plane: img.plane.clone(),
-                    dimensionality: img.dimensionality,
-                })
-            }
-            ImageContainer::F32Rgb(img) => {
-                let new_img = kornia_image::Image::from_size_val(img.size(), 0.0)
-                    .expect("Failed to allocate scratch buffer");
-                ImageContainer::F32Rgb(ManagedImage {
-                    data: new_img,
-                    tile_offset: img.tile_offset.clone(),
-                    plane: img.plane.clone(),
-                    dimensionality: img.dimensionality,
-                })
-            }
-            ImageContainer::U32(img) => {
-                let new_img = kornia_image::Image::from_size_val(img.size(), 0u32)
-                    .expect("Failed to allocate scratch buffer");
-                ImageContainer::U32(ManagedImage {
-                    data: new_img,
-                    tile_offset: img.tile_offset.clone(),
-                    plane: img.plane.clone(),
-                    dimensionality: img.dimensionality,
-                })
-            }
-        }
-    }
-
-    /// Returns the dimensions of the underlying image.
-    pub fn size(&self) -> ImageSize {
-        match self {
-            Self::F32Gray(img) => img.size(),
-            Self::F32Rgb(img) => img.size(),
-            Self::U32(img) => img.size(),
-        }
-    }
-
-    pub fn nr_color_channels(&self) -> usize {
-        match self {
-            Self::F32Gray(_img) => 1,
-            Self::F32Rgb(_img) => 3,
-            Self::U32(_img) => 1,
-        }
-    }
-
-    pub fn as_f32_slice(&self) -> Option<&[f32]> {
-        match self {
-            Self::F32Gray(img) => Some(img.as_slice()),
-            Self::F32Rgb(img) => Some(img.as_slice()),
-            Self::U32(_) => None,
-        }
-    }
-
-    pub fn get_image_memory_usage(&self) -> usize {
-        match self {
-            Self::F32Gray(img) => img.size().height * img.size().width * 4,
-            Self::F32Rgb(img) => img.size().height * img.size().width * 12,
-            Self::U32(img) => img.size().height * img.size().width * 4,
-        }
-    }
-
-    pub fn tile_offset(&self) -> Point2d {
-        match self {
-            Self::F32Gray(img) => return img.tile_offset,
-            Self::F32Rgb(img) => return img.tile_offset,
-            Self::U32(img) => return img.tile_offset,
-        }
-    }
-
-    pub fn plane(&self) -> Option<ImagePlane> {
-        match self {
-            Self::F32Gray(img) => return img.plane,
-            Self::F32Rgb(img) => return img.plane,
-            Self::U32(img) => return img.plane,
-        }
-    }
-
-    pub fn dimensionality(&self) -> ImageDimensionality {
-        match self {
-            Self::F32Gray(img) => img.dimensionality,
-            Self::F32Rgb(img) => img.dimensionality,
-            Self::U32(img) => img.dimensionality,
-        }
-    }
-}
-
-impl<T, const C: usize> ManagedImage<T, C> {
-    /// The size of one plane - of a planar image its whole size.
-    pub fn plane_size(&self) -> ImageSize {
-        let size = self.data.size();
-        ImageSize {
-            width: size.width,
-            height: size.height / self.dimensionality.depth() as usize,
-        }
-    }
-
-    /// The samples of plane `z` (counted from the image's first plane).
-    pub fn plane_slice(&self, z: usize) -> &[T] {
-        let len = self.plane_size().width * self.plane_size().height * C;
-        &self.data.as_slice()[z * len..(z + 1) * len]
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -640,13 +464,13 @@ impl ImageReader {
         };
         Ok(match channels {
             3 => ImageContainer::F32Rgb(ManagedImage {
-                data: Image::new(stacked, data).map_err(InternalErrors::from_kornia)?,
+                data: Image::new(stacked, data)?,
                 tile_offset,
                 plane,
                 dimensionality,
             }),
             _ => ImageContainer::F32Gray(ManagedImage {
-                data: Image::new(stacked, data).map_err(InternalErrors::from_kornia)?,
+                data: Image::new(stacked, data)?,
                 tile_offset,
                 plane,
                 dimensionality,
@@ -680,7 +504,7 @@ impl ImageReader {
         };
         let plane = Some(*plane);
         if channels == 3 {
-            let data = Image::<f32, 3>::new(size, data).map_err(InternalErrors::from_kornia)?;
+            let data = Image::<f32, 3>::new(size, data)?;
             return Ok(ImageContainer::F32Rgb(ManagedImage {
                 data,
                 tile_offset,
@@ -688,7 +512,7 @@ impl ImageReader {
                 dimensionality: ImageDimensionality::Planar,
             }));
         }
-        let data = Image::<f32, 1>::new(size, data).map_err(InternalErrors::from_kornia)?;
+        let data = Image::<f32, 1>::new(size, data)?;
         Ok(ImageContainer::F32Gray(ManagedImage {
             data,
             tile_offset,

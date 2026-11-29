@@ -1,5 +1,10 @@
 //! # image_container
 //!
+//! An image with where it lies in the source (`ManagedImage`: pixels plus
+//! tile offset, plane and dimensionality) and which pixel type it has
+//! (`ImageContainer`, with `ImageTypeMarker` to create and unwrap the
+//! variants generically).
+//!
 //! **Author:** Joachim Danmayr
 //! **Date:** 2026-06-05
 //!
@@ -8,13 +13,13 @@
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
 use crate::ImageDimensionality;
+use crate::ImagePlane;
+use crate::image::Image;
+use crate::image::ImageSize;
 use crate::image::Point2d;
-use crate::{
-    ImagePlane,
-    image::{ImageContainer, ManagedImage},
-};
 use evanalyzer_cfg::core_types::InternalErrors;
-use kornia_image::Image;
+use std::ops::Deref;
+use std::ops::DerefMut;
 
 pub struct F32Gray;
 pub struct F32Rgb;
@@ -24,13 +29,13 @@ pub trait ImageTypeMarker: 'static {
 
     // Allows us to create the image without knowing the concrete type inside the function
     fn create_image(
-        size: kornia_image::ImageSize,
+        size: crate::image::ImageSize,
         tile_offset: Point2d,
         plane: ImagePlane,
     ) -> Result<Self::ImageRef, InternalErrors>;
 
     fn create_container(
-        size: kornia_image::ImageSize,
+        size: crate::image::ImageSize,
         tile_offset: Point2d,
         plane: ImagePlane,
     ) -> Result<ImageContainer, InternalErrors>;
@@ -52,7 +57,7 @@ impl ImageTypeMarker for F32Gray {
     type ImageRef = ManagedImage<f32, 1>;
 
     fn create_image(
-        size: kornia_image::ImageSize,
+        size: crate::image::ImageSize,
         tile_offset: Point2d,
         plane: ImagePlane,
     ) -> Result<Self::ImageRef, InternalErrors> {
@@ -66,12 +71,11 @@ impl ImageTypeMarker for F32Gray {
     }
 
     fn create_container(
-        size: kornia_image::ImageSize,
+        size: crate::image::ImageSize,
         tile_offset: Point2d,
         plane: ImagePlane,
     ) -> Result<ImageContainer, InternalErrors> {
-        let img = Image::<f32, 1>::new(size, vec![0f32; size.width * size.height])
-            .map_err(InternalErrors::from_kornia)?;
+        let img = Image::<f32, 1>::new(size, vec![0f32; size.width * size.height])?;
         Ok(ImageContainer::F32Gray(ManagedImage {
             data: img,
             tile_offset,
@@ -109,7 +113,7 @@ impl ImageTypeMarker for F32Rgb {
     type ImageRef = ManagedImage<f32, 3>;
 
     fn create_image(
-        size: kornia_image::ImageSize,
+        size: crate::image::ImageSize,
         tile_offset: Point2d,
         plane: ImagePlane,
     ) -> Result<Self::ImageRef, InternalErrors> {
@@ -123,12 +127,11 @@ impl ImageTypeMarker for F32Rgb {
     }
 
     fn create_container(
-        size: kornia_image::ImageSize,
+        size: crate::image::ImageSize,
         tile_offset: Point2d,
         plane: ImagePlane,
     ) -> Result<ImageContainer, InternalErrors> {
-        let img = Image::<f32, 3>::new(size, vec![0f32; size.width * size.height * 3])
-            .map_err(InternalErrors::from_kornia)?;
+        let img = Image::<f32, 3>::new(size, vec![0f32; size.width * size.height * 3])?;
         Ok(ImageContainer::F32Rgb(ManagedImage {
             data: img,
             tile_offset,
@@ -162,12 +165,186 @@ impl ImageTypeMarker for F32Rgb {
     }
 }
 
+#[derive(Clone)]
+pub struct ManagedImage<T, const C: usize> {
+    pub data: Image<T, C>,
+    /// The x/y offset from the top left of the tile which was loaded
+    pub tile_offset: Point2d,
+    /// Image plane info this image was extracted from - of a volume, its
+    /// first plane.
+    pub plane: Option<ImagePlane>,
+    /// One plane or a volume. A volume's planes lie one below the other in
+    /// `data` (z-major): `data` is `depth` planes high.
+    pub dimensionality: ImageDimensionality,
+    ///// The size of the original image (not the tile)
+    //pub full_image_size: ImageSize,
+    ///// Image bit depth: 8, 16, 32
+    //pub nr_bits: u8,
+    //// Sizes of the image pixels in nm
+    //pub pixel_sizes: PixelSizes,
+}
+
+impl<T, const C: usize> Deref for ManagedImage<T, C> {
+    type Target = Image<T, C>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.data
+    }
+}
+
+impl<T, const C: usize> DerefMut for ManagedImage<T, C> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.data
+    }
+}
+
+#[derive(Clone)]
+pub enum ImageContainer {
+    F32Gray(ManagedImage<f32, 1>),
+    F32Rgb(ManagedImage<f32, 3>),
+    U32(ManagedImage<u32, 1>),
+}
+
+impl std::fmt::Debug for ImageContainer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::F32Gray(img) => f
+                .debug_struct("F32Gray")
+                .field("width", &img.width())
+                .field("height", &img.height())
+                .field("channels", &1)
+                .finish(),
+            Self::F32Rgb(img) => f
+                .debug_struct("F32Rgb")
+                .field("width", &img.width())
+                .field("height", &img.height())
+                .field("channels", &3)
+                .finish(),
+            Self::U32(img) => f
+                .debug_struct("U32")
+                .field("width", &img.width())
+                .field("height", &img.height())
+                .field("channels", &1)
+                .finish(),
+        }
+    }
+}
+
+impl ImageContainer {
+    pub fn clone_empty(&self) -> Self {
+        match self {
+            ImageContainer::F32Gray(img) => {
+                let new_img = crate::image::Image::filled(img.size(), 0.0);
+                ImageContainer::F32Gray(ManagedImage {
+                    data: new_img,
+                    tile_offset: img.tile_offset.clone(),
+                    plane: img.plane.clone(),
+                    dimensionality: img.dimensionality,
+                })
+            }
+            ImageContainer::F32Rgb(img) => {
+                let new_img = crate::image::Image::filled(img.size(), 0.0);
+                ImageContainer::F32Rgb(ManagedImage {
+                    data: new_img,
+                    tile_offset: img.tile_offset.clone(),
+                    plane: img.plane.clone(),
+                    dimensionality: img.dimensionality,
+                })
+            }
+            ImageContainer::U32(img) => {
+                let new_img = crate::image::Image::filled(img.size(), 0u32);
+                ImageContainer::U32(ManagedImage {
+                    data: new_img,
+                    tile_offset: img.tile_offset.clone(),
+                    plane: img.plane.clone(),
+                    dimensionality: img.dimensionality,
+                })
+            }
+        }
+    }
+
+    /// Returns the dimensions of the underlying image.
+    pub fn size(&self) -> ImageSize {
+        match self {
+            Self::F32Gray(img) => img.size(),
+            Self::F32Rgb(img) => img.size(),
+            Self::U32(img) => img.size(),
+        }
+    }
+
+    pub fn nr_color_channels(&self) -> usize {
+        match self {
+            Self::F32Gray(_img) => 1,
+            Self::F32Rgb(_img) => 3,
+            Self::U32(_img) => 1,
+        }
+    }
+
+    pub fn as_f32_slice(&self) -> Option<&[f32]> {
+        match self {
+            Self::F32Gray(img) => Some(img.as_slice()),
+            Self::F32Rgb(img) => Some(img.as_slice()),
+            Self::U32(_) => None,
+        }
+    }
+
+    pub fn get_image_memory_usage(&self) -> usize {
+        match self {
+            Self::F32Gray(img) => img.size().height * img.size().width * 4,
+            Self::F32Rgb(img) => img.size().height * img.size().width * 12,
+            Self::U32(img) => img.size().height * img.size().width * 4,
+        }
+    }
+
+    pub fn tile_offset(&self) -> Point2d {
+        match self {
+            Self::F32Gray(img) => img.tile_offset,
+            Self::F32Rgb(img) => img.tile_offset,
+            Self::U32(img) => img.tile_offset,
+        }
+    }
+
+    pub fn plane(&self) -> Option<ImagePlane> {
+        match self {
+            Self::F32Gray(img) => img.plane,
+            Self::F32Rgb(img) => img.plane,
+            Self::U32(img) => img.plane,
+        }
+    }
+
+    pub fn dimensionality(&self) -> ImageDimensionality {
+        match self {
+            Self::F32Gray(img) => img.dimensionality,
+            Self::F32Rgb(img) => img.dimensionality,
+            Self::U32(img) => img.dimensionality,
+        }
+    }
+}
+
+impl<T, const C: usize> ManagedImage<T, C> {
+    /// The size of one plane - of a planar image its whole size.
+    pub fn plane_size(&self) -> ImageSize {
+        let size = self.data.size();
+        ImageSize {
+            width: size.width,
+            height: size.height / self.dimensionality.depth() as usize,
+        }
+    }
+
+    /// The samples of plane `z` (counted from the image's first plane).
+    pub fn plane_slice(&self, z: usize) -> &[T] {
+        let plane = self.plane_size();
+        let len = plane.width * plane.height * C;
+        &self.data.as_slice()[z * len..(z + 1) * len]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn test_size() -> kornia_image::ImageSize {
-        kornia_image::ImageSize {
+    fn test_size() -> crate::image::ImageSize {
+        crate::image::ImageSize {
             width: 4,
             height: 3,
         }
@@ -177,7 +354,7 @@ mod tests {
         ImagePlane { z: 1, c: 2, t: 3 }
     }
 
-    fn u32_container(size: kornia_image::ImageSize) -> ImageContainer {
+    fn u32_container(size: crate::image::ImageSize) -> ImageContainer {
         ImageContainer::U32(ManagedImage {
             data: Image::<u32, 1>::new(size, vec![0u32; size.width * size.height]).unwrap(),
             tile_offset: Point2d { x: 0, y: 0 },

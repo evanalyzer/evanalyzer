@@ -21,7 +21,7 @@ use crate::{
 };
 
 /// Instance segmentation with a pretrained StarDist 2D model, from an
-/// EVAnalyzer model file (`.evanet`, converted once from StarDist's own,
+/// EVAnalyzer model file (`.safetensors`, converted once from StarDist's own,
 /// e.g. `2D_versatile_fluo` - `crates/nn`).
 ///
 /// For each grid cell the model gives the probability of an object's centre
@@ -42,7 +42,7 @@ use crate::{
     display_name = "AI Stardist Segmentation"
 )]
 pub struct Stardist {
-    /// The StarDist model file (EVAnalyzer's `.evanet` or `.safetensors`).
+    /// The StarDist model file (EVAnalyzer's `.safetensors`).
     #[cmdsmeta(file_extensions = NN_MODEL_EXTENSIONS)]
     pub model_path: PathBuf,
 
@@ -177,7 +177,7 @@ impl ImageAlgorithm for Stardist {
 #[allow(clippy::erasing_op, clippy::identity_op)]
 mod tests {
     use super::*;
-    use kornia_image::{Image, ImageSize};
+    use crate::image::{Image, ImageSize};
 
     fn stardist(probability_threshold: f32, nms_threshold: f32) -> Stardist {
         Stardist {
@@ -203,7 +203,7 @@ mod tests {
     #[test]
     fn execute_runs_the_model_file_and_writes_instances() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("stardist.evanet");
+        let path = dir.path().join("stardist.safetensors");
         let config = evanalyzer_nn::test_support::tiny_stardist_config([2, 2]);
         std::fs::write(&path, evanalyzer_nn::test_support::stardist_file(&config)).unwrap();
         let (w, h) = (64, 48);
@@ -232,7 +232,7 @@ mod tests {
     fn execute_errors_when_the_model_path_does_not_exist() {
         let dir = tempfile::tempdir().unwrap();
         let cmd = Stardist {
-            model_path: dir.path().join("missing.evanet"),
+            model_path: dir.path().join("missing.safetensors"),
             ..stardist(0.5, 0.3)
         };
         let mut ctx = gray_ctx(2, 2, vec![0.0; 4]);
@@ -249,7 +249,7 @@ mod tests {
     fn a_wrong_model_file_names_the_step_that_runs_it() {
         use evanalyzer_nn::model::unet::Preprocessing;
         let dir = tempfile::tempdir().unwrap();
-        let unet = dir.path().join("shark.evanet");
+        let unet = dir.path().join("shark.safetensors");
         let unet_file = evanalyzer_nn::test_support::unet_file(
             evanalyzer_nn::test_support::tiny_unet_config(),
             Preprocessing::None,
@@ -267,11 +267,11 @@ mod tests {
         };
         let wrong = run(unet);
         assert!(
-            wrong.contains("AI Stardist Segmentation: shark.evanet is a U-Net model")
+            wrong.contains("AI Stardist Segmentation: shark.safetensors is a U-Net model")
                 && wrong.contains("Use the step AI UNet Segmentation"),
             "{wrong}"
         );
-        let missing = run(dir.path().join("missing.evanet"));
+        let missing = run(dir.path().join("missing.safetensors"));
         assert!(
             missing.contains("The model file can't be read"),
             "{missing}"

@@ -15,7 +15,7 @@ use crate::editor::ai_learning_features::{
 use crate::{
     AiLearningState, AiTrainingSettingsSlint, AppWindow, BrightnessRowSlint, ChannelChipSlint,
     ChannelState, ClassSelectionRowSlint, DialogType, FeatureGridRowSlint, GlobalAppState,
-    ToggleRowSlint, TrainingImageRowSlint, TrainingObjectRowSlint,
+    ToggleRowSlint, TrainingObjectRowSlint,
 };
 use evanalyzer_app::jobs::CancelHandle;
 use evanalyzer_app::project::ImageEntryExt;
@@ -34,6 +34,7 @@ use evanalyzer_cfg::settings::ai_learning_settings::{
     RandomForestSettings, SplitCriterion,
 };
 use evanalyzer_cfg::settings::classification_settings::Class;
+use evanalyzer_cfg::settings::images_settings::TrainingRole;
 use evanalyzer_cfg::settings::meta_data::MetaData;
 use evanalyzer_cfg::settings::object_settings::ObjectMetricSettings;
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
@@ -47,6 +48,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// A class with fewer examples than this gets a hint (it still trains).
+mod deep_learning;
+mod training_images;
+
 const FEW_EXAMPLES: i32 = 5;
 
 /// The feature tables the panel shows, kept here (Slint gets copies).
@@ -73,6 +77,13 @@ pub struct AiLearningController {
     /// The model last trained and saved, with what it learned - for "Add to
     /// pipeline".
     last_model: std::sync::Mutex<Option<(PathBuf, AiLearningClassifierSettings)>>,
+    /// The network last trained and saved, with its spot class and channels
+    /// - for "Add to pipeline" on the Deep-Learning tab.
+    last_network: std::sync::Mutex<Option<deep_learning::TrainedSpotNet>>,
+    /// The running network training's "Stop and keep best".
+    training_stop: std::sync::Mutex<Option<CancelHandle>>,
+    /// The backend was asked for its GPU (once, for the Deep-Learning tab).
+    gpu_looked_up: std::sync::atomic::AtomicBool,
 }
 
 impl AiLearningController {
@@ -82,6 +93,9 @@ impl AiLearningController {
             app_state,
             training_cancel_flag: std::sync::Mutex::new(None),
             last_model: std::sync::Mutex::new(None),
+            last_network: std::sync::Mutex::new(None),
+            training_stop: std::sync::Mutex::new(None),
+            gpu_looked_up: std::sync::atomic::AtomicBool::new(false),
             features: std::sync::Mutex::new(Features {
                 pixel: PixelFeatureTable::preset(Preset::Recommended),
                 channels: Vec::new(),
@@ -254,13 +268,8 @@ impl AiLearningController {
         ui.global::<AiLearningState>()
             .on_class_selection_changed(move || {
                 manager.sync_readiness_to_slint();
-            });
-
-        let manager = self.clone();
-        ui.global::<AiLearningState>()
-            .on_toggle_image_selected(move |index| {
-                manager.toggle_image_selected(index);
-                manager.sync_training_objects_to_slint();
+                // Another tab: the classifiers leave validation images out.
+                manager.sync_training_images_section();
             });
 
         let manager = self.clone();
@@ -298,8 +307,14 @@ impl AiLearningController {
         let manager = self.clone();
         ui.global::<AiLearningState>()
             .on_train_clicked(move |settings, class_selection| {
-                manager.train(settings, class_selection);
+                if settings.mode == 2 {
+                    manager.train_network(settings.model_name.trim().to_string());
+                } else {
+                    manager.train(settings, class_selection);
+                }
             });
+        self.attach_deep_learning_callbacks(&ui);
+        self.attach_training_images_callbacks(&ui);
     }
 
     // -- Features ----------------------------------------------------------
@@ -480,18 +495,6 @@ impl AiLearningController {
     }
 
     // -- Training data source / labeling -----------------------------------
-
-    fn toggle_image_selected(self: &Arc<Self>, index: i32) {
-        let Some(ui) = self.ui.upgrade() else {
-            return;
-        };
-        let state = ui.global::<AiLearningState>();
-        let mut rows: Vec<TrainingImageRowSlint> = state.get_training_images().iter().collect();
-        if let Some(row) = rows.get_mut(index as usize) {
-            row.selected = !row.selected;
-        }
-        state.set_training_images(ModelRc::new(VecModel::from(rows)));
-    }
 
     fn assign_object_class(self: &Arc<Self>, row_index: i32, class_index: i32) {
         let Some(ui) = self.ui.upgrade() else {
@@ -777,11 +780,16 @@ impl AiLearningController {
             z_stack_handling,
         };
 
+        let Some(images) = self.chosen_images() else {
+            self.set_training_status("Open an image to train on it.", true);
+            return;
+        };
         let classifier_settings = ai_settings.classifier.clone();
         let training = match self.app_state.backend().start_training(TrainingRequest {
             project: project_settings,
             settings: ai_settings,
             pixel_params,
+            images,
             save_to: Some(evanalyzer_app::training::ModelDestination {
                 project_dir: project_dir.clone(),
                 model_name: model_name.clone(),
@@ -826,7 +834,7 @@ impl AiLearningController {
                 Ok(classifier) => {
                     let stats_line = stats
                         .as_ref()
-                        .map(format_training_stats)
+                        .map(evanalyzer_app::training::describe_training_stats)
                         .unwrap_or_default();
                     match evanalyzer_app::ai::learning::save_trained_model(
                         manager.app_state.backend().files(),
@@ -897,6 +905,13 @@ impl AiLearningController {
     /// `pipeline_for_model`) - one undo step; the pipelines panel shows and
     /// selects it, the auto preview runs it.
     fn add_to_pipeline(self: &Arc<Self>) {
+        let deep_learning = self
+            .ui
+            .upgrade()
+            .is_some_and(|ui| ui.global::<AiLearningState>().get_settings().mode == 2);
+        if deep_learning {
+            return self.add_network_to_pipeline();
+        }
         let Some((model, classifier)) = self.last_model.lock().expect("Poisoned").clone() else {
             return;
         };
@@ -937,6 +952,16 @@ impl AiLearningController {
     }
 
     fn set_training_status(self: &Arc<Self>, message: &str, is_error: bool) {
+        self.set_training_status_marked(message, is_error, false);
+    }
+
+    /// [`Self::set_training_status`], `is_warning`: in the warning colour.
+    fn set_training_status_marked(
+        self: &Arc<Self>,
+        message: &str,
+        is_error: bool,
+        is_warning: bool,
+    ) {
         let message = message.to_owned();
         let ui_weak = self.ui.clone();
         if let Err(e) = crate::helper::ui_thread::invoke_from_event_loop(move || {
@@ -944,6 +969,7 @@ impl AiLearningController {
                 let state = ui.global::<AiLearningState>();
                 state.set_training_status(message.into());
                 state.set_training_status_is_error(is_error);
+                state.set_training_status_is_warning(is_warning);
             }
         }) {
             warn!("Failed to update training status: {e}");
@@ -976,9 +1002,10 @@ impl AiLearningController {
         self.sync_class_names_to_slint();
         self.sync_channel_names_to_slint();
         self.sync_features_to_slint(keep);
-        self.sync_training_images_to_slint(keep);
+        self.sync_training_images_section();
         self.sync_training_objects_to_slint();
         self.sync_class_selection_to_slint(keep);
+        self.sync_deep_learning_to_slint();
     }
 
     pub fn sync_class_names_to_slint(self: &Arc<Self>) {
@@ -995,9 +1022,16 @@ impl AiLearningController {
                 .iter()
                 .map(|c| c.name.clone().into())
                 .collect();
+            let colors: Vec<slint::Color> = project
+                .classification
+                .classes()
+                .iter()
+                .map(|c| slint::Color::from_argb_encoded(c.color | 0xff00_0000))
+                .collect();
             drop(project);
-            ui.global::<AiLearningState>()
-                .set_class_names(ModelRc::new(VecModel::from(names)));
+            let state = ui.global::<AiLearningState>();
+            state.set_class_names(ModelRc::new(VecModel::from(names)));
+            state.set_class_colors(ModelRc::new(VecModel::from(colors)));
         }) {
             warn!("Failed to sync AI classifier class names to Slint: {}", e);
         }
@@ -1017,13 +1051,23 @@ impl AiLearningController {
             };
             let project = app_state.get_project();
             let used = evanalyzer_app::ai::learning::used_object_classes(&project.settings);
-            // Hand-drawn objects per class, and the images that have any.
+            // Hand-drawn objects per class on the images a training learns
+            // from, and how many of those images have any.
             let mut counts: std::collections::HashMap<_, i32> = std::collections::HashMap::new();
             let mut annotated_images = 0;
             let mut examples = 0;
             let mut current_annotated = false;
             let current = project.get_current_rel_image_path_cloned();
+            let chosen = training_images::chosen_images(
+                ui.global::<AiLearningState>().get_only_this_image(),
+                current.clone(),
+            );
             for (path, image) in project.images.list.iter() {
+                // Only what a training learns from.
+                if chosen.as_ref().and_then(|c| c.role(path, image)) != Some(TrainingRole::Training)
+                {
+                    continue;
+                }
                 let mut any = false;
                 for series in image.series.values() {
                     for object in &series.objects {
@@ -1094,6 +1138,10 @@ impl AiLearningController {
             state.set_readiness_tone(tone);
             // Pixel or object classifier: the feature count says which.
             manager.push_features_to_slint();
+            // The Deep-Learning tab has its own.
+            if state.get_settings().mode == 2 {
+                manager.sync_deep_learning_to_slint();
+            }
         }) {
             warn!("Failed to sync AI classifier readiness to Slint: {}", e);
         }
@@ -1109,81 +1157,14 @@ impl AiLearningController {
             let Some(ui) = ui_weak.upgrade() else {
                 return;
             };
-            let names: Vec<slint::SharedString> = ui
-                .global::<ChannelState>()
-                .get_channels()
-                .iter()
-                .map(|c| c.name.clone())
-                .collect();
-            ui.global::<AiLearningState>()
-                .set_channel_names(ModelRc::new(VecModel::from(names)));
+            let channels = ui.global::<ChannelState>().get_channels();
+            let names: Vec<slint::SharedString> = channels.iter().map(|c| c.name.clone()).collect();
+            let colors: Vec<slint::Color> = channels.iter().map(|c| c.color).collect();
+            let state = ui.global::<AiLearningState>();
+            state.set_channel_names(ModelRc::new(VecModel::from(names)));
+            state.set_channel_colors(ModelRc::new(VecModel::from(colors)));
         }) {
             warn!("Failed to sync AI classifier channel names to Slint: {}", e);
-        }
-    }
-
-    pub fn sync_training_images_to_slint(self: &Arc<Self>, keep: bool) {
-        let ui_weak = self.ui.clone();
-        let app_state = self.app_state.clone();
-        if let Err(e) = crate::helper::ui_thread::invoke_from_event_loop(move || {
-            let Some(ui) = ui_weak.upgrade() else {
-                return;
-            };
-            let project = app_state.get_project();
-            // `images.list` is keyed by path *relative* to `images.root` -
-            // `get_current_image_path_cloned` returns the *absolute* path
-            // (see its doc comment vs. `get_current_rel_image_path_cloned`'s),
-            // so comparing against it directly here would never match,
-            // letting the current image sneak into "other images" too.
-            let current_path = project.get_current_rel_image_path_cloned();
-            let ticked: std::collections::HashSet<slint::SharedString> = if keep {
-                ui.global::<AiLearningState>()
-                    .get_training_images()
-                    .iter()
-                    .filter(|row| row.selected)
-                    .map(|row| row.path)
-                    .collect()
-            } else {
-                Default::default()
-            };
-
-            let rows: Vec<TrainingImageRowSlint> = project
-                .images
-                .list
-                .iter()
-                .filter(|(path, _)| Some((*path).clone()) != current_path)
-                .map(|(path, entry)| {
-                    let annotated = entry
-                        .series
-                        .get(&entry.active_series(&project.images.settings))
-                        .map(|s| {
-                            s.objects
-                                .iter()
-                                .filter(|o| !o.object_class.is_empty())
-                                .count()
-                        })
-                        .unwrap_or(0);
-                    TrainingImageRowSlint {
-                        name: path
-                            .file_name()
-                            .map(|n| n.to_string_lossy().into_owned())
-                            .unwrap_or_default()
-                            .into(),
-                        path: path.to_string_lossy().to_string().into(),
-                        selected: ticked.contains(path.to_string_lossy().as_ref()),
-                        annotated_object_count: annotated as i32,
-                    }
-                })
-                .collect();
-            drop(project);
-
-            ui.global::<AiLearningState>()
-                .set_training_images(ModelRc::new(VecModel::from(rows)));
-        }) {
-            warn!(
-                "Failed to sync AI classifier training images to Slint: {}",
-                e
-            );
         }
     }
 
@@ -1195,13 +1176,7 @@ impl AiLearningController {
                 return;
             };
             let state = ui.global::<AiLearningState>();
-            let selected_other_images: Vec<PathBuf> = state
-                .get_training_images()
-                .iter()
-                .filter(|row| row.selected)
-                .map(|row| PathBuf::from(row.path.as_str()))
-                .collect();
-
+            let only_this_image = state.get_only_this_image();
             let project = app_state.get_project();
             let classes = project.classification.classes().clone();
             // Must be the *relative* path - it becomes `TrainingObjectRowSlint::image_path`,
@@ -1218,8 +1193,14 @@ impl AiLearningController {
                     push_object_rows(&mut rows, path, objects, &classes);
                 }
             }
-            for path in &selected_other_images {
-                if let Some(entry) = project.images.list.get(path) {
+            // Then those of the other images it learns from.
+            if !only_this_image {
+                for (path, entry) in project.images.list.iter() {
+                    if Some(path) == current_path.as_ref()
+                        || entry.review.training != Some(TrainingRole::Training)
+                    {
+                        continue;
+                    }
                     let active = entry.active_series(&project.images.settings);
                     if let Some(series) = entry.series.get(&active) {
                         push_object_rows(&mut rows, path, &series.objects, &classes);
@@ -1271,6 +1252,14 @@ fn examples_summary(images: i32, current: bool, examples: i32) -> String {
 /// The footer's hint for the ticked classes: (text, tone - 0 can't train
 /// yet, 1 trains but weak, 2 ready).
 fn readiness(rows: &[ClassSelectionRowSlint], images: i32) -> (String, i32) {
+    if images == 0 {
+        return (
+            "Not yet: no examples on the images to train on – mark images for training in the \
+             images list and draw examples on them."
+                .into(),
+            0,
+        );
+    }
     let ticked: Vec<&ClassSelectionRowSlint> = rows.iter().filter(|r| r.selected).collect();
     let with_examples = ticked.iter().filter(|r| r.count > 0).count();
     if with_examples < 2 {
@@ -1562,8 +1551,9 @@ fn describe_training_progress(event: &TrainingProgressEvent) -> Option<String> {
             total_epochs,
             train_loss,
             val_loss,
+            held_back,
         } => {
-            let line = match val_loss {
+            let mut line = match val_loss {
                 Some(v) => format!(
                     "Epoch {}/{total_epochs} - train loss {train_loss:.4}, validation loss {v:.4}",
                     epoch + 1
@@ -1573,63 +1563,23 @@ fn describe_training_progress(event: &TrainingProgressEvent) -> Option<String> {
                     epoch + 1
                 ),
             };
+            // A network's check: what a user can judge, unlike a loss.
+            if let Some(h) = held_back {
+                line.push_str(&format!(
+                    " - held back: found {} of {}, {} wrongly",
+                    h.matched,
+                    h.annotated,
+                    h.found - h.matched
+                ));
+            }
             info!("{line}");
             Some(line)
         }
+        // Shown on the image, not in the banner.
+        TrainingProgressEvent::BestSpots { .. } => None,
         TrainingProgressEvent::Finished { stats } => {
             info!("Training finished: {stats:?}");
             None
-        }
-    }
-}
-
-/// Formats `TrainingStats` for the dialog's post-training banner - one line
-/// per backend, since each carries different numbers.
-fn format_training_stats(stats: &evanalyzer_cfg::core_types::TrainingStats) -> String {
-    use evanalyzer_cfg::core_types::TrainingStats;
-    match stats {
-        TrainingStats::RandomForest { n_trees, n_samples } => {
-            format!("{n_trees} tree(s), trained on {n_samples} sample(s).")
-        }
-        TrainingStats::Knn { k, n_samples } => {
-            format!("k={k}, trained on {n_samples} sample(s).")
-        }
-        TrainingStats::Mlp {
-            epochs_run,
-            total_epochs,
-            final_train_loss,
-            final_val_loss,
-            best_val_loss,
-            best_val_epoch,
-        } => {
-            let mut line = format!(
-                "{epochs_run}/{total_epochs} epoch(s), final train loss {final_train_loss:.4}"
-            );
-            let (Some(final_val), Some(best_val), Some(best_epoch)) =
-                (final_val_loss, best_val_loss, best_val_epoch)
-            else {
-                line.push('.');
-                return line;
-            };
-            line.push_str(&format!(", validation loss {final_val:.4}"));
-            // A validation loss that ended up meaningfully worse than the
-            // best epoch seen, well before the end of training, is the
-            // classic overfitting signature - flag it rather than making
-            // the user compare the numbers themselves. 5%/20% are rough
-            // thresholds, not derived from anything - just "clearly worse"
-            // and "stopped improving with training to spare".
-            let epochs_since_best = epochs_run.saturating_sub(*best_epoch);
-            let regressed = *final_val > *best_val * 1.05;
-            let early = *epochs_run > 0 && epochs_since_best as f64 > *total_epochs as f64 * 0.2;
-            if regressed && early {
-                line.push_str(&format!(
-                    " - possible overfitting: best validation loss {best_val:.4} was at epoch {}, {epochs_since_best} epoch(s) before the end.",
-                    *best_epoch + 1
-                ));
-            } else {
-                line.push('.');
-            }
-            line
         }
     }
 }
@@ -1856,35 +1806,6 @@ mod tests {
     }
 
     #[test]
-    fn attach_callbacks_toggle_image_selected_flips_only_the_given_row() {
-        let ui = test_ui_window();
-        let controller =
-            make_controller_with_ui(ui.as_weak(), crate::editor::test_support::test_ui_state());
-        controller.attach_callbacks();
-        let state = ui.global::<AiLearningState>();
-        state.set_training_images(ModelRc::new(VecModel::from(vec![
-            TrainingImageRowSlint {
-                name: "a".into(),
-                path: "a.tif".into(),
-                selected: false,
-                annotated_object_count: 0,
-            },
-            TrainingImageRowSlint {
-                name: "b".into(),
-                path: "b.tif".into(),
-                selected: false,
-                annotated_object_count: 0,
-            },
-        ])));
-
-        state.invoke_toggle_image_selected(1);
-
-        let rows: Vec<TrainingImageRowSlint> = state.get_training_images().iter().collect();
-        assert!(!rows[0].selected);
-        assert!(rows[1].selected);
-    }
-
-    #[test]
     fn attach_callbacks_assign_object_class_labels_the_project_object_and_updates_the_row() {
         let ui = test_ui_window();
         let mut project = project_with_one_image();
@@ -2052,7 +1973,8 @@ mod tests {
                 epoch: 0,
                 total_epochs: 10,
                 train_loss: 0.5,
-                val_loss: Some(0.25)
+                val_loss: Some(0.25),
+                held_back: None,
             })
             .unwrap(),
             "Epoch 1/10 - train loss 0.5000, validation loss 0.2500"
@@ -2062,7 +1984,8 @@ mod tests {
                 epoch: 9,
                 total_epochs: 10,
                 train_loss: 0.125,
-                val_loss: None
+                val_loss: None,
+                held_back: None,
             })
             .unwrap(),
             "Epoch 10/10 - train loss 0.1250"
@@ -2073,46 +1996,6 @@ mod tests {
             })
             .is_none()
         );
-    }
-
-    #[test]
-    fn format_training_stats_per_backend_and_flags_overfitting() {
-        use evanalyzer_cfg::core_types::TrainingStats;
-        assert_eq!(
-            format_training_stats(&TrainingStats::RandomForest {
-                n_trees: 10,
-                n_samples: 50
-            }),
-            "10 tree(s), trained on 50 sample(s)."
-        );
-        assert_eq!(
-            format_training_stats(&TrainingStats::Knn {
-                k: 5,
-                n_samples: 20
-            }),
-            "k=5, trained on 20 sample(s)."
-        );
-        let mlp = |final_val: Option<f32>, best_val: Option<f32>, best_epoch: Option<usize>| {
-            format_training_stats(&TrainingStats::Mlp {
-                epochs_run: 100,
-                total_epochs: 100,
-                final_train_loss: 0.1,
-                final_val_loss: final_val,
-                best_val_loss: best_val,
-                best_val_epoch: best_epoch,
-            })
-        };
-        assert_eq!(
-            mlp(None, None, None),
-            "100/100 epoch(s), final train loss 0.1000."
-        );
-        assert_eq!(
-            mlp(Some(0.2), Some(0.2), Some(99)),
-            "100/100 epoch(s), final train loss 0.1000, validation loss 0.2000."
-        );
-        let overfit = mlp(Some(0.5), Some(0.2), Some(10));
-        assert!(overfit.contains("possible overfitting"), "{overfit}");
-        assert!(overfit.contains("epoch 11"), "{overfit}");
     }
 
     // -- dialog sync and training, with a window -----------------------------
@@ -2147,6 +2030,14 @@ mod tests {
                 ..Default::default()
             });
         }
+        // The open image is marked for training, the other one not.
+        project
+            .images
+            .list
+            .get_mut(std::path::Path::new("img.tif"))
+            .unwrap()
+            .review
+            .training = Some(TrainingRole::Training);
         let mut other = project
             .images
             .list
@@ -2154,6 +2045,7 @@ mod tests {
             .unwrap()
             .clone();
         other.rel_path = PathBuf::from("other.tif");
+        other.review.training = None;
         for series in other.series.values_mut() {
             series.objects.truncate(1);
         }
@@ -2230,11 +2122,8 @@ mod tests {
                 .iter()
                 .all(|r| r.cells.row_count() == 1)
         );
-        // The current image is not offered as "another" image.
-        let images: Vec<TrainingImageRowSlint> = s.get_training_images().iter().collect();
-        assert_eq!(images.len(), 1);
-        assert_eq!(images[0].name, "other.tif");
-        assert_eq!(images[0].annotated_object_count, 1);
+        // The open image is marked for training, the other one not.
+        assert_eq!(s.get_images_summary(), "1 training");
         assert_eq!(s.get_training_objects().row_count(), 6);
         // Classes with labeled objects start checked.
         let selected: Vec<String> = s
@@ -2247,13 +2136,61 @@ mod tests {
         assert_eq!(s.get_training_status(), "");
     }
 
+    /// "Only this image" names the image looked at - after switching to
+    /// another one too (the list signals a project change).
     #[test]
-    fn selecting_another_image_adds_its_objects() {
+    fn only_this_image_follows_the_image_looked_at() {
         let d = opened(labeled_project());
-        d.state().invoke_toggle_image_selected(0);
+        let s = d.state();
+        s.set_only_this_image(true);
+        s.invoke_images_choice_changed();
+        drain_ui_queue();
+        assert_eq!(s.get_images_text(), "Only img.tif – whatever is marked.");
+        let other = {
+            let project = d.ui_state.get_project();
+            project
+                .images
+                .root
+                .clone()
+                .unwrap_or_default()
+                .join("other.tif")
+        };
+        d.ui_state
+            .get_project_runtime_write()
+            .set_current_image_path(&other);
+        s.invoke_project_changed();
+        drain_ui_queue();
+        assert_eq!(s.get_images_text(), "Only other.tif – whatever is marked.");
+    }
+
+    /// Marking another image for training adds its objects; "Only this
+    /// image" takes them out again.
+    #[test]
+    fn marking_another_image_adds_its_objects() {
+        let d = opened(labeled_project());
+        let mark = |role| {
+            d.ui_state
+                .get_project_write()
+                .images
+                .list
+                .get_mut(std::path::Path::new("other.tif"))
+                .unwrap()
+                .review
+                .training = role;
+        };
+        mark(Some(TrainingRole::Training));
+        d.state().invoke_images_choice_changed();
         drain_ui_queue();
         assert_eq!(d.state().get_training_objects().row_count(), 7);
-        d.state().invoke_toggle_image_selected(0);
+        assert_eq!(d.state().get_images_summary(), "2 training");
+        d.state().set_only_this_image(true);
+        d.state().invoke_images_choice_changed();
+        drain_ui_queue();
+        assert_eq!(d.state().get_training_objects().row_count(), 6);
+        assert_eq!(d.state().get_images_summary(), "this image");
+        d.state().set_only_this_image(false);
+        mark(None);
+        d.state().invoke_images_choice_changed();
         drain_ui_queue();
         assert_eq!(d.state().get_training_objects().row_count(), 6);
     }
@@ -2468,6 +2405,12 @@ mod tests {
             color: Default::default(),
             count,
         };
+        assert!(
+            readiness(&[row("Cell", 9, true), row("Spot", 9, true)], 0)
+                .0
+                .contains("mark images for training"),
+            "nothing to train on"
+        );
         assert_eq!(readiness(&[row("Cell", 9, true)], 1).1, 0, "one class");
         assert_eq!(
             readiness(&[row("Cell", 9, true), row("Spot", 9, false)], 1).1,
@@ -2648,6 +2591,98 @@ mod tests {
             s.get_training_status()
                 .starts_with("Added the pipeline 'AI · cells'")
         );
+    }
+
+    /// On the Deep-Learning tab "Add to pipeline" adds the network last
+    /// trained as an AI SpotNet step, with its class and reference channel.
+    #[test]
+    fn add_to_pipeline_on_the_deep_learning_tab_adds_a_spotnet_pipeline() {
+        let d = opened(labeled_project());
+        let s = d.state();
+        let mut settings = s.get_settings();
+        settings.mode = 2;
+        s.set_settings(settings);
+        *d.controller.last_network.lock().unwrap() = Some(deep_learning::TrainedSpotNet {
+            model: PathBuf::from("/study/models/spots.safetensors"),
+            spot_class: ObjectClass::Global(2),
+            spot_channel: 1,
+            reference_channel: Some(0),
+        });
+        let before = d.ui_state.get_project().settings.pipelines.len();
+
+        s.invoke_add_to_pipeline_clicked();
+        drain_ui_queue();
+        let project = d.ui_state.get_project();
+        let pipelines = &project.settings.pipelines;
+        assert_eq!(pipelines.len(), before + 1);
+        let added = pipelines.last().unwrap();
+        assert_eq!(added.name, "AI · spots");
+        use evanalyzer_cfg::settings::pipeline_command::PipelineCommand;
+        let Some(PipelineCommand::Spotnet(step)) = added.steps[0].command() else {
+            panic!("a SpotNet step")
+        };
+        assert_eq!(
+            step.model_path,
+            PathBuf::from("/study/models/spots.safetensors")
+        );
+        drop(project);
+        assert!(
+            s.get_training_status()
+                .starts_with("Added the pipeline 'AI · spots'")
+        );
+    }
+
+    /// The Deep-Learning tab counts only the images marked for training,
+    /// and warns about one without spots.
+    #[test]
+    fn the_deep_learning_tab_counts_the_marked_images() {
+        let d = opened(labeled_project());
+        let s = d.state();
+        let mut settings = s.get_settings();
+        settings.mode = 2;
+        s.set_settings(settings);
+        let mut dl = s.get_dl();
+        dl.objects_class = 2; // Nucleus (after Background, Cell)
+        dl.area_class = -1;
+        s.set_dl(dl);
+        s.invoke_dl_changed();
+        drain_ui_queue();
+        assert!(
+            s.get_dl_objects_text().starts_with("3 spots on 1 image"),
+            "{}",
+            s.get_dl_objects_text()
+        );
+        assert_eq!(s.get_images_warning(), "");
+
+        // The other image (one Cell, no Nucleus) marked too: no spots on it.
+        d.ui_state
+            .get_project_write()
+            .images
+            .list
+            .get_mut(std::path::Path::new("other.tif"))
+            .unwrap()
+            .review
+            .training = Some(TrainingRole::Training);
+        s.invoke_images_choice_changed();
+        drain_ui_queue();
+        assert!(
+            s.get_images_warning()
+                .starts_with("1 training image without spots"),
+            "{}",
+            s.get_images_warning()
+        );
+
+        // Nothing marked: nothing to learn from.
+        for image in d.ui_state.get_project_write().images.list.values_mut() {
+            image.review.training = None;
+        }
+        s.invoke_images_choice_changed();
+        drain_ui_queue();
+        assert_eq!(
+            s.get_readiness_text(),
+            "No image to learn from – mark images for training."
+        );
+        assert_eq!(s.get_images_summary(), "none marked");
     }
 
     #[test]

@@ -1502,12 +1502,12 @@ fn push_mask_runs(runs: &mut Vec<Run>, i: usize, rect: Rect, mask: &BitVec<u64, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::image::{Image, ImageSize};
     use crate::image::{ImageContainer, ManagedImage, Point2d};
     use crate::pipeline::pipeline::PipelineImageMeta;
     use crate::pipeline::pipeline_cache::KeptImage;
     use crate::pipeline::scope::Scope;
     use evanalyzer_cfg::core_types::ImageTile;
-    use kornia_image::{Image, ImageSize};
     use std::sync::Arc;
 
     const SIDE: usize = 64;

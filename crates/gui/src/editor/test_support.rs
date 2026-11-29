@@ -325,9 +325,9 @@ pub(crate) fn gray_container(
     width: usize,
     height: usize,
 ) -> evanalyzer_app::images::ImageContainer {
+    use evanalyzer_app::images::{Image, ImageSize};
     use evanalyzer_app::images::{ImageContainer, ManagedImage, Point2d};
     use evanalyzer_cfg::core_types::{ImageDimensionality, ImagePlane};
-    use kornia_image::{Image, ImageSize};
     let image = Image::<f32, 1>::new(ImageSize { width, height }, pixels).unwrap();
     ImageContainer::F32Gray(ManagedImage {
         data: image,

@@ -11,8 +11,8 @@ import { Places } from "../api/layout.slint";
 // tabs kept), so with a monospace font every layer lines up exactly with the
 // `TextInput` underneath. The layers come from Rust (`highlight`), as do
 // formatting, syntax check and the Tab/Enter/"}" editing helpers.
-import { InkButton, InkButtonKind, InkDialog, InkDialogFooter, InkDialogPlacement } from "../ink/ink.slint";
-import { DialogType, GlobalAppState } from "../api/state.slint";
+import { InkButton, InkButtonKind, InkDialog, InkDialogFooter, InkDialogPlacement, InkIcons } from "../ink/ink.slint";
+
 import { ScriptCommandDoc, ScriptDiagnostic, ScriptEdit, ScriptEditorState, ScriptFont, ScriptHighlight } from "../api/script_editor.slint";
 
 import { ListView } from "std-widgets.slint";
@@ -347,11 +347,16 @@ export component ScriptEditorPanel inherits InkDialog {
             // -- Syntax check --
             HorizontalLayout {
                 spacing: 6px;
-                Text {
-                    text: root.diag.ok ? "✓" : "✕";
-                    font-size: Ink.fs-body;
-                    color: root.diag.ok ? Ink.ok : Ink.err;
-                    vertical-alignment: center;
+                // Drawn: ✕ is not in the UI font (see ink/glyph.slint).
+                Rectangle {
+                    min-width: 12px;
+                    max-width: 12px;
+                    Image {
+                        width: 12px;
+                        height: 12px;
+                        source: root.diag.ok ? InkIcons.check : InkIcons.close;
+                        colorize: root.diag.ok ? Ink.ok : Ink.err;
+                    }
                 }
 
                 Text {

@@ -161,6 +161,13 @@ impl ClassificationController {
                     // The object's classes changed: so do the class counts.
                     manager.sync_classification_to_slint();
                     manager.viewport_controller.trigger_image_redraw_objects();
+                    // The last one gone: the image list's pen too.
+                    if let Some(ui) = manager.ui.upgrade() {
+                        crate::editor::images_list_controller::sync_annotation_pens(
+                            &ui,
+                            &manager.app_state,
+                        );
+                    }
                 });
 
             // Selected class changed
@@ -1287,6 +1294,36 @@ mod tests {
             manual_object.object_class.contains(&ObjectClass::Global(1)),
             "the manual object should have had the class applied"
         );
+    }
+
+    /// Deleting an image's last annotation in the object list takes the
+    /// image list's pen away (it stayed until the list was rebuilt).
+    #[test]
+    fn deleting_the_last_annotation_removes_the_image_lists_pen() {
+        let mut project = project_with_one_image();
+        project.add_object(&object_with_class(1, false));
+        project.add_object(&object_with_class(2, false));
+        let ui = test_ui_window();
+        let (ui_state, controller) = classification_on_windows(&ui, project);
+        controller.attach_callbacks();
+        let row = crate::ImageItemData {
+            path: "img.tif".into(),
+            has_annotations: true,
+            ..Default::default()
+        };
+        let list = ui.global::<crate::ImagesListState>();
+        list.set_images_list(std::rc::Rc::new(slint::VecModel::from(vec![row])).into());
+        let pen = || list.get_images_list().row_data(0).unwrap().has_annotations;
+
+        ui.global::<ObjectListState>().invoke_object_delete(1); // 1-based row
+        crate::helper::ui_thread::drain_ui_queue();
+        assert_eq!(ui_state.get_project().get_objects().unwrap().len(), 1);
+        assert!(pen(), "one annotation left");
+
+        ui.global::<ObjectListState>().invoke_object_delete(1); // row 1 again: the one left
+        crate::helper::ui_thread::drain_ui_queue();
+        assert!(ui_state.get_project().get_objects().unwrap().is_empty());
+        assert!(!pen(), "no annotation left: no pen");
     }
 
     #[test]

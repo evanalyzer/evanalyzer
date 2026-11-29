@@ -12,7 +12,7 @@
 //! warning when the file doesn't fit the step - before anything runs.
 
 use evanalyzer_cfg::settings::pipeline_command::PipelineCommand;
-use evanalyzer_nn::model::{cellpose_sam, stardist, unet};
+use evanalyzer_nn::model::{cellpose_sam, spotnet, stardist, unet};
 use evanalyzer_nn::weights::{ModelMetadata, parse_header};
 use std::path::Path;
 
@@ -29,10 +29,11 @@ pub enum ModelKind {
     UNet,
     StarDist,
     CellposeSam,
+    SpotNet,
 }
 
 impl ModelKind {
-    const ALL: [Self; 3] = [Self::UNet, Self::StarDist, Self::CellposeSam];
+    const ALL: [Self; 4] = [Self::UNet, Self::StarDist, Self::CellposeSam, Self::SpotNet];
 
     /// The kind of a model file's architecture (its `evanalyzer_arch`).
     pub fn of_arch(arch: &str) -> Option<Self> {
@@ -44,6 +45,7 @@ impl ModelKind {
             Self::UNet => unet::ARCH,
             Self::StarDist => stardist::ARCH,
             Self::CellposeSam => cellpose_sam::ARCH,
+            Self::SpotNet => spotnet::ARCH,
         }
     }
 
@@ -53,6 +55,7 @@ impl ModelKind {
             Self::UNet => "U-Net",
             Self::StarDist => "StarDist 2D",
             Self::CellposeSam => "Cellpose-SAM",
+            Self::SpotNet => "SpotNet",
         }
     }
 
@@ -62,6 +65,7 @@ impl ModelKind {
             Self::UNet => PipelineCommand::UNet(Default::default()),
             Self::StarDist => PipelineCommand::Stardist(Default::default()),
             Self::CellposeSam => PipelineCommand::Cellpose(Default::default()),
+            Self::SpotNet => PipelineCommand::Spotnet(Default::default()),
         };
         command.name().to_string()
     }
@@ -163,7 +167,7 @@ pub fn model_file_note(
         }
     };
     let Ok(metadata) = parse_header(start) else {
-        const CONVERT: &str = "EVAnalyzer runs its own .evanet files - a model from elsewhere \
+        const CONVERT: &str = "EVAnalyzer runs its own .safetensors files - a model from elsewhere \
                                (e.g. a Cellpose .pt) has to be converted once.";
         return ModelFileNote::Unusable(ModelProblem {
             heading: "Not an EVAnalyzer model".into(),
@@ -280,7 +284,11 @@ mod tests {
             ],
         );
         assert_eq!(
-            model_file_note(ModelKind::UNet, path("a/affable-shark.evanet"), Ok(&file)),
+            model_file_note(
+                ModelKind::UNet,
+                path("a/affable-shark.safetensors"),
+                Ok(&file)
+            ),
             ModelFileNote::Fits(ModelCard {
                 kind: "U-Net",
                 name: "NucleiSegmentationBoundaryModel".into(),
@@ -296,21 +304,47 @@ mod tests {
         let file = stardist_file(&tiny_stardist_config([2, 2]));
         let ModelFileNote::Fits(card) = model_file_note(
             ModelKind::StarDist,
-            path("2D_versatile_fluo.evanet"),
+            path("2D_versatile_fluo.safetensors"),
             Ok(&file),
         ) else {
             panic!("fits")
         };
         assert_eq!(card.kind, "StarDist 2D");
-        assert_eq!(card.name, "2D_versatile_fluo.evanet");
+        assert_eq!(card.name, "2D_versatile_fluo.safetensors");
         assert_eq!(card.description, "");
+    }
+
+    #[test]
+    fn a_spotnet_file_gets_its_card_and_names_its_step_elsewhere() {
+        let file = evanalyzer_nn::test_support::spotnet_file(1);
+        let ModelFileNote::Fits(card) =
+            model_file_note(ModelKind::SpotNet, path("spots.safetensors"), Ok(&file))
+        else {
+            panic!("fits")
+        };
+        assert_eq!(
+            (card.kind, card.name.as_str()),
+            ("SpotNet", "spots.safetensors")
+        );
+        let ModelFileNote::WrongKind(problem) =
+            model_file_note(ModelKind::StarDist, path("spots.safetensors"), Ok(&file))
+        else {
+            panic!("a problem")
+        };
+        assert!(
+            problem
+                .message
+                .contains("Use the step AI SpotNet Spot Detection"),
+            "{}",
+            problem.message
+        );
     }
 
     #[test]
     fn a_model_of_another_kind_names_its_step() {
         let file = unet_file(tiny_unet_config(), Preprocessing::None);
         let ModelFileNote::WrongKind(problem) =
-            model_file_note(ModelKind::StarDist, path("shark.evanet"), Ok(&file))
+            model_file_note(ModelKind::StarDist, path("shark.safetensors"), Ok(&file))
         else {
             panic!("a problem")
         };
@@ -319,10 +353,10 @@ mod tests {
             ModelProblem {
                 heading: "U-Net".into(),
                 aside: "· not for this step".into(),
-                text: "This step runs StarDist 2D models. shark.evanet is a U-Net - \
+                text: "This step runs StarDist 2D models. shark.safetensors is a U-Net - \
                        it runs in AI UNet Segmentation."
                     .into(),
-                message: "shark.evanet is a U-Net model - this step runs StarDist 2D models. \
+                message: "shark.safetensors is a U-Net model - this step runs StarDist 2D models. \
                           Use the step AI UNet Segmentation for it."
                     .into(),
             }
@@ -343,7 +377,7 @@ mod tests {
         assert_eq!(zip.heading, "Not an EVAnalyzer model");
         assert!(
             zip.text
-                .starts_with("EVAnalyzer runs its own .evanet files")
+                .starts_with("EVAnalyzer runs its own .safetensors files")
         );
         assert!(zip.message.starts_with("cpsam.pt is no EVAnalyzer model"));
         let yolo = problem(Ok(&file_with("yolo", &[])));

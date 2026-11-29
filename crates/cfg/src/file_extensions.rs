@@ -22,8 +22,8 @@ pub const MODULE_TEMPLATE_EXTENSION: &str = "evamodule";
 pub const RESULTS_FILE_EXTENSION: &str = "evadb";
 /// A classifier trained in the AI training dialog (KNN, random forest, MLP).
 pub const EVANALYZER_TRAINED_AI_MODELS: &str = "evamodel";
-/// A neural network model (StarDist, U-Net, Cellpose-SAM): a safetensors
-/// file with EVAnalyzer's metadata in `__metadata__`, comma-separated:
-/// `evanet` is EVAnalyzer's own, `safetensors` is the same file under the
-/// name model hubs (e.g. Hugging Face) expect.
-pub const NN_MODEL_EXTENSIONS: &str = "evanet,safetensors";
+/// A neural network model (SpotNet, StarDist, U-Net, Cellpose-SAM): a
+/// safetensors file with EVAnalyzer's metadata in `__metadata__` - the
+/// extension model hubs (e.g. Hugging Face) expect. What makes it one of
+/// EVAnalyzer's models is that metadata, not the name.
+pub const NN_MODEL_EXTENSIONS: &str = "safetensors";

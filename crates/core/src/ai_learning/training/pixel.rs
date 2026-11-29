@@ -18,6 +18,7 @@ use crate::algos::ImageAlgorithm;
 use crate::algos::Laplacian;
 use crate::algos::RankFilter;
 use crate::algos::StructureTensor;
+use crate::image::{Image, ImageSize};
 use crate::image::{ImageContainer, ImageReader, ImageTile, ManagedImage, ReadMode};
 use crate::memory::analysis::MAX_TILE_SIZE;
 use crate::object::Object;
@@ -34,7 +35,6 @@ use evanalyzer_cfg::settings::ai_learning_settings::{
 };
 use evanalyzer_cfg::settings::images_settings::ZStackHandling;
 use evanalyzer_cfg::settings::object_settings::ObjectMetricSettings;
-use kornia_image::{Image, ImageSize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -208,7 +208,7 @@ fn split_rgb(rgb: &ManagedImage<f32, 3>) -> Result<[Arc<ImageContainer>; 3], Int
     }
     let to_container = |values: Vec<f32>| -> Result<Arc<ImageContainer>, InternalErrors> {
         Ok(Arc::new(ImageContainer::F32Gray(ManagedImage {
-            data: Image::<f32, 1>::new(size, values).map_err(InternalErrors::from_kornia)?,
+            data: Image::<f32, 1>::new(size, values)?,
             tile_offset: rgb.tile_offset,
             plane: rgb.plane,
             dimensionality: rgb.dimensionality,
@@ -658,10 +658,10 @@ fn resolve_label(class_labels: &[PixelClassLabel], class: SegmentationClass) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::image::{Image, ImageSize};
     use evanalyzer_cfg::settings::ai_learning_settings::AiLearningBackendSettings;
     use evanalyzer_cfg::settings::ai_learning_settings::RandomForestSettings;
     use evanalyzer_cfg::settings::meta_data::MetaData;
-    use kornia_image::{Image, ImageSize};
 
     fn gray_context(width: usize, height: usize, values: Vec<f32>) -> PipelineContext {
         let img = Image::<f32, 1>::new(ImageSize { width, height }, values).unwrap();

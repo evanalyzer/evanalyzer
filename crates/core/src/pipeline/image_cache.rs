@@ -12,8 +12,8 @@ use clru::{CLruCache, CLruCacheConfig, WeightScale};
 use log::{debug, warn};
 
 use crate::image::Point2d;
+use crate::image::{Image, ImageSize};
 use crate::{ImageContainer, ImagePlane, ManagedImage, pipeline::pipeline_cache::CacheAddress};
-use kornia_image::{Image, ImageSize};
 use std::{
     collections::{HashMap, hash_map::RandomState},
     fs::File,

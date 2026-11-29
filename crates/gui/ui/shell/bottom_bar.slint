@@ -6,6 +6,7 @@
 // viewport does, zoom, and a slow renderer.
 
 import { Ink, InkIcons, InkTone, InkModeTab, InkStatusItem, InkBarSeparator, InkKbd, InkButton, InkButtonKind } from "../ink/ink.slint";
+import { InkPopupSurface } from "../ink/ink.slint";
 import { RendererState } from "../api/appearance.slint";
 import { LayoutState, WorkspaceMode } from "../api/layout.slint";
 import { ConnectionState, ImagePixelInfo } from "../api/state.slint";
@@ -43,14 +44,7 @@ component SlowDrawingItem inherits Rectangle {
         width: 380px;
         close-policy: close-on-click-outside;
 
-        body := Rectangle {
-            background: Ink.panel;
-            border-radius: Ink.radius-lg;
-            border-width: 1px;
-            border-color: Ink.border;
-            drop-shadow-blur: 24px;
-            drop-shadow-offset-y: 8px;
-            drop-shadow-color: Ink.shadow;
+        body := InkPopupSurface {
             accessible-role: groupbox;
             accessible-label: "Slow drawing";
 

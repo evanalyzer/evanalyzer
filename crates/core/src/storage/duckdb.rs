@@ -2920,6 +2920,8 @@ mod tests {
             leave_out: Some(LeaveOut {
                 reason: Some(LeaveOutReason::Artefact),
             }),
+            // Not copied into the results.
+            training: Some(evanalyzer_cfg::settings::images_settings::TrainingRole::Training),
         };
         let noted = ImageReview {
             note: "nice one".into(),

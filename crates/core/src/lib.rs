@@ -34,6 +34,7 @@ static ALLOCATOR: tests::counting_allocator::CountingAllocator =
 pub use crate::ai_devices::gpus;
 /// What an AI step's model file is - for its card in the step settings.
 pub use crate::algos::ai_segmentation::model_file;
+pub use crate::algos::libs::linear_filters::resize_nearest;
 pub use crate::job::job_generator::{check_image_paths, random_job_name};
 pub use crate::memory::analysis::{MAX_TILE_SIZE, estimate_ram_budget, recommended_parallelism};
 pub use crate::memory::cpu_ram_diagnostics;
@@ -64,6 +65,7 @@ pub use crate::image::{
     DeviceInfo, ElectronMicroscopyInfo, EnvironmentInfo, ExperimenterInfo, FilterInfo,
     LightSourceInfo,
 };
+pub use crate::image::{Image, ImageSize};
 pub use evanalyzer_cfg::core_types::ImageDimensionality;
 pub use evanalyzer_cfg::core_types::ImagePlane;
 pub use evanalyzer_cfg::core_types::ImageTile;
@@ -151,6 +153,10 @@ pub use crate::storage::{DatasetStore, DatasetValue, DatasetValueAbout};
 pub use crate::ai_learning::model::SavedClassifier;
 pub use crate::ai_learning::model::{
     load_from_file as load_classifier_from_file, save_to_file as save_classifier_to_file,
+};
+pub use crate::ai_learning::training::deep_learning::{
+    DeepLearningClasses, DeepLearningModel, DeepLearningTrainingJob, PreviewPlane, TrainedModel,
+    TrainedNetwork,
 };
 pub use crate::ai_learning::training::object::ObjectTrainingJob;
 pub use crate::ai_learning::training::pixel::PixelTrainingJob;

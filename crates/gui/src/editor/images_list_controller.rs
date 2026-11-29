@@ -41,9 +41,10 @@ pub struct ImageStates {
 
 pub struct ImagesListControllerState {
     pub image_filter_text: RwLock<String>,
-    /// The markers the list and the chip's picker are narrowed to (bit `n`
-    /// for marker `n`, see [`marker_bit`]); 0: no marker filter.
-    pub marker_filter: std::sync::atomic::AtomicU8,
+    /// What the list and the chip's picker are narrowed to (bit `n` for
+    /// marker `n`, the training and annotated bits, see [`marker_bit`]); 0:
+    /// no filter.
+    pub marker_filter: std::sync::atomic::AtomicU16,
     /// The chip picker's last search, to list it again when the marker
     /// filter changes.
     pub quick_query: RwLock<String>,
@@ -82,7 +83,7 @@ impl ImagesListController {
             image_meta_controller,
             image_controller_state: Arc::new(ImagesListControllerState {
                 image_filter_text: RwLock::new(String::new()),
-                marker_filter: std::sync::atomic::AtomicU8::new(0),
+                marker_filter: std::sync::atomic::AtomicU16::new(0),
                 quick_query: RwLock::new(String::new()),
                 by_groups: std::sync::atomic::AtomicBool::new(false),
                 collapsed_groups: Default::default(),
@@ -157,7 +158,15 @@ impl ImagesListController {
                 if let Some(ui) = ui_weak.upgrade() {
                     let object_state = ui.global::<ViewportObjectState>();
                     object_state.set_markers(slint::ModelRc::new(slint::VecModel::default()));
+                    object_state
+                        .set_training_spots(slint::ModelRc::new(slint::VecModel::default()));
                     object_state.set_object_highlight(ObjectHighlightBox::default());
+                    // Training on "only this image": the panel names the
+                    // new one (it syncs only while open).
+                    let ai = ui.global::<crate::AiLearningState>();
+                    if ai.get_only_this_image() {
+                        ai.invoke_project_changed();
+                    }
                 }
             });
 
@@ -540,6 +549,16 @@ impl ImagesListController {
                     manager.toggle_folder_skipped(PathBuf::from(folder.as_str()));
                 });
 
+            // A folder's / group's ⋯: its images' training role
+            let manager = Arc::clone(self);
+            ui.global::<ImagesListState>()
+                .on_folder_training(move |folder, role| {
+                    let role = evanalyzer_cfg::settings::images_settings::TrainingRole::from_number(
+                        i64::from(role),
+                    );
+                    manager.set_folder_training(&folder, role);
+                });
+
             // Tick every head of the open tab, or untick them all
             let manager = Arc::clone(self);
             ui.global::<ImagesListState>()
@@ -757,6 +776,64 @@ impl ImagesListController {
         }
     }
 
+    /// Gives every image of the head `head` (a folder: the images right in
+    /// it, as a skipped folder; a group: its images) the training `role` -
+    /// one undo step.
+    pub fn set_folder_training(
+        &self,
+        head: &str,
+        role: Option<evanalyzer_cfg::settings::images_settings::TrainingRole>,
+    ) {
+        let images: Vec<PathBuf> = {
+            let project = self.app_state.get_project();
+            let paths: Vec<&std::path::Path> =
+                project.images.list.0.keys().map(PathBuf::as_path).collect();
+            match head.strip_prefix(GROUP_HEAD_PREFIX) {
+                Some(name) => image_groups(&paths, &project.plate)
+                    .into_iter()
+                    .filter(|(group, _)| group == name)
+                    .flat_map(|(_, indices)| indices)
+                    .map(|i| paths[i].to_path_buf())
+                    .collect(),
+                None => paths
+                    .into_iter()
+                    .filter(|path| path.parent() == Some(std::path::Path::new(head)))
+                    .map(std::path::Path::to_path_buf)
+                    .collect(),
+            }
+        };
+        let changes = {
+            let project = self.app_state.get_project();
+            images.iter().any(|path| {
+                project
+                    .images
+                    .list
+                    .get(path)
+                    .is_some_and(|image| image.review.training != role)
+            })
+        };
+        if !changes {
+            return;
+        }
+        self.app_state.begin_undo_step();
+        {
+            let mut project = self.app_state.get_project_write();
+            for path in &images {
+                if let Some(image) = project.images.list.get_mut(path) {
+                    image.review.training = role;
+                }
+            }
+        }
+        self.app_state.mark_dirty();
+        self.sync_image_list_to_slint();
+        // The open image may be one of them: Image info shows its role.
+        crate::editor::image_review_controller::sync_current_review_to_slint(
+            &self.ui,
+            &self.app_state,
+        );
+        self.training_images_changed();
+    }
+
     /// Unticks every head of the open tab - its folders, or its groups -
     /// or ticks them all when one is unticked. Folders: saved in the
     /// project like a single box (one undo step); groups: this project's
@@ -811,14 +888,15 @@ impl ImagesListController {
 
     /// The markers the list is narrowed to, see
     /// [`ImagesListControllerState::marker_filter`].
-    pub(crate) fn marker_filter(&self) -> u8 {
+    pub(crate) fn marker_filter(&self) -> u16 {
         self.image_controller_state
             .marker_filter
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    /// Adds marker `marker` (1-6) to the filter or takes it out (0: no
-    /// marker filter), then lists the images again.
+    /// Adds marker `marker` (1-6, [`TRAINING_FILTER`],
+    /// [`ANNOTATED_FILTER`]) to the filter or takes it out (0: no filter),
+    /// then lists the images again.
     pub fn toggle_marker_filter(&self, marker: i32) {
         let filter = &self.image_controller_state.marker_filter;
         let bit = u8::try_from(marker).ok().map_or(0, marker_bit);
@@ -828,6 +906,14 @@ impl ImagesListController {
             filter.fetch_xor(bit, std::sync::atomic::Ordering::Relaxed);
         }
         self.refilter();
+    }
+
+    /// An image's training role changed: the training panel counts again.
+    pub(crate) fn training_images_changed(&self) {
+        if let Some(ui) = self.ui.upgrade() {
+            ui.global::<crate::AiLearningState>()
+                .invoke_project_changed();
+        }
     }
 
     /// Lists the images again after the filter changed: the list (the open
@@ -923,10 +1009,8 @@ impl ImagesListController {
             let mut heads = slint_items.iter().filter(|row| row.folder).peekable();
             heads.peek().is_some() && heads.all(|row| row.collapsed)
         };
-        let any_marker = marker_filter != 0
-            || images_guard
-                .values()
-                .any(|entry| entry.review.marker.is_some());
+        let any_marker =
+            marker_filter != 0 || images_guard.values().any(|entry| shows_filter_row(entry));
         let total_images = images_guard.0.len();
         let run_images = if by_groups {
             total_images
@@ -1141,7 +1225,7 @@ fn row_of_image(
 fn is_listed(
     entry: &evanalyzer_cfg::settings::images_settings::ImageEntry,
     filter_text_lowercase: &str,
-    marker_filter: u8,
+    marker_filter: u16,
 ) -> bool {
     if !has_filtered_marker(entry, marker_filter) {
         return false;
@@ -1178,7 +1262,7 @@ fn build_group_rows(
     images: &evanalyzer_cfg::settings::images_settings::ImageList,
     plate: &evanalyzer_cfg::settings::plate_settings::PlateSettings,
     filter_text_lowercase: &str,
-    marker_filter: u8,
+    marker_filter: u16,
     states: &ImageStates,
     image_root: &std::path::Path,
     collapsed: &std::collections::BTreeSet<String>,
@@ -1352,7 +1436,7 @@ fn build_image_list_items(
     image_root: &std::path::Path,
     collapsed: &std::collections::BTreeSet<PathBuf>,
     skipped: &std::collections::BTreeSet<PathBuf>,
-    marker_filter: u8,
+    marker_filter: u16,
 ) -> (Vec<ImageItemData>, usize) {
     let matching: Vec<_> = images
         .values()
@@ -1470,6 +1554,42 @@ fn analysed_in_folder(
         .count() as i32
 }
 
+/// Whether the image has hand-drawn annotations: its row's pen.
+fn has_annotations(entry: &evanalyzer_cfg::settings::images_settings::ImageEntry) -> bool {
+    entry
+        .series
+        .values()
+        .any(|series| !series.objects.is_empty())
+}
+
+/// Every listed image's pen from the project, after annotations changed
+/// outside the image list (copied, deleted, imported - on one image or on
+/// all): only rows whose pen differs are patched, the list isn't rebuilt.
+/// On the UI thread.
+pub(crate) fn sync_annotation_pens(ui: &AppWindow, app_state: &UiState) {
+    let project = app_state.get_project();
+    let state = ui.global::<ImagesListState>();
+    for list in [state.get_images_list(), state.get_quick_images()] {
+        for row in 0..list.row_count() {
+            let Some(mut item) = list.row_data(row) else {
+                continue;
+            };
+            if item.folder {
+                continue;
+            }
+            let pen = project
+                .images
+                .list
+                .get(std::path::Path::new(item.path.as_str()))
+                .is_some_and(has_annotations);
+            if item.has_annotations != pen {
+                item.has_annotations = pen;
+                list.set_row_data(row, item);
+            }
+        }
+    }
+}
+
 fn image_list_item(
     entry: &evanalyzer_cfg::settings::images_settings::ImageEntry,
     states: &ImageStates,
@@ -1485,10 +1605,7 @@ fn image_list_item(
         path: entry.rel_path.to_string_lossy().to_string().into(),
         image_dimension: dimension_text(entry).into(),
         image_size: format!("{}", format_bytes(entry.file_size as f64)).into(),
-        has_annotations: entry
-            .series
-            .values()
-            .any(|series| !series.objects.is_empty()),
+        has_annotations: has_annotations(entry),
         state: image_state(&entry.rel_path, states, image_root),
         head: -1,
         marker: entry
@@ -1496,6 +1613,10 @@ fn image_list_item(
             .marker
             .map_or(0, |marker| marker.number() as i32),
         has_note: !entry.review.note.is_empty(),
+        training: entry
+            .review
+            .training
+            .map_or(0, |role| i32::from(role.number())),
         left_out: entry.review.leave_out.is_some(),
         ..Default::default()
     }
@@ -1516,7 +1637,7 @@ fn quick_pick_items(
     current: Option<&std::path::Path>,
     states: &ImageStates,
     image_root: &std::path::Path,
-    marker_filter: u8,
+    marker_filter: u16,
 ) -> (Vec<ImageItemData>, usize, Option<usize>) {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     let is_match = |entry: &evanalyzer_cfg::settings::images_settings::ImageEntry| {
@@ -1561,25 +1682,47 @@ fn quick_pick_items(
 }
 
 /// Marker `marker`'s bit in a marker filter (0 for no marker).
-pub(crate) fn marker_bit(marker: u8) -> u8 {
-    if (1..=6).contains(&marker) {
+/// The filter's "Training" entry: images with a training role.
+pub(crate) const TRAINING_FILTER: u8 = 7;
+/// The filter's "Annotated" entry: images with hand-drawn objects.
+pub(crate) const ANNOTATED_FILTER: u8 = 8;
+/// The colours of the filter (bits 1-6).
+const COLOUR_BITS: u16 = 0b111_1110;
+
+/// The filter's bit of marker `marker` (1-6) or of the training (7) and
+/// annotated (8) entries; 0 for anything else.
+pub(crate) fn marker_bit(marker: u8) -> u16 {
+    if (1..=ANNOTATED_FILTER).contains(&marker) {
         1 << marker
     } else {
         0
     }
 }
 
+/// Whether the filter row is worth showing for `entry`: it has something
+/// the row filters by (a marker, a training role, hand-drawn objects).
+pub(crate) fn shows_filter_row(
+    entry: &evanalyzer_cfg::settings::images_settings::ImageEntry,
+) -> bool {
+    entry.review.marker.is_some() || entry.review.training.is_some() || has_annotations(entry)
+}
+
 /// Whether `entry` passes the marker filter: any image without one, else
 /// an image with one of its markers.
+/// Whether `entry` passes the filter: one of the colours turned on (any of
+/// them), and - each turned on - a training role and hand-drawn objects.
 fn has_filtered_marker(
     entry: &evanalyzer_cfg::settings::images_settings::ImageEntry,
-    marker_filter: u8,
+    marker_filter: u16,
 ) -> bool {
-    marker_filter == 0
+    let colours = marker_filter & COLOUR_BITS;
+    (colours == 0
         || entry
             .review
             .marker
-            .is_some_and(|marker| marker_filter & marker_bit(marker.number()) != 0)
+            .is_some_and(|marker| colours & marker_bit(marker.number()) != 0))
+        && (marker_filter & marker_bit(TRAINING_FILTER) == 0 || entry.review.training.is_some())
+        && (marker_filter & marker_bit(ANNOTATED_FILTER) == 0 || has_annotations(entry))
 }
 
 /// "2048 × 2048 · 3 ch" of the image's selected series ("" before it was
@@ -1947,6 +2090,7 @@ mod tests {
             note: "Bubble lower left".into(),
             marker: Some(ImageMarker::Blue),
             leave_out: Some(LeaveOut::default()),
+            ..Default::default()
         };
         let build = |filter: &str| {
             build_image_list_items(
@@ -1989,7 +2133,7 @@ mod tests {
                 .marker = Some(marker);
         }
         let collapsed: std::collections::BTreeSet<PathBuf> = [PathBuf::from("A")].into();
-        let build = |filter: &str, markers: u8| {
+        let build = |filter: &str, markers: u16| {
             build_image_list_items(
                 &images,
                 filter,
@@ -2020,7 +2164,7 @@ mod tests {
         );
         assert_eq!(build("", 0).1, 4);
 
-        let names = |markers: u8| -> Vec<String> {
+        let names = |markers: u16| -> Vec<String> {
             quick_pick_items(
                 &images,
                 "",
@@ -2039,6 +2183,65 @@ mod tests {
     }
 
     #[test]
+    fn the_training_and_annotated_filters_narrow_the_list_further() {
+        use evanalyzer_cfg::settings::images_settings::{ImageMarker, TrainingRole};
+        let mut images = image_list_of(&["a.tif", "b.tif", "c.tif"]);
+        let mut set =
+            |name: &str, f: &dyn Fn(&mut evanalyzer_cfg::settings::images_settings::ImageEntry)| {
+                f(images.get_mut(std::path::Path::new(name)).unwrap());
+            };
+        set("a.tif", &|e| {
+            e.review.training = Some(TrainingRole::Training)
+        });
+        set("b.tif", &|e| {
+            e.review.training = Some(TrainingRole::Validation);
+            e.review.marker = Some(ImageMarker::Red);
+            e.series
+                .entry(0)
+                .or_default()
+                .objects
+                .push(Default::default());
+        });
+        let names = |filter: u16| -> Vec<String> {
+            row_names(
+                &build_image_list_items(
+                    &images,
+                    "",
+                    &ImageStates::default(),
+                    std::path::Path::new("/data"),
+                    &Default::default(),
+                    &Default::default(),
+                    filter,
+                )
+                .0,
+            )
+        };
+        let training = marker_bit(TRAINING_FILTER);
+        let annotated = marker_bit(ANNOTATED_FILTER);
+        let red = marker_bit(ImageMarker::Red.number());
+        assert_eq!(names(training), ["a.tif", "b.tif"]);
+        assert_eq!(names(annotated), ["b.tif"]);
+        assert_eq!(names(training | annotated), ["b.tif"], "both must hold");
+        assert_eq!(names(training | red), ["b.tif"], "a colour and training");
+        assert_eq!(names(0).len(), 3);
+        let rows = build_image_list_items(
+            &images,
+            "",
+            &ImageStates::default(),
+            std::path::Path::new("/data"),
+            &Default::default(),
+            &Default::default(),
+            0,
+        )
+        .0;
+        assert_eq!(
+            rows.iter().map(|r| r.training).collect::<Vec<_>>(),
+            [1, 2, 0],
+            "each row shows its role"
+        );
+    }
+
+    #[test]
     fn toggling_a_marker_twice_turns_it_off_and_zero_clears_all() {
         let controller = make_controller();
         controller.toggle_marker_filter(1);
@@ -2046,7 +2249,14 @@ mod tests {
         assert_eq!(controller.marker_filter(), 0b10010);
         controller.toggle_marker_filter(1);
         assert_eq!(controller.marker_filter(), 0b10000);
-        controller.toggle_marker_filter(7);
+        controller.toggle_marker_filter(i32::from(TRAINING_FILTER));
+        controller.toggle_marker_filter(i32::from(ANNOTATED_FILTER));
+        assert_eq!(
+            controller.marker_filter(),
+            0b1_1001_0000,
+            "training and annotated on top"
+        );
+        controller.toggle_marker_filter(9);
         assert_eq!(controller.marker_filter(), 0, "anything else clears");
     }
 
@@ -2610,6 +2820,71 @@ mod tests {
         let kept: Vec<&PathBuf> = settings.images.list.0.keys().collect();
         assert_eq!(kept, [&PathBuf::from("A/B03_01.tif")]);
         assert!(settings.images.skipped_folders.is_empty());
+    }
+
+    /// A folder's ⋯: every image right in it gets the role (not those of
+    /// its subfolders) - one undo step; a group's: its images.
+    #[test]
+    fn a_folder_or_group_gives_its_images_a_training_role() {
+        use evanalyzer_cfg::settings::images_settings::TrainingRole;
+        let controller = make_controller();
+        let state = controller.app_state.clone();
+        {
+            let mut project = state.get_project_write();
+            for path in [
+                "Serum/A01_01.tif",
+                "Serum/A01_02.tif",
+                "Serum/deep/B02_01.tif",
+                "Plasma/B02_02.tif",
+            ] {
+                project.images.list.insert(
+                    PathBuf::from(path),
+                    ImageEntry {
+                        rel_path: PathBuf::from(path),
+                        ..Default::default()
+                    },
+                );
+            }
+        }
+        let roles = || -> Vec<(String, Option<TrainingRole>)> {
+            state
+                .get_project()
+                .images
+                .list
+                .iter()
+                .map(|(path, image)| (path.to_string_lossy().into_owned(), image.review.training))
+                .collect()
+        };
+        let steps = || state.undo_stack.lock().unwrap().len();
+        let before = steps();
+        controller.set_folder_training("Serum", Some(TrainingRole::Training));
+        assert_eq!(
+            roles(),
+            [
+                ("Serum/A01_01.tif".to_string(), Some(TrainingRole::Training)),
+                ("Serum/A01_02.tif".to_string(), Some(TrainingRole::Training)),
+                ("Serum/deep/B02_01.tif".to_string(), None),
+                ("Plasma/B02_02.tif".to_string(), None),
+            ]
+        );
+        assert_eq!(steps(), before + 1, "one undo step");
+        assert!(state.is_dirty());
+        controller.set_folder_training("Serum", Some(TrainingRole::Training));
+        assert_eq!(steps(), before + 1, "nothing changed: no step");
+
+        controller.set_folder_training("group:B2", Some(TrainingRole::Validation));
+        let validation: Vec<String> = roles()
+            .into_iter()
+            .filter(|(_, role)| *role == Some(TrainingRole::Validation))
+            .map(|(path, _)| path)
+            .collect();
+        assert_eq!(validation, ["Serum/deep/B02_01.tif", "Plasma/B02_02.tif"]);
+        assert!(state.undo());
+        assert!(
+            roles()
+                .iter()
+                .all(|(_, role)| *role != Some(TrainingRole::Validation))
+        );
     }
 
     /// Tick all: by groups it unticks every group, then ticks them all

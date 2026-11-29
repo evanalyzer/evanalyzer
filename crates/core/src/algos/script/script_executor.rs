@@ -373,7 +373,7 @@ fn position_prefix(pos: Position) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kornia_image::{Image, ImageSize};
+    use crate::image::{Image, ImageSize};
 
     fn run(source: &str) -> Result<(), InternalErrors> {
         run_with(source, vec![])
@@ -384,12 +384,12 @@ mod tests {
     }
 
     fn run_with(source: &str, values: Vec<(String, ParamValue)>) -> Result<(), InternalErrors> {
-        let image = Image::<f32, 1>::from_size_slice(
+        let image = Image::<f32, 1>::new(
             ImageSize {
                 width: 4,
                 height: 3,
             },
-            &[0.0; 12],
+            vec![0.0; 12],
         )
         .unwrap();
         let mut ctx = PipelineContext::new_from_image_test(image).unwrap();
@@ -616,12 +616,12 @@ mod tests {
     /// operation may `run` an expensive command.
     #[test]
     fn a_cancelled_analysis_stops_the_script() {
-        let image = Image::<f32, 1>::from_size_slice(
+        let image = Image::<f32, 1>::new(
             ImageSize {
                 width: 4,
                 height: 3,
             },
-            &[0.0; 12],
+            vec![0.0; 12],
         )
         .unwrap();
         let mut ctx = PipelineContext::new_from_image_test(image).unwrap();
@@ -690,12 +690,12 @@ mod tests {
     fn bad_command_fails_before_the_script_runs() {
         // The first `run` would change the image; the typo in the second
         // must stop the step before that.
-        let image = Image::<f32, 1>::from_size_slice(
+        let image = Image::<f32, 1>::new(
             ImageSize {
                 width: 3,
                 height: 3,
             },
-            &[0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+            vec![0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
         )
         .unwrap();
         let mut ctx = PipelineContext::new_from_image_test(image).unwrap();
@@ -746,12 +746,12 @@ mod tests {
 
     #[test]
     fn context_is_restored_after_a_failing_script() {
-        let image = Image::<f32, 1>::from_size_slice(
+        let image = Image::<f32, 1>::new(
             ImageSize {
                 width: 4,
                 height: 3,
             },
-            &[0.5; 12],
+            vec![0.5; 12],
         )
         .unwrap();
         let mut ctx = PipelineContext::new_from_image_test(image).unwrap();

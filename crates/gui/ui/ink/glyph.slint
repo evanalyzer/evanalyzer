@@ -1,0 +1,95 @@
+// Copyright 2026 Joachim Danmayr.
+// Licensed under the PolyForm Noncommercial License 1.0.0.
+
+// ink/glyph.slint — small drawn marks in place of text symbols the UI font
+// (IBM Plex) lacks: carets (▾ ▸ ⌃ ⌄ ▲ ▼), the module diamond (◆ ◇) and the
+// favourite star (★ ☆). As text they come from a fallback font, which
+// differs per OS (on Windows some vanish, others render full-width and off
+// the baseline); drawn, they look the same everywhere.
+//
+// Each is a box `size` wide with the mark centred in it: in a row it sits
+// on the row's middle like the text it replaces.
+
+import { Ink } from "palette.slint";
+import { InkIcons } from "icons.slint";
+
+/// Which way a caret points.
+export enum InkCaretDir { down, right, up, left }
+
+/// A caret (▾ ▸ ⌃ ⌄, a sort ▲ ▼): a fold's or a sort's direction.
+export component InkCaret inherits Rectangle {
+    in property <InkCaretDir> dir: InkCaretDir.down;
+    in property <length> size: 10px;
+    in property <color> tint: Ink.text-mute;
+
+    min-width: root.size;
+    max-width: root.size;
+    min-height: root.size;
+    accessible-role: none;
+
+    Image {
+        width: root.size;
+        height: root.size;
+        source: root.dir == InkCaretDir.down ? InkIcons.caret-down
+            : root.dir == InkCaretDir.right ? InkIcons.caret-right
+            : root.dir == InkCaretDir.up ? InkIcons.caret-up
+            : InkIcons.caret-left;
+        colorize: root.tint;
+    }
+}
+
+/// The module diamond: filled (◆, a module) or hollow (◇, a setting not
+/// exposed). Filled is drawn as a path: Phosphor has no filled diamond.
+export component InkDiamond inherits Rectangle {
+    in property <bool> filled: true;
+    in property <length> size: 10px;
+    in property <color> tint: Ink.cat-module;
+
+    min-width: root.size;
+    max-width: root.size;
+    min-height: root.size;
+    accessible-role: none;
+
+    if root.filled: Path {
+        width: root.size;
+        height: root.size;
+        viewbox-width: 12;
+        viewbox-height: 12;
+        commands: "M 6 0 L 12 6 L 6 12 L 0 6 Z";
+        fill: root.tint;
+    }
+    if !root.filled: Image {
+        width: root.size;
+        height: root.size;
+        source: InkIcons.module;
+        colorize: root.tint;
+    }
+}
+
+/// The favourite star: filled (★) or hollow (☆). Filled is drawn as a
+/// path: Phosphor's regular set has the outline only.
+export component InkStar inherits Rectangle {
+    in property <bool> filled: true;
+    in property <length> size: 12px;
+    in property <color> tint: Ink.favorite;
+
+    min-width: root.size;
+    max-width: root.size;
+    min-height: root.size;
+    accessible-role: none;
+
+    if root.filled: Path {
+        width: root.size;
+        height: root.size;
+        viewbox-width: 12;
+        viewbox-height: 12;
+        commands: "M 6.00 0.40 L 7.53 4.30 L 11.71 4.55 L 8.47 7.20 L 9.53 11.25 L 6.00 9.00 L 2.47 11.25 L 3.53 7.20 L 0.29 4.55 L 4.47 4.30 Z";
+        fill: root.tint;
+    }
+    if !root.filled: Image {
+        width: root.size;
+        height: root.size;
+        source: InkIcons.star;
+        colorize: root.tint;
+    }
+}

@@ -12,6 +12,7 @@ use crate::pipeline::scope::Scope;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use crate::image::ImageSize;
 use evanalyzer_cfg::core_types::{
     CitationMetadata, InternalErrors, ModelClass, ObjectClass, ObjectId, SegmentationClass,
 };
@@ -20,7 +21,6 @@ use evanalyzer_cfg::settings::ai_learning_object_settings::{
 };
 use evanalyzer_cfg::settings::ai_learning_settings::AiLearningClassifierSettings;
 use indexmap::IndexMap;
-use kornia_image::ImageSize;
 use macros::CommandsMeta;
 
 use crate::{
@@ -386,6 +386,7 @@ mod tests {
         CURRENT_SAVED_CLASSIFIER_VERSION, SavedClassifier, save_to_file,
     };
     use crate::image::Point2d;
+    use crate::image::{Image, ImageSize};
     use crate::object::ObjectInit;
     use crate::{ImageContainer, ImagePlane, ManagedImage};
     use bitvec::prelude::*;
@@ -396,7 +397,6 @@ mod tests {
         RandomForestSettings,
     };
     use evanalyzer_cfg::settings::meta_data::MetaData;
-    use kornia_image::{Image, ImageSize};
 
     fn reliable_rf_settings() -> RandomForestSettings {
         RandomForestSettings {

@@ -530,6 +530,7 @@ mod tests {
 
     use super::*;
     use crate::image::Point2d;
+    use crate::image::{Image, ImageSize};
     use crate::{
         ImageContainer, ImagePlane, ImageTile, ManagedImage,
         image::PixelSizes,
@@ -540,7 +541,6 @@ mod tests {
     };
     use bitvec::prelude::*;
     use evanalyzer_cfg::core_types::{ObjectClass, ObjectId};
-    use kornia_image::{Image, ImageSize};
 
     const CENTER_CLASS: ObjectClass = ObjectClass::Global(1);
     const MASK_CLASS: ObjectClass = ObjectClass::Global(2);

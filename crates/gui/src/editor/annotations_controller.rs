@@ -606,7 +606,7 @@ impl AnnotationController {
     }
 
     /// After the manual annotations changed: the lists, the class counts,
-    /// the image.
+    /// the image, the images list's pens (any image may have changed).
     fn refresh(&self) {
         self.app_state.mark_dirty();
         self.object_list_controller.sync_objects_to_slint();
@@ -615,6 +615,14 @@ impl AnnotationController {
         self.classification_controller
             .sync_classification_to_slint();
         self.viewport_controller.trigger_image_redraw_objects();
+        let ui = self.ui.clone();
+        let app_state = self.app_state.clone();
+        crate::helper::ui_thread::invoke_from_event_loop(move || {
+            if let Some(ui) = ui.upgrade() {
+                crate::editor::images_list_controller::sync_annotation_pens(&ui, &app_state);
+            }
+        })
+        .ok();
     }
 
     /// The info (or warning) dialog with `message`.
@@ -784,7 +792,7 @@ fn import_message(report: &ImportReport) -> String {
     }
     if report.skipped_features > 0 {
         lines.push(format!(
-            "{} skipped (points, lines or empty shapes).",
+            "{} skipped (lines, empty shapes or points outside the image).",
             plural(report.skipped_features, "feature", "features")
         ));
     }
@@ -881,7 +889,7 @@ mod tests {
             import_message(&report),
             "34 annotations added to the image.\n2 shapes not imported (their class is set to \"Don't import\").\n\
              1 annotation was already there (the same pixels).\nNew classes: Tumor.\n\
-             3 features skipped (points, lines or empty shapes)."
+             3 features skipped (lines, empty shapes or points outside the image)."
         );
     }
 
@@ -1257,6 +1265,25 @@ mod tests {
             ui.global::<GlobalAppState>().get_active_dialog(),
             DialogType::CopyToManual
         );
+    }
+
+    /// Copying pipeline objects shows the image list's pen at once (it
+    /// stayed hidden until the list was rebuilt).
+    #[test]
+    fn copying_to_annotations_shows_the_image_lists_pen() {
+        let (ui, _ui_state, _c) = controller(project_with(vec![], vec![object(1, &[NUCLEI], 0)]));
+        let row = crate::ImageItemData {
+            path: "img.tif".into(),
+            has_annotations: false,
+            ..Default::default()
+        };
+        let list = ui.global::<crate::ImagesListState>();
+        list.set_images_list(std::rc::Rc::new(slint::VecModel::from(vec![row])).into());
+        let state = ui.global::<AnnotationState>();
+        state.invoke_open_copy_dialog();
+        state.invoke_copy_all_to_manual(-1);
+        drain_ui_queue();
+        assert!(list.get_images_list().row_data(0).unwrap().has_annotations);
     }
 
     /// Copying copies the pipeline objects of the ticked classes only, with
@@ -1931,7 +1958,7 @@ mod tests {
         assert_eq!(
             import_message(&report),
             "1 annotation added to the image.\n2 annotations were already there (the same pixels).\n\
-             1 feature skipped (points, lines or empty shapes).\n\
+             1 feature skipped (lines, empty shapes or points outside the image).\n\
              Not measured (the image file can't be read) - their intensities are missing."
         );
     }

@@ -45,6 +45,8 @@ const ALLOWED: &[&str] = &[
     "ObjectClass::from_text",
     "ImageMarker::number",
     "ImageMarker::from_number",
+    "TrainingRole::number",
+    "TrainingRole::from_number",
     "ImageMarker::name",
     "ImageMarker::from_name",
     "LeaveOut::reason_text",
@@ -83,7 +85,6 @@ const ALLOWED: &[&str] = &[
     "MeasurementInfo::profile",
     "ParameterDef::in_section",
     // An error with its context.
-    "InternalErrors::from_kornia",
     "InternalErrors::in_step",
     "InternalErrors::in_image",
     "InternalErrors::step",

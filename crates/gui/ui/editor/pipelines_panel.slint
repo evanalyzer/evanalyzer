@@ -2,7 +2,7 @@
 // Licensed under the PolyForm Noncommercial License 1.0.0.
 
 import { HsvRangeEditor } from "hsv_range_editor.slint";
-import { ViewportObjectState } from "../api/viewport.slint";
+
 import { LayoutState, Places } from "../api/layout.slint";
 import { PipelineRunningState } from "../api/pipeline_running.slint";
 // pipelines_panel.slint
@@ -14,7 +14,6 @@ import {
     ClassificationSettingsState,
 } from "../api/classification_class_edit.slint";
 import {
-    ClassItemData,
     ClassificationState,
 } from "../api/classification.slint";
 import { PipelineFocusState } from "../api/pipeline_focus.slint";
@@ -27,18 +26,16 @@ import {
     ModuleClassesState,
     LeafParam,
     ParamType,
-    Pipeline,
     PipelineCommand,
     PipelinesPanelState,
     ProblemItem,
     SectionView,
-    Status,
     StepCategory,
     TunedSetting,
 } from "../api/pipelines.slint";
 
 import { ScrollView } from "std-widgets.slint";
-import { LineEdit, ComboBox, CheckBox } from "../ink/std_compat.slint";
+
 import {
     ImageAddressPicker,
     ChannelPicker,
@@ -47,25 +44,26 @@ import {
     InkPickerField,
     InkPickerRow,
     InkSwatchName,
-    InkDialogPlacement,
     InkDivider,
+    InkCaret,
+    InkCaretDir,
+    InkDiamond,
 } from "../ink/ink.slint";
+import { InkPopupSurface } from "../ink/ink.slint";
 
 import { FocusModeButton } from "pipeline_focus.slint";
-import { PipelineRow, InsertBar, SourcePill } from "pipeline_rows.slint";
+import { PipelineRow, InsertBar } from "pipeline_rows.slint";
 import { CommandPaletteState } from "../api/command_palette.slint";
 import {
     Ink,
     InkIcons,
     InkIconButton,
-    InkPanelHead,
     InkKbd,
     InkCaption,
     InkSectionHead,
     InkCheckbox,
     InkButton,
     InkButtonKind,
-    InkSwitch,
     InkSelect,
     InkHint,
     InkTextField,
@@ -90,7 +88,6 @@ import {
 // Helpers - category & status
 // ----------------------------------------------------------
 // Reusable bits
-
 
 // "Advanced (n) · m changed" row of a step card: expands/collapses the
 // step's advanced settings; "Always" expands them in every step. Labels are
@@ -167,6 +164,8 @@ component ClassDropdown inherits Rectangle {
 
     InkPickerField {
         label: root.compact && root.numbered ? ClassHelper.zeropad2(round(root.value.to-float())) : ClassHelper.label(root.value, root.prefix);
+        // A module's own class ("L1"): the module diamond before it.
+        module-mark: !root.value.is-float();
         mono: root.numbered || !root.value.is-float();
         clicked => {
             popup.show();
@@ -189,13 +188,8 @@ component ClassDropdown inherits Rectangle {
         width: max(root.width, 220px);
         height: 300px;
 
-        Rectangle {
-            background: Ink.panel;
-            border-width: 1px;
-            border-color: Ink.border;
-            border-radius: Ink.radius-md;
-            drop-shadow-blur: 12px;
-            drop-shadow-color: Ink.shadow;
+        InkPopupSurface {
+            compact: true;
             clip: true;
 
             // Opens with the chosen entry in sight: its row's `init` notes
@@ -276,7 +270,8 @@ component ClassDropdown inherits Rectangle {
                         for cls in ModuleClassesState.classes: InkPickerRow {
                         height: root.module-classes && !root.is-seg ? 26px : 0px;
                         visible: root.module-classes && !root.is-seg;
-                        label: "◆ L\{cls.id}";
+                        label: "L\{cls.id}";
+                        module-mark: true;
                         label-color: Ink.cat-module;
                         selected: root.value == "L\{cls.id}";
                         init => {
@@ -542,11 +537,9 @@ export component MultiClassDropdown inherits Rectangle {
                     }
                 }
 
-                Text {
-                    text: "▾";
-                    font-size: 9px;
-                    color: Ink.text-mute;
-                    vertical-alignment: center;
+                InkCaret {
+                    size: 9px;
+                    tint: Ink.text-mute;
                 }
             }
         }
@@ -559,13 +552,8 @@ export component MultiClassDropdown inherits Rectangle {
         height: 300px;
         close-policy: no-auto-close;
 
-        Rectangle {
-            background: Ink.panel;
-            border-width: 1px;
-            border-color: Ink.border;
-            border-radius: 6px;
-            drop-shadow-blur: 12px;
-            drop-shadow-color: #000000.with-alpha(0.4);
+        InkPopupSurface {
+            compact: true;
             clip: true;
 
             VerticalLayout {
@@ -640,12 +628,18 @@ export component MultiClassDropdown inherits Rectangle {
                                         }
                                     }
 
-                                    Text {
+                                    HorizontalLayout {
                                         width: 96px;
-                                        text: "◆ L\{cls.id}";
-                                        font-size: Ink.fs-secondary;
-                                        color: Ink.cat-module;
-                                        vertical-alignment: center;
+                                        spacing: 4px;
+                                        InkDiamond {
+                                            size: 9px;
+                                        }
+                                        Text {
+                                            text: "L\{cls.id}";
+                                            font-size: Ink.fs-secondary;
+                                            color: Ink.cat-module;
+                                            vertical-alignment: center;
+                                        }
                                     }
 
                                     VerticalLayout {
@@ -1050,7 +1044,6 @@ component ScalarControls inherits Rectangle {
         if PipelinesPanelState.steps-read-only: TouchArea { }
 }
 
-
 // ----------------------------------------------------------
 // Leaf parameter row (used inside group items)
 
@@ -1087,10 +1080,10 @@ component LeafParamRow inherits Rectangle {
                     background: leaf-expose-ta.has-hover ? Ink.hover : transparent;
                     accessible-role: button;
                     accessible-label: root.p.exposed ? "Don't expose \{root.p.display-name}" : "Expose \{root.p.display-name}";
-                    Text {
-                        text: root.p.exposed ? "◆" : "◇";
-                        font-size: Ink.fs-caption;
-                        color: root.p.exposed ? Ink.cat-module : Ink.text-mute;
+                    InkDiamond {
+                        filled: root.p.exposed;
+                        size: 9px;
+                        tint: root.p.exposed ? Ink.cat-module : Ink.text-mute;
                     }
 
                     leaf-expose-ta := TouchArea {
@@ -1898,12 +1891,10 @@ component SectionHead inherits Rectangle {
         padding-left: 2px;
         padding-right: 6px;
         spacing: 6px;
-        Text {
-            width: 10px;
-            text: root.section.open ? "▾" : "▸";
-            font-size: 9px;
-            color: Ink.text-mute;
-            vertical-alignment: center;
+        InkCaret {
+            dir: root.section.open ? InkCaretDir.down : InkCaretDir.right;
+            size: 9px;
+            tint: Ink.text-mute;
         }
 
         Text {
@@ -2932,7 +2923,9 @@ export component PipelinesPanel inherits Rectangle {
 
         // -- Unfolded: the pipelines in a rounded inset a tone darker than
         // the panel --
-        if root.list-shown: Rectangle {
+        // Not without pipelines: it would be an empty tray (the empty
+        // state below offers New pipeline).
+        if root.list-shown && PipelinesPanelState.pipelines.length > 0: Rectangle {
             vertical-stretch: 0;
             height: tray.preferred-height;
 
@@ -3197,17 +3190,37 @@ export component PipelinesPanel inherits Rectangle {
                         horizontal-stretch: 1;
                         alignment: center;
                         spacing: 2px;
-                        Text {
-                            text: "\{PipelinesPanelState.active-pipeline-name} › ◆ \{PipelinesPanelState.open-module-name}";
-                            font-size: Ink.fs-body;
-                            font-weight: 600;
-                            color: Ink.text;
-                            wrap: word-wrap;
+                        // "Pipeline › ◆ Module": the diamond drawn (not in
+                        // the UI font).
+                        HorizontalLayout {
+                            spacing: 5px;
+                            accessible-role: text;
+                            accessible-label: "\{PipelinesPanelState.active-pipeline-name} › \{PipelinesPanelState.open-module-name}";
+                            Text {
+                                text: "\{PipelinesPanelState.active-pipeline-name} ›";
+                                font-size: Ink.fs-body;
+                                font-weight: 600;
+                                color: Ink.text;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            InkDiamond {
+                                size: 10px;
+                            }
+                            Text {
+                                horizontal-stretch: 1;
+                                text: PipelinesPanelState.open-module-name;
+                                font-size: Ink.fs-body;
+                                font-weight: 600;
+                                color: Ink.text;
+                                vertical-alignment: center;
+                                wrap: word-wrap;
+                            }
                         }
 
                         Text {
                             text: PipelinesPanelState.open-module-read-only ? "Viewing · read only"
-                                : "Editing the module: its steps and the defaults of every step that uses it - their own values are kept · ◇ exposes a setting";
+                                : "Editing the module: its steps and the defaults of every step that uses it - their own values are kept · the hollow diamond by a setting exposes it";
                             font-size: Ink.fs-caption;
                             color: Ink.text-mute;
                             wrap: word-wrap;
@@ -3847,7 +3860,6 @@ export component PipelinesPanel inherits Rectangle {
 
 // ══════════════════════════════════════════════════════════
 // Step settings dialog
-
 
 // A setting of the step settings dialog: a card row, wider names.
 component DialogParamRow inherits InlineParamRow {

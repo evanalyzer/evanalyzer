@@ -145,8 +145,8 @@ mod tests {
     fn a_hidden_channel_is_left_out_and_the_viewer_range_used() {
         let channel = |c, v: f32| ImageChannel {
             image: std::sync::Arc::new(ImageContainer::F32Gray(crate::images::ManagedImage {
-                data: kornia_image::Image::new(
-                    kornia_image::ImageSize {
+                data: evanalyzer_core::Image::new(
+                    evanalyzer_core::ImageSize {
                         width: 1,
                         height: 1,
                     },

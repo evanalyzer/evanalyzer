@@ -10,9 +10,9 @@
 
 use crate::ImageDimensionality;
 use crate::algos::{ExecutionScope, GlobalPipelineCache, ImageAlgorithm, PipelineContext};
+use crate::image::Image;
 use crate::image::{ImageContainer, ManagedImage};
 use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors};
-use kornia_image::Image;
 use macros::CommandsMeta;
 use std::sync::Arc;
 
@@ -170,8 +170,7 @@ impl RankFilter {
         let kr = k_radius as usize;
         let (width, height) = (img.width(), img.height());
         let src_data = img.as_slice();
-        let mut out_image = Image::<f32, C>::new(img.size(), vec![0.0f32; width * height * C])
-            .map_err(InternalErrors::from_kornia)?;
+        let mut out_image = Image::<f32, C>::new(img.size(), vec![0.0f32; width * height * C])?;
         let cache_width = width + 2 * kr;
 
         out_image
@@ -246,8 +245,7 @@ impl RankFilter {
         let (width, height) = (img.width(), img.height());
         let src_data = img.as_slice();
 
-        let mut out_image = Image::<f32, C>::new(img.size(), vec![0.0f32; width * height * C])
-            .map_err(InternalErrors::from_kornia)?;
+        let mut out_image = Image::<f32, C>::new(img.size(), vec![0.0f32; width * height * C])?;
         let out_slice = out_image.as_slice_mut();
 
         let cache_width = width + (2 * k_radius as usize);
@@ -550,8 +548,8 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+    use crate::image::ImageSize;
     use crate::{image::PixelSizes, pipeline::pipeline::PipelineImageMeta};
-    use kornia_image::ImageSize;
 
     #[test]
     fn test_rank_filter_min_max_median() -> Result<(), Box<dyn std::error::Error>> {
@@ -605,8 +603,8 @@ mod tests {
 
         if let ImageContainer::F32Gray(out_img) = ctx.image.as_ref() {
             // The pixel at (1,1) was 0, but is now a neighbor of (2,2), so it should be 9
-            assert_eq!(*out_img.get_pixel(1, 1, 0).unwrap(), 9.0);
-            assert_eq!(*out_img.get_pixel(0, 0, 0).unwrap(), 0.0); // Too far away
+            assert_eq!(out_img.pixel(1, 1)[0], 9.0);
+            assert_eq!(out_img.pixel(0, 0)[0], 0.0); // Too far away
         }
 
         // 3. Test MIN filter (Radius 1.0) on the result
@@ -619,8 +617,8 @@ mod tests {
 
         if let ImageContainer::F32Gray(out_img) = ctx.image.as_ref() {
             // The center should still be 9, but neighbors should return to 0
-            assert_eq!(*out_img.get_pixel(2, 2, 0).unwrap(), 9.0);
-            assert_eq!(*out_img.get_pixel(1, 1, 0).unwrap(), 0.0);
+            assert_eq!(out_img.pixel(2, 2)[0], 9.0);
+            assert_eq!(out_img.pixel(1, 1)[0], 0.0);
         }
 
         // 4. Test MEDIAN filter
@@ -634,7 +632,7 @@ mod tests {
 
         if let ImageContainer::F32Gray(out_img) = ctx.image.as_ref() {
             // The spike at the center should be gone (0.0)
-            assert_eq!(*out_img.get_pixel(2, 2, 0).unwrap(), 0.0);
+            assert_eq!(out_img.pixel(2, 2)[0], 0.0);
         }
 
         Ok(())
@@ -693,21 +691,9 @@ mod tests {
         // 3 x 3 image; green and blue stay 0.
         for y in 0..3 {
             for x in 0..3 {
-                assert_eq!(
-                    *out_img.get_pixel(x, y, 0).unwrap(),
-                    9.0,
-                    "red at ({x}, {y})"
-                );
-                assert_eq!(
-                    *out_img.get_pixel(x, y, 1).unwrap(),
-                    0.0,
-                    "green at ({x}, {y})"
-                );
-                assert_eq!(
-                    *out_img.get_pixel(x, y, 2).unwrap(),
-                    0.0,
-                    "blue at ({x}, {y})"
-                );
+                assert_eq!(out_img.pixel(x, y)[0], 9.0, "red at ({x}, {y})");
+                assert_eq!(out_img.pixel(x, y)[1], 0.0, "green at ({x}, {y})");
+                assert_eq!(out_img.pixel(x, y)[2], 0.0, "blue at ({x}, {y})");
             }
         }
         Ok(())
@@ -716,14 +702,13 @@ mod tests {
     #[test]
     fn test_rank_filter_format_mismatch() {
         // 1. Create an unsupported U32 image
-        let img = Image::<u32, 1>::from_size_val(
+        let img = Image::<u32, 1>::filled(
             ImageSize {
                 width: 3,
                 height: 3,
             },
             0,
-        )
-        .unwrap();
+        );
 
         let mut ctx = PipelineContext::new_from_u32_image_test(img).unwrap();
         let mut cache = GlobalPipelineCache::default();
@@ -806,9 +791,9 @@ mod tests {
 
         if let ImageContainer::F32Gray(out_img) = ctx.image.as_ref() {
             // The outlier (1.0) should now be replaced by the median (5.0)
-            assert_eq!(*out_img.get_pixel(1, 1, 0).unwrap(), 5.0);
+            assert_eq!(out_img.pixel(1, 1)[0], 5.0);
             // Background pixels should remain unchanged
-            assert_eq!(*out_img.get_pixel(0, 0, 0).unwrap(), 5.0);
+            assert_eq!(out_img.pixel(0, 0)[0], 5.0);
         }
         Ok(())
     }

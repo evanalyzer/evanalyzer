@@ -11,6 +11,7 @@ import { ImageReviewState } from "../api/image_review.slint";
 import { ImageReviewPopover, MarkerFilterRow } from "image_review_card.slint";
 import { ListView } from "std-widgets.slint";
 import { Ink, InkIcons, InkCheckbox, InkSearchField, InkBusy, InkButton, InkButtonKind, InkIconButton, InkHint, InkSegmented, InkTipZone } from "../ink/ink.slint";
+import { InkPopupSurface } from "../ink/ink.slint";
 
 // How far an image is, as a dot: analysed filled, preview an amber ring,
 // new a faint ring - the legend above the list says so.
@@ -125,6 +126,40 @@ component ImageRow inherits Rectangle {
             accessible-role: text;
             accessible-label: "Has hand-drawn objects";
         }
+        // The training role: the toolbar's brain, grey like the pen; a ✓
+        // on it for validation (it checks the training).
+        if root.data.training > 0: Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 13px;
+            height: 13px;
+            accessible-role: text;
+            accessible-label: root.data.training == 2 ? "Used for validation" : "Used for training";
+            Image {
+                source: InkIcons.ai;
+                width: 13px;
+                height: 13px;
+                colorize: Ink.text-dim;
+            }
+            if root.data.training == 2: Rectangle {
+                x: 7px;
+                y: 7px;
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: Ink.panel;
+                Image {
+                    source: InkIcons.check;
+                    width: 7px;
+                    height: 7px;
+                    colorize: Ink.text;
+                }
+            }
+            role-ta := TouchArea { }
+            InkTipZone {
+                wanted: role-ta.has-hover;
+                text: root.data.training == 2 ? "Used for validation" : "Used for training";
+            }
+        }
         VerticalLayout {
             alignment: center;
             StateDot {
@@ -172,6 +207,8 @@ component FolderRow inherits Rectangle {
     in property <bool> pinned;
     callback clicked;
     callback skip-toggled;
+    // ⋯: what its images are used for in training.
+    callback more-clicked;
 
     accessible-role: button;
     accessible-label: (root.data.group_head ? "Group " : "Folder ") + root.data.folder_parent + root.data.name + ", " + root.data.count + " images" + (root.data.folders > 1 ? ", from " + root.data.folders + " folders" : "");
@@ -276,6 +313,92 @@ component FolderRow inherits Rectangle {
             color: Ink.text-dim;
             horizontal-alignment: right;
             vertical-alignment: center;
+        }
+        // ⋯: shown on hover, its place kept so the row doesn't shift.
+        Rectangle {
+            width: 20px;
+            accessible-role: button;
+            accessible-label: "Training use of the images of " + root.data.name;
+            accessible-action-default => {
+                root.more-clicked();
+            }
+            Rectangle {
+                width: 20px;
+                height: 20px;
+                border-radius: Ink.radius-sm;
+                background: folder-more-ta.has-hover ? Ink.row-button-hover : transparent;
+                visible: ta.has-hover || folder-more-ta.has-hover;
+                Image {
+                    source: InkIcons.more;
+                    width: 14px;
+                    height: 14px;
+                    colorize: Ink.text-dim;
+                }
+            }
+            folder-more-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.more-clicked();
+                }
+            }
+        }
+    }
+}
+
+// A folder's / group's ⋯ popover: what every one of its images is used for
+// in training (no current choice shown: its images may differ).
+component FolderTrainingPopover inherits InkPopupSurface {
+    in property <string> name;
+    in property <int> count;
+    callback picked(int);
+    callback close;
+
+    min-width: 300px;
+    max-width: 300px;
+    min-height: body.preferred-height;
+    max-height: body.preferred-height;
+
+    // Clicks on the card stay in it (the popup closes on clicks outside).
+    TouchArea { }
+
+    body := VerticalLayout {
+        padding: 12px;
+        spacing: 10px;
+        Text {
+            text: root.name + " – " + root.count + (root.count == 1 ? " image" : " images");
+            font-size: Ink.fs-body;
+            font-weight: 600;
+            color: Ink.text;
+            overflow: elide;
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Image {
+                source: InkIcons.ai;
+                width: 14px;
+                height: 14px;
+                y: (parent.height - self.height) / 2;
+                colorize: Ink.text-dim;
+            }
+            Text {
+                text: "Use for training";
+                font-size: Ink.fs-body;
+                color: Ink.text;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            InkSegmented {
+                label: "Use all images for training";
+                model: ["No", "Training", "Validation"];
+                selected: -1;
+                tips: ["None of them used by a training", "Every training learns from all of them", "Networks check themselves on them, never learn from them"];
+                picked(index) => {
+                    root.picked(index);
+                    root.close();
+                }
+            }
         }
     }
 }
@@ -496,6 +619,25 @@ export component ImagesListPanel inherits Rectangle {
                     }
                 }
             }
+            // A folder's / group's ⋯: its images' training role.
+            property <string> folder-path;
+            property <string> folder-name;
+            property <int> folder-count;
+            folder-popup := PopupWindow {
+                x: list-box.width + 10px;
+                y: list-box.review-y;
+                close-policy: close-on-click-outside;
+                FolderTrainingPopover {
+                    name: list-box.folder-name;
+                    count: list-box.folder-count;
+                    picked(role) => {
+                        ImagesListState.folder_training(list-box.folder-path, role);
+                    }
+                    close => {
+                        folder-popup.close();
+                    }
+                }
+            }
             property <int> scroll-index: ImagesListState.scroll_to_image_index;
             changed scroll-index => {
                 self.reveal-requested();
@@ -554,6 +696,13 @@ export component ImagesListPanel inherits Rectangle {
                         skip-toggled => {
                             ImagesListState.folder_skip_toggled(data.path);
                         }
+                        more-clicked => {
+                            list-box.folder-path = data.path;
+                            list-box.folder-name = data.name;
+                            list-box.folder-count = data.count;
+                            list-box.review-y = self.absolute-position.y - list-box.absolute-position.y - 8px;
+                            folder-popup.show();
+                        }
                     }
                     if !data.folder: ImageRow {
                         // Indented under its folder's head.
@@ -599,6 +748,13 @@ export component ImagesListPanel inherits Rectangle {
                 }
                 skip-toggled => {
                     ImagesListState.folder_skip_toggled(self.data.path);
+                }
+                more-clicked => {
+                    list-box.folder-path = self.data.path;
+                    list-box.folder-name = self.data.name;
+                    list-box.folder-count = self.data.count;
+                    list-box.review-y = 0px;
+                    folder-popup.show();
                 }
             }
 

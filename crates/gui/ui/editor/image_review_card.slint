@@ -8,7 +8,8 @@
 // chip. Every change is saved at once.
 
 import { TextEdit } from "std-widgets.slint";
-import { Ink, InkIcons, InkCheckbox, InkTipZone } from "../ink/ink.slint";
+import { Ink, InkIcons, InkCheckbox, InkTipZone, InkSegmented } from "../ink/ink.slint";
+import { InkPopupSurface } from "../ink/ink.slint";
 import { ImageReviewState, ImageReviewData } from "../api/image_review.slint";
 import { ImagesListState } from "../api/images_list.slint";
 
@@ -95,11 +96,15 @@ export component ImageReviewCard inherits VerticalLayout {
     // The reasons to pick (not for an image the pipeline left out: it
     // says why itself).
     in property <bool> reasons-shown: true;
+    // "Use for training" (the editor's cards; not the results').
+    in property <bool> training-shown: false;
     callback marker-picked(int);
     callback note-edited(string);
     callback left-out-toggled(bool);
     // A reason (-1 none) - a click on the picked one takes it back.
     callback reason-picked(int);
+    // 0 not used, 1 training, 2 validation.
+    callback training-picked(int);
 
     spacing: 8px;
 
@@ -181,24 +186,47 @@ export component ImageReviewCard inherits VerticalLayout {
             }
         }
     }
+
+    // What every training uses the image for - the brain is the
+    // toolbar's training button.
+    if root.training-shown: HorizontalLayout {
+        spacing: 6px;
+        Image {
+            source: InkIcons.ai;
+            width: 14px;
+            height: 14px;
+            y: (parent.height - self.height) / 2;
+            colorize: Ink.text-dim;
+        }
+        Text {
+            text: "Use for training";
+            font-size: Ink.fs-body;
+            color: Ink.text;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        InkSegmented {
+            label: "Use for training";
+            model: ["No", "Training", "Validation"];
+            selected: root.data.training;
+            tips: ["Not used by any training", "Every training learns from it", "Networks check themselves on it, never learn from it (classifiers leave it out)"];
+            picked(index) => {
+                root.training-picked(index);
+            }
+        }
+    }
 }
 
 // The card as a popover (in a `PopupWindow`): the image's name on top, ✕.
-export component ImageReviewPopover inherits Rectangle {
+export component ImageReviewPopover inherits InkPopupSurface {
     callback close;
 
     min-width: 320px;
     max-width: 320px;
     min-height: body.preferred-height;
     max-height: body.preferred-height;
-    background: Ink.panel-blur ? Ink.glass : Ink.panel;
-    backdrop-blur: Ink.backdrop;
-    border-radius: Ink.radius-lg;
-    border-width: 1px;
-    border-color: Ink.border;
-    drop-shadow-blur: 20px;
-    drop-shadow-offset-y: 6px;
-    drop-shadow-color: Ink.shadow;
 
     // Clicks on the card stay in it (the popup closes on clicks outside).
     TouchArea { }
@@ -255,6 +283,10 @@ export component ImageReviewPopover inherits Rectangle {
             reason-picked(reason) => {
                 ImageReviewState.set-reason(ImageReviewState.popup-path, reason);
             }
+            training-shown: true;
+            training-picked(role) => {
+                ImageReviewState.set-training(ImageReviewState.popup-path, role);
+            }
         }
     }
 }
@@ -265,9 +297,9 @@ component MarkerFilterDot inherits Rectangle {
     in property <bool> on;
     callback toggled;
 
-    width: 22px;
-    height: 22px;
-    border-radius: 11px;
+    width: 20px;
+    height: 20px;
+    border-radius: 10px;
     border-width: root.on ? 2px : 1px;
     border-color: root.on ? Ink.text : ta.has-hover ? Ink.text-mute : Ink.border;
     background: Ink.field;
@@ -279,9 +311,9 @@ component MarkerFilterDot inherits Rectangle {
     }
 
     Rectangle {
-        width: 12px;
-        height: 12px;
-        border-radius: 6px;
+        width: 10px;
+        height: 10px;
+        border-radius: 5px;
         background: Ink.markers[root.marker - 1];
     }
 
@@ -298,18 +330,63 @@ component MarkerFilterDot inherits Rectangle {
     }
 }
 
+// A filter that is on or off: icon and word in a pill, dark when on.
+component FilterChip inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <string> tip;
+    in property <bool> on;
+    callback toggled;
+
+    height: 20px;
+    width: chip-row.preferred-width + 12px;
+    border-radius: 10px;
+    border-width: root.on ? 2px : 1px;
+    border-color: root.on ? Ink.text : chip-ta.has-hover ? Ink.text-mute : Ink.border;
+    background: Ink.field;
+    accessible-role: checkbox;
+    accessible-label: root.tip;
+    accessible-checked: root.on;
+    accessible-action-default => {
+        root.toggled();
+    }
+
+    chip-row := HorizontalLayout {
+        x: 6px;
+        spacing: 4px;
+        Image {
+            source: root.icon;
+            width: 11px;
+            height: 11px;
+            y: (parent.height - self.height) / 2;
+            colorize: root.on ? Ink.text : Ink.text-dim;
+        }
+        Text {
+            text: root.text;
+            font-size: Ink.fs-caption;
+            color: root.on ? Ink.text : Ink.text-dim;
+            vertical-alignment: center;
+        }
+    }
+
+    chip-ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.toggled();
+        }
+    }
+
+    InkTipZone {
+        wanted: chip-ta.has-hover;
+        text: root.tip;
+    }
+}
+
 // "Marked:" and the six colours (design N5): narrows the images list and
 // the chip's picker to the images with one of the colours turned on.
 export component MarkerFilterRow inherits HorizontalLayout {
-    spacing: 6px;
+    spacing: 4px;
     alignment: start;
-
-    Text {
-        text: "Marked:";
-        font-size: Ink.fs-caption;
-        color: Ink.text-dim;
-        vertical-alignment: center;
-    }
     for marker in [1, 2, 3, 4, 5, 6]: VerticalLayout {
         alignment: center;
         MarkerFilterDot {
@@ -320,21 +397,65 @@ export component MarkerFilterRow inherits HorizontalLayout {
             }
         }
     }
-    if ImagesListState.marker-filter != 0: Text {
-        text: "Show all";
-        font-size: Ink.fs-caption;
-        color: clear-ta.has-hover ? Ink.text : Ink.text-mute;
-        vertical-alignment: center;
+    Rectangle {
+        width: 1px;
+        height: 14px;
+        y: (parent.height - self.height) / 2;
+        background: Ink.border;
+    }
+    // Images with a training role (the toolbar's brain) / with hand-drawn
+    // objects (the pen) - each narrows the list further.
+    VerticalLayout {
+        alignment: center;
+        FilterChip {
+            icon: InkIcons.ai;
+            text: "Training";
+            on: mod(floor(ImagesListState.marker-filter / 128), 2) == 1;
+            tip: "Only images used for training or validation";
+            toggled => {
+                ImagesListState.marker-filter-toggled(7);
+            }
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        FilterChip {
+            icon: InkIcons.annotate;
+            text: "Annotated";
+            on: mod(floor(ImagesListState.marker-filter / 256), 2) == 1;
+            tip: "Only images with hand-drawn objects";
+            toggled => {
+                ImagesListState.marker-filter-toggled(8);
+            }
+        }
+    }
+    // ✕: every filter off - an icon, the row is narrow.
+    if ImagesListState.marker-filter != 0: Rectangle {
+        width: 20px;
+        height: 20px;
+        y: (parent.height - self.height) / 2;
+        border-radius: Ink.radius-sm;
+        background: clear-ta.has-hover ? Ink.row-button-hover : transparent;
         accessible-role: button;
-        accessible-label: "Show all images, not only marked ones";
+        accessible-label: "Show all images";
         accessible-action-default => {
             ImagesListState.marker-filter-toggled(0);
+        }
+        Image {
+            source: InkIcons.close;
+            width: 10px;
+            height: 10px;
+            colorize: clear-ta.has-hover ? Ink.text : Ink.text-mute;
         }
         clear-ta := TouchArea {
             mouse-cursor: pointer;
             clicked => {
                 ImagesListState.marker-filter-toggled(0);
             }
+        }
+        InkTipZone {
+            wanted: clear-ta.has-hover;
+            text: "Show all images";
         }
     }
 }

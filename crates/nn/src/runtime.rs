@@ -216,6 +216,25 @@ fn discrete_gpus() -> Vec<(Device, String)> {
     wgpu_gpus().0
 }
 
+/// The device a training runs on: `TrainDevice::Gpu(i)` the `i`-th discrete
+/// GPU, else (none there, or `Cpu`) the CPU - logged when a GPU asked for
+/// isn't found.
+pub fn training_device(device: crate::train::TrainDevice) -> Device {
+    match device {
+        crate::train::TrainDevice::Cpu => Device::flex(),
+        crate::train::TrainDevice::Gpu(index) => match discrete_gpus().into_iter().nth(index) {
+            Some((gpu, name)) => {
+                info!("Training on the GPU {name}");
+                gpu
+            }
+            None => {
+                warn!("No GPU {index} for the training - it runs on the CPU");
+                Device::flex()
+            }
+        },
+    }
+}
+
 /// The GPU indexes to use out of `count`; asked-for ones that don't exist
 /// are ignored (with a warning).
 fn selected_gpus(selection: &DeviceSelection, count: usize) -> Vec<usize> {

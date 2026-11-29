@@ -360,7 +360,7 @@ mod tests {
     fn read_file_start_gives_the_first_bytes_or_the_whole_short_file() {
         let dir = tempfile::tempdir().unwrap();
         let fs = LocalFileSystem::default();
-        let path = dir.path().join("model.evanet");
+        let path = dir.path().join("model.safetensors");
         fs.write_file(&path, b"0123456789").unwrap();
         assert_eq!(fs.read_file_start(&path, 4).unwrap(), b"0123");
         assert_eq!(fs.read_file_start(&path, 100).unwrap(), b"0123456789");

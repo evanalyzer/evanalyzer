@@ -281,7 +281,7 @@ impl ImageAlgorithm for ColorDeconvolution {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kornia_image::{Image, ImageSize};
+    use crate::image::{Image, ImageSize};
 
     /// The RGB a pixel gets with `amounts` of the stains on white glass.
     fn stained(amounts: [f32; 3], vectors: [[f32; 3]; 3]) -> [f32; 3] {
@@ -433,14 +433,13 @@ mod tests {
 
     #[test]
     fn a_gray_image_is_refused() {
-        let img = Image::<f32, 1>::from_size_val(
+        let img = Image::<f32, 1>::filled(
             ImageSize {
                 width: 1,
                 height: 1,
             },
             0.5,
-        )
-        .unwrap();
+        );
         let mut ctx = PipelineContext::new_from_image_test(img).unwrap();
         let result = cmd(StainVectors::HDab, StainOutput::Stain1)
             .execute(&mut ctx, &mut GlobalPipelineCache::default());

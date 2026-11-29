@@ -245,6 +245,37 @@ mod tests {
     use clap::CommandFactory;
 
     #[test]
+    fn the_command_line_is_consistent() {
+        Args::command().debug_assert();
+    }
+
+    #[test]
+    fn train_has_a_classifier_and_a_network() {
+        let mut command = Args::command();
+        let train = command
+            .find_subcommand_mut("cli")
+            .and_then(|cli| cli.find_subcommand_mut("train"))
+            .expect("a train command");
+        let names: Vec<&str> = train.get_subcommands().map(|c| c.get_name()).collect();
+        assert_eq!(names, ["classifier", "network"]);
+        let help = train
+            .find_subcommand_mut("network")
+            .unwrap()
+            .render_long_help()
+            .to_string();
+        for shown in [
+            "--settings",
+            "--epochs",
+            "--device",
+            "--start-from",
+            "--log",
+            "--image",
+        ] {
+            assert!(help.contains(shown), "{shown} missing:\n{help}");
+        }
+    }
+
+    #[test]
     fn help_lists_all_options_without_environment_variables() {
         let help = Args::command().render_long_help().to_string();
         for shown in [

@@ -7,10 +7,10 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
+use crate::algos::libs::linear_filters::sobel_magnitude;
 use crate::algos::{ExecutionScope, GlobalPipelineCache, ImageAlgorithm, PipelineContext};
 use crate::image::ImageContainer;
 use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors};
-use kornia_imgproc::filter::sobel;
 use macros::CommandsMeta;
 use std::sync::Arc;
 
@@ -59,18 +59,13 @@ impl ImageAlgorithm for EdgeDetectionSobel {
                 });
             }
         };
-        sobel(input, output, self.kernel_size).map_err(InternalErrors::from_kornia)?;
+        sobel_magnitude(input, output, self.kernel_size)?;
         ctx.swap()?;
         Ok(())
     }
 
     fn name(&self) -> &'static str {
         "Edge Detection Sobel"
-    }
-
-    /// Measured by `tests::tile_ram` (see the trait method).
-    fn ram_per_tile_pixel(&self) -> f64 {
-        12.0
     }
 
     fn cite(&self) -> Vec<&'static CitationMetadata> {
@@ -96,8 +91,8 @@ impl ImageAlgorithm for EdgeDetectionSobel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kornia_image::Image;
-    use kornia_image::ImageSize;
+    use crate::image::Image;
+    use crate::image::ImageSize;
 
     #[test]
     fn test_sobel_vertical_edge() {
@@ -147,12 +142,12 @@ mod tests {
     fn test_sobel_format_mismatch_error() {
         // 1. Create a 5x5 RGB image (Unsupported input type for Sobel)
         let image_data = vec![0.0f32; 25 * 3];
-        let input_img = Image::<f32, 3>::from_size_slice(
+        let input_img = Image::<f32, 3>::new(
             ImageSize {
                 width: 5,
                 height: 5,
             },
-            &image_data,
+            image_data.to_vec(),
         )
         .expect("Failed to create RGB test image");
 

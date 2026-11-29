@@ -70,8 +70,13 @@ pub fn run(command: CliCommand, backend: &dyn Backend) -> Result<(), InternalErr
             args::ExportSubCommand::Run(run_args) => commands::exports::run_run(run_args, backend),
             args::ExportSubCommand::Trust(trust) => commands::trust::run(trust, backend),
         },
-        CliCommand::TrainClassifier(train_classifier_args) => {
-            commands::train_classifier::run(train_classifier_args, backend)
-        }
+        CliCommand::Train(train_sub_command) => match train_sub_command {
+            args::TrainSubCommand::Classifier(train_args) => {
+                commands::train::classifier::run(train_args, backend)
+            }
+            args::TrainSubCommand::Network(train_args) => {
+                commands::train::network::run(train_args, backend)
+            }
+        },
     }
 }

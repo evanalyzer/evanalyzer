@@ -9,12 +9,12 @@
 //! Ported from ImageJ 1.x (public domain, https://imagej.net/ij/disclaimer.html).
 
 use crate::ImageDimensionality;
+use crate::image::Image;
 use crate::{
     algos::{ExecutionScope, ImageAlgorithm},
     pipeline::{pipeline_cache::GlobalPipelineCache, pipeline_context::PipelineContext},
 };
 use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors};
-use kornia_image::Image;
 use macros::CommandsMeta;
 
 /// A point marker used in bit-packing coordinates (x | y << 16)
@@ -287,9 +287,9 @@ impl DistanceTransform {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::image::ImageSize;
     use crate::image::{ImageContainer, ImageDebugExt};
     use crate::pipeline::pipeline_context::PipelineContext;
-    use kornia_image::ImageSize;
     use std::sync::Arc;
 
     #[test]

@@ -5,6 +5,7 @@
 // stepper (Z/T is a filter for every view), the legend bar, and the filter
 // pills.
 import { InkButton, InkButtonKind, InkSegmented } from "../ink/ink.slint";
+import { InkPopupSurface } from "../ink/ink.slint";
 import { BreadcrumbItem, ResultsRailMode, ResultsState } from "../api/results.slint";
 
 
@@ -213,16 +214,10 @@ export component LegendBar inherits VerticalLayout {
         close-policy: close-on-click-outside;
         height: 44px + (manual-tab-selected ? 130px : 0px);
 
-        Rectangle {
+        InkPopupSurface {
+            compact: true;
             width: 190px;
             height: parent.height;
-            background: Ink.panel;
-            border-width: 1px;
-            border-color: Ink.border;
-            border-radius: Ink.radius-md;
-            drop-shadow-color: Ink.shadow;
-            drop-shadow-blur: 16px;
-            drop-shadow-offset-y: 4px;
             clip: true;
 
             VerticalLayout {

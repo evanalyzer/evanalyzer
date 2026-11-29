@@ -19,7 +19,7 @@ use crate::images::image_list::ImageListExt;
 use crate::project::ProjectWithRuntime;
 use crate::project::utils::{get_relative_key, is_in_root};
 use evanalyzer_cfg::settings::images_settings::SeriesSettings;
-use evanalyzer_cfg::settings::images_settings::{ChannelSettings, ImageReview, PixelSizeSettings};
+use evanalyzer_cfg::settings::images_settings::{ChannelSettings, PixelSizeSettings};
 use evanalyzer_cfg::settings::images_settings::{ImageEntry, ImageSettings};
 use human_sort::compare;
 use log::{info, trace, warn};
@@ -375,18 +375,18 @@ impl ProjectWithRuntime {
     /// `scan_image_folder_and_add`, this does no filesystem I/O itself, so
     /// callers that already scanned off-lock only need to hold the project
     /// write guard for this call, not for the scan that produced its input.
+    ///
+    /// An image found again unchanged ([`same_image`]) keeps its whole entry:
+    /// annotations, channel and display settings, review. A changed one gets
+    /// a fresh entry (its annotations may not fit any more) and keeps only
+    /// its review; a removed one is gone. The entries are shared, not copied.
     pub fn apply_scanned_images(&mut self, mut found_images: Vec<(PathBuf, ImageMeta)>) {
-        // The user's notes, markers and left-outs stay with the images
-        // found again.
-        let reviews: Vec<(PathBuf, ImageReview)> = self
-            .images
-            .list
-            .0
-            .iter()
-            .filter(|(_, image)| !image.review.is_empty())
-            .map(|(path, image)| (path.clone(), image.review.clone()))
-            .collect();
-        self.images.list.clear();
+        let before: std::collections::HashMap<PathBuf, std::sync::Arc<ImageEntry>> =
+            std::mem::take(&mut self.images.list)
+                .0
+                .iter()
+                .map(|(path, entry)| (path.clone(), entry.clone()))
+                .collect();
 
         // Natural sort
         found_images.sort_by(|a, b| {
@@ -399,9 +399,17 @@ impl ProjectWithRuntime {
         for (path, meta) in found_images {
             self.add_image(&mut &path, &meta);
         }
-        for (path, review) in reviews {
-            if let Some(image) = self.images.list.get_mut(&path) {
-                image.review = review;
+        if !before.is_empty() {
+            let list = std::sync::Arc::make_mut(&mut self.images.list.0);
+            for (path, entry) in list.iter_mut() {
+                let Some(old) = before.get(path) else {
+                    continue;
+                };
+                if same_image(old, entry) {
+                    *entry = old.clone();
+                } else if !old.review.is_empty() {
+                    std::sync::Arc::make_mut(entry).review = old.review.clone();
+                }
             }
         }
         // Folded folders that hold no image any more are forgotten.
@@ -470,6 +478,27 @@ pub enum SelectNewProjectRootAction {
 /// `ProjectWithRuntime::apply_scanned_images` - keeping the lock held only for the
 /// fast in-memory part instead of for the whole scan (which reads every
 /// image's metadata and can take seconds on a plate-sized folder).
+/// Whether a rescan found the image of `old` unchanged in `new` (a fresh
+/// entry from its metadata): the same series, each as wide and high, with
+/// the same channels, colour or not, and the same size in bytes (width ×
+/// height × bit depth). The scan reads no file date: a file rewritten with
+/// the same dimensions counts as unchanged.
+fn same_image(old: &ImageEntry, new: &ImageEntry) -> bool {
+    old.file_size == new.file_size
+        && old.series.len() == new.series.len()
+        && old
+            .series
+            .iter()
+            .zip(&new.series)
+            .all(|((oi, o), (ni, n))| {
+                oi == ni
+                    && o.image_width == n.image_width
+                    && o.image_height == n.image_height
+                    && o.rgb == n.rgb
+                    && o.channels.keys().eq(n.channels.keys())
+            })
+}
+
 pub fn collect_images_at_root(backend: &dyn Backend, dir: &Path) -> Vec<(PathBuf, ImageMeta)> {
     // 1. Check if the current directory itself is named "results"
     if let Some(name) = dir.file_name().and_then(|n| n.to_str()) {

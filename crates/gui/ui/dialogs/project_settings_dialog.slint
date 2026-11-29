@@ -1,7 +1,7 @@
 // Copyright 2026 Joachim Danmayr.
 // Licensed under the PolyForm Noncommercial License 1.0.0.
 
-import { InkButton, InkButtonKind, InkDialog, InkDialogFooter, InkDialogPlacement, InkDivider } from "../ink/ink.slint";
+import { InkButton, InkButtonKind, InkDialog, InkDialogPlacement, InkDivider } from "../ink/ink.slint";
 import { ConnectionState, DialogType, GlobalAppState } from "../api/state.slint";
 import { ProjectSettingsState, ViewportMemoryState } from "../api/project_settings.slint";
 import { TrustedScriptsState } from "../api/script_trust.slint";
@@ -823,7 +823,7 @@ export component ProjectSettingsDialog inherits InkDialog {
                                     if root.shows(3, root.kw-objects-table): InkSettingRow {
                                         control-width: 168px;
                                         label: "Objects as a table";
-                                        description: "The objects open as a table below the image. Off: as a list in the right panel. Its ⋯ switches either way.";
+                                        description: "The objects open as a table below the image. Off: as a list in the right panel. Its menu switches either way.";
                                         HorizontalLayout {
                                             alignment: end;
                                             Switch {

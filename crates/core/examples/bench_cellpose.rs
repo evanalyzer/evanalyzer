@@ -14,7 +14,7 @@
 //
 // Usage: cargo build-linux -p evanalyzer_core --example bench_cellpose, then
 //   target/x86_64-unknown-linux-gnu/release/examples/bench_cellpose \
-//     <workdir> --model <model.evanet> [--cpu] [--images N] [--size PX] [--threads N] [--channels N] [--repeat N]
+//     <workdir> --model <model.safetensors> [--cpu] [--images N] [--size PX] [--threads N] [--channels N] [--repeat N]
 //
 // `--repeat N` runs the job N times in one process: the first run includes
 // setting up the engine, loading the model and the warm-up; the others are
@@ -129,7 +129,7 @@ fn ai_step(model: PathBuf, channels: i32, unet: bool, stardist: bool) -> Pipelin
 fn main() {
     env_logger::init();
     let workdir = PathBuf::from(std::env::args().nth(1).expect("workdir"));
-    let model = PathBuf::from(arg("--model").expect("--model <model.evanet>"));
+    let model = PathBuf::from(arg("--model").expect("--model <model.safetensors>"));
     let flag = |name: &str| std::env::args().any(|a| a == name);
     evanalyzer_core::ai_devices::configure_ai_devices(
         evanalyzer_core::ai_devices::AiDeviceOptions {

@@ -1,4 +1,7 @@
-//! # train_classifier
+//! # classifier
+//!
+//! `evanalyzer train classifier`: a pixel or object classifier from a
+//! project's labeled objects.
 //!
 //! **Author:** Joachim Danmayr
 //! **Date:** 2026-08-01
@@ -7,7 +10,7 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
-use crate::args::{TrainClassifierArgs, ZStackHandlingArg};
+use crate::args::TrainClassifierArgs;
 use evanalyzer_app::ai::learning::save_trained_model;
 use evanalyzer_app::backend::Backend;
 use evanalyzer_app::project::load_project;
@@ -17,48 +20,22 @@ use evanalyzer_app::training::TrainingItems;
 use evanalyzer_app::training::TrainingRequest;
 use evanalyzer_cfg::core_types::{InternalErrors, TrainingProgressEvent};
 use evanalyzer_cfg::settings::ai_learning_settings::AiLearningSettings;
-use evanalyzer_cfg::settings::images_settings::ZStackHandling;
 use std::io::Write;
-use std::path::PathBuf;
 use std::time::Instant;
 
 pub fn run(args: TrainClassifierArgs, backend: &dyn Backend) -> Result<(), InternalErrors> {
-    let project = load_project(backend.files(), &args.project)?;
-
-    let settings_json = std::fs::read_to_string(&args.settings).map_err(|e| {
-        InternalErrors::Io(format!(
-            "Could not read settings file '{}': {e}",
-            args.settings.display()
-        ))
-    })?;
-    let raw: serde_json::Value = serde_json::from_str(&settings_json).map_err(|e| {
-        InternalErrors::InvalidArgument(format!(
-            "Could not parse '{}' as AiLearningSettings: {e}",
-            args.settings.display()
-        ))
-    })?;
+    let common = &args.common;
+    let project = load_project(backend.files(), &common.project)?;
+    let raw = super::read_settings(&args.settings, "AiLearningSettings")?;
     let settings: AiLearningSettings = evanalyzer_cfg::load_ai_learning_settings(raw)
         .map_err(|e| InternalErrors::InvalidArgument(e.to_string()))?;
-
-    let model_name = args
-        .model_name
-        .clone()
-        .unwrap_or_else(|| settings.meta.name.clone());
-    if model_name.trim().is_empty() {
-        return Err(InternalErrors::InvalidArgument(
-            "No model name given - pass --model-name or set metadata.name in --settings".into(),
-        ));
-    }
-
-    let project_dir = args
-        .project
-        .parent()
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
+    let model_name = super::model_name(common.model_name.as_deref(), &settings.meta.name)?;
+    let destination = super::destination(common, &model_name);
+    let project_dir = destination.project_dir.clone();
 
     let pixel_params = PixelTrainingParams {
         channel: args.channel,
-        z_stack_handling: to_z_stack_handling(args.z_stack_handling),
+        z_stack_handling: super::z_stack_handling(common.z_stack_handling),
     };
 
     let training = backend
@@ -66,10 +43,8 @@ pub fn run(args: TrainClassifierArgs, backend: &dyn Backend) -> Result<(), Inter
             project: project.settings.clone(),
             settings,
             pixel_params,
-            save_to: Some(evanalyzer_app::training::ModelDestination {
-                project_dir: project_dir.clone(),
-                model_name: model_name.clone(),
-            }),
+            images: super::images(common),
+            save_to: Some(destination),
         })
         .map_err(|e| match e {
             StartTrainingError::NoTrainingData => InternalErrors::InvalidArgument(e.to_string()),
@@ -80,7 +55,7 @@ pub fn run(args: TrainClassifierArgs, backend: &dyn Backend) -> Result<(), Inter
         TrainingItems::Objects(n) => ("labeled object(s)", n),
     };
 
-    println!("Project:   {}", args.project.display());
+    println!("Project:   {}", common.project.display());
     println!("Settings:  {}", args.settings.display());
     println!("Training:  {item_count} {item_kind}");
 
@@ -106,18 +81,6 @@ pub fn run(args: TrainClassifierArgs, backend: &dyn Backend) -> Result<(), Inter
         output_path.display()
     );
     Ok(())
-}
-
-fn to_z_stack_handling(arg: ZStackHandlingArg) -> ZStackHandling {
-    match arg {
-        ZStackHandlingArg::SingleStack => ZStackHandling::SingleStack,
-        ZStackHandlingArg::AllStacks => ZStackHandling::AllStacks,
-        ZStackHandlingArg::MaxIntensity => ZStackHandling::MaxIntensity,
-        ZStackHandlingArg::MinIntensity => ZStackHandling::MinIntensity,
-        ZStackHandlingArg::AvgIntensity => ZStackHandling::AvgIntensity,
-        ZStackHandlingArg::SumIntensity => ZStackHandling::SumIntensity,
-        ZStackHandlingArg::TakeTheMiddle => ZStackHandling::TakeTheMiddle,
-    }
 }
 
 fn print_training_progress(event: TrainingProgressEvent) {
@@ -158,6 +121,7 @@ fn print_training_progress(event: TrainingProgressEvent) {
             total_epochs,
             train_loss,
             val_loss,
+            ..
         } => {
             match val_loss {
                 Some(v) => print!(
@@ -171,8 +135,12 @@ fn print_training_progress(event: TrainingProgressEvent) {
             }
             std::io::stdout().flush().ok();
         }
+        TrainingProgressEvent::BestSpots { .. } => {}
         TrainingProgressEvent::Finished { stats } => {
-            println!("\n{stats:?}");
+            println!(
+                "\n{}",
+                evanalyzer_app::training::describe_training_stats(&stats)
+            );
         }
     }
 }
@@ -184,6 +152,7 @@ mod tests {
     use evanalyzer_app::backend::local::LocalBackend;
     use evanalyzer_app::project::ImageListExt;
     use evanalyzer_cfg::settings::ai_learning_object_settings::AiLearningObjectFeatureSettings;
+    use std::path::PathBuf;
 
     fn run(args: TrainClassifierArgs) -> Result<(), InternalErrors> {
         super::run(args, &LocalBackend::default())
@@ -240,6 +209,8 @@ mod tests {
         });
         let mut entry = ImageEntry::default();
         entry.series.insert(0, series);
+        entry.review.training =
+            Some(evanalyzer_cfg::settings::images_settings::TrainingRole::Training);
         project.images.list.insert(PathBuf::from("img.tif"), entry);
 
         project
@@ -274,6 +245,34 @@ mod tests {
     }
 
     #[test]
+    fn an_unmarked_image_trains_only_when_named_with_image() {
+        use evanalyzer_app::project::ImageListExt;
+        let mut project = project_with_two_labeled_objects();
+        for image in project.images.list.values_mut() {
+            image.review.training = None;
+        }
+        let file = TempProjectFile::new(&project);
+        let settings_path = file.path.parent().unwrap().join("settings.json");
+        std::fs::write(
+            &settings_path,
+            serde_json::to_string(&two_class_object_settings()).unwrap(),
+        )
+        .unwrap();
+        let args = |image: Option<PathBuf>| TrainClassifierArgs {
+            common: crate::args::TrainCommonArgs {
+                project: file.path.clone(),
+                image,
+                model_name: Some("only".into()),
+                z_stack_handling: crate::args::ZStackHandlingArg::SingleStack,
+            },
+            settings: settings_path.clone(),
+            channel: 0,
+        };
+        assert!(run(args(None)).is_err(), "nothing marked: nothing to train");
+        run(args(Some(PathBuf::from("img.tif")))).expect("the one image named");
+    }
+
+    #[test]
     fn run_trains_and_saves_a_model_end_to_end() {
         let file = TempProjectFile::new(&project_with_two_labeled_objects());
         let settings_path = file.path.parent().unwrap().join("settings.json");
@@ -284,11 +283,14 @@ mod tests {
         .unwrap();
 
         let result = run(TrainClassifierArgs {
-            project: file.path.clone(),
+            common: crate::args::TrainCommonArgs {
+                project: file.path.clone(),
+                image: None,
+                model_name: Some("test-model".into()),
+                z_stack_handling: crate::args::ZStackHandlingArg::SingleStack,
+            },
             settings: settings_path,
-            model_name: Some("test-model".into()),
             channel: 0,
-            z_stack_handling: ZStackHandlingArg::SingleStack,
         });
 
         assert!(
@@ -317,11 +319,14 @@ mod tests {
         std::fs::write(&settings_path, serde_json::to_string(&settings).unwrap()).unwrap();
 
         let result = run(TrainClassifierArgs {
-            project: file.path.clone(),
+            common: crate::args::TrainCommonArgs {
+                project: file.path.clone(),
+                image: None,
+                model_name: None,
+                z_stack_handling: crate::args::ZStackHandlingArg::SingleStack,
+            },
             settings: settings_path,
-            model_name: None,
             channel: 0,
-            z_stack_handling: ZStackHandlingArg::SingleStack,
         });
 
         assert!(
@@ -370,6 +375,7 @@ mod tests {
             total_epochs: 5,
             train_loss: 0.1,
             val_loss: Some(0.2),
+            held_back: None,
         });
         print_training_progress(TrainingProgressEvent::Training);
         print_training_progress(TrainingProgressEvent::Finished {
@@ -381,47 +387,18 @@ mod tests {
     }
 
     #[test]
-    fn to_z_stack_handling_maps_every_variant() {
-        assert!(matches!(
-            to_z_stack_handling(ZStackHandlingArg::SingleStack),
-            ZStackHandling::SingleStack
-        ));
-        assert!(matches!(
-            to_z_stack_handling(ZStackHandlingArg::AllStacks),
-            ZStackHandling::AllStacks
-        ));
-        assert!(matches!(
-            to_z_stack_handling(ZStackHandlingArg::MaxIntensity),
-            ZStackHandling::MaxIntensity
-        ));
-        assert!(matches!(
-            to_z_stack_handling(ZStackHandlingArg::MinIntensity),
-            ZStackHandling::MinIntensity
-        ));
-        assert!(matches!(
-            to_z_stack_handling(ZStackHandlingArg::AvgIntensity),
-            ZStackHandling::AvgIntensity
-        ));
-        assert!(matches!(
-            to_z_stack_handling(ZStackHandlingArg::SumIntensity),
-            ZStackHandling::SumIntensity
-        ));
-        assert!(matches!(
-            to_z_stack_handling(ZStackHandlingArg::TakeTheMiddle),
-            ZStackHandling::TakeTheMiddle
-        ));
-    }
-
-    #[test]
     fn run_errors_when_the_settings_file_does_not_exist() {
         let file = TempProjectFile::new(&ProjectSettings::default());
 
         let result = run(TrainClassifierArgs {
-            project: file.path.clone(),
+            common: crate::args::TrainCommonArgs {
+                project: file.path.clone(),
+                image: None,
+                model_name: Some("test-model".into()),
+                z_stack_handling: crate::args::ZStackHandlingArg::SingleStack,
+            },
             settings: file.path.parent().unwrap().join("does_not_exist.json"),
-            model_name: Some("test-model".into()),
             channel: 0,
-            z_stack_handling: ZStackHandlingArg::SingleStack,
         });
 
         let err = result.expect_err("a missing settings file must be reported, not panic");
@@ -438,11 +415,14 @@ mod tests {
         std::fs::write(&settings_path, b"{ this is not valid json").unwrap();
 
         let result = run(TrainClassifierArgs {
-            project: file.path.clone(),
+            common: crate::args::TrainCommonArgs {
+                project: file.path.clone(),
+                image: None,
+                model_name: Some("test-model".into()),
+                z_stack_handling: crate::args::ZStackHandlingArg::SingleStack,
+            },
             settings: settings_path,
-            model_name: Some("test-model".into()),
             channel: 0,
-            z_stack_handling: ZStackHandlingArg::SingleStack,
         });
 
         let err = result.expect_err("malformed settings JSON must be reported, not panic");
@@ -467,11 +447,14 @@ mod tests {
         .unwrap();
 
         let result = run(TrainClassifierArgs {
-            project: file.path.clone(),
+            common: crate::args::TrainCommonArgs {
+                project: file.path.clone(),
+                image: None,
+                model_name: Some("   ".into()),
+                z_stack_handling: crate::args::ZStackHandlingArg::SingleStack,
+            },
             settings: settings_path,
-            model_name: Some("   ".into()),
             channel: 0,
-            z_stack_handling: ZStackHandlingArg::SingleStack,
         });
 
         let err = result.expect_err("a whitespace-only --model-name must be rejected");
@@ -492,11 +475,14 @@ mod tests {
         .unwrap();
 
         let result = run(TrainClassifierArgs {
-            project: PathBuf::from("/nonexistent/does_not_exist.evaproj"),
+            common: crate::args::TrainCommonArgs {
+                project: PathBuf::from("/nonexistent/does_not_exist.evaproj"),
+                image: None,
+                model_name: Some("test-model".into()),
+                z_stack_handling: crate::args::ZStackHandlingArg::SingleStack,
+            },
             settings: settings_path,
-            model_name: Some("test-model".into()),
             channel: 0,
-            z_stack_handling: ZStackHandlingArg::SingleStack,
         });
 
         assert!(result.is_err());
@@ -513,18 +499,21 @@ mod tests {
         .unwrap();
 
         let result = run(TrainClassifierArgs {
-            project: file.path.clone(),
+            common: crate::args::TrainCommonArgs {
+                project: file.path.clone(),
+                image: None,
+                model_name: Some("test-model".into()),
+                z_stack_handling: crate::args::ZStackHandlingArg::SingleStack,
+            },
             settings: settings_path,
-            model_name: Some("test-model".into()),
             channel: 0,
-            z_stack_handling: ZStackHandlingArg::SingleStack,
         });
 
         let err = result.expect_err("an empty project has no labeled objects to train from");
         let InternalErrors::InvalidArgument(msg) = err else {
             panic!("expected InvalidArgument, got {err:?}");
         };
-        assert!(msg.contains("No labeled training data"));
+        assert!(msg.contains("No training data"));
     }
 
     #[test]
@@ -538,11 +527,14 @@ mod tests {
         .unwrap();
 
         let result = run(TrainClassifierArgs {
-            project: file.path.clone(),
+            common: crate::args::TrainCommonArgs {
+                project: file.path.clone(),
+                image: None,
+                model_name: None,
+                z_stack_handling: crate::args::ZStackHandlingArg::SingleStack,
+            },
             settings: settings_path,
-            model_name: None,
             channel: 0,
-            z_stack_handling: ZStackHandlingArg::SingleStack,
         });
 
         let err = result.expect_err("no --model-name and empty metadata.name must be rejected");

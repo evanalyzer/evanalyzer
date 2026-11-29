@@ -414,6 +414,7 @@ mod tests {
     #[test]
     fn traced_tree_end_to_end() {
         use crate::algos::object::trace_filaments::TraceFilaments;
+        use crate::image::{Image, ImageSize};
         use crate::image::{ImageContainer, ManagedImage, Point2d};
         use crate::object::{Object, ObjectInit};
         use crate::pipeline::pipeline::PipelineImageMeta;
@@ -421,7 +422,6 @@ mod tests {
         use crate::pipeline::scope::Scope;
         use bitvec::prelude::*;
         use evanalyzer_cfg::core_types::{ImageChannelIdx, ImageTile, SizeUnits};
-        use kornia_image::{Image, ImageSize};
         use std::sync::Arc;
 
         const SIDE: usize = 120;

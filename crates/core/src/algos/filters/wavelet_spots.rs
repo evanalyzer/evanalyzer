@@ -329,7 +329,7 @@ mod tests {
     use super::*;
     use crate::F32Gray;
     use crate::algos::libs::scale_space::convolve_separable;
-    use kornia_image::ImageSize;
+    use crate::image::ImageSize;
 
     fn params(levels: u32, k: f32) -> Params {
         Params {

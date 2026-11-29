@@ -1,0 +1,62 @@
+// Copyright 2026 Joachim Danmayr.
+// Licensed under the PolyForm Noncommercial License 1.0.0.
+
+// ink/surface.slint — the cards of everything floating over other content,
+// one per layer. The shadow tells the layer: panels and bars lie on the
+// image, popups above them, dialogs above everything.
+//
+//     InkPanelSurface   floating panels and bars (`InkPanel` builds on it)
+//     InkPopupSurface   menus, dropdown lists, popovers, info cards, tips
+//     InkDialogSurface  dialog cards (`InkDialog`, command palette, About)
+//
+//     popup := PopupWindow {
+//         InkPopupSurface { compact: true; /* the list */ }
+//     }
+//
+// With "Blur behind panels" on they are glass and blur what lies behind
+// them. A floating surface never writes its own background, so none can
+// forget the blur. Surfaces inside one (rows, fields, option cards) get no
+// blur of their own. Only the look: layout, clip and click handling stay
+// with the user.
+
+import { Ink } from "palette.slint";
+
+export component InkPopupSurface inherits Rectangle {
+    /// A dropdown list right under its field: smaller corners and a closer
+    /// shadow than a menu or popover card.
+    in property <bool> compact: false;
+
+    background: Ink.panel-blur ? Ink.glass : Ink.panel;
+    backdrop-blur: Ink.backdrop;
+    border-radius: root.compact ? Ink.radius-md : Ink.radius-lg;
+    border-width: 1px;
+    border-color: Ink.border;
+    drop-shadow-blur: root.compact ? 16px : 20px;
+    drop-shadow-offset-y: root.compact ? 4px : 6px;
+    drop-shadow-color: Ink.shadow;
+}
+
+/// A panel or bar floating on the image. Off without blur a hint of the
+/// image still shows through (`Ink.glass`).
+export component InkPanelSurface inherits Rectangle {
+    background: Ink.glass;
+    backdrop-blur: Ink.backdrop;
+    border-radius: Ink.radius-lg;
+    border-width: 1px;
+    border-color: Ink.border;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 8px;
+    drop-shadow-color: Ink.shadow;
+}
+
+/// A dialog's card: the deepest shadow, opaque without blur.
+export component InkDialogSurface inherits Rectangle {
+    background: Ink.panel-blur ? Ink.glass : Ink.panel;
+    backdrop-blur: Ink.backdrop;
+    border-radius: Ink.radius-lg;
+    border-width: 1px;
+    border-color: Ink.border;
+    drop-shadow-blur: 30px;
+    drop-shadow-offset-y: 10px;
+    drop-shadow-color: Ink.shadow;
+}

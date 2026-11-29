@@ -33,8 +33,16 @@ pub enum InternalErrors {
     #[error("Generic error: {0}")]
     Generic(String),
 
-    #[error("Kornia error: {0}")]
-    Kornia(String),
+    #[error(
+        "Image size: {width}x{height} with {channels} channels needs {expected} values, got {found}"
+    )]
+    ImageSize {
+        width: usize,
+        height: usize,
+        channels: usize,
+        expected: usize,
+        found: usize,
+    },
 
     #[error("Generic error: {0}")]
     ParseError(String),
@@ -113,10 +121,6 @@ impl From<serde_json::Error> for InternalErrors {
 }
 
 impl InternalErrors {
-    pub fn from_kornia<E: std::fmt::Debug>(err: E) -> Self {
-        InternalErrors::Kornia(format!("{:?}", err))
-    }
-
     /// `self` as the error of step `step` of pipeline `pipeline` - unless
     /// it's a cancel (front ends tell those apart by their kind), already
     /// says where it happened, or the step is unassigned.
@@ -165,7 +169,6 @@ impl InternalErrors {
             | InternalErrors::JsonParsingError(m)
             | InternalErrors::Internal(m)
             | InternalErrors::Generic(m)
-            | InternalErrors::Kornia(m)
             | InternalErrors::ParseError(m)
             | InternalErrors::JvmError(m)
             | InternalErrors::ImageReadError(m)
@@ -203,12 +206,18 @@ mod tests {
     }
 
     #[test]
-    fn from_kornia_formats_the_debug_representation() {
-        let err = InternalErrors::from_kornia("some kornia failure");
-        let InternalErrors::Kornia(msg) = err else {
-            panic!("expected Kornia variant");
+    fn image_size_says_what_does_not_fit() {
+        let err = InternalErrors::ImageSize {
+            width: 2,
+            height: 3,
+            channels: 3,
+            expected: 18,
+            found: 17,
         };
-        assert!(msg.contains("some kornia failure"));
+        assert_eq!(
+            err.to_string(),
+            "Image size: 2x3 with 3 channels needs 18 values, got 17"
+        );
     }
 
     #[test]

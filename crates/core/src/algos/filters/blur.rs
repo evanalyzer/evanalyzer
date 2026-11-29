@@ -8,13 +8,12 @@
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 //! Behaves as ImageJ 1.x (public domain, https://imagej.net/ij/disclaimer.html).
 
-use std::f32::consts::E;
 use std::sync::Arc;
 
 use crate::algos::{ExecutionScope, GlobalPipelineCache, ImageAlgorithm, PipelineContext};
+use crate::image::Image;
 use crate::image::ImageContainer;
 use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors};
-use kornia_image::{Image, ImageSize};
 use macros::CommandsMeta;
 
 /// Smooths an image by averaging pixel intensities within a local neighborhood.
@@ -65,13 +64,13 @@ impl ImageAlgorithm for Blur {
         match (ctx.image.as_ref(), Arc::make_mut(&mut ctx.scratch_pad)) {
             // Handle Grayscale (1 Channel)
             (ImageContainer::F32Gray(input), ImageContainer::F32Gray(output)) => {
-                output.data = Self::box_blur_edge_replicate(input, self.kernel_size)?;
+                Self::box_blur_edge_replicate(input, &mut output.data, self.kernel_size);
                 ctx.swap()?;
                 Ok(())
             }
             // Handle RGB (3 Channel)
             (ImageContainer::F32Rgb(input), ImageContainer::F32Rgb(output)) => {
-                output.data = Self::box_blur_edge_replicate(input, self.kernel_size)?;
+                Self::box_blur_edge_replicate(input, &mut output.data, self.kernel_size);
                 ctx.swap()?;
 
                 Ok(())
@@ -87,9 +86,10 @@ impl ImageAlgorithm for Blur {
         "Blur"
     }
 
-    /// Measured by `tests::tile_ram` (see the trait method).
+    /// A few rows only (see `box_blur_edge_replicate`). Measured by
+    /// `tests::tile_ram` (see the trait method).
     fn ram_per_tile_pixel(&self) -> f64 {
-        8.0
+        0.0
     }
 
     fn cite(&self) -> Vec<&'static CitationMetadata> {
@@ -101,137 +101,243 @@ impl ImageAlgorithm for Blur {
     }
 }
 
-impl Blur {
-    /// Box-blurs `src` with edge-replicated borders.
-    ///
-    /// Uses a sliding-window running sum (add the pixel entering the
-    /// window, subtract the one leaving it) instead of
-    /// `kornia_imgproc::filter::box_blur`'s direct convolution - the direct
-    /// approach re-sums all `kernel_size` taps at every single pixel
-    /// (`O(kernel_size)` per pixel), while a box filter's uniform weights
-    /// let the running sum carry forward in `O(1)` per pixel regardless of
-    /// `kernel_size`. This previously also padded the whole image by
-    /// `kernel_size / 2` on every side into a temporary buffer before
-    /// calling `box_blur` and cropping back - the clamped window indices
-    /// below give the same edge-replicate result without ever allocating
-    /// that padded copy.
-    ///
-    /// The horizontal pass writes into a transposed buffer, so the same
-    /// pass function run twice (once per axis) produces the full 2D blur
-    /// without a separate vertical-pass implementation - the same trick
-    /// `kornia_imgproc`'s own `box_blur_fast` uses internally, just not
-    /// exposed for an exact `kernel_size` (only for a `sigma`-based
-    /// approximation).
-    ///
-    /// `kornia_imgproc::filter::box_blur` always zero-pads at the image
-    /// border instead ("NOTE: This function uses a constant border type",
-    /// confirmed empirically: a single bright corner pixel blurs to `1/9`,
-    /// not the `4/9` edge-replicate gives). ImageJ's `Process > Smooth`
-    /// (`filter3x3`, `BLUR_MORE` - what a bare `{"type": "blur"}` step runs)
-    /// replicates edge pixels instead, which is what the clamped window below
-    /// matches.
-    fn box_blur_edge_replicate<const C: usize>(
-        src: &Image<f32, C>,
-        kernel_size: usize,
-    ) -> Result<Image<f32, C>, InternalErrors> {
-        let (w, h) = (src.width(), src.height());
-        let radius = kernel_size / 2;
+/// How a window of an odd number of neighbours is put together from fixed
+/// pieces: runs of 2, 4, 8, ... neighbours and the single last one.
+struct WindowPieces {
+    /// The run lengths in use, ascending: every power of two up to the
+    /// window.
+    lengths: Vec<usize>,
+    /// The window's pieces, longest first: the index of its run length
+    /// (`None`: a single neighbour) and where it starts in the window.
+    parts: Vec<(Option<usize>, usize)>,
+}
 
-        let mut transposed = vec![0.0f32; w * h * C];
-        Self::box_blur_pass_transposed::<C>(src.as_slice(), &mut transposed, w, h, radius);
-
-        let mut out = vec![0.0f32; w * h * C];
-        Self::box_blur_pass_transposed::<C>(&transposed, &mut out, h, w, radius);
-
-        Image::<f32, C>::new(
-            ImageSize {
-                width: w,
-                height: h,
-            },
-            out,
-        )
-        .map_err(InternalErrors::from_kornia)
+impl WindowPieces {
+    /// E.g. 27 neighbours: runs of 16, 8 and 2 and one neighbour, starting
+    /// at 0, 16, 24 and 26.
+    fn new(window: usize) -> Self {
+        let lengths: Vec<usize> = std::iter::successors(Some(2usize), |l| l.checked_mul(2))
+            .take_while(|&l| l <= window)
+            .collect();
+        let mut parts = Vec::new();
+        let mut start = 0;
+        for (level, &length) in lengths.iter().enumerate().rev() {
+            if window & length != 0 {
+                parts.push((Some(level), start));
+                start += length;
+            }
+        }
+        parts.push((None, start));
+        Self { lengths, parts }
     }
 
-    /// One box-blur pass along `src`'s row axis (length `width`, `height`
-    /// rows of it), writing into `dst` transposed - `dst[x][y]` holds the
-    /// blurred `src[y][x]` - so calling this twice (swapping `width`/
-    /// `height` the second time around the first call's output) blurs both
-    /// axes and lands back in the original orientation.
+    /// How many sums of the run length `level` are in use at a time, moving
+    /// along a line: from the oldest still read - the window's piece of
+    /// that length (at its start in the window), or the first half of the
+    /// newest sum of twice the length - to the newest, which ends at the
+    /// window's end.
+    fn rows_kept(&self, level: usize, window: usize) -> usize {
+        let length = self.lengths[level];
+        let newest = window - length;
+        let as_piece = self
+            .parts
+            .iter()
+            .find(|&&(l, _)| l == Some(level))
+            .map(|&(_, start)| start);
+        let as_half = (level + 1 < self.lengths.len()).then(|| window - 2 * length);
+        let oldest = as_piece.into_iter().chain(as_half).min().unwrap_or(newest);
+        newest - oldest + 1
+    }
+}
+
+impl Blur {
+    /// Box-blurs `src` into `dst` (made `src`'s size if it isn't), the pixels
+    /// outside the image taken from the nearest edge pixel - as ImageJ's
+    /// `Process > Smooth` does (`filter3x3`, `BLUR_MORE`).
     ///
-    /// Out-of-bounds window taps clamp to the nearest edge pixel
-    /// (`0` or `width - 1`), matching edge-replicate padding exactly: the
-    /// running sum tracks the same `2 * radius + 1` logical taps a direct
-    /// convolution would (each clamped tap counted with the same
-    /// multiplicity), just updated incrementally instead of re-summed.
+    /// Every pixel is the sum of its own window, divided once by the number
+    /// of pixels in it - no sum carried from pixel to pixel (a running sum's
+    /// rounding errors stay behind an object: background there was no longer
+    /// exactly 0). So a pixel depends on its window only, and a window of
+    /// zeros gives exactly 0.
     ///
-    /// Processes `BLOCK_ROWS` rows together rather than one at a time: for a
-    /// fixed `x`, that means writing `BLOCK_ROWS` *consecutive* `dst`
-    /// addresses before moving to the next `x`, instead of one address
-    /// `height * C` floats away from the next (every single write a fresh
-    /// cache line, with no reuse before the next full sweep through `x`).
-    /// `BLOCK_ROWS` is picked so a block's working set (`BLOCK_ROWS * width
-    /// * C` floats, read from `src` and written to `dst`) stays within a
-    /// few hundred KB regardless of image size - measured ~2.5x faster than
-    /// one-row-at-a-time on a 2048x2048 image (37ms -> 14ms/pass pair),
-    /// and bit-identical to it (same operations, just reordered) since a
-    /// block boundary only changes *when* a row's independent running sum
-    /// is computed, never what it sums.
-    fn box_blur_pass_transposed<const C: usize>(
-        src: &[f32],
-        dst: &mut [f32],
-        width: usize,
-        height: usize,
-        radius: usize,
+    /// The window's sum is built from fixed pieces ([`WindowPieces`]): the
+    /// sums of 2, 4, 8, ... neighbours, each from two of half the length,
+    /// and the window from the pieces that add up to its size - for a
+    /// kernel of 3 two additions, for 27 seven, all of them over whole lines
+    /// (SIMD). First down the columns (the sums of 2, 4, ... rows kept in a
+    /// ring of rows each), then along the row, straight into `dst`. No
+    /// image-sized buffer besides `dst`.
+    fn box_blur_edge_replicate<const C: usize>(
+        src: &Image<f32, C>,
+        dst: &mut Image<f32, C>,
+        kernel_size: usize,
     ) {
-        // Target ~256 KiB of working set per block (read from `src` and
-        // written to `dst`, so effectively half that per side) - comfortably
-        // inside L2 on essentially any x86/ARM core this ships on, without
-        // needing runtime cache-size detection. Clamped to
-        // `[8, 256]` rows: the lower bound keeps very wide images from
-        // degenerating to ~one row per block (which measured no better than
-        // the unblocked baseline), the upper bound keeps narrow images from
-        // picking a block so tall it no longer fits cache either.
-        const TARGET_BLOCK_BYTES: usize = 256 * 1024;
-        let block_rows = (TARGET_BLOCK_BYTES / (width.max(1) * C * size_of::<f32>()))
-            .clamp(8, 256)
-            .min(height.max(1));
+        let (width, height) = (src.width(), src.height());
+        if dst.size() != src.size() {
+            dst.reset_to(src.size(), 0.0);
+        }
+        let stride = width * C;
+        if stride == 0 || height == 0 {
+            return;
+        }
+        let radius = kernel_size / 2;
+        let window = 2 * radius + 1;
+        let per_pixel = 1.0 / (window * window) as f32;
+        let pieces = WindowPieces::new(window);
+        let src = src.as_slice();
 
-        let inv_window = 1.0 / (2 * radius + 1) as f32;
-        let mut sums = vec![0.0f32; block_rows * C];
-        let mut y0 = 0;
-        while y0 < height {
-            let bh = block_rows.min(height - y0);
+        // The rows from `radius` above the image to `radius` below it,
+        // numbered from 0; one outside the image is the nearest inside.
+        let row = |n: usize| {
+            let y = n.saturating_sub(radius).min(height - 1);
+            &src[y * stride..(y + 1) * stride]
+        };
+        // Per run length a ring of row sums: the sum of the rows `n` to
+        // `n + length - 1` at place `n` modulo the ring's rows - as many
+        // rows as lie between the newest sum and the oldest still read (as
+        // a piece of the window, or as the first half of the next longer
+        // sum), so the rings stay small enough for the cache.
+        let ring_rows: Vec<usize> = (0..pieces.lengths.len())
+            .map(|level| pieces.rows_kept(level, window))
+            .collect();
+        let mut rings: Vec<Vec<f32>> = ring_rows
+            .iter()
+            .map(|rows| vec![0.0f32; rows * stride])
+            .collect();
+        let at = |level: usize, n: usize| {
+            let from = n % ring_rows[level] * stride;
+            from..from + stride
+        };
 
-            for yl in 0..bh {
-                let row = (y0 + yl) * width * C;
-                for ch in 0..C {
-                    // x = 0: `radius + 1` clamped copies of the left edge
-                    // pixel (positions -radius..=0) plus the unclamped taps
-                    // 1..=radius.
-                    let mut sum = src[row + ch] * (radius + 1) as f32;
-                    for k in 1..=radius {
-                        sum += src[row + k.min(width - 1) * C + ch];
-                    }
-                    sums[yl * C + ch] = sum;
-                    dst[(y0 + yl) * C + ch] = sum * inv_window;
+        // The column sums of one output row, with the edge pixels repeated
+        // `radius` times on both sides, and the sums of 2, 4, ... of its
+        // neighbours.
+        let margin = radius * C;
+        let mut line = vec![0.0f32; stride + 2 * margin];
+        let mut runs: Vec<Vec<f32>> = pieces
+            .lengths
+            .iter()
+            .map(|_| vec![0.0f32; line.len()])
+            .collect();
+
+        let out = dst.as_slice_mut();
+        for newest in 0..height + 2 * radius {
+            // The row sums that end at the row just reached.
+            for (level, &length) in pieces.lengths.iter().enumerate() {
+                let Some(first) = (newest + 1).checked_sub(length) else {
+                    break;
+                };
+                if level == 0 {
+                    add(&mut rings[0][at(0, first)], row(first), row(first + 1));
+                } else {
+                    let (shorter, longer) = rings.split_at_mut(level);
+                    let shorter = &shorter[level - 1];
+                    add(
+                        &mut longer[0][at(level, first)],
+                        &shorter[at(level - 1, first)],
+                        &shorter[at(level - 1, first + length / 2)],
+                    );
                 }
             }
+            // Output row `y`'s window is the rows `y` to `y + 2 * radius`.
+            let Some(y) = newest.checked_sub(2 * radius) else {
+                continue;
+            };
 
-            for x in 1..width {
-                let leave = (x as isize - 1 - radius as isize).max(0) as usize;
-                let enter = (x + radius).min(width - 1);
-                for yl in 0..bh {
-                    let row = (y0 + yl) * width * C;
-                    for ch in 0..C {
-                        let idx = yl * C + ch;
-                        sums[idx] += src[row + enter * C + ch] - src[row + leave * C + ch];
-                        dst[x * height * C + (y0 + yl) * C + ch] = sums[idx] * inv_window;
-                    }
-                }
+            let mut parts = [&[] as &[f32]; usize::BITS as usize];
+            for (part, &(level, start)) in parts.iter_mut().zip(&pieces.parts) {
+                *part = match level {
+                    Some(level) => &rings[level][at(level, y + start)],
+                    None => row(y + start),
+                };
+            }
+            sum_of(
+                &mut line[margin..margin + stride],
+                &parts[..pieces.parts.len()],
+                |sum| sum,
+            );
+            for i in 0..margin {
+                line[i] = line[margin + i % C];
+                line[margin + stride + i] = line[margin + stride - C + i % C];
             }
 
-            y0 += bh;
+            // Along the row: the sums of 2, 4, ... neighbours starting at
+            // each pixel (fewer of them at the line's end the longer they
+            // are).
+            let mut len = line.len();
+            for (level, &length) in pieces.lengths.iter().enumerate() {
+                let shift = length / 2 * C;
+                len -= shift;
+                if level == 0 {
+                    add(&mut runs[0][..len], &line[..len], &line[shift..]);
+                } else {
+                    let (shorter, longer) = runs.split_at_mut(level);
+                    let shorter = &shorter[level - 1];
+                    add(&mut longer[0][..len], &shorter[..len], &shorter[shift..]);
+                }
+            }
+            let mut parts = [&[] as &[f32]; usize::BITS as usize];
+            for (part, &(level, start)) in parts.iter_mut().zip(&pieces.parts) {
+                let from = start * C;
+                *part = match level {
+                    Some(level) => &runs[level][from..from + stride],
+                    None => &line[from..from + stride],
+                };
+            }
+            sum_of(
+                &mut out[y * stride..(y + 1) * stride],
+                &parts[..pieces.parts.len()],
+                |sum| sum * per_pixel,
+            );
+        }
+    }
+}
+
+/// `out[i] = a[i] + b[i]`.
+#[inline(always)]
+fn add(out: &mut [f32], a: &[f32], b: &[f32]) {
+    for ((o, &a), &b) in out.iter_mut().zip(a).zip(b) {
+        *o = a + b;
+    }
+}
+
+/// `out[i] = finish(parts[0][i] + parts[1][i] + ...)`, added in this order -
+/// up to four parts (a kernel up to 29) in one pass.
+#[inline(always)]
+fn sum_of(out: &mut [f32], parts: &[&[f32]], finish: impl Fn(f32) -> f32) {
+    match *parts {
+        [] => {}
+        [a] => {
+            for (o, &a) in out.iter_mut().zip(a) {
+                *o = finish(a);
+            }
+        }
+        [a, b] => {
+            for ((o, &a), &b) in out.iter_mut().zip(a).zip(b) {
+                *o = finish(a + b);
+            }
+        }
+        [a, b, c] => {
+            for (((o, &a), &b), &c) in out.iter_mut().zip(a).zip(b).zip(c) {
+                *o = finish(a + b + c);
+            }
+        }
+        [a, b, c, d] => {
+            for ((((o, &a), &b), &c), &d) in out.iter_mut().zip(a).zip(b).zip(c).zip(d) {
+                *o = finish(a + b + c + d);
+            }
+        }
+        [a, b, ref more @ ..] => {
+            add(out, a, b);
+            for part in more {
+                for (o, &v) in out.iter_mut().zip(*part) {
+                    *o += v;
+                }
+            }
+            for o in out.iter_mut() {
+                *o = finish(*o);
+            }
         }
     }
 }
@@ -241,11 +347,11 @@ impl Blur {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::image::Image;
+    use crate::image::ImageSize;
     use crate::image::PixelSizes;
     use crate::pipeline::pipeline::PipelineImageMeta;
     use crate::pipeline::scope::Scope;
-    use kornia_image::Image;
-    use kornia_image::ImageSize;
 
     #[test]
     fn test_box_blur_grayscale() {
@@ -496,6 +602,167 @@ mod tests {
         }
     }
 
+    /// Reproducible pseudo-random numbers in 0..1.
+    fn noise() -> impl FnMut() -> f32 {
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 40) as f32 / 16_777_216.0
+        }
+    }
+
+    fn blurred<const C: usize>(src: &Image<f32, C>, kernel_size: usize) -> Image<f32, C> {
+        // A scratch pad holding old values.
+        let mut dst = Image::<f32, C>::filled(src.size(), f32::NAN);
+        Blur::box_blur_edge_replicate(src, &mut dst, kernel_size);
+        dst
+    }
+
+    /// The definition: the mean of every pixel's window, pixels outside the
+    /// image taken from the nearest edge pixel, summed one by one in f64.
+    fn mean_of_window<const C: usize>(src: &Image<f32, C>, kernel_size: usize) -> Vec<f64> {
+        let (w, h) = (src.width() as isize, src.height() as isize);
+        let r = (kernel_size / 2) as isize;
+        let mut out = Vec::new();
+        for y in 0..h {
+            for x in 0..w {
+                for c in 0..C {
+                    let mut sum = 0.0f64;
+                    for dy in -r..=r {
+                        for dx in -r..=r {
+                            let px = (x + dx).clamp(0, w - 1) as usize;
+                            let py = (y + dy).clamp(0, h - 1) as usize;
+                            sum += src.pixel(px, py)[c] as f64;
+                        }
+                    }
+                    out.push(sum / ((2 * r + 1) * (2 * r + 1)) as f64);
+                }
+            }
+        }
+        out
+    }
+
+    /// Every kernel size (also above the settings' 27: five pieces from 31
+    /// on), gray and colour, images smaller than the kernel and larger.
+    #[test]
+    fn the_blur_is_the_mean_of_every_pixels_window() {
+        let mut next = noise();
+        for (width, height) in [(1, 1), (1, 9), (9, 1), (2, 3), (7, 5), (33, 40), (61, 47)] {
+            let size = ImageSize { width, height };
+            let gray = Image::<f32, 1>::from_fn(size, |_, _| [next()]);
+            let rgb = Image::<f32, 3>::from_fn(size, |_, _| [next(), 100.0 * next(), next() - 0.5]);
+            for kernel_size in (1..=35).step_by(2) {
+                let case = format!("{width}x{height}, kernel {kernel_size}");
+                let got = blurred(&gray, kernel_size);
+                for (&got, expected) in got
+                    .as_slice()
+                    .iter()
+                    .zip(mean_of_window(&gray, kernel_size))
+                {
+                    assert!((got as f64 - expected).abs() < 1e-6, "gray {case}");
+                }
+                let got = blurred(&rgb, kernel_size);
+                for (&got, expected) in got.as_slice().iter().zip(mean_of_window(&rgb, kernel_size))
+                {
+                    assert!((got as f64 - expected).abs() < 1e-4, "colour {case}");
+                }
+            }
+        }
+    }
+
+    /// A running sum left rounding errors behind an object; every window is
+    /// summed on its own now.
+    #[test]
+    fn background_beside_an_object_stays_exactly_zero() {
+        let mut next = noise();
+        let size = ImageSize {
+            width: 90,
+            height: 70,
+        };
+        let object = |x: usize, y: usize| (20..30).contains(&x) && (15..28).contains(&y);
+        let src = Image::<f32, 1>::from_fn(size, |x, y| [if object(x, y) { next() } else { 0.0 }]);
+        for kernel_size in (3..=27).step_by(2) {
+            let r = kernel_size / 2;
+            let got = blurred(&src, kernel_size);
+            let mut zeros = 0;
+            for y in 0..size.height {
+                for x in 0..size.width {
+                    let reaches_object = x + r >= 20 && x < 30 + r && y + r >= 15 && y < 28 + r;
+                    if !reaches_object {
+                        assert_eq!(
+                            got.pixel(x, y)[0].to_bits(),
+                            0.0f32.to_bits(),
+                            "kernel {kernel_size} at ({x}, {y})"
+                        );
+                        zeros += 1;
+                    } else {
+                        assert!(got.pixel(x, y)[0] >= 0.0);
+                    }
+                }
+            }
+            assert!(zeros > 0);
+        }
+    }
+
+    /// The same window gives the same value bit for bit wherever it lies in
+    /// the image and whatever lies around it.
+    #[test]
+    fn a_pixel_depends_on_its_window_only() {
+        let mut next = noise();
+        let size = ImageSize {
+            width: 80,
+            height: 64,
+        };
+        let src = Image::<f32, 3>::from_fn(size, |_, _| [next(), next(), next()]);
+        // The same picture moved by (5, 3), other values around it.
+        let moved = Image::<f32, 3>::from_fn(size, |x, y| {
+            if x >= 5 && y >= 3 {
+                *src.pixel(x - 5, y - 3)
+            } else {
+                [next(), next(), next()]
+            }
+        });
+        for kernel_size in [3, 9, 27] {
+            let r = kernel_size / 2;
+            let (a, b) = (blurred(&src, kernel_size), blurred(&moved, kernel_size));
+            let mut compared = 0;
+            for y in r..size.height - r - 3 {
+                for x in r..size.width - r - 5 {
+                    let (p, q) = (a.pixel(x, y), b.pixel(x + 5, y + 3));
+                    assert_eq!(
+                        p.map(f32::to_bits),
+                        q.map(f32::to_bits),
+                        "kernel {kernel_size} at ({x}, {y})"
+                    );
+                    compared += 1;
+                }
+            }
+            assert!(compared > 0);
+        }
+    }
+
+    #[test]
+    fn a_window_is_put_together_from_runs_of_doubled_lengths() {
+        let pieces = WindowPieces::new(27);
+        assert_eq!(pieces.lengths, [2, 4, 8, 16]);
+        assert_eq!(
+            pieces.parts,
+            [(Some(3), 0), (Some(2), 16), (Some(0), 24), (None, 26)]
+        );
+        let pieces = WindowPieces::new(3);
+        assert_eq!(pieces.lengths, [2]);
+        assert_eq!(pieces.parts, [(Some(0), 0), (None, 2)]);
+        // Rows kept per run length of 27: far fewer than the window's 27.
+        let pieces = WindowPieces::new(27);
+        let kept: Vec<usize> = (0..4).map(|level| pieces.rows_kept(level, 27)).collect();
+        assert_eq!(kept, [3, 5, 9, 12]);
+        let pieces = WindowPieces::new(1);
+        assert!(pieces.lengths.is_empty());
+        assert_eq!(pieces.parts, [(None, 0)]);
+    }
+
     #[test]
     fn test_blur_metadata() {
         let blur = Blur { kernel_size: 5 };
@@ -603,10 +870,9 @@ mod tests {
         let blur_cmd = Blur { kernel_size: 3 };
         let mut cache = GlobalPipelineCache::default();
 
-        // 4. Execute. `box_blur_edge_replicate` fully reconstructs its output
-        // at the input's size (via pad-then-crop) rather than writing into
-        // the scratch pad's pre-existing buffer, so a stale/mismatched
-        // scratch pad size no longer matters.
+        // 4. Execute. `box_blur_edge_replicate` makes its output the
+        // input's size first, so a stale/mismatched scratch pad size doesn't
+        // matter.
         let result = blur_cmd.execute(&mut ctx, &mut cache);
 
         assert!(

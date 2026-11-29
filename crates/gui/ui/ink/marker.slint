@@ -7,6 +7,7 @@
 import { Ink } from "palette.slint";
 import { InkTipZone } from "tooltip.slint";
 import { InkIcons } from "icons.slint";
+import { InkCaret } from "glyph.slint";
 
 export enum InkTone { neutral, info, ok, warn, err }
 
@@ -19,6 +20,8 @@ export component InkChip inherits Rectangle {
     in property <bool> selected: false;
     in property <bool> removable: false;
     in property <bool> mono: false;
+    /// A caret (▾) after the text: it opens a list.
+    in property <bool> caret: false;
     callback clicked;
     callback remove;
 
@@ -69,6 +72,10 @@ export component InkChip inherits Rectangle {
                 vertical-alignment: center;
                 overflow: elide;
                 accessible-role: none;
+            }
+            if root.caret: InkCaret {
+                size: 8px;
+                tint: Ink.text-dim;
             }
             Rectangle {
                 width: root.removable ? 16px : 0px;

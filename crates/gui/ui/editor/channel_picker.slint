@@ -12,6 +12,7 @@ import { ComboBox } from "../ink/std_compat.slint";
 import { Ink } from "../ink/palette.slint";
 
 import { InkPickerField, InkPickerRow, InkSwatchName } from "../ink/ink.slint";
+import { InkPopupSurface } from "../ink/ink.slint";
 
 // Color swatch + name of channel `idx`; collapses to nothing for a channel
 // the open image doesn't define. A colour (RGB) image is one channel in an
@@ -91,13 +92,8 @@ export component ChannelPicker inherits Rectangle {
         width: max(root.width, 200px);
         height: min(root.channel-count, root.max-visible-rows) * root.row-height + 8px;
 
-        Rectangle {
-            background: Ink.panel;
-            border-width: 1px;
-            border-color: Ink.border;
-            border-radius: Ink.radius-md;
-            drop-shadow-blur: 12px;
-            drop-shadow-color: Ink.shadow;
+        InkPopupSurface {
+            compact: true;
             clip: true;
 
             scroll := ScrollView {

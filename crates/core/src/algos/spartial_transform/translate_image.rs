@@ -19,9 +19,9 @@
 
 use crate::algos::libs::translate::{KEYS_1981, Translation};
 use crate::algos::{ExecutionScope, GlobalPipelineCache, ImageAlgorithm, PipelineContext};
+use crate::image::Image;
 use crate::image::{ImageContainer, ManagedImage};
 use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors};
-use kornia_image::Image;
 use macros::CommandsMeta;
 use std::sync::Arc;
 
@@ -155,7 +155,7 @@ impl ImageAlgorithm for TranslateImage {
                 let mut data = vec![0u32; input.data.as_slice().len()];
                 translation.copy::<u32, 1>(input.data.as_slice(), &mut data, depth, pad);
                 ctx.image = Arc::new(ImageContainer::U32(ManagedImage {
-                    data: Image::new(size, data).map_err(InternalErrors::from_kornia)?,
+                    data: Image::new(size, data)?,
                     tile_offset: input.tile_offset,
                     plane: input.plane,
                     dimensionality: input.dimensionality,
@@ -230,7 +230,7 @@ mod tests {
     use crate::ImageDimensionality;
     use crate::algos::libs::translate::padded_index;
     use crate::algos::script::script_executor::Script;
-    use kornia_image::ImageSize;
+    use crate::image::ImageSize;
 
     fn shift(dy: f64, dx: f64, interpolation: Interpolation, padding: Padding) -> TranslateImage {
         TranslateImage {
@@ -244,12 +244,12 @@ mod tests {
 
     fn context(image: ImageContainer) -> PipelineContext {
         let mut ctx = PipelineContext::new_from_image_test(
-            Image::<f32, 1>::from_size_slice(
+            Image::<f32, 1>::new(
                 ImageSize {
                     width: 1,
                     height: 1,
                 },
-                &[0.0],
+                vec![0.0],
             )
             .unwrap(),
         )

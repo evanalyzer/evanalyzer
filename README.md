@@ -216,8 +216,8 @@ on the CPU (burn-flex). `--ai-devices` picks the devices, `--gpu-slots` the
 parallel inferences per GPU. A GPU that fails an inference hands it to the
 CPU.
 
-Models are EVAnalyzer's own `.evanet` files - safetensors files with the
-architecture and settings in `__metadata__` -, converted once by hand with the dev tools in `docs/`
+Models are safetensors files (`.safetensors`) with EVAnalyzer's
+architecture and settings in `__metadata__`, converted once by hand with the dev tools in `docs/`
 (`convert_cellpose_sam.py`, `convert_stardist.py`,
 `export_unet_weights.py` + the `convert_unet` example) - see
 [docs/nn_burn_migration_plan.md](docs/nn_burn_migration_plan.md).
@@ -561,6 +561,5 @@ EVAnalyzer's license.
 ## Acknowledgements
 
 - [Slint](https://slint.dev/) - cross-platform UI toolkit
-- [kornia-rs](https://github.com/kornia/kornia-rs) - computer vision primitives in Rust
 - [DuckDB](https://duckdb.org/) - in-process analytical database
 - [ImageJ](https://imagej.net/) and [CellProfiler](https://cellprofiler.org/) - algorithms ported to EVAnalyzer and reference values for its tests

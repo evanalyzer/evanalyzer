@@ -574,8 +574,8 @@ impl IlluminationCorrection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::image::{Image, ImageSize};
     use crate::{ImageContainer, image::PixelSizes, pipeline::pipeline::PipelineImageMeta};
-    use kornia_image::{Image, ImageSize};
     use std::path::PathBuf;
 
     fn ctx_from_gray(width: usize, height: usize, data: Vec<f32>) -> PipelineContext {

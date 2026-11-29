@@ -7,10 +7,11 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
-// Derived from kornia-rs (Apache-2.0) - see their headers.
-mod kernels;
+mod fold;
+mod kernel;
 mod ops;
 
+use self::kernel::Kernel;
 use crate::pipeline::pipeline_cache::GlobalPipelineCache;
 use crate::{
     algos::{ExecutionScope, ImageAlgorithm},
@@ -19,9 +20,6 @@ use crate::{
 };
 use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors};
 use evanalyzer_cfg::settings::pipeline_command::CommandCategory;
-use kernels::Kernel;
-use kornia_image::Image;
-use kornia_imgproc::padding::PaddingMode;
 use macros::CommandsMeta;
 
 /// The specific morphological transformation to perform.
@@ -40,6 +38,17 @@ pub enum MorphOps {
     /// A dilation followed by an erosion. Fills small dark gaps or cracks
     /// within bright objects.
     Close,
+    /// The dilation minus the erosion: the edges of bright regions. On a
+    /// segmentation mask the outline of every object, inside and outside
+    /// its border.
+    Gradient,
+    /// The image minus its opening: small bright structures (spots, thin
+    /// lines) without the background they sit on. On a segmentation mask
+    /// the parts Open removes.
+    WhiteTopHat,
+    /// The closing minus the image: small dark structures (gaps, holes),
+    /// shown bright. On a segmentation mask the gaps Close fills.
+    BlackTopHat,
 }
 
 /// The geometric structure of the kernel (structuring element).
@@ -63,6 +72,10 @@ pub enum KernelShapes {
 /// segmentation mask - every class transformed as its own mask: classes grow
 /// into background only (Dilate) and touching classes shrink away from each
 /// other equally (Erode), whatever their class numbers.
+///
+/// Pixels outside the image are ignored: nothing darkens or shrinks from
+/// the image border. Close (and Black top-hat) therefore also fills a gap
+/// between an object and the border that is narrower than half the kernel.
 #[derive(CommandsMeta)]
 #[cmdsmeta(category = "Preprocessing, instance_segmentation")]
 pub struct MorphologicalCommand {
@@ -87,28 +100,21 @@ pub struct MorphologicalCommand {
     pub kernel_shape: KernelShapes,
 }
 impl ImageAlgorithm for MorphologicalCommand {
-    /// Executes the specified morphological transformation on the image.
+    /// Runs the transformation on the image, or - in the Instance
+    /// Segmentation role (after a segmentation) - on the segmentation mask.
     ///
-    /// Morphology utilizes the `kernel_shape` to probe the image. The result for
-    /// each pixel is the maximum (Dilation) or minimum (Erosion) value found
-    /// within the neighborhood defined by the `kernel_size`.
-    ///
-    /// # Pipeline Logic
-    /// 1. **Setup**: Extracts the source image and target scratch pad.
-    /// 2. **Kernel Construction**: Generates a structuring element (SE) based
-    ///    on the `kernel_shape` (Box, Ellipse, or Cross).
-    /// 3. **Operation**:
-    ///    - Single-pass: Dilate and Erode are computed in one step.
-    ///    - Two-pass: Open and Close are implemented as sequential Dilate/Erode
-    ///      calls to ensure the signal is correctly "filtered."
-    /// 4. **Buffer Swap**: The processed image is moved to the primary context.
+    /// The result for each pixel is the maximum (Dilate) or minimum (Erode)
+    /// found in the kernel's window around it, of the pixels inside the
+    /// image; the other operations are built from these two (see
+    /// [`MorphOps`]). The result is written to the scratch pad, which then
+    /// becomes the image (or the mask).
     ///
     /// # Errors
     ///
     /// Returns [`InternalErrors::InvalidArgument`] for an even `kernel_size`
     /// (0 included): the kernel would have no centre pixel and shift objects.
-    /// Returns [`InternalErrors::FormatMismatch`] if the image is not `F32Gray`,
-    /// as morphological ops on floats require specific handling of infinity/NaN.
+    /// Returns [`InternalErrors::FormatMismatch`] if the image is neither
+    /// `F32Gray` nor `F32Rgb`.
     fn execute(
         &self,
         ctx: &mut PipelineContext,
@@ -120,34 +126,31 @@ impl ImageAlgorithm for MorphologicalCommand {
                 self.kernel_size
             )));
         }
+        let kernel = Kernel::new(self.kernel_shape, self.kernel_size);
         // The role the pipeline runs this step in (see `step_roles`): after a
         // segmentation it works on the mask, else on the image.
         if ctx.role == Some(CommandCategory::InstanceSegmentation) {
             let (labels, scratch) = ctx.get_segmentation_map_u32_buf()?;
-            self.apply_morph_u32(labels, scratch)?;
+            ops::transform_labels(self.op, labels, scratch, &kernel)?;
             ctx.swap_scratch_with_segmentations()?;
             return Ok(());
         }
 
         match ctx.image.as_ref() {
             ImageContainer::F32Gray(_) => {
-                let (labels, scratch) = ctx.get_gray_img_gray_buf()?;
-                self.apply_morph_f32(labels, scratch)?;
-                ctx.swap()?;
-                Ok(())
+                let (image, scratch) = ctx.get_gray_img_gray_buf()?;
+                ops::transform_image(self.op, image, scratch, &kernel)?;
+                ctx.swap()
             }
             ImageContainer::F32Rgb(_) => {
-                let (labels, scratch) = ctx.get_rgb_img_rgb_buf()?;
-                self.apply_morph_f32(labels, scratch)?;
-                ctx.swap()?;
-                Ok(())
+                let (image, scratch) = ctx.get_rgb_img_rgb_buf()?;
+                ops::transform_image(self.op, image, scratch, &kernel)?;
+                ctx.swap()
             }
-            _ => {
-                return Err(InternalErrors::FormatMismatch {
-                    expected: "F32Gray or F32rgb expected".into(),
-                    found: format!("Input: {:?}", ctx.image),
-                });
-            }
+            _ => Err(InternalErrors::FormatMismatch {
+                expected: "F32Gray or F32rgb expected".into(),
+                found: format!("Input: {:?}", ctx.image),
+            }),
         }
     }
 
@@ -155,79 +158,59 @@ impl ImageAlgorithm for MorphologicalCommand {
         "Morphological Transform"
     }
 
-    /// Measured by `tests::tile_ram` (see the trait method).
+    /// Dilate and Erode hold a few lines only (a box or cross from size 7
+    /// on a kernel's height of rows); the other operations one intermediate
+    /// plane (4 bytes per pixel of a gray image or a mask). Measured by
+    /// `tests::tile_ram` (see the trait method).
     fn ram_per_tile_pixel(&self) -> f64 {
-        8.0
+        match self.op {
+            MorphOps::Dilate | MorphOps::Erode => 0.0,
+            MorphOps::Open
+            | MorphOps::Close
+            | MorphOps::Gradient
+            | MorphOps::WhiteTopHat
+            | MorphOps::BlackTopHat => 4.0,
+        }
     }
 
     fn cite(&self) -> Vec<&'static CitationMetadata> {
-        vec![&CitationMetadata {
-            cite_key: "serra1982image",
-            title: "Image Analysis and Mathematical Morphology",
-            authors: &["Jean Serra"],
-            year: 1982,
-            container: Some("Academic Press"),
-            doi: None,
-            url: None,
-            pages: None,
-        }]
+        vec![
+            &CitationMetadata {
+                cite_key: "serra1982image",
+                title: "Image Analysis and Mathematical Morphology",
+                authors: &["Jean Serra"],
+                year: 1982,
+                container: Some("Academic Press"),
+                doi: None,
+                url: None,
+                pages: None,
+            },
+            // The running minimum/maximum of the column pass.
+            &CitationMetadata {
+                cite_key: "vanherk1992fast",
+                title: "A fast algorithm for local minimum and maximum filters on rectangular and octagonal kernels",
+                authors: &["Marcel van Herk"],
+                year: 1992,
+                container: Some("Pattern Recognition Letters"),
+                doi: Some("10.1016/0167-8655(92)90069-C"),
+                url: None,
+                pages: Some("517-521"),
+            },
+            &CitationMetadata {
+                cite_key: "gil1993computing",
+                title: "Computing 2-D min, median, and max filters",
+                authors: &["Joseph Gil", "Michael Werman"],
+                year: 1993,
+                container: Some("IEEE Transactions on Pattern Analysis and Machine Intelligence"),
+                doi: Some("10.1109/34.211471"),
+                url: None,
+                pages: Some("504-507"),
+            },
+        ]
     }
 
     fn execution_scope(&self) -> ExecutionScope {
         ExecutionScope::Tile
-    }
-}
-
-impl MorphologicalCommand {
-    /// Creates the specific kernel structure for the library
-    fn get_kernel(&self) -> Kernel {
-        let shape = match self.kernel_shape {
-            KernelShapes::Cross => kernels::KernelShape::Cross {
-                size: self.kernel_size,
-            },
-            KernelShapes::Ellipse => kernels::KernelShape::Ellipse {
-                width: self.kernel_size,
-                height: self.kernel_size,
-            },
-            KernelShapes::Box => kernels::KernelShape::Box {
-                size: self.kernel_size,
-            },
-        };
-        Kernel::new(shape)
-    }
-
-    /// Morphology for Floating Point (Intensity images)
-    fn apply_morph_f32<const C: usize>(
-        &self,
-        input: &Image<f32, C>,
-        output: &mut Image<f32, C>,
-    ) -> Result<(), InternalErrors> {
-        let kernel = self.get_kernel();
-        let pad_val: [f32; C] = [0.0; C];
-
-        match self.op {
-            MorphOps::Dilate => ops::dilate(input, output, &kernel, PaddingMode::Constant, pad_val)
-                .map_err(InternalErrors::from_kornia)?,
-            MorphOps::Erode => ops::erode(input, output, &kernel, PaddingMode::Constant, pad_val)
-                .map_err(InternalErrors::from_kornia)?,
-            MorphOps::Open => ops::open(input, output, &kernel, PaddingMode::Constant, pad_val)
-                .map_err(InternalErrors::from_kornia)?,
-            MorphOps::Close => ops::close(input, output, &kernel, PaddingMode::Constant, pad_val)
-                .map_err(InternalErrors::from_kornia)?,
-        }
-        Ok(())
-    }
-
-    /// Morphology for label maps (class ids, 0 = background): every class
-    /// transformed as its own mask - see `ops::transform_labels`.
-    fn apply_morph_u32(
-        &self,
-        input: &Image<u32, 1>,
-        output: &mut Image<u32, 1>,
-    ) -> Result<(), InternalErrors> {
-        let kernel = self.get_kernel();
-        ops::transform_labels(self.op, input, output, &kernel, PaddingMode::Constant, [0])
-            .map_err(InternalErrors::from_kornia)
     }
 }
 
@@ -238,7 +221,14 @@ mod tests {
     use crate::F32Gray;
 
     use super::*;
-    use kornia_image::ImageSize;
+    use crate::image::{Image, ImageSize};
+
+    fn gray(ctx: &PipelineContext) -> &Image<f32, 1> {
+        match ctx.image.as_ref() {
+            ImageContainer::F32Gray(image) => image,
+            other => panic!("not F32Gray: {other:?}"),
+        }
+    }
 
     #[test]
     fn test_dilation_expansion() -> Result<(), Box<dyn std::error::Error>> {
@@ -247,8 +237,8 @@ mod tests {
             width: 5,
             height: 5,
         };
-        let mut img = Image::<f32, 1>::from_size_val(size, 0.0)?;
-        img.set_pixel(2, 2, 0, 1.0)?;
+        let mut img = Image::<f32, 1>::filled(size, 0.0);
+        img.pixel_mut(2, 2)[0] = 1.0;
 
         // 2. Setup the Command (3x3 Box Dilation)
         let cmd = MorphologicalCommand {
@@ -268,24 +258,20 @@ mod tests {
         if let ImageContainer::F32Gray(out_img) = ctx.image.as_ref() {
             // In a 3x3 dilation, the 1.0 at (2,2) should expand to (1,1) through (3,3)
             assert_eq!(
-                *out_img.get_pixel(1, 1, 0).unwrap(),
+                out_img.pixel(1, 1)[0],
                 1.0,
                 "Top-left neighbor should be dilated"
             );
+            assert_eq!(out_img.pixel(2, 2)[0], 1.0, "Center should remain 1.0");
             assert_eq!(
-                *out_img.get_pixel(2, 2, 0).unwrap(),
-                1.0,
-                "Center should remain 1.0"
-            );
-            assert_eq!(
-                *out_img.get_pixel(3, 3, 0).unwrap(),
+                out_img.pixel(3, 3)[0],
                 1.0,
                 "Bottom-right neighbor should be dilated"
             );
 
             // The corners of the 5x5 image should still be 0.0
             assert_eq!(
-                *out_img.get_pixel(0, 0, 0).unwrap(),
+                out_img.pixel(0, 0)[0],
                 0.0,
                 "Edge pixel should remain black"
             );
@@ -304,8 +290,8 @@ mod tests {
         };
 
         // Input: Black image with one pixel of ID '7'
-        let mut img = Image::<u32, 1>::from_size_val(size, 0)?;
-        img.set_pixel(2, 2, 0, 7)?;
+        let mut img = Image::<u32, 1>::filled(size, 0);
+        img.pixel_mut(2, 2)[0] = 7;
 
         let mut ctx = PipelineContext::new_test::<F32Gray>(size).unwrap();
         ctx.segmentation_map = Some(img);
@@ -320,11 +306,11 @@ mod tests {
         cmd.execute(&mut ctx, &mut GlobalPipelineCache::default())?;
         let labels = ctx.segmentation_map.as_ref().expect("No labels found");
         // Check that ID 7 has spread to neighbor (1,1)
-        assert_eq!(*labels.get_pixel(1, 1, 0).unwrap(), 7);
+        assert_eq!(labels.pixel(1, 1)[0], 7);
         // Check that center is still 7
-        assert_eq!(*labels.get_pixel(2, 2, 0).unwrap(), 7);
+        assert_eq!(labels.pixel(2, 2)[0], 7);
         // Check that corner is still 0
-        assert_eq!(*labels.get_pixel(0, 0, 0).unwrap(), 0);
+        assert_eq!(labels.pixel(0, 0)[0], 0);
 
         Ok(())
     }
@@ -337,12 +323,12 @@ mod tests {
             width: 5,
             height: 5,
         };
-        let mut img = Image::<f32, 1>::from_size_val(size, 0.0).unwrap();
-        img.set_pixel(2, 2, 0, 1.0).unwrap();
+        let mut img = Image::<f32, 1>::filled(size, 0.0);
+        img.pixel_mut(2, 2)[0] = 1.0;
         for role in [None, Some(CommandCategory::Preprocess)] {
             let mut ctx = PipelineContext::new_from_image_test(img.clone()).unwrap();
-            let mut labels = Image::<u32, 1>::from_size_val(size, 0).unwrap();
-            labels.set_pixel(2, 2, 0, 7).unwrap();
+            let mut labels = Image::<u32, 1>::filled(size, 0);
+            labels.pixel_mut(2, 2)[0] = 7;
             ctx.segmentation_map = Some(labels.clone());
             ctx.role = role;
             let cmd = MorphologicalCommand {
@@ -355,7 +341,7 @@ mod tests {
             let ImageContainer::F32Gray(out) = ctx.image.as_ref() else {
                 panic!("not F32Gray");
             };
-            assert_eq!(*out.get_pixel(1, 1, 0).unwrap(), 1.0, "{role:?}: dilated");
+            assert_eq!(out.pixel(1, 1)[0], 1.0, "{role:?}: dilated");
             assert_eq!(
                 ctx.segmentation_map.as_ref().unwrap().as_slice(),
                 labels.as_slice(),
@@ -364,17 +350,15 @@ mod tests {
         }
     }
 
-    /// Builds the same "single labeled pixel" fixture as
-    /// `test_label_morphology`, for exercising `apply_morph_u32`'s
-    /// Erode/Open/Close arms - `test_label_morphology` only covers Dilate,
-    /// leaving the rest of that match untested.
+    /// The "single labeled pixel" fixture of `test_label_morphology`, for
+    /// the other operations on the mask.
     fn label_fixture() -> PipelineContext {
         let size = ImageSize {
             width: 5,
             height: 5,
         };
-        let mut img = Image::<u32, 1>::from_size_val(size, 0).unwrap();
-        img.set_pixel(2, 2, 0, 7).unwrap();
+        let mut img = Image::<u32, 1>::filled(size, 0);
+        img.pixel_mut(2, 2)[0] = 7;
         let mut ctx = PipelineContext::new_test::<F32Gray>(size).unwrap();
         ctx.segmentation_map = Some(img);
         ctx.role = Some(CommandCategory::InstanceSegmentation);
@@ -394,7 +378,7 @@ mod tests {
         let labels = ctx.segmentation_map.as_ref().expect("no labels found");
         // A single labeled pixel has no fully-labeled neighborhood, so erosion
         // (the neighborhood minimum) wipes it out entirely.
-        assert_eq!(*labels.get_pixel(2, 2, 0).unwrap(), 0);
+        assert_eq!(labels.pixel(2, 2)[0], 0);
         Ok(())
     }
 
@@ -411,7 +395,7 @@ mod tests {
         let labels = ctx.segmentation_map.as_ref().expect("no labels found");
         // Open = erode then dilate; eroding away the single-pixel label
         // leaves nothing for the dilate pass to expand back.
-        assert_eq!(*labels.get_pixel(2, 2, 0).unwrap(), 0);
+        assert_eq!(labels.pixel(2, 2)[0], 0);
         Ok(())
     }
 
@@ -427,7 +411,7 @@ mod tests {
         cmd.execute(&mut ctx, &mut GlobalPipelineCache::default())?;
         let labels = ctx.segmentation_map.as_ref().expect("no labels found");
         // Close = dilate then erode; the center pixel survives either way.
-        assert_eq!(*labels.get_pixel(2, 2, 0).unwrap(), 7);
+        assert_eq!(labels.pixel(2, 2)[0], 7);
         Ok(())
     }
 
@@ -442,7 +426,7 @@ mod tests {
         let mut data = vec![0.0f32; 3 * 3 * 3];
         data[(1 * 3 + 1) * 3 + 0] = 1.0; // Center pixel, Red channel
 
-        let img = Image::<f32, 3>::from_size_slice(size, &data)?;
+        let img = Image::<f32, 3>::new(size, data.to_vec())?;
         let mut ctx = PipelineContext::new_from_image_test_rgb(img).unwrap();
         let mut cache = GlobalPipelineCache::default();
 
@@ -455,10 +439,10 @@ mod tests {
         cmd_cross.execute(&mut ctx, &mut cache)?;
 
         if let ImageContainer::F32Rgb(out) = ctx.image.as_ref() {
-            assert_eq!(*out.get_pixel(1, 0, 0).unwrap(), 1.0); // Up
-            assert_eq!(*out.get_pixel(0, 1, 0).unwrap(), 1.0); // Left (Cross doesn't hit diagonals)
+            assert_eq!(out.pixel(1, 0)[0], 1.0); // Up
+            assert_eq!(out.pixel(0, 1)[0], 1.0); // Left (Cross doesn't hit diagonals)
             assert_eq!(
-                *out.get_pixel(0, 0, 0).unwrap(),
+                out.pixel(0, 0)[0],
                 0.0,
                 "Top-left diagonal should NOT be dilated"
             );
@@ -474,7 +458,7 @@ mod tests {
 
         // Ellipse with size 3 is often equivalent to Box, verify center
         if let ImageContainer::F32Rgb(out) = ctx.image.as_ref() {
-            assert_eq!(*out.get_pixel(1, 1, 0).unwrap(), 1.0);
+            assert_eq!(out.pixel(1, 1)[0], 1.0);
         }
 
         Ok(())
@@ -488,7 +472,7 @@ mod tests {
             height: 1,
         };
         let data = vec![0u32; 1];
-        let img = Image::<u32, 1>::from_size_slice(size, &data).unwrap();
+        let img = Image::<u32, 1>::new(size, data.to_vec()).unwrap();
 
         // Setup context with a U32 image
         let mut ctx = PipelineContext::new_from_u32_image_test(img).unwrap();
@@ -510,8 +494,8 @@ mod tests {
             width: 3,
             height: 3,
         };
-        let mut img = Image::<f32, 1>::from_size_val(size, 0.0).unwrap();
-        img.set_pixel(1, 1, 0, 1.0).unwrap();
+        let mut img = Image::<f32, 1>::filled(size, 0.0);
+        img.pixel_mut(1, 1)[0] = 1.0;
         img
     }
 
@@ -526,12 +510,7 @@ mod tests {
         cmd.execute(&mut ctx, &mut GlobalPipelineCache::default())
             .unwrap();
 
-        let img = match ctx.image.as_ref() {
-            ImageContainer::F32Gray(managed_image) => managed_image,
-            ImageContainer::F32Rgb(_) => todo!(),
-            ImageContainer::U32(_) => todo!(),
-        };
-        assert_eq!(*img.get_pixel(1, 1, 0).unwrap(), 0.0);
+        assert_eq!(gray(&ctx).pixel(1, 1)[0], 0.0);
     }
 
     #[test]
@@ -545,12 +524,7 @@ mod tests {
         cmd.execute(&mut ctx, &mut GlobalPipelineCache::default())
             .unwrap();
 
-        let img = match ctx.image.as_ref() {
-            ImageContainer::F32Gray(managed_image) => managed_image,
-            ImageContainer::F32Rgb(_) => todo!(),
-            ImageContainer::U32(_) => todo!(),
-        };
-        assert_eq!(*img.get_pixel(1, 1, 0).unwrap(), 0.0);
+        assert_eq!(gray(&ctx).pixel(1, 1)[0], 0.0);
     }
 
     #[test]
@@ -564,12 +538,7 @@ mod tests {
         cmd.execute(&mut ctx, &mut GlobalPipelineCache::default())
             .unwrap();
 
-        let img = match ctx.image.as_ref() {
-            ImageContainer::F32Gray(managed_image) => managed_image,
-            ImageContainer::F32Rgb(_) => todo!(),
-            ImageContainer::U32(_) => todo!(),
-        };
-        assert_eq!(*img.get_pixel(1, 1, 0).unwrap(), 1.0);
+        assert_eq!(gray(&ctx).pixel(1, 1)[0], 1.0);
     }
 
     #[test]
@@ -583,12 +552,7 @@ mod tests {
         cmd.execute(&mut ctx, &mut GlobalPipelineCache::default())
             .unwrap();
 
-        let img = match ctx.image.as_ref() {
-            ImageContainer::F32Gray(managed_image) => managed_image,
-            ImageContainer::F32Rgb(_) => todo!(),
-            ImageContainer::U32(_) => todo!(),
-        };
-        assert_eq!(*img.get_pixel(1, 1, 0).unwrap(), 1.0);
+        assert_eq!(gray(&ctx).pixel(1, 1)[0], 1.0);
     }
 
     #[test]
@@ -599,6 +563,23 @@ mod tests {
             kernel_shape: KernelShapes::Box,
         };
         assert_eq!(cmd.name(), "Morphological Transform");
+    }
+
+    #[test]
+    fn the_declared_ram_follows_the_operation() {
+        let ram = |op, kernel_size, kernel_shape| {
+            MorphologicalCommand {
+                op,
+                kernel_size,
+                kernel_shape,
+            }
+            .ram_per_tile_pixel()
+        };
+        assert_eq!(ram(MorphOps::Dilate, 3, KernelShapes::Box), 0.0);
+        assert_eq!(ram(MorphOps::Erode, 101, KernelShapes::Ellipse), 0.0);
+        assert_eq!(ram(MorphOps::Dilate, 101, KernelShapes::Box), 0.0);
+        assert_eq!(ram(MorphOps::Open, 5, KernelShapes::Cross), 4.0);
+        assert_eq!(ram(MorphOps::WhiteTopHat, 3, KernelShapes::Box), 4.0);
     }
 
     // --- Kernel size, and Threshold followed by Morphological -------------
@@ -682,20 +663,18 @@ mod tests {
     fn morphology_after_threshold_does_not_shift_objects() {
         // A bright 7x7 square in the middle of a 21x21 image: every operation
         // with every (symmetric) kernel must give a result that is still
-        // centred - mirror symmetric in x and y. The off-centre ellipse
-        // shifted it one pixel up-left in Open/Close.
+        // centred - mirror symmetric in x and y.
         let n = 21;
-        let mut img = Image::<f32, 1>::from_size_val(
+        let mut img = Image::<f32, 1>::filled(
             ImageSize {
                 width: n,
                 height: n,
             },
             0.0,
-        )
-        .unwrap();
+        );
         for y in 7..14 {
             for x in 7..14 {
-                img.set_pixel(x, y, 0, 1.0).unwrap();
+                img.pixel_mut(x, y)[0] = 1.0;
             }
         }
         for op in [
@@ -742,20 +721,19 @@ mod tests {
 
     #[test]
     fn morphology_after_a_threshold_with_two_touching_classes_treats_both_alike() {
-        // Left half of a block dim (class 2), right half bright (class 9).
-        let (w, h) = (14, 7);
-        let mut img = Image::<f32, 1>::from_size_val(
+        // Left half of a block dim (class 2), right half bright (class 9),
+        // two pixels from the border (Close fills a one-pixel gap to it).
+        let (w, h) = (16, 9);
+        let mut img = Image::<f32, 1>::filled(
             ImageSize {
                 width: w,
                 height: h,
             },
             0.0,
-        )
-        .unwrap();
-        for y in 1..6 {
-            for x in 1..13 {
-                img.set_pixel(x, y, 0, if x < 7 { 0.4 } else { 0.9 })
-                    .unwrap();
+        );
+        for y in 2..7 {
+            for x in 2..14 {
+                img.pixel_mut(x, y)[0] = if x < 8 { 0.4 } else { 0.9 };
             }
         }
         let ranges = [(0.2, 0.6, 2), (0.6, 1.0, 9)];
@@ -767,18 +745,23 @@ mod tests {
             };
             threshold_then_morph(img.clone(), &ranges, &cmd)
         };
-        let row = |v: &[u32]| v[3 * w..4 * w].to_vec();
+        let row = |v: &[u32]| v[4 * w..5 * w].to_vec();
         // Erode: both classes give up the column at their shared border
-        // (the window minimum let class 2 eat into class 9).
+        // (a window minimum would let class 2 eat into class 9).
         assert_eq!(
             row(&run(MorphOps::Erode)),
-            [0, 0, 2, 2, 2, 2, 0, 0, 9, 9, 9, 9, 0, 0]
+            [0, 0, 0, 2, 2, 2, 2, 0, 0, 9, 9, 9, 9, 0, 0, 0]
         );
-        // Dilate: both grow into the background only (the window maximum let
-        // class 9 overwrite a column of class 2).
+        // Dilate: both grow into the background only (a window maximum would
+        // let class 9 overwrite a column of class 2).
         assert_eq!(
             row(&run(MorphOps::Dilate)),
-            [2, 2, 2, 2, 2, 2, 2, 9, 9, 9, 9, 9, 9, 9]
+            [0, 2, 2, 2, 2, 2, 2, 2, 9, 9, 9, 9, 9, 9, 9, 0]
+        );
+        // Gradient: each class's outline, also where they touch.
+        assert_eq!(
+            row(&run(MorphOps::Gradient)),
+            [0, 2, 2, 0, 0, 0, 0, 2, 9, 0, 0, 0, 0, 9, 9, 0]
         );
         // Close: no gap opened between them, nothing overwritten.
         let threshold_only = threshold_then_morph(

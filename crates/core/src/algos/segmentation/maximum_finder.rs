@@ -922,9 +922,9 @@ mod reference_tests {
     use super::*;
     use crate::algos::ImageAlgorithm;
     use crate::algos::spartial_transform::edm::DistanceTransform;
+    use crate::image::{Image, ImageSize};
     use crate::pipeline::pipeline_cache::GlobalPipelineCache;
     use crate::pipeline::pipeline_context::PipelineContext;
-    use kornia_image::{Image, ImageSize};
 
     /// Parses a compact `#`/`.` mask into a flat row-major `f32` buffer
     /// (`1.0` foreground, `0.0` background) plus its dimensions.

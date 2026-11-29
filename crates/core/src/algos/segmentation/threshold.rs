@@ -1849,11 +1849,11 @@ mod tests {
         assert_eq!(cite_keys(&[]), ["danmayr2026"]);
     }
 
+    use crate::image::{Image, ImageSize};
     use crate::{
         image::{ImageContainer, ImageDebugExt},
         pipeline::pipeline_cache::CacheAddress,
     };
-    use kornia_image::{Image, ImageSize};
     use std::sync::Arc;
 
     #[test]

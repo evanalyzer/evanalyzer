@@ -18,7 +18,7 @@ use crate::{
 };
 use evanalyzer_app::project::ImageListExt;
 use evanalyzer_cfg::settings::images_settings::{
-    ImageMarker, ImageReview, LeaveOut, LeaveOutReason,
+    ImageMarker, ImageReview, LeaveOut, LeaveOutReason, TrainingRole,
 };
 use slint::{ComponentHandle, Model};
 use std::path::{Path, PathBuf};
@@ -32,6 +32,8 @@ pub(crate) enum ReviewChange {
     LeftOut(bool),
     /// Only for a left-out image.
     Reason(Option<LeaveOutReason>),
+    /// What every training uses it for.
+    Training(Option<TrainingRole>),
 }
 
 impl ReviewChange {
@@ -56,6 +58,7 @@ impl ReviewChange {
                     leave_out.reason = reason;
                 }
             }
+            Self::Training(role) => review.training = role,
         }
         *review != before
     }
@@ -73,6 +76,7 @@ pub(crate) fn review_data(review: &ImageReview) -> ImageReviewData {
         marker: review.marker.map_or(0, |marker| marker.number() as i32),
         left_out: review.leave_out.is_some(),
         reason: reason.map_or(-1, |i| i as i32),
+        training: review.training.map_or(0, |role| i32::from(role.number())),
     }
 }
 
@@ -132,6 +136,12 @@ impl ImagesListController {
                 .ok()
                 .and_then(|i| LeaveOutReason::ALL.get(i).copied());
             manager.change_review(&path, ReviewChange::Reason(reason));
+        });
+
+        let manager = Arc::clone(self);
+        state.on_set_training(move |path, role| {
+            let role = TrainingRole::from_number(i64::from(role));
+            manager.change_review(&path, ReviewChange::Training(role));
         });
     }
 
@@ -193,7 +203,10 @@ impl ImagesListController {
         if !changes {
             return;
         }
-        let marker_changed = matches!(change, ReviewChange::Marker(_));
+        // A filter on markers or training roles: the image may leave the
+        // list or come in.
+        let marker_changed = matches!(change, ReviewChange::Marker(_) | ReviewChange::Training(_));
+        let role_changed = matches!(change, ReviewChange::Training(_));
         if change.own_undo_step() {
             self.app_state.begin_undo_step();
         }
@@ -212,8 +225,11 @@ impl ImagesListController {
             if self.marker_filter() != 0 {
                 self.refilter();
             } else {
-                self.show_marker_filter_row(review.marker.is_some());
+                self.show_marker_filter_row(review.marker.is_some() || review.training.is_some());
             }
+        }
+        if role_changed {
+            self.training_images_changed();
         }
         self.show_review(&rel, &review);
     }
@@ -228,7 +244,7 @@ impl ImagesListController {
                 .images
                 .list
                 .values()
-                .any(|image| image.review.marker.is_some());
+                .any(|image| super::images_list_controller::shows_filter_row(image));
         if let Some(ui) = self.ui.upgrade() {
             ui.global::<ImagesListState>().set_any_marker(any_marker);
         }
@@ -277,6 +293,7 @@ fn with_review(row: ImageItemData, data: &ImageReviewData) -> ImageItemData {
         marker: data.marker,
         has_note: !data.note.is_empty(),
         left_out: data.left_out,
+        training: data.training,
         ..row
     }
 }
@@ -309,5 +326,17 @@ mod tests {
         assert!(ReviewChange::Note("x".into()).apply(&mut review));
         assert!(!ReviewChange::Note("x".into()).apply(&mut review));
         assert_eq!(review_data(&review).marker, 4);
+    }
+
+    #[test]
+    fn a_training_role_is_set_and_taken_back() {
+        let mut review = ImageReview::default();
+        assert!(ReviewChange::Training(Some(TrainingRole::Validation)).apply(&mut review));
+        assert!(!ReviewChange::Training(Some(TrainingRole::Validation)).apply(&mut review));
+        assert_eq!(review_data(&review).training, 2);
+        let row = with_review(ImageItemData::default(), &review_data(&review));
+        assert_eq!(row.training, 2, "the list row shows it");
+        assert!(ReviewChange::Training(None).apply(&mut review));
+        assert!(review.is_empty());
     }
 }

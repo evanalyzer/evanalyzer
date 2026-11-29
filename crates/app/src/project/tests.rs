@@ -2288,6 +2288,92 @@ fn a_rescan_forgets_folded_folders_without_images() {
     );
 }
 
+/// A rescan keeps an unchanged image's whole entry (its annotations and
+/// own settings), gives a changed one a fresh entry with only its note,
+/// drops a removed one and adds a new one.
+#[test]
+fn a_rescan_keeps_the_annotations_of_unchanged_images_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut project = project_with_one_image();
+    project.images.root = Some(dir.path().to_path_buf());
+    let meta = sample_image_meta("Ch0", 400.0);
+    let at = |name: &str| dir.path().join(name);
+    project.apply_scanned_images(vec![
+        (at("same.tif"), meta.clone()),
+        (at("resized.tif"), meta.clone()),
+        (at("gone.tif"), meta.clone()),
+    ]);
+    for name in ["same.tif", "resized.tif", "gone.tif"] {
+        let image = project.images.list.get_mut(Path::new(name)).unwrap();
+        image.review.note = format!("note of {name}");
+        let series = image.series.get_mut(&0).unwrap();
+        series.objects.push(ObjectMetricSettings::default());
+        series.channels.get_mut(&0).unwrap().name = "renamed".into();
+    }
+    let mut resized = meta.clone();
+    resized
+        .series
+        .get_mut(&0)
+        .unwrap()
+        .resolutions
+        .get_mut(&0)
+        .unwrap()
+        .width = 8;
+
+    project.apply_scanned_images(vec![
+        (at("same.tif"), meta.clone()),
+        (at("resized.tif"), resized),
+        (at("new.tif"), meta),
+    ]);
+    let image = |name: &str| project.images.list.get(Path::new(name)).cloned();
+    let same = image("same.tif").unwrap();
+    assert_eq!(same.series[&0].objects.len(), 1, "its annotation kept");
+    assert_eq!(
+        same.series[&0].channels[&0].name, "renamed",
+        "its settings kept"
+    );
+    assert_eq!(same.review.note, "note of same.tif");
+    let resized = image("resized.tif").unwrap();
+    assert!(
+        resized.series[&0].objects.is_empty(),
+        "changed: annotations dropped"
+    );
+    assert_eq!(resized.series[&0].image_width, 8, "the new size");
+    assert_eq!(resized.review.note, "note of resized.tif", "the note stays");
+    assert!(image("gone.tif").is_none());
+    assert!(image("new.tif").unwrap().series[&0].objects.is_empty());
+}
+
+/// Another image folder chosen: images of the same name there start
+/// empty - nothing of the old folder's carries over.
+#[test]
+fn a_new_image_folder_takes_no_annotations_of_the_old_one() {
+    let old = tempfile::tempdir().unwrap();
+    let new = tempfile::tempdir().unwrap();
+    let mut project = project_with_one_image();
+    project.images.root = Some(old.path().to_path_buf());
+    let meta = sample_image_meta("Ch0", 400.0);
+    project.apply_scanned_images(vec![(old.path().join("img_001.tif"), meta.clone())]);
+    let image = project
+        .images
+        .list
+        .get_mut(Path::new("img_001.tif"))
+        .unwrap();
+    image
+        .series
+        .get_mut(&0)
+        .unwrap()
+        .objects
+        .push(ObjectMetricSettings::default());
+    image.review.note = "old".into();
+
+    project.change_images_root(&new.path().to_path_buf());
+    project.apply_scanned_images(vec![(new.path().join("img_001.tif"), meta)]);
+    let image = project.images.list.get(Path::new("img_001.tif")).unwrap();
+    assert!(image.series[&0].objects.is_empty());
+    assert!(image.review.is_empty());
+}
+
 #[test]
 fn a_rescan_keeps_the_notes_of_the_images_found_again() {
     let dir = tempfile::tempdir().unwrap();
@@ -2301,6 +2387,8 @@ fn a_rescan_keeps_the_notes_of_the_images_found_again() {
     project.apply_scanned_images(found.clone());
     let review = ImageReview {
         note: "bubble".into(),
+        // A rescan keeps the training role too.
+        training: Some(evanalyzer_cfg::settings::images_settings::TrainingRole::Validation),
         ..Default::default()
     };
     project

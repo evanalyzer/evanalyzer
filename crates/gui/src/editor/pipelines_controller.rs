@@ -2450,7 +2450,8 @@ impl PipelinesController {
                                 // warning) is for the new file now.
                                 PipelineCommand::UNet(_)
                                 | PipelineCommand::Stardist(_)
-                                | PipelineCommand::Cellpose(_) => {
+                                | PipelineCommand::Cellpose(_)
+                                | PipelineCommand::Spotnet(_) => {
                                     needs_full_resync = true;
                                 }
                                 _ => {}
@@ -3770,6 +3771,7 @@ impl PipelinesController {
             C::UNet(s) => &s.model_path,
             C::Stardist(s) => &s.model_path,
             C::Cellpose(s) => &s.model_path,
+            C::Spotnet(s) => &s.model_path,
             _ => return None,
         };
         let kind = model_file::ModelKind::of_step(command.name())?;
@@ -4737,9 +4739,12 @@ impl PipelinesController {
     /// Another project: no pipeline shown (the panel lists them) - also
     /// when its pipeline ids match the last project's.
     pub fn project_switched(self: &Arc<Self>) {
-        let ui_weak = self.ui.clone();
+        let weak = Arc::downgrade(self);
         crate::helper::ui_thread::invoke_from_event_loop(move || {
-            if let Some(ui) = ui_weak.upgrade() {
+            let Some(manager) = weak.upgrade() else {
+                return;
+            };
+            if let Some(ui) = manager.ui.upgrade() {
                 let state = ui.global::<PipelinesPanelState>();
                 state.set_active_pipeline_id(-1);
                 state.set_active_pipeline_name("".into());
@@ -4747,6 +4752,9 @@ impl PipelinesController {
                 state.set_active_commands(ModelRc::default());
                 state.set_tuned_settings(ModelRc::default());
             }
+            // The new project's problems: the old ones stayed when no
+            // pipeline gets shown (they are only set with a pipeline's steps).
+            manager.refresh_problems();
         })
         .ok();
         self.sync_pipelines_to_slint();
@@ -5486,7 +5494,8 @@ impl PipelinesController {
                 _ => String::new(),
             },
         };
-        // "Outer › ◆ Inner" for a module opened inside another.
+        // "Outer › Inner" for a module opened inside another (the panel draws
+        // the module diamond before it).
         let open_module_name: String = {
             let project = self.app_state.get_project();
             path.iter()
@@ -5498,7 +5507,7 @@ impl PipelinesController {
                         .map_or_else(|| level.key.clone(), |d| d.meta.name.clone())
                 })
                 .collect::<Vec<_>>()
-                .join(" › ◆ ")
+                .join(" › ")
         };
         // The opened module's own classes - its class settings may take them.
         let module_classes: Vec<evanalyzer_cfg::settings::classification_settings::Class> =
@@ -6758,7 +6767,8 @@ fn step_marks(
 
 /// Where `problem` is, for the panel's problem list: "Channel1 · #3" (the
 /// step's id, as its card shows it), "Channel1" for the pipeline itself,
-/// "◆ Coloc 3CH" for a module.
+/// "Module Coloc 3CH" for a module (a word: the diamond glyph isn't in the
+/// UI font).
 fn problem_place(
     project: &ProjectSettings,
     problem: &evanalyzer_app::modules::ModuleProblem,
@@ -6784,7 +6794,7 @@ fn problem_place(
                 .iter()
                 .find(|d| &d.key == key)
                 .map_or_else(|| key.clone(), |d| d.meta.name.clone());
-            format!("◆ {name}")
+            format!("Module {name}")
         })
         .unwrap_or_default()
 }
@@ -6920,7 +6930,6 @@ fn to_command_def(m: &CommandMeta) -> CommandDef {
         summary: m.summary.into(),
         description: m.description.into(),
         category: cat,
-        icon_glyph: "ƒ".into(),
         keywords: m.name.to_ascii_lowercase().into(),
         source: "built-in".into(),
         favorite: false,
@@ -7065,7 +7074,6 @@ fn library_module_to_command_def(idx: usize, path: &Path, template: &ModuleTempl
         },
         description: definition.meta.description.clone().into(),
         category: StepCategory::Module,
-        icon_glyph: "◆".into(),
         keywords: definition.meta.name.to_ascii_lowercase().into(),
         source: format!(
             "library · {}{version}",
@@ -7145,7 +7153,6 @@ fn module_to_command_def(
         summary: summary.into(),
         description: definition.meta.description.clone().into(),
         category: StepCategory::Module,
-        icon_glyph: "◆".into(),
         keywords: format!(
             "{} {}",
             definition.meta.name.to_ascii_lowercase(),
@@ -9368,7 +9375,7 @@ mod tests {
         .to_string();
         let mut bytes = (header.len() as u64).to_le_bytes().to_vec();
         bytes.extend(header.as_bytes());
-        let path = dir.join(format!("{name}.evanet"));
+        let path = dir.join(format!("{name}.safetensors"));
         std::fs::write(&path, bytes).unwrap();
         path
     }
@@ -10443,13 +10450,16 @@ mod tests {
             card.expanded = true;
             commands.set_row_data(index, card);
         }
-        let count = |label: &str| ElementHandle::find_by_accessible_label(&ui, label).count();
         assert_eq!(
             ElementHandle::find_by_element_type_name(&ui, "InkPickerField").count(),
             2,
             "the channel and the output class field"
         );
-        assert_eq!(count("▾"), 1, "only the input class list");
+        assert_eq!(
+            ElementHandle::find_by_element_type_name(&ui, "MultiClassDropdown").count(),
+            1,
+            "only the input class list"
+        );
     }
 
     /// A class list shows its selected classes as chips while they fit - not
@@ -10568,7 +10578,7 @@ mod tests {
 
         panel.invoke_open_module(1);
         drain_ui_queue();
-        assert_eq!(panel.get_open_module_name(), "Outer › ◆ Smooth");
+        assert_eq!(panel.get_open_module_name(), "Outer › Smooth");
         assert_eq!(card_names(&ui), ["Blur", "Blur"]);
 
         // Edits go to the nested module's definition.
@@ -10602,7 +10612,7 @@ mod tests {
 
         panel.invoke_view_module(1);
         drain_ui_queue();
-        assert_eq!(panel.get_open_module_name(), "Outer › ◆ Smooth");
+        assert_eq!(panel.get_open_module_name(), "Outer › Smooth");
         assert!(panel.get_open_module_read_only());
     }
 
@@ -10635,7 +10645,7 @@ mod tests {
         panel.invoke_open_module(1);
         drain_ui_queue();
         assert_eq!(active_dialog(&ui), DialogType::None, "nothing asked");
-        assert_eq!(panel.get_open_module_name(), "Outer › ◆ Smooth");
+        assert_eq!(panel.get_open_module_name(), "Outer › Smooth");
         panel.invoke_close_module();
         drain_ui_queue();
         assert_eq!(panel.get_open_module_name(), "Outer");
@@ -10646,7 +10656,7 @@ mod tests {
         assert_eq!(active_dialog(&ui), DialogType::InPlaceCopy);
         ui.global::<InPlaceCopyState>().invoke_confirm();
         drain_ui_queue();
-        assert_eq!(panel.get_open_module_name(), "Outer › ◆ Smooth (2)");
+        assert_eq!(panel.get_open_module_name(), "Outer › Smooth (2)");
         panel.invoke_param_changed(0, "kernel_size".into(), "9".into());
         drain_ui_queue();
         assert_eq!(smooth_kernel_size(&ui_state, "SMOOTH_2"), 9);
@@ -11638,7 +11648,7 @@ mod tests {
         ui.global::<PipelinesPanelState>().invoke_open_module(1);
         drain_ui_queue();
         fits(
-            "Editing the module: its steps and the defaults of every step that uses it - their own values are kept · ◇ exposes a setting",
+            "Editing the module: its steps and the defaults of every step that uses it - their own values are kept · the hollow diamond by a setting exposes it",
         );
         fits("Settings");
 
@@ -12553,7 +12563,7 @@ mod tests {
     }
 
     /// The picker names what a command takes in RAM: a filter per analysis
-    /// thread (Hessian: 28 bytes per pixel - 448 MB on a slide's 4096²
+    /// thread (Hessian: 16 bytes per pixel - 256 MB on a slide's 4096²
     /// tiles, no image shown), a command working in the analysis' own
     /// buffers next to none, a whole-image command that it doesn't grow
     /// with the image.
@@ -12570,7 +12580,7 @@ mod tests {
         let picker = ui.global::<CommandPickerState>();
         picker.invoke_select(id("Hessian"));
         let ram = picker.get_detail().ram.to_string();
-        assert!(ram.contains("448 MB per analysis thread"), "{ram}");
+        assert!(ram.contains("256 MB per analysis thread"), "{ram}");
         assert!(ram.contains("4096 × 4096"), "{ram}");
         picker.invoke_select(id("Threshold"));
         let ram = picker.get_detail().ram.to_string();
@@ -13624,8 +13634,11 @@ mod tests {
         // "cancelled" right away.
         let (ui, ui_state, _controller) = selected(vec![]);
         let token_before = ui.global::<PipelinesPanelState>().get_browse_result_token();
-        ui.global::<PipelinesPanelState>()
-            .invoke_browse_file("evanet".into(), "/tmp".into(), 3);
+        ui.global::<PipelinesPanelState>().invoke_browse_file(
+            "safetensors".into(),
+            "/tmp".into(),
+            3,
+        );
         assert_eq!(
             ui.global::<PipelinesPanelState>().get_browse_result_token(),
             token_before

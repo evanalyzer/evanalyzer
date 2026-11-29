@@ -7,6 +7,7 @@
 // border while typing. Height `Ink.control-h`.
 
 import { Ink } from "palette.slint";
+import { InkPopupSurface } from "surface.slint";
 import { InkTipZone } from "tooltip.slint";
 import { InkIcons } from "icons.slint";
 
@@ -508,15 +509,8 @@ export component InkSelect inherits Rectangle {
         width: min(max(root.width, 140px, list.preferred-width + 8px), max(root.width, 360px));
         height: min(list.preferred-height + 8px, 280px);
 
-        Rectangle {
-            background: Ink.panel-blur ? Ink.glass : Ink.panel;
-            backdrop-blur: Ink.backdrop;
-            border-radius: Ink.radius-md;
-            border-width: 1px;
-            border-color: Ink.border;
-            drop-shadow-blur: 16px;
-            drop-shadow-offset-y: 4px;
-            drop-shadow-color: Ink.shadow;
+        InkPopupSurface {
+            compact: true;
         }
 
         flick := Flickable {

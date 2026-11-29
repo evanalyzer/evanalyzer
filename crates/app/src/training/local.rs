@@ -16,7 +16,8 @@ use crate::images::image_list::ImageListExt;
 use crate::jobs::CancelHandle;
 use crate::jobs::local::join_job;
 use crate::training::{
-    PixelTrainingParams, RunningTraining, StartTrainingError, TrainedClassifier, TrainingItems,
+    PixelTrainingParams, RunningTraining, StartTrainingError, TrainedClassifier, TrainingImages,
+    TrainingItems,
 };
 use evanalyzer_cfg::core_types::{
     InternalErrors, ObjectClass, SegmentationClass, TrainingProgressEvent,
@@ -24,6 +25,7 @@ use evanalyzer_cfg::core_types::{
 use evanalyzer_cfg::settings::ai_learning_settings::{
     AiLearningClassifierSettings, AiLearningSettings, PixelClassLabel,
 };
+use evanalyzer_cfg::settings::images_settings::TrainingRole;
 use evanalyzer_cfg::settings::object_settings::ObjectMetricSettings;
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
 use evanalyzer_core::{ObjectTrainingJob, PixelTrainingJob, SavedClassifier, TrainingImage};
@@ -83,10 +85,11 @@ fn build_training_job(
     project: &ProjectSettings,
     settings: AiLearningSettings,
     pixel_params: PixelTrainingParams,
+    chosen: &TrainingImages,
 ) -> Result<TrainingJob, InternalErrors> {
     match &settings.classifier {
         AiLearningClassifierSettings::Pixel { class_labels, .. } => {
-            let images = gather_pixel_training_images(project, class_labels)?;
+            let images = gather_pixel_training_images(project, class_labels, chosen)?;
             Ok(TrainingJob::Pixel(PixelTrainingJob {
                 settings,
                 images,
@@ -95,7 +98,7 @@ fn build_training_job(
             }))
         }
         AiLearningClassifierSettings::Object { feature_spec, .. } => {
-            let images = gather_labeled_objects(project);
+            let images = gather_labeled_objects(project, chosen);
             let needs_images = feature_spec.metrics.iter().any(|m| m.channel().is_some());
             if needs_images && !images.is_empty() && project.images.root.is_none() {
                 return Err(InternalErrors::InvalidArgument(
@@ -120,8 +123,9 @@ pub(crate) fn start_training(
     project: &ProjectSettings,
     settings: AiLearningSettings,
     pixel_params: PixelTrainingParams,
+    chosen: &TrainingImages,
 ) -> Result<RunningTraining, StartTrainingError> {
-    let job = build_training_job(project, settings, pixel_params);
+    let job = build_training_job(project, settings, pixel_params, chosen);
     let ret = match job {
         Ok(job) => {
             let items = job.items();
@@ -154,9 +158,13 @@ pub(crate) fn start_training(
 fn gather_pixel_training_images(
     project: &ProjectSettings,
     class_labels: &[PixelClassLabel],
+    chosen: &TrainingImages,
 ) -> Result<Vec<TrainingImage>, InternalErrors> {
     let mut images = Vec::new();
     for (rel_path, entry) in project.images.list.iter() {
+        if chosen.role(rel_path, entry) != Some(TrainingRole::Training) {
+            continue;
+        }
         let active = entry.active_series(&project.images.settings);
         let Some(series) = entry.series.get(&active) else {
             continue;
@@ -189,14 +197,18 @@ fn gather_pixel_training_images(
     Ok(images)
 }
 
-/// The labeled objects of each image, with the image's path (joined to the
-/// image folder, see [`gather_pixel_training_images`]) - the object job reads
-/// the images for its intensity features.
-fn gather_labeled_objects(project: &ProjectSettings) -> Vec<TrainingImage> {
+/// The labeled objects of each `chosen` training image, with the image's
+/// path (joined to the image folder, see [`gather_pixel_training_images`]) -
+/// the object job reads the images for its intensity features.
+fn gather_labeled_objects(
+    project: &ProjectSettings,
+    chosen: &TrainingImages,
+) -> Vec<TrainingImage> {
     project
         .images
         .list
         .iter()
+        .filter(|(rel_path, entry)| chosen.role(rel_path, entry) == Some(TrainingRole::Training))
         .filter_map(|(rel_path, entry)| {
             let active = entry.active_series(&project.images.settings);
             let labeled_objects: Vec<ObjectMetricSettings> = entry
@@ -313,9 +325,66 @@ mod tests {
         }
         let mut entry = ImageEntry::default();
         entry.series.insert(0, series);
+        entry.review = trained();
         let mut project = ProjectSettings::default();
         project.images.list.insert(PathBuf::from("img.tif"), entry);
         project
+    }
+
+    /// Marked for training in the images list.
+    fn trained() -> evanalyzer_cfg::settings::images_settings::ImageReview {
+        evanalyzer_cfg::settings::images_settings::ImageReview {
+            training: Some(TrainingRole::Training),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn only_images_marked_for_training_are_gathered_or_the_one_chosen() {
+        let mut project = project_with_labeled_objects(&[1, 2]);
+        let mut entry = project
+            .images
+            .list
+            .get(std::path::Path::new("img.tif"))
+            .unwrap()
+            .clone();
+        for (name, role) in [
+            ("unmarked.tif", None),
+            ("validation.tif", Some(TrainingRole::Validation)),
+        ] {
+            entry.rel_path = PathBuf::from(name);
+            entry.review.training = role;
+            project
+                .images
+                .list
+                .insert(PathBuf::from(name), entry.clone());
+        }
+        let names = |project: &ProjectSettings, chosen: &TrainingImages| -> Vec<PathBuf> {
+            gather_labeled_objects(project, chosen)
+                .into_iter()
+                .map(|image| image.path)
+                .collect()
+        };
+        assert_eq!(
+            names(&project, &TrainingImages::Marked),
+            vec![PathBuf::from("img.tif")],
+            "unmarked and validation images (classifiers don't check) left out"
+        );
+        assert_eq!(
+            names(
+                &project,
+                &TrainingImages::Only(PathBuf::from("unmarked.tif"))
+            ),
+            vec![PathBuf::from("unmarked.tif")],
+            "only this image, whatever is marked"
+        );
+        for image in project.images.list.values_mut() {
+            image.review.training = None;
+        }
+        assert!(
+            names(&project, &TrainingImages::Marked).is_empty(),
+            "none marked: none"
+        );
     }
 
     #[test]
@@ -356,7 +425,7 @@ mod tests {
         project.images.list.insert(
             path.clone(),
             ImageEntry {
-                review: Default::default(),
+                review: trained(),
                 rel_path: path.clone(),
                 file_size: 0,
                 selected_series: 0,
@@ -373,7 +442,7 @@ mod tests {
         project.images.list.insert(
             unlabeled_path.clone(),
             ImageEntry {
-                review: Default::default(),
+                review: trained(),
                 rel_path: unlabeled_path,
                 file_size: 0,
                 selected_series: 0,
@@ -383,7 +452,8 @@ mod tests {
 
         let selected = HashSet::from([ObjectClass::Global(1)]);
         let class_labels = pixel_class_labels_from_project(&project, &selected);
-        let images = gather_pixel_training_images(&project, &class_labels).unwrap();
+        let images =
+            gather_pixel_training_images(&project, &class_labels, &TrainingImages::Marked).unwrap();
 
         assert_eq!(images.len(), 1);
         assert_eq!(images[0].path, PathBuf::from("/data/images/a.tif"));
@@ -405,7 +475,7 @@ mod tests {
         project.images.list.insert(
             path.clone(),
             ImageEntry {
-                review: Default::default(),
+                review: trained(),
                 rel_path: path,
                 file_size: 0,
                 selected_series: 0,
@@ -421,7 +491,9 @@ mod tests {
 
         let selected = HashSet::from([ObjectClass::Global(1)]);
         let class_labels = pixel_class_labels_from_project(&project, &selected);
-        let Err(err) = gather_pixel_training_images(&project, &class_labels) else {
+        let Err(err) =
+            gather_pixel_training_images(&project, &class_labels, &TrainingImages::Marked)
+        else {
             panic!("labeled data with no image root must error, not train on 0 samples");
         };
         let InternalErrors::InvalidArgument(msg) = err else {
@@ -437,7 +509,7 @@ mod tests {
         project.images.list.insert(
             path.clone(),
             ImageEntry {
-                review: Default::default(),
+                review: trained(),
                 rel_path: path,
                 file_size: 0,
                 selected_series: 0,
@@ -457,7 +529,7 @@ mod tests {
             },
         );
 
-        let images = gather_labeled_objects(&project);
+        let images = gather_labeled_objects(&project, &TrainingImages::Marked);
         assert_eq!(images.len(), 1);
         assert_eq!(images[0].labeled_objects.len(), 1);
         assert_eq!(images[0].labeled_objects[0].id, ObjectId(1));
@@ -472,7 +544,7 @@ mod tests {
         project.images.list.insert(
             path.clone(),
             ImageEntry {
-                review: Default::default(),
+                review: trained(),
                 rel_path: path,
                 file_size: 0,
                 selected_series: 0,
@@ -486,7 +558,7 @@ mod tests {
             },
         );
 
-        let images = gather_labeled_objects(&project);
+        let images = gather_labeled_objects(&project, &TrainingImages::Marked);
 
         assert_eq!(images[0].labeled_objects.len(), 1);
         assert_eq!(images[0].labeled_objects[0].id, ObjectId(2));
@@ -507,7 +579,7 @@ mod tests {
         project.images.list.insert(
             path.clone(),
             ImageEntry {
-                review: Default::default(),
+                review: trained(),
                 rel_path: path,
                 file_size: 0,
                 selected_series: 0,
@@ -523,7 +595,8 @@ mod tests {
 
         let selected = HashSet::from([ObjectClass::Global(1)]);
         let class_labels = pixel_class_labels_from_project(&project, &selected);
-        let images = gather_pixel_training_images(&project, &class_labels).unwrap();
+        let images =
+            gather_pixel_training_images(&project, &class_labels, &TrainingImages::Marked).unwrap();
 
         assert!(
             images.is_empty(),
@@ -537,6 +610,7 @@ mod tests {
             &ProjectSettings::default(),
             two_class_object_settings(),
             PixelTrainingParams::default(),
+            &TrainingImages::Marked,
         );
         assert!(matches!(result, Err(StartTrainingError::NoTrainingData)));
     }
@@ -547,6 +621,7 @@ mod tests {
             &project_with_labeled_objects(&[1, 2]),
             two_class_object_settings(),
             PixelTrainingParams::default(),
+            &TrainingImages::Marked,
         )
         .unwrap();
         assert_eq!(training.items(), TrainingItems::Objects(2));
@@ -566,6 +641,7 @@ mod tests {
             &project_with_labeled_objects(&[1, 2]),
             two_class_object_settings(),
             PixelTrainingParams::default(),
+            &TrainingImages::Marked,
         )
         .unwrap();
         training.cancel_handle().cancel();
@@ -583,6 +659,7 @@ mod tests {
             &project_with_labeled_objects(&[1, 2]),
             settings.clone(),
             PixelTrainingParams::default(),
+            &TrainingImages::Marked,
         )
         .unwrap();
         for _ in training.events() {}

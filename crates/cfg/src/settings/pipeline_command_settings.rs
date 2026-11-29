@@ -876,6 +876,28 @@ pub enum MorphologyMorphologicalTransformationMorphOpsSettings {
     /// within bright objects.
     #[serde(alias = "close")]
     Close,
+    /// The dilation minus the erosion: the edges of bright regions. On a
+    /// segmentation mask the outline of every object, inside and outside
+    /// its border.
+    #[serde(alias = "gradient")]
+    Gradient,
+    /// The image minus its opening: small bright structures (spots, thin
+    /// lines) without the background they sit on. On a segmentation mask
+    /// the parts Open removes.
+    #[serde(
+        alias = "white-top-hat",
+        alias = "whiteTopHat",
+        alias = "white_top_hat"
+    )]
+    WhiteTopHat,
+    /// The closing minus the image: small dark structures (gaps, holes),
+    /// shown bright. On a segmentation mask the gaps Close fills.
+    #[serde(
+        alias = "black-top-hat",
+        alias = "blackTopHat",
+        alias = "black_top_hat"
+    )]
+    BlackTopHat,
 }
 
 /// Which objects count as neighbours (how the neighbourhood of an object
@@ -1320,6 +1342,28 @@ pub enum FiltersIlluminationCorrectionSmoothingMethodSettings {
 }
 
 impl Default for FiltersIlluminationCorrectionSmoothingMethodSettings {
+    fn default() -> Self {
+        Self::None {}
+    }
+}
+
+/// The second input of a [`Spotnet`] model.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(tag = "type", rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum AiSegmentationSpotnetSpotReferenceSettings {
+    /// The model takes the spot channel alone.
+    #[serde(alias = "none")]
+    None,
+    /// The model takes a reference channel as its second input.
+    #[serde(rename_all = "camelCase")]
+    #[serde(alias = "channel")]
+    Channel {
+        /// The channel showing only the structures (as it was read).
+        channel: ImageChannelIdx,
+    },
+}
+
+impl Default for AiSegmentationSpotnetSpotReferenceSettings {
     fn default() -> Self {
         Self::None {}
     }
@@ -2367,6 +2411,10 @@ pub struct MedianSubtractSettings {
 /// segmentation mask - every class transformed as its own mask: classes grow
 /// into background only (Dilate) and touching classes shrink away from each
 /// other equally (Erode), whatever their class numbers.
+///
+/// Pixels outside the image are ignored: nothing darkens or shrinks from
+/// the image border. Close (and Black top-hat) therefore also fills a gap
+/// between an object and the border that is narrower than half the kernel.
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone)]
 #[serde(default)]
 #[serde(rename_all = "camelCase")]
@@ -2825,7 +2873,7 @@ fn _serde_default_cellpose_normalization()
 #[serde(default)]
 #[serde(rename_all = "camelCase")]
 pub struct CellposeSettings {
-    /// The Cellpose-SAM model file (EVAnalyzer's `.evanet` or `.safetensors`, converted
+    /// The Cellpose-SAM model file (EVAnalyzer's `.safetensors`, converted
     /// once from Cellpose's own, e.g. `cpsam_v2`).
     pub model_path: PathBuf,
     /// The class assigned to pixels of every detected object. All other
@@ -3028,6 +3076,63 @@ pub struct SegmentationMappingSettings {
     pub segmentation_class: SegmentationClass,
 }
 
+fn _serde_default_spotnet_piece_size() -> AiSegmentationPieceSizePieceSizeSettings {
+    AiSegmentationPieceSizePieceSizeSettings::Auto
+}
+fn _serde_default_spotnet_normalization()
+-> AiSegmentationInputNormalizationInputNormalizationSettings {
+    AiSegmentationInputNormalizationInputNormalizationSettings::ModelDefault
+}
+/// Spot detection with a SpotNet model trained in EVAnalyzer (`.safetensors`):
+/// a small network that gives every pixel the probability of being a spot's
+/// centre; the map's peaks above `threshold` become one-pixel objects, one
+/// per spot - also for touching spots, which a threshold would merge.
+///
+/// The spots are found in the pipeline's image. A model trained with a
+/// reference channel (a channel showing only the structures spots must not
+/// be found on, e.g. serum) gets that channel too and compares the two
+/// itself - tolerant to channels a few pixels apart. Runs on a GPU when
+/// there is one, else on the CPU.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone)]
+#[serde(default)]
+#[serde(rename_all = "camelCase")]
+pub struct SpotnetSettings {
+    /// The SpotNet model file (EVAnalyzer's `.safetensors`), trained in the app.
+    pub model_path: PathBuf,
+    /// The class every found spot gets. All other pixels are assigned
+    /// `SegmentationClass::BACKGROUND`.
+    pub segmentation_class: SegmentationClass,
+    /// A peak of the spot probability counts as a spot from this on: lower
+    /// finds fainter spots and more wrong ones.
+    #[schemars(range(min = 0, max = 1))]
+    pub threshold: f32,
+    /// The second input of a model trained with a reference channel; none
+    /// for a model of the spot channel alone.
+    pub reference: AiSegmentationSpotnetSpotReferenceSettings,
+    /// How large the pieces are that a large tile runs through the network
+    /// in: smaller ones take less RAM, larger ones are faster.
+    #[serde(default = "_serde_default_spotnet_piece_size")]
+    pub piece_size: AiSegmentationPieceSizePieceSizeSettings,
+    /// How the image is scaled before the model sees it: by default each
+    /// channel's 1st and 99.8th percentile of the tile become 0 and 1, as
+    /// the model was trained.
+    #[serde(default = "_serde_default_spotnet_normalization")]
+    pub normalization: AiSegmentationInputNormalizationInputNormalizationSettings,
+}
+
+impl Default for SpotnetSettings {
+    fn default() -> Self {
+        Self {
+            model_path: PathBuf::default(),
+            segmentation_class: SegmentationClass(1),
+            threshold: 0.5f32,
+            reference: AiSegmentationSpotnetSpotReferenceSettings::None,
+            piece_size: AiSegmentationPieceSizePieceSizeSettings::Auto,
+            normalization: AiSegmentationInputNormalizationInputNormalizationSettings::ModelDefault,
+        }
+    }
+}
+
 fn _serde_default_stardist_piece_size() -> AiSegmentationPieceSizePieceSizeSettings {
     AiSegmentationPieceSizePieceSizeSettings::Auto
 }
@@ -3036,7 +3141,7 @@ fn _serde_default_stardist_normalization()
     AiSegmentationInputNormalizationInputNormalizationSettings::ModelDefault
 }
 /// Instance segmentation with a pretrained StarDist 2D model, from an
-/// EVAnalyzer model file (`.evanet`, converted once from StarDist's own,
+/// EVAnalyzer model file (`.safetensors`, converted once from StarDist's own,
 /// e.g. `2D_versatile_fluo` - `crates/nn`).
 ///
 /// For each grid cell the model gives the probability of an object's centre
@@ -3054,7 +3159,7 @@ fn _serde_default_stardist_normalization()
 #[serde(default)]
 #[serde(rename_all = "camelCase")]
 pub struct StardistSettings {
-    /// The StarDist model file (EVAnalyzer's `.evanet` or `.safetensors`).
+    /// The StarDist model file (EVAnalyzer's `.safetensors`).
     pub model_path: PathBuf,
     /// The class assigned to pixels of every detected object. All other
     /// pixels are assigned `SegmentationClass::BACKGROUND`.
@@ -3173,7 +3278,7 @@ fn _serde_default_unet_normalization() -> AiSegmentationInputNormalizationInputN
 }
 /// Semantic segmentation with a pretrained U-Net (torch-em `UNet2d`, the
 /// architecture of bioimage.io's U-Nets), from an EVAnalyzer model file
-/// (`.evanet`, converted once from the original - `crates/nn`).
+/// (`.safetensors`, converted once from the original - `crates/nn`).
 ///
 /// The model gives one or more channels per pixel: with one, its
 /// foreground probability; with more, `output_mode` and `foreground_channel`
@@ -3190,7 +3295,7 @@ fn _serde_default_unet_normalization() -> AiSegmentationInputNormalizationInputN
 #[serde(default)]
 #[serde(rename_all = "camelCase")]
 pub struct UNetSettings {
-    /// The U-Net model file (EVAnalyzer's `.evanet` or `.safetensors`).
+    /// The U-Net model file (EVAnalyzer's `.safetensors`).
     pub model_path: PathBuf,
     /// The class assigned to pixels whose predicted probability reaches
     /// `probability_threshold`. All other pixels are assigned `SegmentationClass::BACKGROUND`.

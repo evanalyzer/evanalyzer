@@ -2951,3 +2951,168 @@ cost grows with the pixel count), binary size per renderer (needs a build
 with only one). The compositor here has no dmabuf (headless backend), so
 GPU frames are copied through shared memory - on a real desktop the GPU
 renderers' CPU numbers are probably lower still.
+
+## Morphological Transform: own implementation, no kornia-derived code (2026-11-29)
+
+The kornia-rs derived files (`ops.rs`, `kernels.rs`) are replaced by an own
+implementation: the kernel as a union of centred rectangles (box 1, cross 2,
+disk one per chord length), per rectangle a pass along the columns (running
+minimum/maximum over blocks of rows from kernel size 7; the rows one by one
+below that and for the disk) and one along the rows (windows of doubled
+lengths). A few lines per task instead of a padded copy of the image plus one
+or two image-sized buffers. Pixels outside the image are ignored now (before:
+a border of 0) - away from the border (the kernel's radius; twice that for
+Open/Close) every result is bit-identical to the old one (checked for all
+shapes, sizes 1-41 (masks 1-21), gray, colour and masks with 1, 2 and 4 classes, before
+the old code was removed). New operations: Gradient, White top-hat, Black
+top-hat.
+
+Command alone, synthetic disks every 24 px (the 2026-11-11 pattern; gray:
+plus noise), release, 22 cores, old and new in the same binary (temporary
+harness, not in the repo), a fresh process per case, median of 3-15 runs, the
+order of old/new swapped between the two series. Other sessions were
+compiling (load 12-18), so single values scatter. Peak = process peak RSS
+including the test image and its output (15 MB at 1024², 38 MB at 2048²,
+~135 MB at 4096² for both).
+
+| Case | Wall, old → new | CPU, old → new | Peak RSS, old → new |
+|---|---|---|---|
+| 1024² mask Dilate Box 3, 1 thread | 6.13 → 0.67 ms | 6.0 → 0.7 ms | 23 → 15 MB |
+| 2048² mask Dilate Box 3, 1 thread | 27.5 → 2.92 ms | 28.7 → 4.0 ms | 71 → 39 MB |
+| 2048² mask Dilate Box 3, 22 threads | 11.0 → 0.35 ms | 52 → 8 ms | 70 → 38 MB |
+| 2048² gray Erode Box 3, 1 thread | 23.7 → 2.06 ms | 24.0 → 3.3 ms | 71 → 39 MB |
+| 2048² gray Erode Box 3, 22 threads | 9.5 → 0.35 ms | 43 → 7 ms | 70 → 40 MB |
+| 2048² mask Erode Cross 3, 22 threads | 8.7 → 0.30 ms | 75 → 7 ms | 87 → 39 MB |
+| 2048² mask Close Box 3, one class, 22 threads | 23.2 → 2.2 ms | 95 → 27 ms | 86 → 55 MB |
+| 2048² mask Close Box 3, two classes, 22 threads | 18.6 → 5.2 ms | 189 → 44 ms | 59 → 51 MB |
+| 2048² mask Dilate Box 3, two classes, 22 threads | 14.2 → 0.40 ms | 57 → 10 ms | 71 → 39 MB |
+| 2048² colour Open Box 3, 22 threads | 81.0 → 9.8 ms | 320 → 96 ms | 246 → 152 MB |
+| 2048² gray Dilate Ellipse 3, 1 thread | 23.0 → 1.94 ms | 24.4 → 3.3 ms | 71 → 39 MB |
+| 2048² gray Dilate Box 5, 1 thread | 26.0 → 3.4 ms | 26.7 → 4.4 ms | 71 → 39 MB |
+| 2048² gray Dilate Box 7, 1 thread | 31.3 → 3.1 ms | 32.2 → 4.4 ms | 71 → 39 MB |
+| 2048² gray Dilate Box 21, 1 thread | 80.1 → 3.8 ms | 82 → 8 ms | 71 → 39 MB |
+| 2048² gray Dilate Ellipse 21, 22 threads | 83.9 → 3.9 ms | 1640 → 43 ms | 54 → 39 MB |
+| 1024² gray Dilate Ellipse 101, 22 threads (1 run) | 515 → 3.3 ms | 10010 → 50 ms | 18 → 15 MB |
+| 4096² mask Close Cross 3, 22 threads (a slide tile) | 135 → 12.9 ms | 641 → 147 ms | 391 → 199 MB |
+| 4096² mask Open Ellipse 7, 22 threads (a slide tile) | 155 → 15.9 ms | 1357 → 203 ms | 262 → 199 MB |
+
+The CPU times of the short cases are coarse (10 ms clock ticks over the
+runs). Kernel size 5 was measured with both column passes (3.4-3.7 vs
+3.7-4.0 ms, within the scatter): the rows one by one are used, they need no
+block of rows.
+
+New operations, 2048², 22 threads: Gradient Box 3 2.9 ms (mask 2.5 ms), White
+top-hat Box 3 2.9 ms, Black top-hat Box 3 2.3 ms, White top-hat Ellipse 15
+5.2 ms; peak 54-55 MB (the image, its output and one intermediate plane).
+
+RAM per tile pixel (`ram_per_tile_pixel`, was 8 for every setting): Dilate /
+Erode 0, the other operations 4 (one intermediate plane). `tests::tile_ram`
+passes with the default (Dilate Box 3) declared as 0. (The rayon version
+measured here also held blocks of rows per task for a box or cross from size
+7; gone with rayon, see the next section.)
+
+Not measured: a whole analysis (the command's share of a pipeline is small)
+and a quiet machine.
+
+## One thread per image: Morphological Transform without rayon, Blur rewritten (2026-11-29)
+
+An analysis runs one image per thread on every core, so parallelism inside a
+command only adds overhead (CLAUDE.local.md). Both commands run on the
+calling thread now. Command alone, release, one thread, a fresh process per
+case, the synthetic disks of the section above (gray: plus noise), old/new
+alternated (new, old, new); load 5-12 from other sessions, single values
+scatter. Peak = process peak RSS with the test image and its output.
+
+**Blur.** Same running sums, bit-identical results (test
+`the_blur_equals_the_reference_bit_for_bit`: all kernel sizes, gray and
+colour, against the previous code kept as the test's reference; the same
+checksums here). Before: two image-sized buffers per run (the first pass
+transposed, the second into a new image that replaced the scratch pad). Now:
+the first pass eight rows at a time into a ring of rows (kernel size + 8), the
+second pass one line of column sums moved down row by row (a loop across the
+row, SIMD), written straight into the scratch pad.
+
+| Case | Wall, old → new | CPU, old → new | Peak RSS, old → new |
+|---|---|---|---|
+| 1024² gray, kernel 3 | 4.8 → 1.3-1.6 ms | 4.3 → 1.4 ms | 26 → 15 MB |
+| 2048² gray, kernel 3 | 14.3 → 5.0-7.6 ms | 16.0 → 5.3-8.0 ms | 87 → 39 MB |
+| 2048² gray, kernel 27 | 16.7 → 5.2-5.9 ms | 18.0 → 5.3-6.7 ms | 86 → 39 MB |
+| 2048² colour, kernel 3 | 67.1 → 13.9-17.1 ms | 66.7 → 15.6-18.9 ms | 198 → 103 MB |
+| 4096² gray, kernel 3 (a slide tile) | 94.6 → 20.6-23.7 ms | 97 → 26-30 ms | 262 → 135 MB |
+| 4096² gray, kernel 27 (a slide tile) | 93.6 → 23.0-23.1 ms | 94 → 26 ms | 262 → 135 MB |
+
+`ram_per_tile_pixel` 8 → 0 (`tests::tile_ram` passes). An earlier series the
+same day gave the old code 3.3-3.8 / 15.6-16.8 / 62.5-70.1 / 81.6-95.1 ms for
+the kernel 3 rows.
+
+**Morphological Transform without rayon** (same results, same checksums as
+with it). One thread, with rayon (pool of 1, section above) → without:
+
+| Case | Wall | CPU |
+|---|---|---|
+| 1024² mask Dilate Box 3 | 0.67 → 0.79 ms | 0.7 → 0.7 ms |
+| 2048² mask Dilate Box 3 | 2.92 → 3.06 ms | 4.0 → 3.3 ms |
+| 2048² gray Erode Box 3 | 2.06 → 2.27 ms | 3.3 → 2.7 ms |
+| 2048² gray Dilate Ellipse 3 | 1.94 → 2.19 ms | 3.3 → 2.2 ms |
+| 2048² gray Dilate Box 5 | 3.4 → 3.3 ms | 4.4 → 3.3 ms |
+| 2048² gray Dilate Box 7 | 3.1 → 4.8 ms | 4.4 → 6.7 ms |
+| 2048² gray Dilate Box 21 | 3.8 → 4.6 ms | 8.0 → 8.0 ms |
+
+Measured at different times under different load, so these only show "about the
+same" (the code per row is unchanged); the size 7 row was not repeated. What
+rayon cost shows in the section above: 2048² mask Dilate Box 3 took 4.0 ms
+of CPU on one thread and 8 ms spread over 22. Further single-thread values
+without rayon: 2048² Dilate Box 101 5.3 ms (peak 40 MB, was 55 MB on 22
+threads), Dilate Ellipse 21 18.8 ms, mask Close Box 3 6.8 ms; 4096² mask Close
+Cross 3 48 ms, Open Ellipse 7 86 ms (old code on 22 threads: 135 / 155 ms
+wall, 641 / 1357 ms CPU).
+
+## Blur: every window summed on its own (2026-11-29)
+
+The running sums (previous section) left rounding errors behind an object:
+on a test image of 16-bit values on a background of 0, 69-82 % of the pixels
+whose whole window is 0 came out as about ±1e-7 instead of 0 (kernel 3: 50,323
+of 73,140). Now every pixel is the sum of its own window, divided once by the
+number of pixels: the window from fixed pieces - sums of 2, 4, 8, 16
+neighbours, each from two of half the length - first down the columns (rings
+of a few rows per length), then along the row; every addition a loop over a
+whole line (SIMD). A window of zeros gives exactly 0, a pixel depends on its
+window only (tests `background_beside_an_object_stays_exactly_zero`,
+`a_pixel_depends_on_its_window_only`). Results differ from before in the last
+digits: largest error against the mean computed in f64 below 1e-7 (before
+4e-7); 2 % (kernel 3) to 13 % (kernel 27) of the pixels are one last digit
+off the correctly rounded mean (before 70-82 %). ImageJ for comparison (source
+read, public domain): Smooth sums the 9 neighbours directly in float; Mean
+keeps a running sum in double and starts it anew on every line.
+
+Command alone, release, one thread, a fresh process per case, median of 9-31
+runs, order old, new, new, old; load 8-12 from other sessions. Old = the
+running sums of the previous section. Peak RSS (the test image and its
+output included) is the same for both: 14-15 / 38-39 / 135 MB gray, 103 MB
+colour.
+
+| Case | Wall, old → new | CPU, old → new |
+|---|---|---|
+| 1024² gray, kernel 3 | 1.08-1.14 → 0.40 ms | 1.0 → 0.3 ms |
+| 1024² gray, kernel 9 | 1.16-1.21 → 0.88-1.08 ms | 1.0 → 0.6-1.3 ms |
+| 1024² gray, kernel 27 | 1.18-1.21 → 1.20-1.32 ms | 1.3 → 1.3 ms |
+| 2048² gray, kernel 3 | 5.37-5.39 → 2.34-2.53 ms | 6.2-6.7 → 2.4-2.9 ms |
+| 2048² gray, kernel 9 | 5.21-5.37 → 4.23-4.35 ms | 6.2 → 4.3-5.7 ms |
+| 2048² gray, kernel 27 | 5.08-5.22 → 5.53-5.64 ms | 5.2-6.2 → 5.7-6.2 ms |
+| 2048² colour, kernel 3 | 13.6-14.0 → 8.6 ms | 14.5-15.5 → 8.2 ms |
+| 2048² colour, kernel 9 | 13.7-14.0 → 13.7-13.8 ms | 14.5-16.4 → 13.6-14.5 ms |
+| 2048² colour, kernel 27 | 12.8-14.1 → 17.7-18.3 ms | 13.6 → 18.2 ms |
+| 4096² gray, kernel 3 (a slide tile) | 21.4 → 11.3 ms | 25.6-26.7 → 12.2 ms |
+| 4096² gray, kernel 9 (a slide tile) | 20.1-20.6 → 17.4-18.0 ms | 24.4-25.6 → 16.7-18.9 ms |
+| 4096² gray, kernel 27 (a slide tile) | 21.4-21.6 → 23.6 ms | 24.4 → 23.3-24.4 ms |
+
+The default kernel 3 is 1.6-2.7x faster, kernel 9 up to 1.3x; the largest
+kernel 27 is slower: gray 0-10 %, colour ~35 % (seven additions per line and
+direction instead of one running step). Taken for the exact zeros and the one
+behaviour for all sizes; the alternative for large kernels - a running sum in
+double, as ImageJ's Mean - was measured as a prototype before (2048² gray,
+kernel 27: 5.7-5.9 ms against 7.0-7.2 ms for the pieces then; correctly
+rounded on this data, zeros exact for values from integers, not guaranteed
+for any floats). The rings hold only the rows in use (kernel 27: 3, 5, 9 and
+12 rows for the lengths 2-16 instead of 28 each) - with 28 each the colour
+case took 25 ms. `ram_per_tile_pixel` stays 0.

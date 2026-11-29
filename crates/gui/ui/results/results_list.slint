@@ -3,15 +3,15 @@
 
 // results_list.slint — the results as a table (a row per object or per
 // image), what to show and how in the bar above it (`ListBar`).
-import { InkButton, InkButtonKind, InkCheckbox, InkIconButton, InkIcons, InkHint, InkOptionCard } from "../ink/ink.slint";
-import { SettingsGroup } from "results_common.slint";
-import { ColumnSection, ColumnPreset, ColocColumnItem, IntensityCell, ResultRow, ResultsState } from "../api/results.slint";
+import { InkButton, InkButtonKind, InkCheckbox, InkIconButton, InkIcons, InkHint, InkCaret, InkCaretDir } from "../ink/ink.slint";
+
+import { ResultRow, ResultsState } from "../api/results.slint";
 
 import { ScrollView } from "std-widgets.slint";
 import { Ink } from "../ink/palette.slint";
 
-import { InkCheckList, InkMultiSelect, InkSearchField, InkSegmented, InkSwitch, InkTipSide, InkTipZone, InkMenuItem } from "../ink/ink.slint";
-import { ViewBar, BarChip, BarLabel, BarSpacer, BarCount, BarMore, BarFolded, ViewPanel } from "results_view_bar.slint";
+import { InkCheckList, InkMultiSelect, InkSegmented, InkTipSide, InkTipZone, InkMenuItem } from "../ink/ink.slint";
+import { ViewBar, BarLabel, BarSpacer, BarCount, BarMore, BarFolded, ViewPanel } from "results_view_bar.slint";
 import { ColumnPicker, ValuesClassesPart, RelatedPart } from "results_panel.slint";
 
 /// The List's left panel (design canvas "Results rework", ColumnPanel E
@@ -223,10 +223,6 @@ component ListBar inherits ViewBar {
             }
         }
     }
-
-
-
-
 
     BarSpacer { }
 
@@ -548,14 +544,25 @@ export component ResultsListView inherits Rectangle {
                                     VerticalLayout {
                                         alignment: center;
                                         spacing: 0px;
-                                        head-name := Text {
-                                            text: header + (head-cell.sorted ? (ResultsState.list-sort-descending ? " ▼" : " ▲") : "");
-                                            color: head-cell.sorted || sort-ta.has-hover ? Ink.text : Ink.text-dim;
+                                        // The header, a caret after it for the sort
+                                        // (drawn: ▲ ▼ are not in the UI font).
+                                        HorizontalLayout {
                                             width: ResultsState.list-column-widths[idx] * 1px;
-                                            font-size: Ink.fs-secondary;
-                                            font-weight: 600;
-                                            overflow: elide;
-                                            horizontal-alignment: head-cell.numeric ? right : left;
+                                            alignment: head-cell.numeric ? end : start;
+                                            spacing: 3px;
+                                            head-name := Text {
+                                                text: header;
+                                                color: head-cell.sorted || sort-ta.has-hover ? Ink.text : Ink.text-dim;
+                                                font-size: Ink.fs-secondary;
+                                                font-weight: 600;
+                                                overflow: elide;
+                                                vertical-alignment: center;
+                                            }
+                                            if head-cell.sorted: InkCaret {
+                                                dir: ResultsState.list-sort-descending ? InkCaretDir.down : InkCaretDir.up;
+                                                size: 8px;
+                                                tint: Ink.text;
+                                            }
                                         }
                                         if idx < ResultsState.list-column-subs.length && ResultsState.list-column-subs[idx] != "": Text {
                                             text: ResultsState.list-column-subs[idx];

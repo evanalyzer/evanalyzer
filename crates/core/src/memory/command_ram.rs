@@ -72,13 +72,13 @@ mod tests {
         }
     }
 
-    /// Hessian: its declared 28 bytes per tile pixel; a U-Net: its network
+    /// Hessian: its declared 16 bytes per tile pixel; a U-Net: its network
     /// once, nothing per thread beyond what it declares.
     #[test]
     fn a_filter_takes_ram_per_thread_an_ai_network_once() {
         let hessian =
             command_ram(PipelineCommand::Hessian(Default::default()), 4096, 4096).unwrap();
-        assert_eq!(hessian.per_thread_bytes, 28 * 4096 * 4096);
+        assert_eq!(hessian.per_thread_bytes, 16 * 4096 * 4096);
         assert_eq!(hessian.once_bytes, 0);
         let unet = command_ram(PipelineCommand::UNet(Default::default()), 4096, 4096).unwrap();
         assert!(unet.once_bytes > 1 << 30, "{unet:?}");

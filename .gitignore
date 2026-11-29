@@ -38,7 +38,7 @@ tests/timeseries_96img_48t_tracked.evadb
 tests/joyful-pig/
 # bioimage.io's romantic-shark U-Net (~223 MB) for the burn migration's comparisons.
 tests/romantic-shark/
-# bioimage.io's affable-shark and powerful-chipmunk U-Nets converted to .evanet (~116 MB each).
+# bioimage.io's affable-shark and powerful-chipmunk U-Nets converted to .safetensors (~116 MB each).
 tests/affable-shark/
 tests/powerful-chipmunk/
 tests/shivering-raccoon/
@@ -57,3 +57,4 @@ CLAUDE.local.md
 *.bfmemo
 # 3D reference images (Fiji samples, ...), local only - licences unchecked.
 tests/3D/
+tests/SVI_InSerum

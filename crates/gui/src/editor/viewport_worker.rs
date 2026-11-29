@@ -1575,11 +1575,11 @@ mod tests {
     use crate::helper::size_formater::BYTES_PER_MB;
     use evanalyzer_app::images::ManagedImage;
     use evanalyzer_app::images::Point2d;
+    use evanalyzer_app::images::{Image, ImageSize};
     use evanalyzer_app::project::GlobalImageSettingsExt;
     use evanalyzer_app::user::ViewportMemorySettings;
     use evanalyzer_cfg::core_types::ImageDimensionality;
     use evanalyzer_cfg::core_types::ImagePlane;
-    use kornia_image::{Image, ImageSize};
     use slint::Model;
 
     // -- hsv_to_rgb8 ------------------------------------------------------------

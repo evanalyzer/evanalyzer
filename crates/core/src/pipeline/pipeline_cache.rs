@@ -9,6 +9,7 @@
 
 use crate::ImageDimensionality;
 use crate::image::Point2d;
+use crate::image::{Image, ImageSize};
 use crate::pipeline::pipeline_measure::{
     Measurement, MeasurementRegion, MeasurementValues, ObjectValue, PipelineMeasurements,
 };
@@ -22,7 +23,6 @@ use evanalyzer_cfg::core_types::{
     InternalErrors, MeasurementInfo, MeasurementTarget, MemoryId, MemorySlot, ObjectClass,
     ZProjection,
 };
-use kornia_image::{Image, ImageSize};
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 /// An image channel read with its own z-projection (or one z-plane) instead
@@ -144,8 +144,8 @@ pub struct GlobalPipelineCache {
 }
 
 mod tests {
+    use crate::image::ImageSize;
     use crate::{image::PixelSizes, pipeline::pipeline_cache::PipelineImageMeta};
-    use kornia_image::ImageSize;
 
     impl Default for PipelineImageMeta {
         fn default() -> Self {
@@ -263,7 +263,7 @@ impl GlobalPipelineCache {
             CacheAddress::Scratchpad => match self.image_meta.is_rgb {
                 true => Some(Arc::new(ImageContainer::F32Rgb(crate::ManagedImage {
                     data: Image::<f32, 3>::new(
-                        kornia_image::ImageSize {
+                        crate::image::ImageSize {
                             width: image_tile_info.width,
                             height: image_tile_info.height,
                         },
@@ -279,7 +279,7 @@ impl GlobalPipelineCache {
                 }))),
                 false => Some(Arc::new(ImageContainer::F32Gray(crate::ManagedImage {
                     data: Image::<f32, 1>::new(
-                        kornia_image::ImageSize {
+                        crate::image::ImageSize {
                             width: image_tile_info.width,
                             height: image_tile_info.height,
                         },
@@ -448,7 +448,7 @@ mod cache_tests {
     use super::*;
     use crate::ManagedImage;
     use crate::image::Point2d;
-    use kornia_image::{Image, ImageSize};
+    use crate::image::{Image, ImageSize};
 
     fn gray_container(width: usize, height: usize, data: Vec<f32>) -> Arc<ImageContainer> {
         Arc::new(ImageContainer::F32Gray(ManagedImage {

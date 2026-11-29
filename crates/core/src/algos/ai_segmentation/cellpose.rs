@@ -45,7 +45,7 @@ use crate::{
     display_name = "AI Cellpose Segmentation"
 )]
 pub struct Cellpose {
-    /// The Cellpose-SAM model file (EVAnalyzer's `.evanet` or `.safetensors`, converted
+    /// The Cellpose-SAM model file (EVAnalyzer's `.safetensors`, converted
     /// once from Cellpose's own, e.g. `cpsam_v2`).
     #[cmdsmeta(file_extensions = NN_MODEL_EXTENSIONS)]
     pub model_path: PathBuf,
@@ -212,7 +212,7 @@ impl ImageAlgorithm for Cellpose {
 impl Cellpose {
     /// Factor the image is scaled by before segmentation: shrinks the full
     /// image's longest side to `max_resize`, never enlarges it.
-    fn resize_factor(&self, full_image: kornia_image::ImageSize) -> f64 {
+    fn resize_factor(&self, full_image: crate::image::ImageSize) -> f64 {
         let longest = full_image.width.max(full_image.height);
         if self.max_resize <= 0 || longest <= self.max_resize as usize {
             return 1.0;
@@ -225,7 +225,7 @@ impl Cellpose {
 mod tests {
     use super::*;
 
-    use kornia_image::{Image, ImageSize};
+    use crate::image::{Image, ImageSize};
 
     fn cellpose(min_object_size: i32) -> Cellpose {
         Cellpose {
@@ -256,7 +256,7 @@ mod tests {
     #[test]
     fn execute_runs_the_model_file_and_writes_instances() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("cellpose.evanet");
+        let path = dir.path().join("cellpose.safetensors");
         let config = evanalyzer_nn::test_support::tiny_cellpose_sam_config();
         std::fs::write(
             &path,
@@ -290,7 +290,7 @@ mod tests {
     fn execute_errors_when_the_model_path_does_not_exist() {
         let dir = tempfile::tempdir().unwrap();
         let cmd = Cellpose {
-            model_path: dir.path().join("missing.evanet"),
+            model_path: dir.path().join("missing.safetensors"),
             ..cellpose(0)
         };
         let mut ctx = gray_ctx(2, 2, vec![0.0; 4]);
@@ -304,7 +304,7 @@ mod tests {
 
     #[test]
     fn resize_factor_shrinks_the_longest_full_image_side_only() {
-        let size = |width, height| kornia_image::ImageSize { width, height };
+        let size = |width, height| crate::image::ImageSize { width, height };
         let cmd = |max_resize| Cellpose {
             max_resize,
             ..cellpose(0)

@@ -11,14 +11,13 @@ import { QuickExportState } from "../api/quick_export.slint";
 import { ExportsState } from "../api/exports.slint";
 import { InkScheme } from "../ink/palette.slint";
 import { InkSegmented, InkHint, InkNumberField, InkSwitch, InkButton, InkButtonKind } from "../ink/ink.slint";
-import { ColocCountRow, SettingsGroup } from "results_common.slint";
-import { ComboBox } from "../ink/std_compat.slint";
+import { InkPopupSurface } from "../ink/ink.slint";
 
 import { ScrollView } from "std-widgets.slint";
 import { Ink } from "../ink/palette.slint";
 
-import { InkMultiSelect, InkIcons } from "../ink/ink.slint";
-import { ViewBar, BarChip, BarLabel, BarSpacer, BarFolded, ViewPanel } from "results_view_bar.slint";
+import { InkIcons } from "../ink/ink.slint";
+import { ViewBar, BarLabel, BarSpacer, BarFolded, ViewPanel } from "results_view_bar.slint";
 import { ColumnPicker, ChoiceList, IndexChoiceList, TickList } from "results_panel.slint";
 
 component ChartErrorOrEmpty inherits Text {
@@ -305,7 +304,7 @@ component BoxplotChart inherits Rectangle {
         }
 
         // The picked box's numbers, beside it (floating: blurred).
-        if root.picked >= 0 && root.picked < root.hits.length: tip := Rectangle {
+        if root.picked >= 0 && root.picked < root.hits.length: tip := InkPopupSurface {
             property <ChartHit> hit: root.hits[root.picked];
             width: 240px;
             height: tip-body.preferred-height;
@@ -313,14 +312,7 @@ component BoxplotChart inherits Rectangle {
                 ? max(0px, self.hit.x * 1px - self.width - 8px)
                 : (self.hit.x + self.hit.width) * 1px + 8px;
             y: max(8px, min(parent.height - self.height - 8px, self.hit.y * 1px + 40px));
-            background: Ink.panel-blur ? Ink.glass : Ink.panel;
-            backdrop-blur: Ink.backdrop;
-            border-width: 1px;
-            border-color: Ink.border;
-            border-radius: Ink.radius-md;
-            drop-shadow-color: Ink.shadow;
-            drop-shadow-blur: 16px;
-            drop-shadow-offset-y: 4px;
+            compact: true;
             // Clicks on it stay in it.
             TouchArea { }
             tip-body := VerticalLayout {
@@ -694,7 +686,7 @@ component ChartsPanel inherits ViewPanel {
             }
         }
         if root.kind == ResultsChartKind2.boxplot: InkSwitch {
-            text: "Mean (◇)";
+            text: "Mean (diamond)";
             checked: ResultsState.chart-box-look.mean;
             toggled(on) => {
                 ResultsState.chart-box-look.mean = on;
@@ -977,16 +969,8 @@ component ChartsBar inherits ViewBar {
         width: 380px;
         height: export-body.preferred-height;
         close-policy: close-on-click-outside;
-        // Floating: blurred.
-        Rectangle {
-            background: Ink.panel-blur ? Ink.glass : Ink.panel;
-            backdrop-blur: Ink.backdrop;
-            border-width: 1px;
-            border-color: Ink.border;
-            border-radius: Ink.radius-md;
-            drop-shadow-color: Ink.shadow;
-            drop-shadow-blur: 24px;
-            drop-shadow-offset-y: 8px;
+        InkPopupSurface {
+            compact: true;
         }
         TouchArea { }
         export-body := VerticalLayout {

@@ -4,7 +4,6 @@
 // api/ai_learning.slint — the Rust interface of dialogs/ai_learning_dialog.slint: the state Rust
 // sets, the callbacks it answers.
 
-
 // An image channel the pixel classifier may read (a chip above the
 // feature table).
 export struct ChannelChipSlint {
@@ -39,13 +38,6 @@ export struct BrightnessRowSlint {
     label: string,
     hint: string,
     cells: [bool],
-}
-
-export struct TrainingImageRowSlint {
-    name: string,
-    path: string,
-    selected: bool,
-    annotated_object_count: int,
 }
 
 // One manually-annotated (painted) object available as a training sample.
@@ -83,7 +75,7 @@ export struct ClassSelectionRowSlint {
 }
 
 export struct AiTrainingSettingsSlint {
-    // 0 = Pixel Classifier, 1 = Object Classifier
+    // 0 = Pixel Classifier, 1 = Object Classifier, 2 = Deep-Learning
     mode: int,
     // 0 = Random Forest, 1 = K-Nearest Neighbors, 2 = Neural Network (MLP)
     algorithm: int,
@@ -124,12 +116,43 @@ export struct AiTrainingSettingsSlint {
     balance_classes: bool,
     validation_split: float, // fraction (0..1) held out to report accuracy
 
-    // -- Training data source --
-    use_other_images: bool,
-
     // -- Object features --
     // Width in px of the ring around each object for the ring features.
     ring_width: int,
+}
+
+// The Deep-Learning tab's choices (mode 2): which network, how it starts,
+// its inputs, what it learns from, how it trains. Indexes into the
+// panel's `class_names` / `channel_names`; -1: none.
+
+export struct DeepLearningSlint {
+    // 0 = SpotNet
+    model: int,
+    // 0 = a new model, 1 = fine-tune `start_file`
+    start: int,
+    start_file: string,
+    spot_channel: int,
+    // -1: SpotNet sees the spot channel alone
+    reference_channel: int,
+    objects_class: int,
+    // -1: every image counts as fully annotated
+    area_class: int,
+    validation_class: int,
+    epochs: int,
+    // side of a training crop, px
+    patch_size: int,
+    // 0 = automatic (drawn validation areas, else a share of the images),
+    // 1 = only drawn validation areas, 2 = none
+    validation: int,
+    held_back_percent: int,
+    // epochs without a better check before stopping; 0: every epoch runs
+    patience: int,
+    seed: int,
+    augment: bool,
+    // how far the reference channel may lie off, px (0: not trained for)
+    max_shift: int,
+    // train on the GPU (the CPU when there is none)
+    gpu: bool,
 }
 
 // A class of the prediction overlay's legend: its name and colour.
@@ -188,8 +211,63 @@ export global AiLearningState {
         ring_width: 5,
         balance_classes: true,
         validation_split: 0.2,
-        use_other_images: false,
     };
+
+    // -- The Deep-Learning tab (mode 2) --
+    in-out property <DeepLearningSlint> dl: {
+        model: 0,
+        start: 0,
+        start_file: "",
+        spot_channel: 0,
+        reference_channel: -1,
+        objects_class: -1,
+        area_class: -1,
+        validation_class: -1,
+        epochs: 200,
+        patch_size: 128,
+        validation: 0,
+        held_back_percent: 20,
+        patience: 20,
+        seed: 1,
+        augment: true,
+        max_shift: 3,
+        gpu: true,
+    };
+    // The GPU a network trains on ("" none - only the CPU); asked for once
+    // the tab is shown.
+    in property <string> dl_gpu_name: "";
+    // "184 spots on 6 images" (Rust, from the project's annotations).
+    in property <string> dl_objects_text: "";
+    // "9 areas on 6 images · 12 spots outside are left out".
+    in property <string> dl_area_text: "";
+    in property <string> dl_validation_text: "";
+    // Which images every training uses: the marked ones, or only the image
+    // looked at; what they are ("6 training · 2 validation"), a line about
+    // them and a warning (empty: none). Rust fills them.
+    in-out property <bool> only_this_image: false;
+    in property <string> images_summary: "";
+    in property <string> images_text: "";
+    in property <string> images_warning: "";
+    // "None", then the project's classes - for the area classes.
+    in property <[string]> dl_class_choices: [];
+    // "None", then the image channels - for the reference channel.
+    in property <[string]> dl_reference_choices: [];
+    // Their dots: none for "None", then each class's / channel's color.
+    in property <[color]> dl_class_choice_colors: [];
+    in property <[color]> dl_reference_choice_colors: [];
+    // -- Board B: the training while it runs (Rust) --
+    // Epochs done and in all; 0 / 0 before the first.
+    in property <int> dl_epoch: 0;
+    in property <int> dl_total_epochs: 0;
+    // The losses as path commands in a 100 x 100 view.
+    in property <string> dl_train_curve: "";
+    in property <string> dl_held_curve: "";
+    // "18 of 20" held-back spots found, "1" found wrongly; "" unchecked.
+    in property <string> dl_found: "";
+    in property <string> dl_wrong: "";
+    // "Stop and keep best" offered (a local training), and pressed.
+    in property <bool> dl_can_stop: false;
+    in property <bool> dl_stopping: false;
 
     // -- Features (built by Rust; changed through the callbacks below) --
     // The image channels the pixel classifier reads (several: features of
@@ -219,16 +297,19 @@ export global AiLearningState {
     in property <string> readiness_text: "";
     in property <int> readiness_tone: 0;
 
-    in-out property <[TrainingImageRowSlint]> training_images: [];
     in-out property <[TrainingObjectRowSlint]> training_objects: [];
     // Which project classes to train on - see `ClassSelectionRowSlint`'s doc
     // comment. Shared by both pixel- and object-classifier training.
     in-out property <[ClassSelectionRowSlint]> class_selection: [];
-    // Images with hand-drawn objects of a class - what training learns from.
+    // The images a training learns from that have hand-drawn objects of a
+    // class.
     in property <int> annotated-image-count: 0;
     // Project's ObjectClass names, used as the label picker's options for
     // each training object row.
     in property <[string]> class_names: [];
+    // Their colors (class_names / channel_names order): the dropdowns' dots.
+    in property <[color]> class_colors: [];
+    in property <[color]> channel_colors: [];
     // Project's image channel names (the brightness table's columns).
     in property <[string]> channel_names: [];
 
@@ -243,6 +324,10 @@ export global AiLearningState {
     // so a stale message never lingers into the next session.
     in-out property <string> training_status: "";
     in-out property <bool> training_status_is_error: false;
+    // The result is fine but needs the user's attention (a network trained
+    // without a check): the banner in the warning colour. Reset with every
+    // new status.
+    in-out property <bool> training_status_is_warning: false;
     // True from the moment `train_clicked` is handled until the background
     // job's `Finished`/cancelled/failed result comes back - drives disabling
     // the Train button, showing the Cancel button, and the banner's
@@ -280,11 +365,8 @@ export global AiLearningState {
     // (drawing, class edits, another image, ...): while the dialog is open it
     // refreshes its lists, keeping what the user ticked.
     callback project_changed();
-    callback cancel_clicked();
-    // Distinct from `cancel_clicked` (fired by the Close button, which just
-    // hides the dialog) - this asks Rust to actually stop the in-flight
-    // training job via its `Arc<AtomicBool>` cancel flag, same mechanism the
-    // pipeline-run dialog's Cancel button uses.
+    // Stops the in-flight training job (its cancel flag), as the pipeline
+    // run dialog's Cancel does - closing the panel doesn't.
     callback cancel_training_clicked();
     callback browse_existing_model_clicked();
     callback add_to_pipeline_clicked();
@@ -301,11 +383,18 @@ export global AiLearningState {
     callback apply_object_preset(int);
     // A class ticked or unticked: the readiness hint follows.
     callback class_selection_changed();
-    callback toggle_image_selected(int);
     callback assign_object_class(int, int); // (training_objects index, class_names index)
     callback toggle_object_excluded(int); // training_objects index
     // The features come from the tables above (Rust has them).
     callback train_clicked(AiTrainingSettingsSlint, [ClassSelectionRowSlint]);
+    // A Deep-Learning choice changed: Rust recounts and says if it's ready.
+    callback dl_changed();
+    // "Fine-tune a model file": pick the `.safetensors`.
+    callback dl_browse_start_clicked();
+    // "Stop and keep best".
+    callback dl_stop_clicked();
+    // "Marked for training" / "Only this image" picked.
+    callback images_choice_changed();
 
     public function trigger_train() {
         train_clicked(root.settings, root.class_selection);

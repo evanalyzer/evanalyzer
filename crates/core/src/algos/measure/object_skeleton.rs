@@ -852,7 +852,7 @@ mod tests {
         let mut ctx =
             PipelineContext::without_image(std::path::PathBuf::new(), PipelineImageMeta::default())
                 .unwrap();
-        ctx.image_meta.full_image_width = kornia_image::ImageSize {
+        ctx.image_meta.full_image_width = crate::image::ImageSize {
             width: 100,
             height: 100,
         };

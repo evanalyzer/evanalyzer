@@ -11,6 +11,7 @@
 //     import { LineEdit, ComboBox } from "../ink/std_compat.slint";
 
 import { Ink } from "palette.slint";
+import { InkPopupSurface } from "surface.slint";
 import { InkIcons } from "icons.slint";
 import { InkNumberField } from "field.slint";
 
@@ -160,15 +161,8 @@ export component ComboBox inherits Rectangle {
         width: max(root.width, 140px);
         height: min(list.preferred-height + 8px, 280px);
 
-        Rectangle {
-            background: Ink.panel-blur ? Ink.glass : Ink.panel;
-            backdrop-blur: Ink.backdrop;
-            border-radius: Ink.radius-md;
-            border-width: 1px;
-            border-color: Ink.border;
-            drop-shadow-blur: 16px;
-            drop-shadow-offset-y: 4px;
-            drop-shadow-color: Ink.shadow;
+        InkPopupSurface {
+            compact: true;
         }
 
         flick := Flickable {

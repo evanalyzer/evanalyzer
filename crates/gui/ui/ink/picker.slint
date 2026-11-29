@@ -10,6 +10,7 @@
 
 import { Ink } from "palette.slint";
 import { InkIcons } from "icons.slint";
+import { InkDiamond } from "glyph.slint";
 
 // A color swatch and a name, after a picker's label.
 export component InkSwatchName inherits HorizontalLayout {
@@ -46,6 +47,8 @@ export component InkPickerField inherits Rectangle {
     in property <length> font-size: Ink.fs-body;
     // A label that isn't a numbered entry ("Unset", "Background"): not mono.
     in property <bool> mono: true;
+    /// The module diamond (◆) before the label (a module's own class).
+    in property <bool> module-mark: false;
     callback clicked;
 
     height: Ink.control-h;
@@ -64,6 +67,10 @@ export component InkPickerField inherits Rectangle {
     HorizontalLayout {
         padding-left: 8px;
         padding-right: 6px;
+        spacing: root.module-mark ? 5px : 0px;
+        if root.module-mark: InkDiamond {
+            size: 9px;
+        }
         Text {
             text: root.label;
             font-size: root.font-size;
@@ -93,6 +100,8 @@ export component InkPickerRow inherits TouchArea {
     in property <length> font-size: Ink.fs-body;
     in property <bool> mono: true;
     in property <color> label-color: Ink.text;
+    /// The module diamond (◆) before the label, in `label-color`.
+    in property <bool> module-mark: false;
 
     height: 26px;
     mouse-cursor: pointer;
@@ -103,6 +112,11 @@ export component InkPickerRow inherits TouchArea {
         HorizontalLayout {
             padding-left: 8px;
             padding-right: 8px;
+            spacing: root.module-mark ? 5px : 0px;
+            if root.module-mark: InkDiamond {
+                size: 9px;
+                tint: root.label-color;
+            }
             Text {
                 text: root.label;
                 font-size: root.font-size;

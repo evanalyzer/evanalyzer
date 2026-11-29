@@ -186,13 +186,13 @@ fn distance_to_edge(point: (f64, f64), parent: &Object, (width, height): (i64, i
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::image::ImageSize;
     use crate::object::ObjectInit;
     use crate::pipeline::pipeline::PipelineImageMeta;
     use crate::pipeline::pipeline_measure::MeasurementValues;
     use crate::pipeline::scope::Scope;
     use bitvec::prelude::*;
     use evanalyzer_cfg::core_types::ObjectId;
-    use kornia_image::ImageSize;
 
     const CELL: ObjectClass = ObjectClass::Global(1);
     const SPOT: ObjectClass = ObjectClass::Global(2);

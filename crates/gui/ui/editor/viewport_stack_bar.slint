@@ -12,7 +12,8 @@ import { ViewportState } from "../api/viewport.slint";
 import { ViewportObjectState } from "../api/viewport.slint";
 import { ImageMetaData } from "../api/image_meta.slint";
 import { LayoutState } from "../api/layout.slint";
-import { Ink, InkIcons, InkIconButton, InkSelect, InkCaption, InkTipZone, InkTipSide } from "../ink/ink.slint";
+import { Ink, InkIcons, InkIconButton, InkSelect, InkCaption, InkTipZone, InkTipSide, InkCaret, InkCaretDir } from "../ink/ink.slint";
+import { InkPanelSurface } from "../ink/ink.slint";
 
 // One step through the slices or the frames: the bar's ◀ ▶ and the keys.
 export global StackSteps {
@@ -122,7 +123,6 @@ component PlaneText inherits Text {
     vertical-alignment: center;
     min-width: 56px;
 }
-
 
 export global OverlaySet {
     public function opacity(percent: int) {
@@ -314,10 +314,9 @@ component BarChip inherits Rectangle {
         padding-right: 6px;
         spacing: 6px;
         @children
-        Text {
-            text: "▸";
-            color: Ink.text-mute;
-            vertical-alignment: center;
+        InkCaret {
+            dir: InkCaretDir.right;
+            tint: Ink.text-mute;
         }
     }
     ta := TouchArea {
@@ -374,7 +373,7 @@ component DotsChip inherits Rectangle {
     }
 }
 
-export component StackBar inherits Rectangle {
+export component StackBar inherits InkPanelSurface {
     // The width there is next to the navigator; the tracks give way.
     in property <length> room: 10000px;
     property <bool> has-z: ImageMetaData.nr_z_stacks > 1;
@@ -451,14 +450,6 @@ export component StackBar inherits Rectangle {
     visible: ImageMetaData.image_name != "";
     height: 40px;
     width: root.folded ? pill.preferred-width : min(bar.preferred-width, root.room);
-    background: Ink.glass;
-    backdrop-blur: Ink.backdrop;
-    border-radius: Ink.radius-lg;
-    border-width: 1px;
-    border-color: Ink.border;
-    drop-shadow-blur: 24px;
-    drop-shadow-offset-y: 8px;
-    drop-shadow-color: Ink.shadow;
     clip: true;
     accessible-role: groupbox;
     accessible-label: "Objects, Z, T and the values under the pointer";

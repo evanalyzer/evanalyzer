@@ -141,7 +141,7 @@ impl ImageAlgorithm for ColorToGrayscale {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kornia_image::{Image, ImageSize};
+    use crate::image::{Image, ImageSize};
 
     fn run(method: GrayscaleMethod, pixels: &[[f32; 3]]) -> Vec<f32> {
         let size = ImageSize {

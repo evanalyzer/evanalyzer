@@ -15,7 +15,6 @@ evanalyzer_cfg = { workspace = true }
 log = { workspace = true }
 chrono = { workspace = true }
 bitvec = { workspace = true }
-kornia-image = { workspace = true }
 pathdiff = { workspace = true }
 rayon = { workspace = true }
 human-sort ={ workspace = true }
@@ -43,7 +42,6 @@ serde-reflection = { workspace = true }
 rcgen = { workspace = true }
 duckdb = { workspace = true, features = ["bundled", "parquet"] }
 calamine = "0.38.0"
-kornia-image = { workspace = true }
 
 [lib]
 name = "evanalyzer_app"

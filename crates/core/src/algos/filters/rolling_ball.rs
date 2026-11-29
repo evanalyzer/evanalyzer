@@ -984,8 +984,8 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
+    use crate::image::{Image, ImageSize};
     use crate::{ImageContainer, image::PixelSizes, pipeline::pipeline::PipelineImageMeta};
-    use kornia_image::{Image, ImageSize};
 
     #[test]
     fn zero_or_negative_or_nan_radius_returns_error_instead_of_dividing_by_it() {

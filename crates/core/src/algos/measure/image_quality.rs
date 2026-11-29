@@ -496,10 +496,10 @@ fn power_log_log_slope(spectrum: Spectrum) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::image::{Image, ImageSize};
     use crate::image::{ManagedImage, Point2d};
     use crate::pipeline::pipeline::PipelineImageMeta;
     use crate::pipeline::pipeline_measure::MeasurementValues;
-    use kornia_image::{Image, ImageSize};
     use std::sync::Arc;
 
     /// A plane's pixels as the spectrum's input.
