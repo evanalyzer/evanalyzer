@@ -197,6 +197,114 @@ impl<T, const C: usize> Image<T, C> {
         let stride = self.stride().max(1);
         self.data.par_chunks_exact_mut(stride)
     }
+
+    /// Row `y`: its `width · C` samples.
+    ///
+    /// # Panics
+    /// If `y >= height`.
+    pub fn row(&self, y: usize) -> &[T] {
+        assert!(
+            y < self.size.height,
+            "row {y} of a {}-row image",
+            self.size.height
+        );
+        let stride = self.stride();
+        &self.data[y * stride..(y + 1) * stride]
+    }
+
+    /// Row `y`: its `width · C` samples.
+    ///
+    /// # Panics
+    /// If `y >= height`.
+    pub fn row_mut(&mut self, y: usize) -> &mut [T] {
+        assert!(
+            y < self.size.height,
+            "row {y} of a {}-row image",
+            self.size.height
+        );
+        let stride = self.stride();
+        &mut self.data[y * stride..(y + 1) * stride]
+    }
+
+    /// The channels of pixel `(x, y)`, to write.
+    ///
+    /// # Panics
+    /// If `(x, y)` lies outside the image.
+    pub fn pixel_mut(&mut self, x: usize, y: usize) -> &mut [T; C] {
+        assert!(
+            x < self.size.width && y < self.size.height,
+            "pixel ({x}, {y}) outside the {}x{} image",
+            self.size.width,
+            self.size.height
+        );
+        let width = self.size.width;
+        &mut self.pixels_mut()[y * width + x]
+    }
+
+    /// Sets every sample to `value`, in place.
+    pub fn fill(&mut self, value: T)
+    where
+        T: Clone,
+    {
+        self.data.fill(value);
+    }
+
+    /// Makes this image `size` with every sample `value`, reusing its
+    /// allocation when it is large enough - a scratch buffer per step without
+    /// a new allocation (and its fresh, page-faulting memory) each time.
+    pub fn reset_to(&mut self, size: ImageSize, value: T)
+    where
+        T: Clone,
+    {
+        self.data.clear();
+        self.data.resize(size.pixel_count() * C, value);
+        self.size = size;
+    }
+
+    /// Applies `f` to every sample, in place.
+    pub fn map_in_place(&mut self, f: impl FnMut(&mut T)) {
+        self.data.iter_mut().for_each(f);
+    }
+
+    /// Applies `f` to every sample of this image and the same sample of
+    /// `other`, in place - e.g. adding, subtracting or averaging two images
+    /// without a third one.
+    ///
+    /// # Errors
+    /// [`InternalErrors::ImageSize`] if `other` has another size.
+    pub fn zip_map<U, const D: usize>(
+        &mut self,
+        other: &Image<U, D>,
+        mut f: impl FnMut(&mut T, &U),
+    ) -> Result<(), InternalErrors> {
+        if other.size != self.size || D != C {
+            return Err(InternalErrors::ImageSize {
+                width: other.size.width,
+                height: other.size.height,
+                channels: D,
+                expected: self.data.len(),
+                found: other.data.len(),
+            });
+        }
+        for (a, b) in self.data.iter_mut().zip(&other.data) {
+            f(a, b);
+        }
+        Ok(())
+    }
+}
+
+impl<const C: usize> Image<f32, C> {
+    /// The smallest and the largest sample of all channels, NaNs left out -
+    /// `None` when there is no other sample.
+    pub fn min_max(&self) -> Option<(f32, f32)> {
+        let (min, max) = self
+            .data
+            .iter()
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &v| {
+                (lo.min(v), hi.max(v))
+            });
+        (min <= max).then_some((min, max))
+    }
 }
 
 #[cfg(test)]
@@ -353,5 +461,95 @@ mod tests {
         let ptr = data.as_ptr();
         let back = Image::<f32, 2>::new(size(2, 1), data).unwrap().into_vec();
         assert_eq!(back.as_ptr(), ptr);
+    }
+
+    #[test]
+    fn row_and_row_mut_address_one_row() {
+        let mut img = rgb();
+        assert_eq!(img.row(1), &[10, 110, 210, 11, 111, 211, 12, 112, 212]);
+        img.row_mut(0)[3] = 7;
+        assert_eq!(img.pixel(1, 0), &[7, 101, 201]);
+    }
+
+    #[test]
+    #[should_panic(expected = "row 2")]
+    fn row_past_the_last_panics() {
+        rgb().row(2);
+    }
+
+    #[test]
+    fn pixel_mut_writes_one_pixel() {
+        let mut img = rgb();
+        *img.pixel_mut(2, 1) = [1, 2, 3];
+        assert_eq!(img.pixel(2, 1), &[1, 2, 3]);
+        assert_eq!(img.pixel(1, 1), &[11, 111, 211]);
+    }
+
+    #[test]
+    #[should_panic(expected = "outside")]
+    fn pixel_mut_outside_panics() {
+        rgb().pixel_mut(0, 2);
+    }
+
+    #[test]
+    fn fill_sets_every_sample() {
+        let mut img = rgb();
+        img.fill(4);
+        assert!(img.as_slice().iter().all(|&v| v == 4));
+    }
+
+    #[test]
+    fn reset_to_reuses_the_allocation_when_it_fits() {
+        let mut img = Image::<f32, 1>::filled(size(8, 8), 3.0);
+        let ptr = img.as_slice().as_ptr();
+        img.reset_to(size(4, 5), 0.0);
+        assert_eq!(img.size(), size(4, 5));
+        assert_eq!(img.as_slice(), &[0.0; 20]);
+        assert_eq!(img.as_slice().as_ptr(), ptr);
+        // Larger than before: grows, still the right content.
+        img.reset_to(size(10, 10), 1.0);
+        assert_eq!(img.as_slice(), &[1.0; 100]);
+    }
+
+    #[test]
+    fn map_in_place_changes_every_sample() {
+        let mut img = rgb();
+        img.map_in_place(|v| *v *= 2);
+        assert_eq!(img.pixel(1, 1), &[22, 222, 422]);
+    }
+
+    #[test]
+    fn zip_map_combines_two_images_in_place() {
+        let mut a = rgb();
+        let b = rgb().map(|&v| v as f32);
+        a.zip_map(&b, |x, &y| *x += y as u32).unwrap();
+        assert_eq!(a.pixel(2, 0), &[4, 204, 404]);
+    }
+
+    #[test]
+    fn zip_map_rejects_another_size_or_channel_count() {
+        let mut a = rgb();
+        let other_size = Image::<u32, 3>::zeros(size(2, 2));
+        assert!(matches!(
+            a.zip_map(&other_size, |_, _| ()),
+            Err(InternalErrors::ImageSize { .. })
+        ));
+        let gray = Image::<u32, 1>::zeros(size(3, 2));
+        assert!(a.zip_map(&gray, |_, _| ()).is_err());
+        assert_eq!(a.as_slice(), rgb().as_slice());
+    }
+
+    #[test]
+    fn min_max_spans_all_channels_and_skips_nan() {
+        let img = Image::<f32, 3>::new(size(2, 1), vec![3.0, f32::NAN, -2.0, 8.5, 0.0, f32::NAN])
+            .unwrap();
+        assert_eq!(img.min_max(), Some((-2.0, 8.5)));
+    }
+
+    #[test]
+    fn min_max_of_nothing_but_nan_or_no_samples_is_none() {
+        let nan = Image::<f32, 1>::filled(size(3, 3), f32::NAN);
+        assert_eq!(nan.min_max(), None);
+        assert_eq!(Image::<f32, 1>::zeros(size(0, 0)).min_max(), None);
     }
 }
