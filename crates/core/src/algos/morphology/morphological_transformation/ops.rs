@@ -17,7 +17,8 @@
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
 use super::kernels::{Kernel, Separable};
-use kornia_image::{Image, ImageError, ImageSize};
+use crate::image::{Image, ImageSize};
+use evanalyzer_cfg::core_types::InternalErrors;
 use rayon::prelude::*;
 
 /// How the pixels outside the image are filled (`a b c d` the first image
@@ -162,14 +163,14 @@ impl<T: PartialOrd + Default + Copy> Fold<T> for GrowIntoBackground {
 ///
 /// # Returns
 ///
-/// Ok(()) on success, or [`ImageError`] if shapes don't match.
+/// Ok(()) on success, or [`InternalErrors::ImageSize`] if shapes don't match.
 pub fn dilate<T: Copy + Default + Send + Sync + PartialOrd, const C: usize>(
     src: &Image<T, C>,
     dst: &mut Image<T, C>,
     kernel: &Kernel,
     padding_mode: PaddingMode,
     constant_value: [T; C],
-) -> Result<(), ImageError> {
+) -> Result<(), InternalErrors> {
     morph(src, dst, kernel, padding_mode, constant_value, Max)
 }
 
@@ -188,14 +189,14 @@ pub fn dilate<T: Copy + Default + Send + Sync + PartialOrd, const C: usize>(
 ///
 /// # Returns
 ///
-/// Ok(()) on success, or [`ImageError`] if shapes don't match.
+/// Ok(()) on success, or [`InternalErrors::ImageSize`] if shapes don't match.
 pub fn erode<T: Copy + Default + Send + Sync + PartialOrd, const C: usize>(
     src: &Image<T, C>,
     dst: &mut Image<T, C>,
     kernel: &Kernel,
     padding_mode: PaddingMode,
     constant_value: [T; C],
-) -> Result<(), ImageError> {
+) -> Result<(), InternalErrors> {
     morph(src, dst, kernel, padding_mode, constant_value, Min)
 }
 
@@ -213,14 +214,14 @@ pub fn erode<T: Copy + Default + Send + Sync + PartialOrd, const C: usize>(
 ///
 /// # Returns
 ///
-/// Ok(()) on success, or [`ImageError`] if shapes don't match.
+/// Ok(()) on success, or [`InternalErrors::ImageSize`] if shapes don't match.
 pub fn open<T: Copy + Default + Send + Sync + PartialOrd, const C: usize>(
     src: &Image<T, C>,
     dst: &mut Image<T, C>,
     kernel: &Kernel,
     padding_mode: PaddingMode,
     constant_value: [T; C],
-) -> Result<(), ImageError> {
+) -> Result<(), InternalErrors> {
     let mut temp_img = src.clone();
     erode(src, &mut temp_img, kernel, padding_mode, constant_value)?;
     dilate(&temp_img, dst, kernel, padding_mode, constant_value)?;
@@ -241,14 +242,14 @@ pub fn open<T: Copy + Default + Send + Sync + PartialOrd, const C: usize>(
 ///
 /// # Returns
 ///
-/// Ok(()) on success, or [`ImageError`] if shapes don't match.
+/// Ok(()) on success, or [`InternalErrors::ImageSize`] if shapes don't match.
 pub fn close<T: Copy + Default + Send + Sync + PartialOrd, const C: usize>(
     src: &Image<T, C>,
     dst: &mut Image<T, C>,
     kernel: &Kernel,
     padding_mode: PaddingMode,
     constant_value: [T; C],
-) -> Result<(), ImageError> {
+) -> Result<(), InternalErrors> {
     let mut temp_img = src.clone();
     dilate(src, &mut temp_img, kernel, padding_mode, constant_value)?;
     erode(&temp_img, dst, kernel, padding_mode, constant_value)?;
@@ -271,7 +272,7 @@ pub fn dilate_labels(
     kernel: &Kernel,
     padding_mode: PaddingMode,
     constant_value: [u32; 1],
-) -> Result<(), ImageError> {
+) -> Result<(), InternalErrors> {
     morph(
         src,
         dst,
@@ -290,7 +291,7 @@ pub fn erode_labels(
     kernel: &Kernel,
     padding_mode: PaddingMode,
     constant_value: [u32; 1],
-) -> Result<(), ImageError> {
+) -> Result<(), InternalErrors> {
     morph(src, dst, kernel, padding_mode, constant_value, Agree)
 }
 
@@ -308,7 +309,7 @@ pub fn open_labels(
     kernel: &Kernel,
     padding_mode: PaddingMode,
     constant_value: [u32; 1],
-) -> Result<(), ImageError> {
+) -> Result<(), InternalErrors> {
     let mut temp_img = src.clone();
     erode_labels(src, &mut temp_img, kernel, padding_mode, constant_value)?;
     dilate(&temp_img, dst, kernel, padding_mode, constant_value)?;
@@ -334,25 +335,26 @@ pub fn close_labels(
     kernel: &Kernel,
     padding_mode: PaddingMode,
     constant_value: [u32; 1],
-) -> Result<(), ImageError> {
+) -> Result<(), InternalErrors> {
     let classes = distinct_classes(src.as_slice());
     if classes.len() < 2 {
         return close(src, dst, kernel, padding_mode, constant_value);
     }
     if src.size() != dst.size() {
-        return Err(ImageError::InvalidImageSize(
-            dst.width(),
-            dst.height(),
-            src.width(),
-            src.height(),
-        ));
+        return Err(InternalErrors::ImageSize {
+            width: dst.width(),
+            height: dst.height(),
+            channels: 1,
+            expected: src.as_slice().len(),
+            found: dst.as_slice().len(),
+        });
     }
 
     let size = src.size();
     let src_slice = src.as_slice();
     dst.as_slice_mut().fill(0);
-    let mut mask = Image::<u8, 1>::from_size_val(size, 0)?;
-    let mut closed = Image::<u8, 1>::from_size_val(size, 0)?;
+    let mut mask = Image::<u8, 1>::filled(size, 0);
+    let mut closed = Image::<u8, 1>::filled(size, 0);
     // Ascending, so a later (higher) class wins a pixel - unless the pixel's
     // own class already covers it.
     for &class in &classes {
@@ -430,7 +432,7 @@ pub fn transform_labels(
     kernel: &Kernel,
     padding_mode: PaddingMode,
     constant_value: [u32; 1],
-) -> Result<(), ImageError> {
+) -> Result<(), InternalErrors> {
     use super::MorphOps;
     check_sizes(src, dst)?;
     let (padded, several) = if let PaddingMode::Constant = padding_mode {
@@ -505,7 +507,7 @@ fn morph<T: Copy + Default + Send + Sync + PartialEq, F: Fold<T>, const C: usize
     padding_mode: PaddingMode,
     constant_value: [T; C],
     fold: F,
-) -> Result<(), ImageError> {
+) -> Result<(), InternalErrors> {
     check_sizes(src, dst)?;
     let padded = padded_copy(src, kernel, padding_mode, constant_value)?;
     morph_padded(src, &padded, dst, kernel, fold)
@@ -518,7 +520,7 @@ fn morph_padded<T: Copy + Default + Send + Sync, F: Fold<T>, const C: usize>(
     dst: &mut Image<T, C>,
     kernel: &Kernel,
     fold: F,
-) -> Result<(), ImageError> {
+) -> Result<(), InternalErrors> {
     check_sizes(src, dst)?;
     match kernel.separable() {
         Separable::Box => box_separable(src, padded, dst, kernel, fold),
@@ -527,14 +529,18 @@ fn morph_padded<T: Copy + Default + Send + Sync, F: Fold<T>, const C: usize>(
     }
 }
 
-fn check_sizes<T, const C: usize>(src: &Image<T, C>, dst: &Image<T, C>) -> Result<(), ImageError> {
+fn check_sizes<T, const C: usize>(
+    src: &Image<T, C>,
+    dst: &Image<T, C>,
+) -> Result<(), InternalErrors> {
     if src.size() != dst.size() {
-        return Err(ImageError::InvalidImageSize(
-            dst.width(),
-            dst.height(),
-            src.width(),
-            src.height(),
-        ));
+        return Err(InternalErrors::ImageSize {
+            width: dst.width(),
+            height: dst.height(),
+            channels: C,
+            expected: src.as_slice().len(),
+            found: dst.as_slice().len(),
+        });
     }
     Ok(())
 }
@@ -545,7 +551,7 @@ fn padded_copy<T: Copy + Default + Send + Sync + PartialEq, const C: usize>(
     kernel: &Kernel,
     padding_mode: PaddingMode,
     constant_value: [T; C],
-) -> Result<Image<T, C>, ImageError> {
+) -> Result<Image<T, C>, InternalErrors> {
     if let PaddingMode::Constant = padding_mode {
         return Ok(padded_constant(src, kernel, constant_value, |_| (), |_, _| ())?.0);
     }
@@ -585,7 +591,7 @@ fn padded_constant<T, S, const C: usize>(
     constant_value: [T; C],
     on_row: impl Fn(&[T]) -> S,
     combine: impl Fn(S, S) -> S,
-) -> Result<(Image<T, C>, S), ImageError>
+) -> Result<(Image<T, C>, S), InternalErrors>
 where
     T: Copy + Default + Send + Sync + PartialEq,
     S: Send + Default,
@@ -636,7 +642,7 @@ fn naive<T: Copy + Default + Send + Sync, F: Fold<T>, const C: usize>(
     dst: &mut Image<T, C>,
     kernel: &Kernel,
     fold: F,
-) -> Result<(), ImageError> {
+) -> Result<(), InternalErrors> {
     let width = src.width();
     let k_width = kernel.width();
     let padded_slice = padded.as_slice();
@@ -697,7 +703,7 @@ fn box_separable<T: Copy + Default + Send + Sync, F: Fold<T>, const C: usize>(
     dst: &mut Image<T, C>,
     kernel: &Kernel,
     fold: F,
-) -> Result<(), ImageError> {
+) -> Result<(), InternalErrors> {
     let width = src.width();
     let k_height = kernel.height();
     let k_width = kernel.width();
@@ -762,7 +768,7 @@ fn cross_separable<T: Copy + Default + Send + Sync, F: Fold<T>, const C: usize>(
     dst: &mut Image<T, C>,
     kernel: &Kernel,
     fold: F,
-) -> Result<(), ImageError> {
+) -> Result<(), InternalErrors> {
     let width = src.width();
     let height = src.height();
     let (pad_h, pad_w) = kernel.pad();
@@ -878,7 +884,7 @@ mod tests {
     }
 
     #[test]
-    fn test_dilate_3x3() -> Result<(), ImageError> {
+    fn test_dilate_3x3() -> Result<(), InternalErrors> {
         let size = ImageSize {
             width: 3,
             height: 3,
@@ -899,7 +905,7 @@ mod tests {
     }
 
     #[test]
-    fn test_erode_3x3() -> Result<(), ImageError> {
+    fn test_erode_3x3() -> Result<(), InternalErrors> {
         let size = ImageSize {
             width: 3,
             height: 3,
@@ -920,7 +926,7 @@ mod tests {
     }
 
     #[test]
-    fn test_open_remove_noise() -> Result<(), ImageError> {
+    fn test_open_remove_noise() -> Result<(), InternalErrors> {
         let size = ImageSize {
             width: 5,
             height: 5,
@@ -943,7 +949,7 @@ mod tests {
     }
 
     #[test]
-    fn test_close_fill_hole() -> Result<(), ImageError> {
+    fn test_close_fill_hole() -> Result<(), InternalErrors> {
         let size = ImageSize {
             width: 5,
             height: 5,
@@ -1129,7 +1135,7 @@ mod tests {
 
     #[test]
     fn open_and_close_still_correct_through_the_fast_path_with_a_cross_kernel()
-    -> Result<(), ImageError> {
+    -> Result<(), InternalErrors> {
         let size = ImageSize {
             width: 7,
             height: 7,
@@ -1224,14 +1230,15 @@ mod tests {
     }
 
     #[test]
-    fn ellipse_dilation_of_a_single_pixel_is_the_kernel_centred_on_it() -> Result<(), ImageError> {
+    fn ellipse_dilation_of_a_single_pixel_is_the_kernel_centred_on_it() -> Result<(), InternalErrors>
+    {
         let size = ImageSize {
             width: 9,
             height: 9,
         };
-        let mut src = Image::<u8, 1>::from_size_val(size, 0)?;
-        src.set_pixel(4, 4, 0, 1)?;
-        let mut dst = Image::<u8, 1>::from_size_val(size, 0)?;
+        let mut src = Image::<u8, 1>::filled(size, 0);
+        src.pixel_mut(4, 4)[0] = 1;
+        let mut dst = Image::<u8, 1>::filled(size, 0);
         let kernel = Kernel::new(KernelShape::Ellipse {
             width: 5,
             height: 5,
@@ -1242,7 +1249,7 @@ mod tests {
             for x in 0..9 {
                 let inside = (2..=6).contains(&x) && (2..=6).contains(&y);
                 let expected = if inside { k[(y - 2) * 5 + (x - 2)] } else { 0 };
-                assert_eq!(*dst.get_pixel(x, y, 0)?, expected, "pixel ({x}, {y})");
+                assert_eq!(dst.pixel(x, y)[0], expected, "pixel ({x}, {y})");
             }
         }
         Ok(())
@@ -1260,7 +1267,7 @@ mod tests {
     const OPS: [Op; 4] = [Op::Dilate, Op::Erode, Op::Open, Op::Close];
 
     fn labels_op(op: Op, src: &Image<u32, 1>, kernel: &Kernel) -> Image<u32, 1> {
-        let mut dst = Image::<u32, 1>::from_size_val(src.size(), 0).unwrap();
+        let mut dst = Image::<u32, 1>::filled(src.size(), 0);
         let (m, p) = (PaddingMode::Constant, [0u32]);
         match op {
             Op::Dilate => dilate_labels(src, &mut dst, kernel, m, p),
@@ -1277,7 +1284,7 @@ mod tests {
         src: &Image<T, 1>,
         kernel: &Kernel,
     ) -> Image<T, 1> {
-        let mut dst = Image::<T, 1>::from_size_val(src.size(), T::default()).unwrap();
+        let mut dst = Image::<T, 1>::filled(src.size(), T::default());
         let (m, p) = (PaddingMode::Constant, [T::default()]);
         match op {
             Op::Dilate => dilate(src, &mut dst, kernel, m, p),
@@ -1507,7 +1514,7 @@ mod tests {
         for src in &maps {
             for kernel in all_kernels() {
                 for (morph_op, op) in ops {
-                    let mut dst = Image::<u32, 1>::from_size_val(src.size(), 0).unwrap();
+                    let mut dst = Image::<u32, 1>::filled(src.size(), 0);
                     transform_labels(morph_op, src, &mut dst, &kernel, PaddingMode::Constant, [0])
                         .unwrap();
                     assert_eq!(

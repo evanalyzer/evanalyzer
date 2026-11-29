@@ -165,6 +165,7 @@ impl ImageAlgorithm for LoadAnnotatedObjects {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::image::{Image, ImageSize};
     use crate::pipeline::scope::Scope;
     use crate::{
         AnalysedPlane, GlobalPipelineCache, ImageContainer, ImageTile, ManagedImage,
@@ -174,7 +175,6 @@ mod tests {
     };
     use bitvec::prelude::*;
     use evanalyzer_cfg::settings::object_settings::ObjectMetricSettings;
-    use kornia_image::{Image, ImageSize};
     use std::{path::PathBuf, sync::Arc};
 
     const SIZE: ImageSize = ImageSize {

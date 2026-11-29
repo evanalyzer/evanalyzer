@@ -217,11 +217,11 @@ fn join_planes<'a>(
                 let slice = plane.slice()?;
                 values.extend((0..slice.len()).map(|i| slice.get(i)));
             }
-            let size = kornia_image::ImageSize {
+            let size = evanalyzer_app::images::ImageSize {
                 width: first.width,
                 height: first.height * depth,
             };
-            let image = kornia_image::Image::<f32, 1>::new(size, values).ok()?;
+            let image = evanalyzer_app::images::Image::<f32, 1>::new(size, values).ok()?;
             Samples::Image(Arc::new(evanalyzer_app::images::ImageContainer::F32Gray(
                 evanalyzer_app::images::ManagedImage {
                     data: image,
@@ -545,12 +545,12 @@ pub(crate) struct VolumeView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use evanalyzer_app::images::{Image, ImageSize};
     use evanalyzer_app::images::{
         ImageChannel, ImageContainer, ImageMeta, ManagedImage, PyramidInfo,
     };
     use evanalyzer_app::project::GlobalImageSettingsExt;
     use evanalyzer_cfg::core_types::ImageDimensionality;
-    use kornia_image::{Image, ImageSize};
     use std::collections::BTreeMap;
     use std::f32::consts::FRAC_PI_2;
 

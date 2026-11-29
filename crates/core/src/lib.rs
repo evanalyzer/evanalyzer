@@ -65,6 +65,7 @@ pub use crate::image::{
     DeviceInfo, ElectronMicroscopyInfo, EnvironmentInfo, ExperimenterInfo, FilterInfo,
     LightSourceInfo,
 };
+pub use crate::image::{Image, ImageSize};
 pub use evanalyzer_cfg::core_types::ImageDimensionality;
 pub use evanalyzer_cfg::core_types::ImagePlane;
 pub use evanalyzer_cfg::core_types::ImageTile;

@@ -12,6 +12,7 @@ mod kernels;
 mod ops;
 
 use self::ops::PaddingMode;
+use crate::image::Image;
 use crate::pipeline::pipeline_cache::GlobalPipelineCache;
 use crate::{
     algos::{ExecutionScope, ImageAlgorithm},
@@ -21,7 +22,6 @@ use crate::{
 use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors};
 use evanalyzer_cfg::settings::pipeline_command::CommandCategory;
 use kernels::Kernel;
-use kornia_image::Image;
 use macros::CommandsMeta;
 
 /// The specific morphological transformation to perform.
@@ -206,14 +206,12 @@ impl MorphologicalCommand {
         let pad_val: [f32; C] = [0.0; C];
 
         match self.op {
-            MorphOps::Dilate => ops::dilate(input, output, &kernel, PaddingMode::Constant, pad_val)
-                .map_err(InternalErrors::from_kornia)?,
-            MorphOps::Erode => ops::erode(input, output, &kernel, PaddingMode::Constant, pad_val)
-                .map_err(InternalErrors::from_kornia)?,
-            MorphOps::Open => ops::open(input, output, &kernel, PaddingMode::Constant, pad_val)
-                .map_err(InternalErrors::from_kornia)?,
-            MorphOps::Close => ops::close(input, output, &kernel, PaddingMode::Constant, pad_val)
-                .map_err(InternalErrors::from_kornia)?,
+            MorphOps::Dilate => {
+                ops::dilate(input, output, &kernel, PaddingMode::Constant, pad_val)?
+            }
+            MorphOps::Erode => ops::erode(input, output, &kernel, PaddingMode::Constant, pad_val)?,
+            MorphOps::Open => ops::open(input, output, &kernel, PaddingMode::Constant, pad_val)?,
+            MorphOps::Close => ops::close(input, output, &kernel, PaddingMode::Constant, pad_val)?,
         }
         Ok(())
     }
@@ -227,7 +225,6 @@ impl MorphologicalCommand {
     ) -> Result<(), InternalErrors> {
         let kernel = self.get_kernel();
         ops::transform_labels(self.op, input, output, &kernel, PaddingMode::Constant, [0])
-            .map_err(InternalErrors::from_kornia)
     }
 }
 
@@ -238,7 +235,7 @@ mod tests {
     use crate::F32Gray;
 
     use super::*;
-    use kornia_image::ImageSize;
+    use crate::image::ImageSize;
 
     #[test]
     fn test_dilation_expansion() -> Result<(), Box<dyn std::error::Error>> {
@@ -247,8 +244,8 @@ mod tests {
             width: 5,
             height: 5,
         };
-        let mut img = Image::<f32, 1>::from_size_val(size, 0.0)?;
-        img.set_pixel(2, 2, 0, 1.0)?;
+        let mut img = Image::<f32, 1>::filled(size, 0.0);
+        img.pixel_mut(2, 2)[0] = 1.0;
 
         // 2. Setup the Command (3x3 Box Dilation)
         let cmd = MorphologicalCommand {
@@ -268,24 +265,20 @@ mod tests {
         if let ImageContainer::F32Gray(out_img) = ctx.image.as_ref() {
             // In a 3x3 dilation, the 1.0 at (2,2) should expand to (1,1) through (3,3)
             assert_eq!(
-                *out_img.get_pixel(1, 1, 0).unwrap(),
+                out_img.pixel(1, 1)[0],
                 1.0,
                 "Top-left neighbor should be dilated"
             );
+            assert_eq!(out_img.pixel(2, 2)[0], 1.0, "Center should remain 1.0");
             assert_eq!(
-                *out_img.get_pixel(2, 2, 0).unwrap(),
-                1.0,
-                "Center should remain 1.0"
-            );
-            assert_eq!(
-                *out_img.get_pixel(3, 3, 0).unwrap(),
+                out_img.pixel(3, 3)[0],
                 1.0,
                 "Bottom-right neighbor should be dilated"
             );
 
             // The corners of the 5x5 image should still be 0.0
             assert_eq!(
-                *out_img.get_pixel(0, 0, 0).unwrap(),
+                out_img.pixel(0, 0)[0],
                 0.0,
                 "Edge pixel should remain black"
             );
@@ -304,8 +297,8 @@ mod tests {
         };
 
         // Input: Black image with one pixel of ID '7'
-        let mut img = Image::<u32, 1>::from_size_val(size, 0)?;
-        img.set_pixel(2, 2, 0, 7)?;
+        let mut img = Image::<u32, 1>::filled(size, 0);
+        img.pixel_mut(2, 2)[0] = 7;
 
         let mut ctx = PipelineContext::new_test::<F32Gray>(size).unwrap();
         ctx.segmentation_map = Some(img);
@@ -320,11 +313,11 @@ mod tests {
         cmd.execute(&mut ctx, &mut GlobalPipelineCache::default())?;
         let labels = ctx.segmentation_map.as_ref().expect("No labels found");
         // Check that ID 7 has spread to neighbor (1,1)
-        assert_eq!(*labels.get_pixel(1, 1, 0).unwrap(), 7);
+        assert_eq!(labels.pixel(1, 1)[0], 7);
         // Check that center is still 7
-        assert_eq!(*labels.get_pixel(2, 2, 0).unwrap(), 7);
+        assert_eq!(labels.pixel(2, 2)[0], 7);
         // Check that corner is still 0
-        assert_eq!(*labels.get_pixel(0, 0, 0).unwrap(), 0);
+        assert_eq!(labels.pixel(0, 0)[0], 0);
 
         Ok(())
     }
@@ -337,12 +330,12 @@ mod tests {
             width: 5,
             height: 5,
         };
-        let mut img = Image::<f32, 1>::from_size_val(size, 0.0).unwrap();
-        img.set_pixel(2, 2, 0, 1.0).unwrap();
+        let mut img = Image::<f32, 1>::filled(size, 0.0);
+        img.pixel_mut(2, 2)[0] = 1.0;
         for role in [None, Some(CommandCategory::Preprocess)] {
             let mut ctx = PipelineContext::new_from_image_test(img.clone()).unwrap();
-            let mut labels = Image::<u32, 1>::from_size_val(size, 0).unwrap();
-            labels.set_pixel(2, 2, 0, 7).unwrap();
+            let mut labels = Image::<u32, 1>::filled(size, 0);
+            labels.pixel_mut(2, 2)[0] = 7;
             ctx.segmentation_map = Some(labels.clone());
             ctx.role = role;
             let cmd = MorphologicalCommand {
@@ -355,7 +348,7 @@ mod tests {
             let ImageContainer::F32Gray(out) = ctx.image.as_ref() else {
                 panic!("not F32Gray");
             };
-            assert_eq!(*out.get_pixel(1, 1, 0).unwrap(), 1.0, "{role:?}: dilated");
+            assert_eq!(out.pixel(1, 1)[0], 1.0, "{role:?}: dilated");
             assert_eq!(
                 ctx.segmentation_map.as_ref().unwrap().as_slice(),
                 labels.as_slice(),
@@ -373,8 +366,8 @@ mod tests {
             width: 5,
             height: 5,
         };
-        let mut img = Image::<u32, 1>::from_size_val(size, 0).unwrap();
-        img.set_pixel(2, 2, 0, 7).unwrap();
+        let mut img = Image::<u32, 1>::filled(size, 0);
+        img.pixel_mut(2, 2)[0] = 7;
         let mut ctx = PipelineContext::new_test::<F32Gray>(size).unwrap();
         ctx.segmentation_map = Some(img);
         ctx.role = Some(CommandCategory::InstanceSegmentation);
@@ -394,7 +387,7 @@ mod tests {
         let labels = ctx.segmentation_map.as_ref().expect("no labels found");
         // A single labeled pixel has no fully-labeled neighborhood, so erosion
         // (the neighborhood minimum) wipes it out entirely.
-        assert_eq!(*labels.get_pixel(2, 2, 0).unwrap(), 0);
+        assert_eq!(labels.pixel(2, 2)[0], 0);
         Ok(())
     }
 
@@ -411,7 +404,7 @@ mod tests {
         let labels = ctx.segmentation_map.as_ref().expect("no labels found");
         // Open = erode then dilate; eroding away the single-pixel label
         // leaves nothing for the dilate pass to expand back.
-        assert_eq!(*labels.get_pixel(2, 2, 0).unwrap(), 0);
+        assert_eq!(labels.pixel(2, 2)[0], 0);
         Ok(())
     }
 
@@ -427,7 +420,7 @@ mod tests {
         cmd.execute(&mut ctx, &mut GlobalPipelineCache::default())?;
         let labels = ctx.segmentation_map.as_ref().expect("no labels found");
         // Close = dilate then erode; the center pixel survives either way.
-        assert_eq!(*labels.get_pixel(2, 2, 0).unwrap(), 7);
+        assert_eq!(labels.pixel(2, 2)[0], 7);
         Ok(())
     }
 
@@ -442,7 +435,7 @@ mod tests {
         let mut data = vec![0.0f32; 3 * 3 * 3];
         data[(1 * 3 + 1) * 3 + 0] = 1.0; // Center pixel, Red channel
 
-        let img = Image::<f32, 3>::from_size_slice(size, &data)?;
+        let img = Image::<f32, 3>::new(size, data.to_vec())?;
         let mut ctx = PipelineContext::new_from_image_test_rgb(img).unwrap();
         let mut cache = GlobalPipelineCache::default();
 
@@ -455,10 +448,10 @@ mod tests {
         cmd_cross.execute(&mut ctx, &mut cache)?;
 
         if let ImageContainer::F32Rgb(out) = ctx.image.as_ref() {
-            assert_eq!(*out.get_pixel(1, 0, 0).unwrap(), 1.0); // Up
-            assert_eq!(*out.get_pixel(0, 1, 0).unwrap(), 1.0); // Left (Cross doesn't hit diagonals)
+            assert_eq!(out.pixel(1, 0)[0], 1.0); // Up
+            assert_eq!(out.pixel(0, 1)[0], 1.0); // Left (Cross doesn't hit diagonals)
             assert_eq!(
-                *out.get_pixel(0, 0, 0).unwrap(),
+                out.pixel(0, 0)[0],
                 0.0,
                 "Top-left diagonal should NOT be dilated"
             );
@@ -474,7 +467,7 @@ mod tests {
 
         // Ellipse with size 3 is often equivalent to Box, verify center
         if let ImageContainer::F32Rgb(out) = ctx.image.as_ref() {
-            assert_eq!(*out.get_pixel(1, 1, 0).unwrap(), 1.0);
+            assert_eq!(out.pixel(1, 1)[0], 1.0);
         }
 
         Ok(())
@@ -488,7 +481,7 @@ mod tests {
             height: 1,
         };
         let data = vec![0u32; 1];
-        let img = Image::<u32, 1>::from_size_slice(size, &data).unwrap();
+        let img = Image::<u32, 1>::new(size, data.to_vec()).unwrap();
 
         // Setup context with a U32 image
         let mut ctx = PipelineContext::new_from_u32_image_test(img).unwrap();
@@ -510,8 +503,8 @@ mod tests {
             width: 3,
             height: 3,
         };
-        let mut img = Image::<f32, 1>::from_size_val(size, 0.0).unwrap();
-        img.set_pixel(1, 1, 0, 1.0).unwrap();
+        let mut img = Image::<f32, 1>::filled(size, 0.0);
+        img.pixel_mut(1, 1)[0] = 1.0;
         img
     }
 
@@ -531,7 +524,7 @@ mod tests {
             ImageContainer::F32Rgb(_) => todo!(),
             ImageContainer::U32(_) => todo!(),
         };
-        assert_eq!(*img.get_pixel(1, 1, 0).unwrap(), 0.0);
+        assert_eq!(img.pixel(1, 1)[0], 0.0);
     }
 
     #[test]
@@ -550,7 +543,7 @@ mod tests {
             ImageContainer::F32Rgb(_) => todo!(),
             ImageContainer::U32(_) => todo!(),
         };
-        assert_eq!(*img.get_pixel(1, 1, 0).unwrap(), 0.0);
+        assert_eq!(img.pixel(1, 1)[0], 0.0);
     }
 
     #[test]
@@ -569,7 +562,7 @@ mod tests {
             ImageContainer::F32Rgb(_) => todo!(),
             ImageContainer::U32(_) => todo!(),
         };
-        assert_eq!(*img.get_pixel(1, 1, 0).unwrap(), 1.0);
+        assert_eq!(img.pixel(1, 1)[0], 1.0);
     }
 
     #[test]
@@ -588,7 +581,7 @@ mod tests {
             ImageContainer::F32Rgb(_) => todo!(),
             ImageContainer::U32(_) => todo!(),
         };
-        assert_eq!(*img.get_pixel(1, 1, 0).unwrap(), 1.0);
+        assert_eq!(img.pixel(1, 1)[0], 1.0);
     }
 
     #[test]
@@ -685,17 +678,16 @@ mod tests {
         // centred - mirror symmetric in x and y. The off-centre ellipse
         // shifted it one pixel up-left in Open/Close.
         let n = 21;
-        let mut img = Image::<f32, 1>::from_size_val(
+        let mut img = Image::<f32, 1>::filled(
             ImageSize {
                 width: n,
                 height: n,
             },
             0.0,
-        )
-        .unwrap();
+        );
         for y in 7..14 {
             for x in 7..14 {
-                img.set_pixel(x, y, 0, 1.0).unwrap();
+                img.pixel_mut(x, y)[0] = 1.0;
             }
         }
         for op in [
@@ -744,18 +736,16 @@ mod tests {
     fn morphology_after_a_threshold_with_two_touching_classes_treats_both_alike() {
         // Left half of a block dim (class 2), right half bright (class 9).
         let (w, h) = (14, 7);
-        let mut img = Image::<f32, 1>::from_size_val(
+        let mut img = Image::<f32, 1>::filled(
             ImageSize {
                 width: w,
                 height: h,
             },
             0.0,
-        )
-        .unwrap();
+        );
         for y in 1..6 {
             for x in 1..13 {
-                img.set_pixel(x, y, 0, if x < 7 { 0.4 } else { 0.9 })
-                    .unwrap();
+                img.pixel_mut(x, y)[0] = if x < 7 { 0.4 } else { 0.9 };
             }
         }
         let ranges = [(0.2, 0.6, 2), (0.6, 1.0, 9)];

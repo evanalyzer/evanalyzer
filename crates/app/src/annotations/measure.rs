@@ -16,8 +16,8 @@
 use crate::images::{ImageChannel, ImageSource, TileRequest};
 use evanalyzer_cfg::core_types::{InternalErrors, ZProjection};
 use evanalyzer_cfg::settings::object_settings::ObjectMetricSettings;
+use evanalyzer_core::Image;
 use evanalyzer_core::{ImageContainer, ManagedImage, measure_on_planes};
-use kornia_image::Image;
 use std::sync::Arc;
 
 /// Measures `objects` (annotations of `series`) on `source`, each on its own
@@ -121,7 +121,7 @@ mod tests {
     use evanalyzer_cfg::core_types::ImagePlane;
     use evanalyzer_cfg::core_types::ImageTile;
     use evanalyzer_core::ChannelTile;
-    use kornia_image::ImageSize;
+    use evanalyzer_core::ImageSize;
 
     use std::path::PathBuf;
 

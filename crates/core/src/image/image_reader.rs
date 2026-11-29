@@ -12,9 +12,9 @@ use crate::image::Point2d;
 use crate::image::image_container::{ImageContainer, ManagedImage};
 use crate::image::image_meta::{ImageMeta, ImagePlane, ImageTile};
 use crate::image::image_ome_parser::{build_image_meta, channel_select, is_signed, scopeio_err};
+use crate::image::{Image, ImageSize};
 use crate::utils::converters::wavelength_to_rgb_float;
 use evanalyzer_cfg::core_types::{InternalErrors, ZProjection};
-use kornia_image::{Image, ImageSize};
 use log::debug;
 use rayon::prelude::*;
 use scopeio::{ChannelSelect, OutputSpec, OutputType, Region, RegionRequest};
@@ -464,13 +464,13 @@ impl ImageReader {
         };
         Ok(match channels {
             3 => ImageContainer::F32Rgb(ManagedImage {
-                data: Image::new(stacked, data).map_err(InternalErrors::from_kornia)?,
+                data: Image::new(stacked, data)?,
                 tile_offset,
                 plane,
                 dimensionality,
             }),
             _ => ImageContainer::F32Gray(ManagedImage {
-                data: Image::new(stacked, data).map_err(InternalErrors::from_kornia)?,
+                data: Image::new(stacked, data)?,
                 tile_offset,
                 plane,
                 dimensionality,
@@ -504,7 +504,7 @@ impl ImageReader {
         };
         let plane = Some(*plane);
         if channels == 3 {
-            let data = Image::<f32, 3>::new(size, data).map_err(InternalErrors::from_kornia)?;
+            let data = Image::<f32, 3>::new(size, data)?;
             return Ok(ImageContainer::F32Rgb(ManagedImage {
                 data,
                 tile_offset,
@@ -512,7 +512,7 @@ impl ImageReader {
                 dimensionality: ImageDimensionality::Planar,
             }));
         }
-        let data = Image::<f32, 1>::new(size, data).map_err(InternalErrors::from_kornia)?;
+        let data = Image::<f32, 1>::new(size, data)?;
         Ok(ImageContainer::F32Gray(ManagedImage {
             data,
             tile_offset,

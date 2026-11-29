@@ -9,13 +9,13 @@
 
 use crate::ImageDimensionality;
 use crate::algos::libs::linear_filters::gaussian_blur;
+use crate::image::Image;
 use crate::{
     algos::{ExecutionScope, ImageAlgorithm},
     image::ImageContainer,
     pipeline::{pipeline_cache::GlobalPipelineCache, pipeline_context::PipelineContext},
 };
 use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors};
-use kornia_image::Image;
 use macros::CommandsMeta;
 use rayon::iter::{
     IndexedParallelIterator, IntoParallelRefIterator, IntoParallelRefMutIterator, ParallelIterator,
@@ -99,8 +99,7 @@ impl ImageAlgorithm for WeightedDeviation {
         // Prepare meanSq (E[X^2])
         // We calculate grayF * grayF into a temporary image
         let mut mean_sq = if let ImageContainer::F32Gray(input) = ctx.image.as_ref() {
-            let mut ms = Image::<f32, 1>::new(size, vec![0.0; size.width * size.height])
-                .map_err(InternalErrors::from_kornia)?;
+            let mut ms = Image::<f32, 1>::new(size, vec![0.0; size.width * size.height])?;
             ms.as_slice_mut()
                 .par_iter_mut()
                 .zip(input.as_slice().par_iter())
@@ -125,8 +124,7 @@ impl ImageAlgorithm for WeightedDeviation {
         // Compute E[X] (mean)
         // Now we need to blur the original image.
         // We'll use the scratchpad for this and store the result in 'mean'
-        let mut mean = Image::<f32, 1>::new(size, vec![0.0; size.width * size.height])
-            .map_err(InternalErrors::from_kornia)?;
+        let mut mean = Image::<f32, 1>::new(size, vec![0.0; size.width * size.height])?;
         if let (ImageContainer::F32Gray(input), ImageContainer::F32Gray(scratch)) =
             (ctx.image.as_ref(), Arc::make_mut(&mut ctx.scratch_pad))
         {
@@ -181,7 +179,7 @@ impl ImageAlgorithm for WeightedDeviation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kornia_image::{Image, ImageSize};
+    use crate::image::{Image, ImageSize};
 
     #[test]
     fn test_weighted_deviation_repro_stale_rgb_scratch() -> Result<(), Box<dyn std::error::Error>> {
@@ -289,14 +287,13 @@ mod tests {
 
     #[test]
     fn execute_returns_format_mismatch_when_ctx_image_is_not_f32_gray() {
-        let img = Image::<u32, 1>::from_size_val(
+        let img = Image::<u32, 1>::filled(
             ImageSize {
                 width: 4,
                 height: 4,
             },
             0,
-        )
-        .unwrap();
+        );
         let mut ctx = PipelineContext::new_from_u32_image_test(img).unwrap();
         let mut cache = GlobalPipelineCache::default();
         let algo = WeightedDeviation {

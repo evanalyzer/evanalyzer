@@ -19,8 +19,8 @@
 //! blur pipeline breaks down, the Laplacian of Gaussian at the spot's σ
 //! followed by the same Noise cut-off doesn't.
 
+use crate::image::ImageSize;
 use evanalyzer_cfg::core_types::{PixelUnits, SegmentationClass, SizeUnits};
-use kornia_image::ImageSize;
 
 use crate::{
     F32Gray,

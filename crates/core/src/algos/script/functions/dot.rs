@@ -258,7 +258,7 @@ mod tests {
     use super::*;
     use crate::ImageDimensionality;
     use crate::image::ManagedImage;
-    use kornia_image::{Image, ImageSize};
+    use crate::image::{Image, ImageSize};
     use rhai::Scope;
     use std::sync::Arc;
 

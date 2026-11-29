@@ -39,6 +39,7 @@ use crate::algos::{
     BallType, ExecutionScope, GlobalPipelineCache, ImageAlgorithm, Interpolation, Padding,
     PipelineContext, RollingBall,
 };
+use crate::image::{Image, ImageSize};
 use crate::image::{ImageContainer, ManagedImage};
 use crate::pipeline::pipeline::PipelineImageMeta;
 use crate::pipeline::pipeline_cache::CacheAddress;
@@ -46,7 +47,6 @@ use crate::pipeline::pipeline_measure::{MeasurementRegion, Outputs};
 use evanalyzer_cfg::core_types::{
     CitationMetadata, ImageChannelIdx, InternalErrors, MeasurementInfo, MeasurementUnit,
 };
-use kornia_image::{Image, ImageSize};
 use log::{debug, warn};
 use macros::CommandsMeta;
 use std::sync::Arc;
@@ -573,8 +573,7 @@ impl ImageAlgorithm for SubtractReferenceChannel {
         if !matches!(ctx.scratch_pad.as_ref(), ImageContainer::F32Gray(img) if img.data.size() == size)
         {
             ctx.scratch_pad = Arc::new(ImageContainer::F32Gray(ManagedImage {
-                data: Image::new(size, vec![0f32; size.width * size.height])
-                    .map_err(InternalErrors::from_kornia)?,
+                data: Image::new(size, vec![0f32; size.width * size.height])?,
                 tile_offset: target_image.tile_offset,
                 plane: target_image.plane,
                 dimensionality: target_image.dimensionality,
@@ -1090,7 +1089,7 @@ impl SubtractReferenceChannel {
                 radius: self.edge_tolerance as f64,
                 filter_type: RankFilterType::Max,
             };
-            let image = Image::new(input.size, t).map_err(InternalErrors::from_kornia)?;
+            let image = Image::new(input.size, t)?;
             t = filter.process_image::<1>(&image)?.into_vec();
         }
         let (a32, b32) = (a as f32, b as f32);
@@ -1175,8 +1174,7 @@ impl SubtractReferenceChannel {
             Background::RollingBall { radius } => {
                 // Rolling Ball works on a context (it needs the bit depth).
                 let image = ImageContainer::F32Gray(ManagedImage {
-                    data: Image::new(size, std::mem::take(plane))
-                        .map_err(InternalErrors::from_kornia)?,
+                    data: Image::new(size, std::mem::take(plane))?,
                     tile_offset: Default::default(),
                     plane: None,
                     dimensionality: Default::default(),
@@ -1317,7 +1315,7 @@ fn median_background(
 ) -> Result<Vec<f32>, InternalErrors> {
     let factor = ((radius / REDUCE_FROM_RADIUS).floor() as usize).clamp(1, MAX_REDUCTION);
     if factor == 1 {
-        let image = Image::from_size_slice(size, plane).map_err(InternalErrors::from_kornia)?;
+        let image = Image::new(size, plane.to_vec())?;
         let background = RankFilter {
             radius: radius as f64,
             filter_type: RankFilterType::Median,
@@ -1404,7 +1402,7 @@ fn local_median(values: &[f32], size: ImageSize, radius: f64) -> Result<Vec<f32>
         radius,
         filter_type: RankFilterType::Median,
     }
-    .process_image::<1>(&Image::new(size, levels).map_err(InternalErrors::from_kornia)?)?;
+    .process_image::<1>(&Image::new(size, levels)?)?;
     Ok(median
         .as_slice()
         .iter()
@@ -1921,7 +1919,7 @@ mod tests {
             radius: 30.0,
             filter_type: RankFilterType::Median,
         }
-        .process_image::<1>(&Image::from_size_slice(size, &plane).unwrap())
+        .process_image::<1>(&Image::new(size, plane.to_vec()).unwrap())
         .unwrap()
         .into_vec();
         let reduced = median_background(&plane, size, 30.0).unwrap();
@@ -1946,7 +1944,7 @@ mod tests {
             radius: 5.0,
             filter_type: RankFilterType::Median,
         }
-        .process_image::<1>(&Image::from_size_slice(size, &plane).unwrap())
+        .process_image::<1>(&Image::new(size, plane.to_vec()).unwrap())
         .unwrap()
         .into_vec();
         assert_eq!(median_background(&plane, size, 5.0).unwrap(), full);

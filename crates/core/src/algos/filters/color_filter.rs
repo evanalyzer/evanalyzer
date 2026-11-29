@@ -11,9 +11,9 @@ use crate::ImageDimensionality;
 use crate::ImagePlane;
 use crate::algos::{ExecutionScope, GlobalPipelineCache, ImageAlgorithm, PipelineContext};
 use crate::image::Point2d;
+use crate::image::{Image, ImageSize};
 use crate::image::{ImageContainer, ManagedImage};
 use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors};
-use kornia_image::{Image, ImageSize};
 use macros::CommandsMeta;
 use std::sync::Arc;
 
@@ -136,9 +136,7 @@ impl ImageAlgorithm for ColorFilterCommand {
             || ctx.scratch_pad.size() != input.size()
         {
             ctx.scratch_pad = Arc::new(ImageContainer::F32Gray(ManagedImage {
-                data: Image::<f32, 1>::from_size_val(input.size(), 0.0).map_err(|_| {
-                    InternalErrors::AllocationError("Failed to resize scratch pad".into())
-                })?,
+                data: Image::<f32, 1>::filled(input.size(), 0.0),
                 tile_offset: input.tile_offset.clone(),
                 plane: input.plane.clone(),
                 dimensionality: input.dimensionality,
@@ -154,15 +152,9 @@ impl ImageAlgorithm for ColorFilterCommand {
         // Process Pixels (unchanged logic, but writing to existing buffer)
         for y in 0..input.height() {
             for x in 0..input.width() {
-                let r = *input
-                    .get_pixel(x, y, 0)
-                    .map_err(InternalErrors::from_kornia)?;
-                let g = *input
-                    .get_pixel(x, y, 1)
-                    .map_err(InternalErrors::from_kornia)?;
-                let b = *input
-                    .get_pixel(x, y, 2)
-                    .map_err(InternalErrors::from_kornia)?;
+                let r = input.pixel(x, y)[0];
+                let g = input.pixel(x, y)[1];
+                let b = input.pixel(x, y)[2];
 
                 let (h, s, v) = rgb_to_hsv(r, g, b);
 
@@ -179,9 +171,7 @@ impl ImageAlgorithm for ColorFilterCommand {
                     && v >= self.range.min_v
                     && v <= self.range.max_v;
 
-                output_gray
-                    .set_pixel(x, y, 0, if in_range { v } else { 0.0 })
-                    .map_err(InternalErrors::from_kornia)?;
+                output_gray.pixel_mut(x, y)[0] = if in_range { v } else { 0.0 };
             }
         }
 
@@ -329,32 +319,31 @@ mod tests {
 
     use super::*;
     use crate::image::PixelSizes;
+    use crate::image::{Image, ImageSize};
     use crate::pipeline::pipeline::PipelineImageMeta;
-    use kornia_image::{Image, ImageSize};
 
     #[test]
     fn test_hsv_filter_green_detection() {
         // 1. Setup: Create a 2x1 RGB image
         // Pixel 0: Pure Green [0.0, 1.0, 0.0] -> Should stay
         // Pixel 1: Pure Blue  [0.0, 0.0, 1.0] -> Should turn black
-        let mut img = Image::<f32, 3>::from_size_val(
+        let mut img = Image::<f32, 3>::filled(
             ImageSize {
                 width: 2,
                 height: 1,
             },
             0.0,
-        )
-        .unwrap();
+        );
 
         // Set pixel (0,0) to Green
-        img.set_pixel(0, 0, 0, 0.0).unwrap();
-        img.set_pixel(0, 0, 1, 1.0).unwrap();
-        img.set_pixel(0, 0, 2, 0.0).unwrap();
+        img.pixel_mut(0, 0)[0] = 0.0;
+        img.pixel_mut(0, 0)[1] = 1.0;
+        img.pixel_mut(0, 0)[2] = 0.0;
 
         // Set pixel (1,0) to Blue
-        img.set_pixel(1, 0, 0, 0.0).unwrap();
-        img.set_pixel(1, 0, 1, 0.0).unwrap();
-        img.set_pixel(1, 0, 2, 1.0).unwrap();
+        img.pixel_mut(1, 0)[0] = 0.0;
+        img.pixel_mut(1, 0)[1] = 0.0;
+        img.pixel_mut(1, 0)[2] = 1.0;
 
         // Initialize Context
         let mut ctx = PipelineContext::new_from_image(
@@ -408,11 +397,11 @@ mod tests {
                 assert_eq!(out_img.height(), 1);
 
                 // Green pixel should be visible (Value ≈ 1.0)
-                let green_result = *out_img.get_pixel(0, 0, 0).unwrap();
+                let green_result = out_img.pixel(0, 0)[0];
                 assert!(green_result > 0.9);
 
                 // Blue pixel should be black (0.0)
-                let blue_result = *out_img.get_pixel(1, 0, 0).unwrap();
+                let blue_result = out_img.pixel(1, 0)[0];
                 assert_eq!(blue_result, 0.0);
             }
             _ => panic!("Output should be F32Gray"),
@@ -421,18 +410,17 @@ mod tests {
 
     #[test]
     fn test_hue_wrap_around_red() {
-        let mut img = Image::<f32, 3>::from_size_val(
+        let mut img = Image::<f32, 3>::filled(
             ImageSize {
                 width: 1,
                 height: 1,
             },
             0.0,
-        )
-        .unwrap();
+        );
         // Set to a "Reddish" color (Hue ~355)
-        img.set_pixel(0, 0, 0, 1.0).unwrap();
-        img.set_pixel(0, 0, 1, 0.0).unwrap();
-        img.set_pixel(0, 0, 2, 0.1).unwrap();
+        img.pixel_mut(0, 0)[0] = 1.0;
+        img.pixel_mut(0, 0)[1] = 0.0;
+        img.pixel_mut(0, 0)[2] = 0.1;
 
         let mut ctx = PipelineContext::new_from_image(
             PathBuf::default(),
@@ -477,7 +465,7 @@ mod tests {
 
         if let ImageContainer::F32Gray(out_img) = ctx.image.as_ref() {
             assert!(
-                *out_img.get_pixel(0, 0, 0).unwrap() > 0.0,
+                out_img.pixel(0, 0)[0] > 0.0,
                 "Red pixel should have passed wrap-around filter"
             );
         }
@@ -489,24 +477,22 @@ mod tests {
         // wrong type) - `execute` must resize/retype it rather than reusing
         // it as-is or erroring, since a stale scratch pad is a normal
         // in-pipeline occurrence, not a caller mistake.
-        let img = Image::<f32, 3>::from_size_val(
+        let img = Image::<f32, 3>::filled(
             ImageSize {
                 width: 3,
                 height: 2,
             },
             0.0,
-        )
-        .unwrap();
+        );
         let mut ctx = PipelineContext::new_from_image_test_rgb(img).unwrap();
         ctx.scratch_pad = std::sync::Arc::new(ImageContainer::F32Gray(ManagedImage {
-            data: Image::<f32, 1>::from_size_val(
+            data: Image::<f32, 1>::filled(
                 ImageSize {
                     width: 1,
                     height: 1,
                 },
                 0.0,
-            )
-            .unwrap(),
+            ),
             tile_offset: Point2d { x: 0, y: 0 },
             plane: None,
             dimensionality: ImageDimensionality::Planar,
@@ -539,14 +525,13 @@ mod tests {
     #[test]
     fn test_color_filter_format_mismatch_error() {
         // 1. Create a 1x1 Grayscale image (Unsupported input type for Color Filter)
-        let img = Image::<f32, 1>::from_size_val(
+        let img = Image::<f32, 1>::filled(
             ImageSize {
                 width: 1,
                 height: 1,
             },
             0.5,
-        )
-        .unwrap();
+        );
 
         // Initialize Context with F32Gray
         let mut ctx = PipelineContext::new_from_image(

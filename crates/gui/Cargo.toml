@@ -14,7 +14,6 @@ evanalyzer_gui_slint = { path = "ui" }
 slint = { workspace = true }
 log = { workspace = true }
 rayon = { workspace = true }
-kornia-image = { workspace = true }
 clru = { workspace = true }
 indexmap = { workspace = true }
 bitvec = { workspace = true }

@@ -23,11 +23,11 @@ use crate::editor::viewport_controller::ViewportState;
 use crate::editor::viewport_worker::{
     ViewportWorker, channel_ctx, channel_display_color, prepare_image_channels_for_slint,
 };
+use evanalyzer_app::images::{Image, ImageSize};
 use evanalyzer_app::images::{
     ImageChannel, ImageContainer, ImageSource, ManagedImage, TileRequest,
 };
 use evanalyzer_cfg::core_types::{ImageDimensionality, ImageTile, InternalErrors, ZProjection};
-use kornia_image::{Image, ImageSize};
 use log::{debug, warn};
 use rayon::prelude::*;
 use slint::{Rgb8Pixel, SharedPixelBuffer};
@@ -209,8 +209,7 @@ pub(crate) fn read_strip(
         if !gray {
             continue;
         }
-        let image = Image::<f32, 1>::new(ImageSize { width, height }, samples)
-            .map_err(InternalErrors::from_kornia)?;
+        let image = Image::<f32, 1>::new(ImageSize { width, height }, samples)?;
         let channel = ImageChannel {
             image: std::sync::Arc::new(ImageContainer::F32Gray(ManagedImage {
                 data: image,

@@ -7,13 +7,13 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
+use crate::image::Image;
 use crate::{
     algos::{ExecutionScope, ImageAlgorithm},
     image::ImageContainer,
     pipeline::{pipeline_cache::GlobalPipelineCache, pipeline_context::PipelineContext},
 };
 use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors};
-use kornia_image::Image;
 use macros::CommandsMeta;
 use ndarray::{ArrayView3, ArrayViewMut3};
 use std::sync::Arc;
@@ -194,13 +194,13 @@ impl IntensityTransformation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::image::{Image, ImageSize};
     use crate::pipeline::pipeline_context::PipelineContext;
-    use kornia_image::{Image, ImageSize};
 
     // Helper to create a dummy context
     fn setup_test_image(width: usize, height: usize, val: f32) -> Image<f32, 1> {
         let size = ImageSize { width, height };
-        Image::<f32, 1>::from_size_val(size, val).unwrap()
+        Image::<f32, 1>::filled(size, val)
     }
 
     // --- execute() (the real Arc::make_mut/ctx.swap() path) ---
@@ -229,14 +229,13 @@ mod tests {
 
     #[test]
     fn execute_applies_the_manual_transform_to_rgb_through_the_real_scratch_pad_swap_path() {
-        let img = Image::<f32, 3>::from_size_val(
+        let img = Image::<f32, 3>::filled(
             ImageSize {
                 width: 2,
                 height: 2,
             },
             0.5,
-        )
-        .unwrap();
+        );
         let mut ctx = PipelineContext::new_from_image_test_rgb(img).unwrap();
         let mut cache = GlobalPipelineCache::default();
         let algo = IntensityTransformation {
@@ -258,14 +257,13 @@ mod tests {
 
     #[test]
     fn execute_returns_format_mismatch_for_an_unsupported_image_type() {
-        let img = Image::<u32, 1>::from_size_val(
+        let img = Image::<u32, 1>::filled(
             ImageSize {
                 width: 2,
                 height: 2,
             },
             0,
-        )
-        .unwrap();
+        );
         let mut ctx = PipelineContext::new_from_u32_image_test(img).unwrap();
         let mut cache = GlobalPipelineCache::default();
         let algo = IntensityTransformation {
@@ -337,7 +335,7 @@ mod tests {
             width: 4,
             height: 1,
         };
-        let mut img = Image::<f32, 1>::from_size_val(size, 0.0).unwrap();
+        let mut img = Image::<f32, 1>::filled(size, 0.0);
 
         // Create a very skewed image: [0.1, 0.1, 0.1, 1.0]
         {
@@ -347,7 +345,7 @@ mod tests {
             slice[2] = 0.1;
             slice[3] = 1.0;
         }
-        let mut out = Image::<f32, 1>::from_size_val(size, 0.0).unwrap();
+        let mut out = Image::<f32, 1>::filled(size, 0.0);
 
         let algo = IntensityTransformation {
             mode: IntensityTransformMode::Automatic,

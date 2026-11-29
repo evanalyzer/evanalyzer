@@ -88,12 +88,10 @@ impl ImageAlgorithm for EdgeDetectionCanny {
         )?;
 
         // Gradient Calculation (Sobel)
-        let mut grad_x: kornia_image::Image<f32, 1> =
-            kornia_image::Image::from_size_val(input.size(), 0.0)
-                .expect("Failed to allocate scratch buffer");
-        let mut grad_y: kornia_image::Image<f32, 1> =
-            kornia_image::Image::from_size_val(input.size(), 0.0)
-                .expect("Failed to allocate scratch buffer");
+        let mut grad_x: crate::image::Image<f32, 1> =
+            crate::image::Image::filled(input.size(), 0.0);
+        let mut grad_y: crate::image::Image<f32, 1> =
+            crate::image::Image::filled(input.size(), 0.0);
         spatial_gradient(&output, Some(&mut grad_x), Some(&mut grad_y))?;
 
         let mut magnitude = vec![0.0f32; width * height];
@@ -274,7 +272,7 @@ mod tests {
         }
 
         let input_img =
-            kornia_image::Image::<f32, 1>::new(kornia_image::ImageSize { width, height }, data)
+            crate::image::Image::<f32, 1>::new(crate::image::ImageSize { width, height }, data)
                 .unwrap();
 
         // Initialize Context
@@ -321,8 +319,8 @@ mod tests {
 
     #[test]
     fn zero_width_image_returns_error_instead_of_panicking() {
-        let input_img = kornia_image::Image::<f32, 1>::new(
-            kornia_image::ImageSize {
+        let input_img = crate::image::Image::<f32, 1>::new(
+            crate::image::ImageSize {
                 width: 0,
                 height: 5,
             },
@@ -347,8 +345,8 @@ mod tests {
 
     #[test]
     fn zero_height_image_returns_error_instead_of_panicking() {
-        let input_img = kornia_image::Image::<f32, 1>::new(
-            kornia_image::ImageSize {
+        let input_img = crate::image::Image::<f32, 1>::new(
+            crate::image::ImageSize {
                 width: 5,
                 height: 0,
             },

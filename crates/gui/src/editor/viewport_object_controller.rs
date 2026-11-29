@@ -1092,6 +1092,7 @@ mod tests {
     use crate::editor::test_support::{project_with_one_image, test_ui_state_with_project};
     use crate::editor::viewport_cache::{ReadContext, ViewportCache};
     use bitvec::prelude::*;
+    use evanalyzer_app::images::Image;
     use evanalyzer_app::images::ImageChannel;
     use evanalyzer_app::images::ManagedImage;
     use evanalyzer_app::images::Point2d;
@@ -1101,7 +1102,6 @@ mod tests {
     use evanalyzer_cfg::core_types::ObjectId;
     use evanalyzer_cfg::settings::classification_settings::Class;
     use evanalyzer_cfg::settings::object_settings::ObjectMetricSettings;
-    use kornia_image::Image;
 
     fn make_controller() -> (
         Arc<UiState>,
@@ -1364,7 +1364,7 @@ mod tests {
 
     /// As [`seed_image_cache`], with the 20 x 20 pixels given.
     fn seed_image_cache_with(viewport_cache: &ViewportCache, pixels: Vec<f32>) {
-        let size = kornia_image::ImageSize {
+        let size = evanalyzer_app::images::ImageSize {
             width: 20,
             height: 20,
         };

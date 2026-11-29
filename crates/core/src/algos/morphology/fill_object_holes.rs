@@ -204,7 +204,7 @@ pub fn fill_instance_holes(labels: &mut [u32], width: usize, height: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kornia_image::{Image, ImageSize};
+    use crate::image::{Image, ImageSize};
 
     // ---- fill_instance_holes ----
 

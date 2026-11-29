@@ -250,7 +250,7 @@ impl FillHoles {
 mod tests {
     use super::*;
     use crate::F32Gray;
-    use kornia_image::{Image, ImageSize};
+    use crate::image::{Image, ImageSize};
 
     #[test]
     fn test_fill_holes_name() {
@@ -352,17 +352,13 @@ mod tests {
 
         let labels = ctx.segmentation_map.as_ref().expect("no labels found");
         assert_eq!(
-            *labels.get_pixel(2, 2, 0)?,
+            labels.pixel(2, 2)[0],
             9,
             "enclosed center must be filled with the label of the object that encloses it"
         );
+        assert_eq!(labels.pixel(2, 1)[0], 9, "ring label must be preserved");
         assert_eq!(
-            *labels.get_pixel(2, 1, 0)?,
-            9,
-            "ring label must be preserved"
-        );
-        assert_eq!(
-            *labels.get_pixel(0, 0, 0)?,
+            labels.pixel(0, 0)[0],
             0,
             "true background outside the ring must stay background"
         );

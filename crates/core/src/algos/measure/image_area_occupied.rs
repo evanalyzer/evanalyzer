@@ -179,12 +179,12 @@ mod tests {
     use super::*;
     use crate::ImageTile;
     use crate::image::ImageContainer;
+    use crate::image::{Image, ImageSize};
     use crate::image::{ManagedImage, Point2d};
     use crate::object::ObjectInit;
     use crate::pipeline::pipeline::PipelineImageMeta;
     use crate::pipeline::pipeline_measure::MeasurementValues;
     use bitvec::prelude::*;
-    use kornia_image::{Image, ImageSize};
     use std::sync::Arc;
 
     /// A filled `w`×`h` rectangle at (`x`, `y`).

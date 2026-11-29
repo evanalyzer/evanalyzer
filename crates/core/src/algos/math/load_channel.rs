@@ -144,7 +144,7 @@ pub(crate) fn missing_channel(
 mod tests {
     use super::*;
     use crate::image::ImageContainer;
-    use kornia_image::{Image, ImageSize};
+    use crate::image::{Image, ImageSize};
     use std::sync::Arc;
 
     fn gray(value: f32) -> Arc<ImageContainer> {

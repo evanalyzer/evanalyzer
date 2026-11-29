@@ -274,9 +274,9 @@ mod tests {
     use crate::pipeline::pipeline::PipelineImageMeta;
 
     use super::*;
+    use crate::image::Image;
+    use crate::image::ImageSize;
     use evanalyzer_cfg::core_types::MemoryId;
-    use kornia_image::Image;
-    use kornia_image::ImageSize;
     use std::path::PathBuf;
     use std::sync::Arc;
 

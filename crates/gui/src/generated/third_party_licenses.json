@@ -1000,8 +1000,6 @@
         { "name": "inventory", "version": "0.3.24" },
         { "name": "itoa", "version": "1.0.18" },
         { "name": "khronos_api", "version": "3.1.0" },
-        { "name": "kornia-image", "version": "0.2.0" },
-        { "name": "kornia-tensor", "version": "0.2.0" },
         { "name": "libc", "version": "0.2.191" },
         { "name": "linebender_resource_handle", "version": "0.1.1" },
         { "name": "linkme-impl", "version": "0.3.38" },

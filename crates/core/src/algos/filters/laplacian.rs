@@ -7,6 +7,7 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
+use crate::image::Image;
 use crate::image::ImageContainer;
 use crate::pipeline::pipeline_context::PipelineContext;
 use crate::{
@@ -14,7 +15,6 @@ use crate::{
     pipeline::pipeline_cache::GlobalPipelineCache,
 };
 use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors};
-use kornia_image::Image;
 use macros::CommandsMeta;
 use ndarray::{ArrayView3, ArrayViewMut3};
 use std::sync::Arc;
@@ -199,7 +199,7 @@ fn apply_laplacian<const C: usize>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kornia_image::{Image, ImageSize};
+    use crate::image::{Image, ImageSize};
 
     #[test]
     fn test_laplacian_f32_gray() {
@@ -208,8 +208,8 @@ mod tests {
             width: 5,
             height: 5,
         };
-        let mut input = Image::<f32, 1>::from_size_val(size, 0.0).unwrap();
-        let mut output = Image::<f32, 1>::from_size_val(size, 0.0).unwrap();
+        let mut input = Image::<f32, 1>::filled(size, 0.0);
+        let mut output = Image::<f32, 1>::filled(size, 0.0);
 
         // 2. Set the center pixel to 1.0 (an "impulse")
         // Kornia layout is HWC, so index is [row, col, channel]
@@ -245,8 +245,8 @@ mod tests {
             width: 3,
             height: 3,
         };
-        let input = Image::<f32, 3>::from_size_val(size, 1.0).unwrap();
-        let mut output = Image::<f32, 3>::from_size_val(size, 0.0).unwrap();
+        let input = Image::<f32, 3>::filled(size, 1.0);
+        let mut output = Image::<f32, 3>::filled(size, 0.0);
 
         // A flat image (all pixels 1.0) should result in 0.0 Laplacian
         let cmd = Laplacian { kernel_size: 1 };
@@ -268,7 +268,7 @@ mod tests {
             width: 9,
             height: 9,
         };
-        let mut input = Image::<f32, 1>::from_size_val(size, 0.0).unwrap();
+        let mut input = Image::<f32, 1>::filled(size, 0.0);
         {
             let mut view = ArrayViewMut3::from_shape((9, 9, 1), input.as_slice_mut()).unwrap();
             for y in 0..9 {
@@ -278,7 +278,7 @@ mod tests {
             }
         }
         for k in [1, 3, 5, 7] {
-            let mut output = Image::<f32, 1>::from_size_val(size, 0.0).unwrap();
+            let mut output = Image::<f32, 1>::filled(size, 0.0);
             apply_laplacian(&input, &mut output, k).unwrap();
             let out_view = ArrayView3::from_shape((9, 9, 1), output.as_slice()).unwrap();
             assert!((out_view[[4, 4, 0]] - 4.0).abs() < 1e-4, "kernel size {k}");
@@ -291,10 +291,10 @@ mod tests {
             width: 9,
             height: 9,
         };
-        let input = Image::<f32, 1>::from_size_val(size, 0.5).unwrap();
+        let input = Image::<f32, 1>::filled(size, 0.5);
         for k in [5, 7] {
             // A stale scratch pad: every pixel must be overwritten.
-            let mut output = Image::<f32, 1>::from_size_val(size, 9.0).unwrap();
+            let mut output = Image::<f32, 1>::filled(size, 9.0);
             apply_laplacian(&input, &mut output, k).unwrap();
             assert!(
                 output.as_slice().iter().all(|v| v.abs() < 1e-6),
@@ -309,8 +309,8 @@ mod tests {
             width: 9,
             height: 9,
         };
-        let input = Image::<f32, 1>::from_size_val(size, 0.0).unwrap();
-        let mut output = Image::<f32, 1>::from_size_val(size, 0.0).unwrap();
+        let input = Image::<f32, 1>::filled(size, 0.0);
+        let mut output = Image::<f32, 1>::filled(size, 0.0);
         for k in [2, 4, 9] {
             assert!(
                 apply_laplacian(&input, &mut output, k).is_err(),
@@ -325,7 +325,7 @@ mod tests {
             width: 5,
             height: 5,
         };
-        let mut input = Image::<f32, 1>::from_size_val(size, 0.0).unwrap();
+        let mut input = Image::<f32, 1>::filled(size, 0.0);
         input.as_slice_mut()[12] = 1.0;
         let mut ctx = PipelineContext::new_from_image_test(input).unwrap();
         let mut cache = GlobalPipelineCache::default();
@@ -346,8 +346,8 @@ mod tests {
             height: 3,
         };
         // Create an RGB impulse at the center
-        let mut input = Image::<f32, 3>::from_size_val(size, 0.0).unwrap();
-        let mut output = Image::<f32, 3>::from_size_val(size, 0.0).unwrap();
+        let mut input = Image::<f32, 3>::filled(size, 0.0);
+        let mut output = Image::<f32, 3>::filled(size, 0.0);
 
         {
             let mut view = ArrayViewMut3::from_shape((3, 3, 3), input.as_slice_mut()).unwrap();

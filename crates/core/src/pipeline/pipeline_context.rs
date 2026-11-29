@@ -9,6 +9,7 @@
 
 use crate::ImageDimensionality;
 use crate::image::Point2d;
+use crate::image::{Image, ImageSize};
 use crate::pipeline::pipeline_cache::KeptImage;
 use crate::pipeline::scope::Scope;
 use crate::{
@@ -18,7 +19,6 @@ use crate::{
 };
 use evanalyzer_cfg::core_types::InternalErrors;
 use evanalyzer_cfg::settings::pipeline_command::CommandCategory;
-use kornia_image::{Image, ImageSize};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -66,7 +66,7 @@ impl PipelineContext {
 
     pub fn new<T: ImageTypeMarker>(
         output_path: PathBuf,
-        size: kornia_image::ImageSize,
+        size: crate::image::ImageSize,
         tile_offset: Point2d,
         plane: ImagePlane,
         image_meta: PipelineImageMeta,
@@ -81,14 +81,8 @@ impl PipelineContext {
             image_meta,
             image: Arc::new(T::create_container(size, tile_offset, plane)?),
             scratch_pad: Arc::new(T::create_container(size, tile_offset, plane)?),
-            segmentation_map: Some(
-                Image::<u32, 1>::new(size, vec![0u32; pixel_count])
-                    .map_err(InternalErrors::from_kornia)?,
-            ),
-            instance_map: Some(
-                Image::<u32, 1>::new(size, vec![0u32; pixel_count])
-                    .map_err(InternalErrors::from_kornia)?,
-            ),
+            segmentation_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
+            instance_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
         })
     }
 
@@ -114,14 +108,8 @@ impl PipelineContext {
             image_meta,
             image,
             scratch_pad: Arc::new(empty_image),
-            segmentation_map: Some(
-                Image::<u32, 1>::new(size, vec![0u32; pixel_count])
-                    .map_err(InternalErrors::from_kornia)?,
-            ),
-            instance_map: Some(
-                Image::<u32, 1>::new(size, vec![0u32; pixel_count])
-                    .map_err(InternalErrors::from_kornia)?,
-            ),
+            segmentation_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
+            instance_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
         })
     }
 
@@ -148,8 +136,7 @@ impl PipelineContext {
                         height: 1,
                     },
                     vec![0.0],
-                )
-                .map_err(InternalErrors::from_kornia)?,
+                )?,
                 tile_offset: Point2d {
                     x: tile.offset_x,
                     y: tile.offset_y,
@@ -166,14 +153,8 @@ impl PipelineContext {
             kept_image: None,
             image: placeholder()?,
             scratch_pad: placeholder()?,
-            segmentation_map: Some(
-                Image::<u32, 1>::new(size, vec![0u32; pixel_count])
-                    .map_err(InternalErrors::from_kornia)?,
-            ),
-            instance_map: Some(
-                Image::<u32, 1>::new(size, vec![0u32; pixel_count])
-                    .map_err(InternalErrors::from_kornia)?,
-            ),
+            segmentation_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
+            instance_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
             image_meta,
         })
     }
@@ -383,8 +364,7 @@ impl PipelineContext {
         {
             let size = self.image.size();
             self.scratch_pad = Arc::new(ImageContainer::U32(ManagedImage {
-                data: Image::new(size, vec![0u32; size.width * size.height])
-                    .map_err(InternalErrors::from_kornia)?,
+                data: Image::new(size, vec![0u32; size.width * size.height])?,
                 tile_offset: self.image.tile_offset(),
                 plane: self.image.plane(),
                 dimensionality: self.image.dimensionality(),
@@ -410,8 +390,7 @@ impl PipelineContext {
         {
             let size = self.image.size();
             self.scratch_pad = Arc::new(ImageContainer::F32Gray(ManagedImage {
-                data: Image::new(size, vec![0f32; size.width * size.height])
-                    .map_err(InternalErrors::from_kornia)?,
+                data: Image::new(size, vec![0f32; size.width * size.height])?,
                 tile_offset: self.image.tile_offset(),
                 plane: self.image.plane(),
                 dimensionality: self.image.dimensionality(),
@@ -427,8 +406,7 @@ impl PipelineContext {
             let size = self.image.size();
             self.scratch_pad = Arc::new(ImageContainer::F32Rgb(ManagedImage {
                 // Three values (R, G, B) per pixel.
-                data: Image::new(size, vec![0f32; size.width * size.height * 3])
-                    .map_err(InternalErrors::from_kornia)?,
+                data: Image::new(size, vec![0f32; size.width * size.height * 3])?,
                 tile_offset: self.image.tile_offset(),
                 plane: self.image.plane(),
                 dimensionality: self.image.dimensionality(),
@@ -506,7 +484,7 @@ impl PipelineContext {
 
     fn prepare_scratch<M: ImageTypeMarker>(
         &self,
-        size: kornia_image::ImageSize,
+        size: crate::image::ImageSize,
         tile_offset: Point2d,
         plane: ImagePlane,
     ) -> Result<Option<M::ImageRef>, InternalErrors> {
@@ -730,14 +708,8 @@ mod tests {
                 kept_image: None,
                 image: Arc::new(image),
                 scratch_pad: Arc::new(empty_image),
-                segmentation_map: Some(
-                    Image::<u32, 1>::new(size, vec![0u32; pixel_count])
-                        .map_err(InternalErrors::from_kornia)?,
-                ),
-                instance_map: Some(
-                    Image::<u32, 1>::new(size, vec![0u32; pixel_count])
-                        .map_err(InternalErrors::from_kornia)?,
-                ),
+                segmentation_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
+                instance_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
                 image_meta: PipelineImageMeta {
                     image_tile_info: crate::ImageTile {
                         offset_x: 0,
@@ -779,14 +751,8 @@ mod tests {
                 kept_image: None,
                 image: Arc::new(image),
                 scratch_pad: Arc::new(empty_image),
-                segmentation_map: Some(
-                    Image::<u32, 1>::new(size, vec![0u32; pixel_count])
-                        .map_err(InternalErrors::from_kornia)?,
-                ),
-                instance_map: Some(
-                    Image::<u32, 1>::new(size, vec![0u32; pixel_count])
-                        .map_err(InternalErrors::from_kornia)?,
-                ),
+                segmentation_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
+                instance_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
                 image_meta: PipelineImageMeta {
                     image_tile_info: crate::ImageTile {
                         offset_x: 0,
@@ -828,14 +794,8 @@ mod tests {
                 kept_image: None,
                 image: Arc::new(image),
                 scratch_pad: Arc::new(empty_image),
-                segmentation_map: Some(
-                    Image::<u32, 1>::new(size, vec![0u32; pixel_count])
-                        .map_err(InternalErrors::from_kornia)?,
-                ),
-                instance_map: Some(
-                    Image::<u32, 1>::new(size, vec![0u32; pixel_count])
-                        .map_err(InternalErrors::from_kornia)?,
-                ),
+                segmentation_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
+                instance_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
                 image_meta: PipelineImageMeta {
                     image_tile_info: crate::ImageTile {
                         offset_x: 0,
@@ -859,7 +819,7 @@ mod tests {
         }
 
         pub fn new_test<T: ImageTypeMarker>(
-            size: kornia_image::ImageSize,
+            size: crate::image::ImageSize,
         ) -> Result<Self, InternalErrors> {
             let pixel_count: usize = size.width * size.height;
             Ok(Self {
@@ -878,14 +838,8 @@ mod tests {
                     Point2d { x: 0, y: 0 },
                     ImagePlane { z: 0, c: 0, t: 0 },
                 )?),
-                segmentation_map: Some(
-                    Image::<u32, 1>::new(size, vec![0u32; pixel_count])
-                        .map_err(InternalErrors::from_kornia)?,
-                ),
-                instance_map: Some(
-                    Image::<u32, 1>::new(size, vec![0u32; pixel_count])
-                        .map_err(InternalErrors::from_kornia)?,
-                ),
+                segmentation_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
+                instance_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
                 image_meta: PipelineImageMeta {
                     image_tile_info: crate::ImageTile {
                         offset_x: 0,
@@ -909,7 +863,7 @@ mod tests {
         }
 
         pub fn new_test_with_offset<T: ImageTypeMarker>(
-            size: kornia_image::ImageSize,
+            size: crate::image::ImageSize,
             full_image_size: ImageSize,
             offset: Point2d,
         ) -> Result<Self, InternalErrors> {
@@ -930,14 +884,8 @@ mod tests {
                     offset,
                     ImagePlane { z: 0, c: 0, t: 0 },
                 )?),
-                segmentation_map: Some(
-                    Image::<u32, 1>::new(size, vec![0u32; pixel_count])
-                        .map_err(InternalErrors::from_kornia)?,
-                ),
-                instance_map: Some(
-                    Image::<u32, 1>::new(size, vec![0u32; pixel_count])
-                        .map_err(InternalErrors::from_kornia)?,
-                ),
+                segmentation_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
+                instance_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
                 image_meta: PipelineImageMeta {
                     image_tile_info: crate::ImageTile {
                         offset_x: 0,

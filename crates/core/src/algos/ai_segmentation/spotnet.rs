@@ -214,7 +214,7 @@ impl ImageAlgorithm for Spotnet {
 mod tests {
     use super::*;
     use crate::image::ManagedImage;
-    use kornia_image::{Image as KorniaImage, ImageSize};
+    use crate::image::{Image as KorniaImage, ImageSize};
 
     fn spotnet(model_path: PathBuf, threshold: f32, reference: SpotReference) -> Spotnet {
         Spotnet {

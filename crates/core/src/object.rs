@@ -11,6 +11,7 @@
 use crate::ImageDimensionality;
 use crate::ImagePlane;
 use crate::ImageTile;
+use crate::image::ImageSize;
 use crate::pipeline::pipeline_cache::GlobalPipelineCache;
 use crate::pipeline::scope::Scope;
 use bitvec::prelude::*;
@@ -21,7 +22,6 @@ use evanalyzer_cfg::{
     settings::object_settings::{ObjectMetricSettings, TrackSettings},
 };
 use indexmap::IndexMap;
-use kornia_image::ImageSize;
 use serde::{Deserialize, Serialize};
 
 /// An object's (or annotation's) intensities over its mask - one
@@ -2150,9 +2150,9 @@ mod tests {
         // sample channel pixel 0 regardless of its actual tile-local position.
         use crate::image::ManagedImage;
         use crate::image::Point2d;
+        use crate::image::{Image, ImageSize};
         use crate::pipeline::pipeline_cache::GlobalPipelineCache;
         use crate::{ImageContainer, ImagePlane};
-        use kornia_image::{Image, ImageSize};
         use std::sync::Arc;
 
         let tile_size = ImageSize {
@@ -2168,7 +2168,7 @@ mod tests {
         intensity[0] = 10.0; // local (0,0)
         intensity[5 * 15 + 7] = 99.0; // local (7,5)
         let channel = Arc::new(ImageContainer::F32Gray(ManagedImage {
-            data: Image::<f32, 1>::from_size_slice(tile_size, &intensity).unwrap(),
+            data: Image::<f32, 1>::new(tile_size, intensity.to_vec()).unwrap(),
             tile_offset: offset,
             plane: Some(ImagePlane { z: 0, c: 0, t: 0 }),
             dimensionality: ImageDimensionality::Planar,
@@ -2212,9 +2212,9 @@ mod tests {
     fn measure_intensities_of_an_empty_object_is_empty() {
         use crate::image::ManagedImage;
         use crate::image::Point2d;
+        use crate::image::{Image, ImageSize};
         use crate::pipeline::pipeline_cache::GlobalPipelineCache;
         use crate::{ImageContainer, ImagePlane};
-        use kornia_image::{Image, ImageSize};
         use std::sync::Arc;
 
         let size = ImageSize {
@@ -2265,10 +2265,10 @@ mod tests {
     #[test]
     fn measure_intensities_of_matches_measuring_one_by_one() {
         use crate::ImageContainer;
+        use crate::image::Image;
         use crate::image::ManagedImage;
         use crate::image::Point2d;
         use crate::pipeline::pipeline_cache::GlobalPipelineCache;
-        use kornia_image::Image;
         use std::sync::Arc;
 
         const SIZE: usize = 400;
@@ -2284,12 +2284,12 @@ mod tests {
                     })
                     .collect();
                 let image = ImageContainer::F32Gray(ManagedImage {
-                    data: Image::<f32, 1>::from_size_slice(
+                    data: Image::<f32, 1>::new(
                         ImageSize {
                             width: w,
                             height: h,
                         },
-                        &samples,
+                        samples.to_vec(),
                     )
                     .unwrap(),
                     tile_offset: Point2d { x: x0, y: y0 },
@@ -2378,9 +2378,9 @@ mod tests {
         // skipped rather than sampled.
         use crate::image::ManagedImage;
         use crate::image::Point2d;
+        use crate::image::{Image, ImageSize};
         use crate::pipeline::pipeline_cache::GlobalPipelineCache;
         use crate::{ImageContainer, ImagePlane};
-        use kornia_image::{Image, ImageSize};
         use std::sync::Arc;
 
         let tile_size = ImageSize {
@@ -2394,7 +2394,7 @@ mod tests {
         let mut intensity = vec![7.0f32; 15 * 20];
         intensity[5 * 15 + 7] = 99.0; // tile-local (7,5)
         let channel = Arc::new(ImageContainer::F32Gray(ManagedImage {
-            data: Image::<f32, 1>::from_size_slice(tile_size, &intensity).unwrap(),
+            data: Image::<f32, 1>::new(tile_size, intensity.to_vec()).unwrap(),
             tile_offset: offset,
             plane: Some(ImagePlane { z: 0, c: 0, t: 0 }),
             dimensionality: ImageDimensionality::Planar,
@@ -2969,10 +2969,10 @@ mod tests {
     #[test]
     fn measure_intensities_of_large_fractional_objects_reads_their_pixels_again() {
         use crate::ImageContainer;
+        use crate::image::Image;
         use crate::image::ManagedImage;
         use crate::image::Point2d;
         use crate::pipeline::pipeline_cache::GlobalPipelineCache;
-        use kornia_image::Image;
         use std::sync::Arc;
 
         const SIZE: usize = 600;
@@ -2989,7 +2989,7 @@ mod tests {
                 height: TILE,
             };
             let image = ImageContainer::F32Gray(ManagedImage {
-                data: Image::<f32, 1>::from_size_slice(size, &samples).unwrap(),
+                data: Image::<f32, 1>::new(size, samples.to_vec()).unwrap(),
                 tile_offset: Point2d { x: x0, y: y0 },
                 plane: None,
                 dimensionality: ImageDimensionality::Planar,

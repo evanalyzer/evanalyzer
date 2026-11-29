@@ -37,11 +37,11 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::image::ImageSize;
 use bitvec::prelude::{BitVec, Lsb0};
 use evanalyzer_cfg::core_types::{
     CitationMetadata, InternalErrors, ObjectClass, ObjectId, SizeUnits,
 };
-use kornia_image::ImageSize;
 use macros::CommandsMeta;
 
 use crate::{

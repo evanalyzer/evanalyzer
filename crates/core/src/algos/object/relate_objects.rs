@@ -200,11 +200,11 @@ impl RelateObjects {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::image::ImageSize;
     use crate::object::ObjectInit;
     use crate::pipeline::pipeline::PipelineImageMeta;
     use crate::pipeline::scope::Scope;
     use bitvec::prelude::*;
-    use kornia_image::ImageSize;
 
     const CELL: ObjectClass = ObjectClass::Global(1);
     const SPOT: ObjectClass = ObjectClass::Global(2);

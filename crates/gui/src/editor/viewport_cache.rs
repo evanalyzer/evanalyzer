@@ -12,6 +12,7 @@ use crate::editor::view_channel::{Samples, ViewChannel};
 use crate::editor::viewport_controller::ViewportState;
 use crate::helper::size_formater::BYTES_PER_MB;
 use clru::{CLruCache, WeightScale};
+use evanalyzer_app::images::Image;
 use evanalyzer_app::images::ImageChannel;
 use evanalyzer_app::images::ImageContainer;
 use evanalyzer_app::images::ImageSource;
@@ -24,7 +25,6 @@ use evanalyzer_cfg::core_types::ImageDimensionality;
 use evanalyzer_cfg::core_types::InternalErrors;
 use evanalyzer_cfg::core_types::{ImageTile, ZProjection};
 use evanalyzer_cfg::settings::images_settings::ZStackHandling;
-use kornia_image::Image;
 use log::error;
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap};
@@ -929,7 +929,7 @@ fn overview_samples(
         ));
     }
     let (out_w, out_h) = (full_w.div_ceil(step), full_h.div_ceil(step));
-    let size = kornia_image::ImageSize {
+    let size = evanalyzer_app::images::ImageSize {
         width: out_w,
         height: out_h,
     };
@@ -961,7 +961,7 @@ fn overview_samples(
                 })?;
             Ok(ImageChannel {
                 image: Arc::new(ImageContainer::F32Gray(ManagedImage {
-                    data: Image::<f32, 1>::new(size, out).map_err(InternalErrors::from_kornia)?,
+                    data: Image::<f32, 1>::new(size, out)?,
                     tile_offset: Point2d { x: 0, y: 0 },
                     plane: None,
                     dimensionality: ImageDimensionality::Planar,
@@ -1084,7 +1084,7 @@ pub(crate) fn read_subsampled(
         }
     }
 
-    let size = kornia_image::ImageSize {
+    let size = evanalyzer_app::images::ImageSize {
         width: out_w,
         height: out_h,
     };
@@ -1099,14 +1099,14 @@ pub(crate) fn read_subsampled(
             let plane = channel.image.plane();
             let image = if n == 3 {
                 ImageContainer::F32Rgb(ManagedImage {
-                    data: Image::<f32, 3>::new(size, data).map_err(InternalErrors::from_kornia)?,
+                    data: Image::<f32, 3>::new(size, data)?,
                     tile_offset,
                     plane,
                     dimensionality: ImageDimensionality::Planar,
                 })
             } else {
                 ImageContainer::F32Gray(ManagedImage {
-                    data: Image::<f32, 1>::new(size, data).map_err(InternalErrors::from_kornia)?,
+                    data: Image::<f32, 1>::new(size, data)?,
                     tile_offset,
                     plane,
                     dimensionality: ImageDimensionality::Planar,
@@ -1547,7 +1547,7 @@ fn crop_columns(
     for row in src.chunks_exact(size.width * n) {
         data.extend_from_slice(&row[first * n..(first + width) * n]);
     }
-    let new_size = kornia_image::ImageSize {
+    let new_size = evanalyzer_app::images::ImageSize {
         width,
         height: size.height,
     };
@@ -1559,14 +1559,14 @@ fn crop_columns(
     let plane = channel.image.plane();
     let image = if n == 3 {
         ImageContainer::F32Rgb(ManagedImage {
-            data: Image::<f32, 3>::new(new_size, data).map_err(InternalErrors::from_kornia)?,
+            data: Image::<f32, 3>::new(new_size, data)?,
             tile_offset,
             plane,
             dimensionality: ImageDimensionality::Planar,
         })
     } else {
         ImageContainer::F32Gray(ManagedImage {
-            data: Image::<f32, 1>::new(new_size, data).map_err(InternalErrors::from_kornia)?,
+            data: Image::<f32, 1>::new(new_size, data)?,
             tile_offset,
             plane,
             dimensionality: ImageDimensionality::Planar,
@@ -1677,13 +1677,12 @@ fn assemble_channel(
                 }
             }
             let image = Image::<f32, 1>::new(
-                kornia_image::ImageSize {
+                evanalyzer_app::images::ImageSize {
                     width: out_w,
                     height: out_h,
                 },
                 out,
-            )
-            .map_err(InternalErrors::from_kornia)?;
+            )?;
             Samples::Image(Arc::new(ImageContainer::F32Gray(ManagedImage {
                 data: image,
                 tile_offset: first.tile_offset,
@@ -1728,7 +1727,7 @@ pub(crate) fn scale_image(
     new_w: usize,
     new_h: usize,
 ) -> Result<Vec<ImageChannel>, InternalErrors> {
-    let new_size = kornia_image::ImageSize {
+    let new_size = evanalyzer_app::images::ImageSize {
         width: new_w as usize,
         height: new_h as usize,
     };
@@ -1738,9 +1737,10 @@ pub(crate) fn scale_image(
         .map(|channel| {
             let resized_container = match &*channel.image {
                 ImageContainer::F32Gray(img) => {
-                    let mut dst =
-                        Image::<f32, 1>::new(new_size, vec![0.0; new_size.width * new_size.height])
-                            .map_err(InternalErrors::from_kornia)?;
+                    let mut dst = Image::<f32, 1>::new(
+                        new_size,
+                        vec![0.0; new_size.width * new_size.height],
+                    )?;
 
                     evanalyzer_app::images::resize_nearest(img, &mut dst)?;
                     Ok::<ImageContainer, InternalErrors>(ImageContainer::F32Gray(ManagedImage {
@@ -1754,8 +1754,7 @@ pub(crate) fn scale_image(
                     let mut dst = Image::<f32, 3>::new(
                         new_size,
                         vec![0.0; new_size.width * new_size.height * 3],
-                    )
-                    .map_err(InternalErrors::from_kornia)?;
+                    )?;
 
                     evanalyzer_app::images::resize_nearest(img, &mut dst)?;
 
@@ -1800,9 +1799,9 @@ pub fn to_z_projection(z_handling: ZStackHandling) -> ZProjection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use evanalyzer_app::images::ImageSize;
     use evanalyzer_app::images::Point2d;
     use evanalyzer_cfg::core_types::ImagePlane;
-    use kornia_image::ImageSize;
 
     /// The image the tests' tiles are of.
     fn test_image() -> Arc<PathBuf> {

@@ -91,8 +91,8 @@ impl ImageAlgorithm for EdgeDetectionSobel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kornia_image::Image;
-    use kornia_image::ImageSize;
+    use crate::image::Image;
+    use crate::image::ImageSize;
 
     #[test]
     fn test_sobel_vertical_edge() {
@@ -142,12 +142,12 @@ mod tests {
     fn test_sobel_format_mismatch_error() {
         // 1. Create a 5x5 RGB image (Unsupported input type for Sobel)
         let image_data = vec![0.0f32; 25 * 3];
-        let input_img = Image::<f32, 3>::from_size_slice(
+        let input_img = Image::<f32, 3>::new(
             ImageSize {
                 width: 5,
                 height: 5,
             },
-            &image_data,
+            image_data.to_vec(),
         )
         .expect("Failed to create RGB test image");
 

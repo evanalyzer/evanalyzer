@@ -7,6 +7,7 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
+use crate::image::ImageSize;
 use crate::pipeline::pipeline_cache::KeptImage;
 use crate::pipeline::scope::Scope;
 use crate::{
@@ -23,7 +24,6 @@ use evanalyzer_cfg::core_types::{
     StepId,
 };
 use evanalyzer_cfg::settings::pipeline_command::CommandCategory;
-use kornia_image::ImageSize;
 use log::info;
 use std::sync::Arc;
 use std::{path::PathBuf, time::Instant};
@@ -408,13 +408,13 @@ mod tests {
     use crate::ImageDimensionality;
     use crate::algos::ExecutionScope;
     use crate::image::Point2d;
+    use crate::image::{Image, ImageSize};
     use crate::{
         ManagedImage, Object,
         algos::{ExtractObjects, Voronoi},
         pipeline::pipeline_cache::GlobalImageMeta,
     };
     use evanalyzer_cfg::core_types::{CitationMetadata, ImageAddress, ObjectClass, SizeUnits};
-    use kornia_image::{Image, ImageSize};
 
     /// Test-only stand-in for real segmentation (Threshold + ConnectedComponents):
     /// stamps one rectangular object - at tile-local coordinates - directly into

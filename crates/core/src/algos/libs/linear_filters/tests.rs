@@ -12,7 +12,7 @@
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
 use super::*;
-use kornia_image::ImageSize;
+use crate::image::ImageSize;
 
 const SIZES: [(usize, usize); 10] = [
     (1, 1),
@@ -53,14 +53,13 @@ fn image<const C: usize>(w: usize, h: usize, seed: u64) -> Image<f32, C> {
 }
 
 fn zeros<const C: usize>(w: usize, h: usize) -> Image<f32, C> {
-    Image::from_size_val(
+    Image::filled(
         ImageSize {
             width: w,
             height: h,
         },
         0.0,
     )
-    .unwrap()
 }
 
 fn assert_bits_eq(a: &[f32], b: &[f32], what: &str) {

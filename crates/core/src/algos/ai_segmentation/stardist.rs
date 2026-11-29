@@ -177,7 +177,7 @@ impl ImageAlgorithm for Stardist {
 #[allow(clippy::erasing_op, clippy::identity_op)]
 mod tests {
     use super::*;
-    use kornia_image::{Image, ImageSize};
+    use crate::image::{Image, ImageSize};
 
     fn stardist(probability_threshold: f32, nms_threshold: f32) -> Stardist {
         Stardist {

@@ -263,6 +263,7 @@ impl ImageAlgorithm for ObjectMath {
 mod tests {
     use super::*;
     use crate::image::Point2d;
+    use crate::image::{Image, ImageSize};
     use crate::pipeline::scope::Scope;
     use crate::{
         ImageContainer, ImagePlane, ImageTile, ManagedImage,
@@ -274,7 +275,6 @@ mod tests {
         },
     };
     use bitvec::prelude::*;
-    use kornia_image::{Image, ImageSize};
 
     const ID_A: u128 = 100_000;
 

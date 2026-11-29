@@ -2334,8 +2334,8 @@ mod tests {
     /// An active high-res frame: one 4x4 channel of `value`, drawn 2x
     /// magnified at (10, 20).
     fn seed_high_res_frame(controller: &ViewportImageController, value: f32) {
-        let image = kornia_image::Image::<f32, 1>::new(
-            kornia_image::ImageSize {
+        let image = evanalyzer_app::images::Image::<f32, 1>::new(
+            evanalyzer_app::images::ImageSize {
                 width: 4,
                 height: 4,
             },
@@ -2439,8 +2439,8 @@ mod tests {
     #[test]
     fn a_colour_image_shows_red_green_and_blue() {
         let (ui, _, controller) = attached();
-        let image = kornia_image::Image::<f32, 3>::new(
-            kornia_image::ImageSize {
+        let image = evanalyzer_app::images::Image::<f32, 3>::new(
+            evanalyzer_app::images::ImageSize {
                 width: 4,
                 height: 4,
             },
@@ -2544,8 +2544,8 @@ mod tests {
                 let values: Vec<f32> = (0..side * side)
                     .map(|i| ((i * (c + 7)) % 65536) as f32 / 65535.0)
                     .collect();
-                let image = kornia_image::Image::<f32, 1>::new(
-                    kornia_image::ImageSize {
+                let image = evanalyzer_app::images::Image::<f32, 1>::new(
+                    evanalyzer_app::images::ImageSize {
                         width: side,
                         height: side,
                     },

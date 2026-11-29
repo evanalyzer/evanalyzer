@@ -10,10 +10,10 @@
 use crate::ImageDimensionality;
 use crate::algos::libs::linear_filters::spatial_gradient;
 use crate::algos::{ExecutionScope, ImageAlgorithm, PipelineContext};
+use crate::image::Image;
 use crate::image::{ImageContainer, ManagedImage, PixelSizes};
 use crate::pipeline::pipeline_cache::GlobalPipelineCache;
 use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors};
-use kornia_image::Image;
 use macros::CommandsMeta;
 use std::sync::Arc;
 
@@ -132,24 +132,24 @@ fn process_f32_gray(
             size.width, size.height
         )));
     }
-    let new = || Image::<f32, 1>::from_size_val(size, 0.0).map_err(InternalErrors::from_kornia);
+    let new = || Image::<f32, 1>::filled(size, 0.0);
 
     // First order gradients, then the second order ones from them: Ixx = d/dx
     // of dx, Ixy = d/dy of dx, Iyy = d/dy of dy - each derivative only
     // computed where it is used, a gradient freed as soon as it isn't.
-    let mut dx = new()?;
-    let mut dy = new()?;
+    let mut dx = new();
+    let mut dy = new();
     spatial_gradient(img, Some(&mut dx), Some(&mut dy))?;
-    let mut dxx = new()?;
-    let mut dxy = new()?;
+    let mut dxx = new();
+    let mut dxy = new();
     spatial_gradient(&dx, Some(&mut dxx), Some(&mut dxy))?;
     drop(dx);
-    let mut dyy = new()?;
+    let mut dyy = new();
     spatial_gradient(&dy, None, Some(&mut dyy))?;
     drop(dy);
 
     // Compute Feature Maps
-    let mut output = new()?;
+    let mut output = new();
     let out_slice = output.as_slice_mut();
     let s_xx = dxx.as_slice();
     let s_yy = dyy.as_slice();
@@ -189,8 +189,8 @@ fn process_f32_gray(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::image::ImageSize;
     use crate::pipeline::{pipeline::PipelineImageMeta, pipeline_cache::GlobalPipelineCache};
-    use kornia_image::ImageSize;
     use std::path::PathBuf;
 
     #[test]
@@ -200,7 +200,7 @@ mod tests {
         data[55] = 1.0;
 
         let img = Image::new(
-            kornia_image::ImageSize {
+            crate::image::ImageSize {
                 width: 10,
                 height: 10,
             },
@@ -226,14 +226,13 @@ mod tests {
     #[test]
     fn test_hessian_format_mismatch_error() {
         // 1. Setup: Create a 5x5 RGB image (Unsupported)
-        let img = Image::<f32, 3>::from_size_val(
-            kornia_image::ImageSize {
+        let img = Image::<f32, 3>::filled(
+            crate::image::ImageSize {
                 width: 5,
                 height: 5,
             },
             0.0,
-        )
-        .unwrap();
+        );
 
         let mut ctx = PipelineContext::new_from_image(
             PathBuf::default(),
@@ -288,7 +287,7 @@ mod tests {
         data[4 * 7 + 3] = 0.5;
 
         let img = Image::new(
-            kornia_image::ImageSize {
+            crate::image::ImageSize {
                 width: 7,
                 height: 7,
             },
@@ -335,7 +334,7 @@ mod tests {
     #[test]
     fn zero_width_image_returns_error_instead_of_panicking() {
         let img = Image::<f32, 1>::new(
-            kornia_image::ImageSize {
+            crate::image::ImageSize {
                 width: 0,
                 height: 5,
             },

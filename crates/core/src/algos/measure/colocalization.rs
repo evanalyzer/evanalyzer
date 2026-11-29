@@ -1414,6 +1414,7 @@ mod tests {
     use crate::algos::{
         ImageAlgorithm, MeasureImageColocalization, MeasureObjectColocalization, PipelineContext,
     };
+    use crate::image::{Image, ImageSize};
     use crate::image::{ManagedImage, Point2d};
     use crate::object::ObjectInit;
     use crate::pipeline::pipeline::PipelineImageMeta;
@@ -1421,7 +1422,6 @@ mod tests {
     use crate::pipeline::scope::Scope;
     use bitvec::prelude::*;
     use evanalyzer_cfg::core_types::{MeasurementTarget, ObjectClass, ObjectId};
-    use kornia_image::{Image, ImageSize};
 
     const CELL: ObjectClass = ObjectClass::Global(1);
 
@@ -1602,12 +1602,12 @@ mod tests {
                 };
                 for channel in [0, 1] {
                     let image = ImageContainer::F32Gray(ManagedImage {
-                        data: Image::<f32, 1>::from_size_slice(
+                        data: Image::<f32, 1>::new(
                             ImageSize {
                                 width: w,
                                 height: h,
                             },
-                            &samples,
+                            samples.to_vec(),
                         )
                         .unwrap(),
                         tile_offset: Point2d { x: tx, y: ty },
@@ -1652,7 +1652,7 @@ mod tests {
                     height: case.height,
                 };
                 let image = ImageContainer::F32Gray(ManagedImage {
-                    data: Image::<f32, 1>::from_size_slice(size, &samples).unwrap(),
+                    data: Image::<f32, 1>::new(size, samples.to_vec()).unwrap(),
                     tile_offset: Point2d { x: x0, y: 0 },
                     plane: None,
                     dimensionality: ImageDimensionality::Planar,
@@ -1854,12 +1854,12 @@ mod tests {
                 height: 10,
             };
             let image = ImageContainer::F32Gray(ManagedImage {
-                data: Image::<f32, 1>::from_size_slice(
+                data: Image::<f32, 1>::new(
                     ImageSize {
                         width: 10,
                         height: 10,
                     },
-                    &[0.0; 100],
+                    vec![0.0; 100],
                 )
                 .unwrap(),
                 tile_offset: Point2d { x, y },
@@ -2129,7 +2129,7 @@ mod tests {
         cache.image_meta.nr_of_bits = 8;
         let add = |cache: &mut GlobalPipelineCache, channel, x: usize, width, values: Vec<f32>| {
             let image = ImageContainer::F32Gray(ManagedImage {
-                data: Image::<f32, 1>::from_size_slice(ImageSize { width, height: 9 }, &values)
+                data: Image::<f32, 1>::new(ImageSize { width, height: 9 }, values.to_vec())
                     .unwrap(),
                 tile_offset: Point2d { x, y: 0 },
                 plane: None,
@@ -2213,12 +2213,12 @@ mod tests {
                     .flat_map(|y| (x0..x0 + half).map(move |x| values[y * size + x]))
                     .collect();
                 let image = ImageContainer::F32Gray(ManagedImage {
-                    data: Image::<f32, 1>::from_size_slice(
+                    data: Image::<f32, 1>::new(
                         ImageSize {
                             width: half,
                             height: half,
                         },
-                        &samples,
+                        samples.to_vec(),
                     )
                     .unwrap(),
                     tile_offset: Point2d { x: x0, y: y0 },

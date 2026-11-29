@@ -2184,8 +2184,8 @@ mod breakpoint_state_tests {
     use crate::editor::test_support::test_ui_state;
     use evanalyzer_app::images::ManagedImage;
     use evanalyzer_app::images::Point2d;
+    use evanalyzer_app::images::{Image, ImageSize};
     use evanalyzer_cfg::core_types::ImageDimensionality;
-    use kornia_image::{Image, ImageSize};
 
     fn make_controller() -> ViewportController {
         let ui_state = test_ui_state();

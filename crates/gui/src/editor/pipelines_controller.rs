@@ -12557,7 +12557,7 @@ mod tests {
     }
 
     /// The picker names what a command takes in RAM: a filter per analysis
-    /// thread (Hessian: 28 bytes per pixel - 448 MB on a slide's 4096²
+    /// thread (Hessian: 16 bytes per pixel - 256 MB on a slide's 4096²
     /// tiles, no image shown), a command working in the analysis' own
     /// buffers next to none, a whole-image command that it doesn't grow
     /// with the image.
@@ -12574,7 +12574,7 @@ mod tests {
         let picker = ui.global::<CommandPickerState>();
         picker.invoke_select(id("Hessian"));
         let ram = picker.get_detail().ram.to_string();
-        assert!(ram.contains("448 MB per analysis thread"), "{ram}");
+        assert!(ram.contains("256 MB per analysis thread"), "{ram}");
         assert!(ram.contains("4096 × 4096"), "{ram}");
         picker.invoke_select(id("Threshold"));
         let ram = picker.get_detail().ram.to_string();

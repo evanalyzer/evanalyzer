@@ -579,10 +579,10 @@ mod tests {
     fn training_and_the_pipeline_step_compute_the_same_features() {
         use crate::algos::ai_object_features_of as features_of;
         use crate::image::ImageReader;
+        use crate::image::ImageSize;
         use crate::pipeline::pipeline_cache::GlobalPipelineCache;
         use bitvec::prelude::{BitVec, Lsb0};
         use evanalyzer_cfg::core_types::{ImagePlane, ImageTile};
-        use kornia_image::ImageSize;
 
         let path = std::path::PathBuf::from(concat!(
             env!("CARGO_MANIFEST_DIR"),

@@ -7,7 +7,7 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
-use kornia_image::Image;
+use crate::image::Image;
 
 pub trait ImageDebugExt {
     fn print_window(&self);

@@ -9,9 +9,9 @@
 //! Behaves as ImageJ 1.x (public domain, https://imagej.net/ij/disclaimer.html).
 
 use crate::algos::{ExecutionScope, GlobalPipelineCache, ImageAlgorithm, PipelineContext};
+use crate::image::Image;
 use crate::image::ImageContainer;
 use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors};
-use kornia_image::Image;
 use macros::CommandsMeta;
 use std::sync::Arc;
 
@@ -312,7 +312,7 @@ mod tests {
     use crate::{image::PixelSizes, pipeline::pipeline::PipelineImageMeta};
 
     use super::*;
-    use kornia_image::{Image, ImageSize};
+    use crate::image::{Image, ImageSize};
 
     #[test]
     fn test_enhance_contrast_stretch() {
@@ -419,14 +419,13 @@ mod tests {
     #[test]
     fn test_enhance_contrast_format_mismatch_error() {
         // 1. Create a U32 image (Unsupported type)
-        let img = Image::<u32, 1>::from_size_val(
+        let img = Image::<u32, 1>::filled(
             ImageSize {
                 width: 5,
                 height: 5,
             },
             0,
-        )
-        .unwrap();
+        );
 
         // 2. Initialize Context with U32 image
         let mut ctx = PipelineContext::new_from_u32_image_test(img).unwrap();

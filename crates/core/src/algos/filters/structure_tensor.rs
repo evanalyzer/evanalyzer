@@ -8,6 +8,7 @@
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
 use crate::algos::libs::linear_filters::{gaussian_blur, spatial_gradient};
+use crate::image::Image;
 use crate::pipeline::pipeline_cache::GlobalPipelineCache;
 use crate::{
     algos::{ExecutionScope, ImageAlgorithm},
@@ -15,7 +16,6 @@ use crate::{
     pipeline::pipeline_context::PipelineContext,
 };
 use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors};
-use kornia_image::Image;
 use macros::CommandsMeta;
 use rayon::iter::IntoParallelRefMutIterator;
 use rayon::prelude::*;
@@ -111,22 +111,17 @@ impl ImageAlgorithm for StructureTensor {
         }
 
         // Compute gradients
-        let mut gx = Image::<f32, 1>::new(size, vec![0.0; size.width * size.height])
-            .map_err(InternalErrors::from_kornia)?;
+        let mut gx = Image::<f32, 1>::new(size, vec![0.0; size.width * size.height])?;
 
-        let mut gy = Image::<f32, 1>::new(size, vec![0.0; size.width * size.height])
-            .map_err(InternalErrors::from_kornia)?;
+        let mut gy = Image::<f32, 1>::new(size, vec![0.0; size.width * size.height])?;
         spatial_gradient(&input, Some(&mut gx), Some(&mut gy))?;
 
         // Structure tensor components
         // Pre-allocate the images directly (no intermediate temp vectors)
         let size = gx.size();
-        let mut jxx = Image::<f32, 1>::new(size, vec![0.0; size.width * size.height])
-            .map_err(InternalErrors::from_kornia)?;
-        let mut jyy = Image::<f32, 1>::new(size, vec![0.0; size.width * size.height])
-            .map_err(InternalErrors::from_kornia)?;
-        let mut jxy = Image::<f32, 1>::new(size, vec![0.0; size.width * size.height])
-            .map_err(InternalErrors::from_kornia)?;
+        let mut jxx = Image::<f32, 1>::new(size, vec![0.0; size.width * size.height])?;
+        let mut jyy = Image::<f32, 1>::new(size, vec![0.0; size.width * size.height])?;
+        let mut jxy = Image::<f32, 1>::new(size, vec![0.0; size.width * size.height])?;
 
         // Use Rayon to compute all three components in parallel across all CPU cores
         // This is cache-friendly because dx/dy are read once and stay in L1/L2 cache
@@ -241,7 +236,7 @@ impl ImageAlgorithm for StructureTensor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kornia_image::{Image, ImageSize};
+    use crate::image::{Image, ImageSize};
 
     #[test]
     fn test_structure_tensor_edge_detection() -> Result<(), Box<dyn std::error::Error>> {
@@ -407,14 +402,13 @@ mod tests {
 
     #[test]
     fn execute_returns_format_mismatch_for_an_unsupported_image_type() {
-        let img = Image::<u32, 1>::from_size_val(
+        let img = Image::<u32, 1>::filled(
             ImageSize {
                 width: 5,
                 height: 5,
             },
             0,
-        )
-        .unwrap();
+        );
         let mut ctx = PipelineContext::new_from_u32_image_test(img).unwrap();
         let mut cache = GlobalPipelineCache::default();
         let algo = StructureTensor {

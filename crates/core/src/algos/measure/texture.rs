@@ -677,6 +677,7 @@ mod tests {
     use crate::algos::{
         ImageAlgorithm, MeasureImageTexture, MeasureObjectTexture, PipelineContext,
     };
+    use crate::image::{Image, ImageSize};
     use crate::image::{ManagedImage, Point2d};
     use crate::object::ObjectInit;
     use crate::pipeline::pipeline::PipelineImageMeta;
@@ -684,7 +685,6 @@ mod tests {
     use crate::pipeline::scope::Scope;
     use bitvec::prelude::*;
     use evanalyzer_cfg::core_types::{MeasurementTarget, ObjectClass, ObjectId};
-    use kornia_image::{Image, ImageSize};
 
     const CELL: ObjectClass = ObjectClass::Global(1);
 
@@ -717,7 +717,7 @@ mod tests {
                 height: case.height,
             };
             let image = ImageContainer::F32Gray(ManagedImage {
-                data: Image::<f32, 1>::from_size_slice(size, &samples).unwrap(),
+                data: Image::<f32, 1>::new(size, samples.to_vec()).unwrap(),
                 tile_offset: Point2d { x: x0, y: 0 },
                 plane: None,
                 dimensionality: ImageDimensionality::Planar,
@@ -885,7 +885,7 @@ mod tests {
                     height: y1 - y0,
                 };
                 let image = ImageContainer::F32Gray(ManagedImage {
-                    data: Image::<f32, 1>::from_size_slice(size, &samples).unwrap(),
+                    data: Image::<f32, 1>::new(size, samples.to_vec()).unwrap(),
                     tile_offset: Point2d { x: x0, y: y0 },
                     plane: None,
                     dimensionality: ImageDimensionality::Planar,
@@ -1000,7 +1000,7 @@ mod tests {
     ) {
         let samples: Vec<f32> = levels.iter().map(|l| *l as f32 / 255.0).collect();
         let image = ImageContainer::F32Gray(ManagedImage {
-            data: Image::<f32, 1>::from_size_slice(ImageSize { width, height }, &samples).unwrap(),
+            data: Image::<f32, 1>::new(ImageSize { width, height }, samples.to_vec()).unwrap(),
             tile_offset: Point2d { x, y },
             plane: None,
             dimensionality: ImageDimensionality::Planar,
@@ -1162,12 +1162,12 @@ mod tests {
                 })
                 .collect();
             let image = ImageContainer::F32Gray(ManagedImage {
-                data: Image::<f32, 1>::from_size_slice(
+                data: Image::<f32, 1>::new(
                     ImageSize {
                         width: half,
                         height: half,
                     },
-                    &samples,
+                    samples.to_vec(),
                 )
                 .unwrap(),
                 tile_offset: Point2d { x: x0, y: y0 },
@@ -1333,7 +1333,7 @@ mod tests {
                     height: tile,
                 };
                 let image = ImageContainer::F32Gray(ManagedImage {
-                    data: Image::<f32, 1>::from_size_slice(size, &samples).unwrap(),
+                    data: Image::<f32, 1>::new(size, samples.to_vec()).unwrap(),
                     tile_offset: Point2d { x: tx, y: ty },
                     plane: None,
                     dimensionality: ImageDimensionality::Planar,

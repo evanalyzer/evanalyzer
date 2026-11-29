@@ -26,8 +26,8 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
+use crate::image::Image;
 use evanalyzer_cfg::core_types::InternalErrors;
-use kornia_image::Image;
 use rayon::prelude::*;
 
 #[cfg(test)]

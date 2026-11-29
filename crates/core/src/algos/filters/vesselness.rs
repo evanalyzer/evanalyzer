@@ -434,7 +434,7 @@ fn vesselness_at_scale(
 mod tests {
     use super::*;
     use crate::F32Gray;
-    use kornia_image::ImageSize;
+    use crate::image::ImageSize;
 
     const SIDE: usize = 64;
 

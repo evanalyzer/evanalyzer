@@ -83,7 +83,6 @@ const ALLOWED: &[&str] = &[
     "MeasurementInfo::profile",
     "ParameterDef::in_section",
     // An error with its context.
-    "InternalErrors::from_kornia",
     "InternalErrors::in_step",
     "InternalErrors::in_image",
     "InternalErrors::step",

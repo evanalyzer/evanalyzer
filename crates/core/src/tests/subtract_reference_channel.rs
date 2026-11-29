@@ -21,13 +21,13 @@ use crate::algos::{
     Alignment, Background, EstimationScope, Factor, ImageAlgorithm, Interpolation, OutputImage,
     Padding, Saturation, Sharpness, SubtractReferenceChannel,
 };
+use crate::image::{Image, ImageSize};
 use crate::image::{ImageContainer, ManagedImage};
 use crate::pipeline::pipeline_cache::{CacheAddress, GlobalPipelineCache};
 use crate::pipeline::pipeline_context::PipelineContext;
 use crate::pipeline::pipeline_measure::MeasurementValues;
 use evanalyzer_cfg::core_types::{ImageChannelIdx, InternalErrors};
 use evanalyzer_cfg::settings::pipeline_command_settings::SubtractReferenceChannelSettings;
-use kornia_image::{Image, ImageSize};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 

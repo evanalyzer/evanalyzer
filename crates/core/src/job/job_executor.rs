@@ -7,6 +7,7 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
+use crate::image::ImageSize;
 use crate::pipeline::pipeline_measure::combine_tile_measurements;
 use crate::pipeline::scope::Scope;
 use crate::{
@@ -38,7 +39,6 @@ use evanalyzer_cfg::{
     },
 };
 use indexmap::IndexMap;
-use kornia_image::ImageSize;
 use log::{debug, info, warn};
 use rayon::prelude::*;
 use std::{
@@ -4006,7 +4006,7 @@ mod full_run_integration_tests {
         };
         let marker = |value: f32| {
             Arc::new(ImageContainer::new_f32_gray_from_image_test(
-                kornia_image::Image::new(
+                crate::image::Image::new(
                     ImageSize {
                         width: 1,
                         height: 1,
@@ -5371,12 +5371,12 @@ mod tile_merge_end_to_end_tests {
         ConnectedComponents, Connectivity, ExtractObjects, Threshold, ThresholdEntry,
         ThresholdMethod, ThresholdValueSource,
     };
+    use crate::image::Image;
     use crate::image::Point2d;
     use crate::image::{ImageContainer, ManagedImage};
     use crate::pipeline::image_cache::ImageCache;
     use crate::pipeline::pipeline::CorePipelineSettings;
     use evanalyzer_cfg::core_types::{ObjectClass, PixelUnits, SegmentationClass, SizeUnits};
-    use kornia_image::Image;
 
     fn threshold_connected_components_extract_pipeline() -> Pipeline {
         let mut pipeline = Pipeline::new(

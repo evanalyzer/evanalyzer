@@ -103,19 +103,19 @@ impl ImageAlgorithm for GaussianBlur {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kornia_image::{Image, ImageSize};
+    use crate::image::{Image, ImageSize};
 
     #[test]
     fn test_blur_execution() {
         // 1. Create a simple 5x5 grayscale image with a white dot in the middle
         let mut image_data = vec![0.0f32; 25];
         image_data[12] = 1.0; // Central pixel is white
-        let input_img = Image::<f32, 1>::from_size_slice(
+        let input_img = Image::<f32, 1>::new(
             ImageSize {
                 width: 5,
                 height: 5,
             },
-            &image_data,
+            image_data.to_vec(),
         )
         .expect("Failed to create test image");
 
@@ -137,8 +137,8 @@ mod tests {
         // After a blur, the center pixel (1.0) should be smaller (spread out),
         // and the surrounding pixels should no longer be 0.0.
         if let ImageContainer::F32Gray(output) = ctx.image.as_ref() {
-            let center_pixel = output.get_pixel(2, 2, 0).map(|&v| v).unwrap();
-            let edge_pixel = output.get_pixel(0, 0, 0).map(|&v| v).unwrap();
+            let center_pixel = output.pixel(2, 2)[0];
+            let edge_pixel = output.pixel(0, 0)[0];
 
             assert!(center_pixel < 1.0, "Center pixel should have decreased");
             assert!(center_pixel > 0.0, "Center pixel should still have value");
@@ -149,7 +149,7 @@ mod tests {
 
             // Since it's a 3x3 kernel on a 5x5 image, (0,0) might still be 0,
             // but pixels adjacent to the center will definitely change.
-            let neighbor_pixel = output.get_pixel(2, 1, 0).map(|&v| v).unwrap();
+            let neighbor_pixel = output.pixel(2, 1)[0];
             assert!(
                 neighbor_pixel > 0.0,
                 "Neighbor pixel should have gained value"
@@ -168,12 +168,12 @@ mod tests {
         image_data[37] = 1.0; // G
         image_data[38] = 1.0; // B
 
-        let input_img = Image::<f32, 3>::from_size_slice(
+        let input_img = Image::<f32, 3>::new(
             ImageSize {
                 width: 5,
                 height: 5,
             },
-            &image_data,
+            image_data.to_vec(),
         )
         .expect("Failed to create RGB test image");
 
@@ -192,13 +192,13 @@ mod tests {
         // 4. Verify results
         if let ImageContainer::F32Rgb(output) = ctx.image.as_ref() {
             // Check center pixel reduction
-            let r_center = output.get_pixel(2, 2, 0).unwrap();
+            let r_center = &output.pixel(2, 2)[0];
             assert!(*r_center < 1.0, "Center red channel should have decreased");
 
             // Check if energy spread to a neighbor (2, 1)
-            let r_neighbor = output.get_pixel(2, 1, 0).unwrap();
-            let g_neighbor = output.get_pixel(2, 1, 1).unwrap();
-            let b_neighbor = output.get_pixel(2, 1, 2).unwrap();
+            let r_neighbor = &output.pixel(2, 1)[0];
+            let g_neighbor = &output.pixel(2, 1)[1];
+            let b_neighbor = &output.pixel(2, 1)[2];
 
             assert!(*r_neighbor > 0.0, "Neighbor red should have gained value");
             assert!(*g_neighbor > 0.0, "Neighbor green should have gained value");
@@ -222,12 +222,12 @@ mod tests {
     fn test_blur_format_mismatch_error() {
         // Create a 5x5 U32 image (Unsupported type for Gaussian Blur)
         let image_data = vec![0u32; 25];
-        let input_img = Image::<u32, 1>::from_size_slice(
+        let input_img = Image::<u32, 1>::new(
             ImageSize {
                 width: 5,
                 height: 5,
             },
-            &image_data,
+            image_data.to_vec(),
         )
         .expect("Failed to create U32 test image");
 

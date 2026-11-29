@@ -261,8 +261,8 @@ impl ConnectedComponents {
 #[allow(clippy::erasing_op, clippy::identity_op)]
 mod tests {
     use super::*;
+    use crate::image::{Image, ImageSize};
     use crate::{F32Gray, image::ImageDebugExt};
-    use kornia_image::{Image, ImageSize};
 
     #[test]
     fn test_ccl_equivalence_and_8_connectivity() {

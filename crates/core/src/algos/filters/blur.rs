@@ -13,8 +13,8 @@ use std::sync::Arc;
 
 use crate::algos::{ExecutionScope, GlobalPipelineCache, ImageAlgorithm, PipelineContext};
 use crate::image::ImageContainer;
+use crate::image::{Image, ImageSize};
 use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors};
-use kornia_image::{Image, ImageSize};
 use macros::CommandsMeta;
 
 /// Smooths an image by averaging pixel intensities within a local neighborhood.
@@ -150,7 +150,6 @@ impl Blur {
             },
             out,
         )
-        .map_err(InternalErrors::from_kornia)
     }
 
     /// One box-blur pass along `src`'s row axis (length `width`, `height`
@@ -241,11 +240,11 @@ impl Blur {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::image::Image;
+    use crate::image::ImageSize;
     use crate::image::PixelSizes;
     use crate::pipeline::pipeline::PipelineImageMeta;
     use crate::pipeline::scope::Scope;
-    use kornia_image::Image;
-    use kornia_image::ImageSize;
 
     #[test]
     fn test_box_blur_grayscale() {

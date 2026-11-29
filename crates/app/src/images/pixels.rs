@@ -12,8 +12,8 @@
 use bitvec::prelude::{BitVec, Lsb0};
 use evanalyzer_cfg::core_types::{ImagePlane, ObjectClass};
 use evanalyzer_cfg::settings::object_settings::ObjectMetricSettings;
+use evanalyzer_core::ImageSize;
 use evanalyzer_core::Object;
-use kornia_image::ImageSize;
 
 /// A manually annotated object from its painted `mask` (covering `bbox` =
 /// `[x1, y1, x2, y2]` in full-image pixels, inclusive) on `plane` of an

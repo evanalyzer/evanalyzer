@@ -13,7 +13,7 @@
 
 use crate::images::{ImageContainer, ManagedImage, Point2d};
 use evanalyzer_cfg::core_types::{ImageDimensionality, ImagePlane, InternalErrors};
-use kornia_image::{Image, ImageSize};
+use evanalyzer_core::{Image, ImageSize};
 use serde::{Deserialize, Serialize};
 
 /// Pixel layout of an [`ImageContainer`] variant.
@@ -126,13 +126,13 @@ pub fn image_from_raw(info: &RawImageInfo, bytes: &[u8]) -> Result<ImageContaine
     };
     let container = match info.kind {
         PixelKind::Gray32F => ImageContainer::F32Gray(ManagedImage {
-            data: Image::new(size, f32s()).map_err(InternalErrors::from_kornia)?,
+            data: Image::new(size, f32s())?,
             tile_offset,
             plane: info.plane,
             dimensionality: info.dimensionality,
         }),
         PixelKind::Rgb32F => ImageContainer::F32Rgb(ManagedImage {
-            data: Image::new(size, f32s()).map_err(InternalErrors::from_kornia)?,
+            data: Image::new(size, f32s())?,
             tile_offset,
             plane: info.plane,
             dimensionality: info.dimensionality,
@@ -143,7 +143,7 @@ pub fn image_from_raw(info: &RawImageInfo, bytes: &[u8]) -> Result<ImageContaine
                 .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
                 .collect();
             ImageContainer::U32(ManagedImage {
-                data: Image::new(size, u32s).map_err(InternalErrors::from_kornia)?,
+                data: Image::new(size, u32s)?,
                 tile_offset,
                 plane: info.plane,
                 dimensionality: info.dimensionality,

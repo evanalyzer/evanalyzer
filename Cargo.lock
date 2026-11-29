@@ -3947,7 +3947,6 @@ dependencies = [
  "human-sort",
  "image",
  "indexmap",
- "kornia-image",
  "log",
  "pathdiff",
  "png",
@@ -4034,7 +4033,6 @@ dependencies = [
  "fast-uuid-v7",
  "image",
  "indexmap",
- "kornia-image",
  "libc",
  "log",
  "macros",
@@ -4067,7 +4065,6 @@ dependencies = [
  "i-slint-backend-testing",
  "image",
  "indexmap",
- "kornia-image",
  "libc",
  "log",
  "rayon",
@@ -6050,29 +6047,6 @@ name = "khronos_api"
 version = "3.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
-
-[[package]]
-name = "kornia-image"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7baeb89055e61de6ca0580e9dd04893052ff4da619836f993dd7ec998b4a128b"
-dependencies = [
- "kornia-tensor",
- "num-traits",
- "rayon",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "kornia-tensor"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2e7dc445092435019b0fe1599c95ab4c23aa17f1a8a092403c08765cf059d06a"
-dependencies = [
- "num-traits",
- "rayon",
- "thiserror 2.0.21",
-]
 
 [[package]]
 name = "ksni"

@@ -92,11 +92,11 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+    use crate::image::{Image, ImageSize};
     use crate::{
         image::{ImageContainer, PixelSizes},
         pipeline::pipeline::PipelineImageMeta,
     };
-    use kornia_image::{Image, ImageSize};
 
     #[test]
     fn test_median_subtract_spike_isolation() -> Result<(), Box<dyn std::error::Error>> {

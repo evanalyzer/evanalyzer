@@ -215,7 +215,7 @@ impl ImageAlgorithm for UNet {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kornia_image::ImageSize;
+    use crate::image::ImageSize;
 
     const FG: u32 = 7;
     fn bg() -> u32 {
@@ -223,7 +223,7 @@ mod tests {
     }
 
     fn gray_ctx(width: usize, height: usize, values: Vec<f32>) -> PipelineContext {
-        let img = kornia_image::Image::<f32, 1>::new(ImageSize { width, height }, values).unwrap();
+        let img = crate::image::Image::<f32, 1>::new(ImageSize { width, height }, values).unwrap();
         PipelineContext::new_from_image_test(img).unwrap()
     }
 

@@ -294,6 +294,7 @@ mod tests {
     use crate::ai_learning::model::{
         CURRENT_SAVED_CLASSIFIER_VERSION, SavedClassifier, save_to_file,
     };
+    use crate::image::{Image, ImageSize};
     use evanalyzer_cfg::settings::ai_learning_object_settings::AiLearningObjectFeatureSettings;
     use evanalyzer_cfg::settings::ai_learning_pixel_settings::AiLearningPixelFeatureSettings;
     use evanalyzer_cfg::settings::ai_learning_settings::{
@@ -301,7 +302,6 @@ mod tests {
         PixelClassLabel, PixelInputColor, RandomForestSettings,
     };
     use evanalyzer_cfg::settings::meta_data::MetaData;
-    use kornia_image::{Image, ImageSize};
 
     fn gray_ctx(width: usize, height: usize, values: Vec<f32>) -> PipelineContext {
         let img = Image::<f32, 1>::new(ImageSize { width, height }, values).unwrap();

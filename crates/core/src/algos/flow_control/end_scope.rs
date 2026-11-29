@@ -352,8 +352,8 @@ mod tests {
         use evanalyzer_cfg::core_types::MemoryId;
         let image = || {
             std::sync::Arc::new(ImageContainer::new_f32_gray_from_image_test(
-                kornia_image::Image::new(
-                    kornia_image::ImageSize {
+                crate::image::Image::new(
+                    crate::image::ImageSize {
                         width: 1,
                         height: 1,
                     },
@@ -370,8 +370,8 @@ mod tests {
             cache.image_cache.insert(address, image());
         }
         let mut ctx = crate::pipeline::pipeline_context::PipelineContext::new_from_image_test(
-            kornia_image::Image::new(
-                kornia_image::ImageSize {
+            crate::image::Image::new(
+                crate::image::ImageSize {
                     width: 1,
                     height: 1,
                 },
@@ -473,8 +473,8 @@ mod tests {
         let mut cache = GlobalPipelineCache::default();
         cache.object_cache = objects;
         let mut ctx = crate::pipeline::pipeline_context::PipelineContext::new_from_image_test(
-            kornia_image::Image::new(
-                kornia_image::ImageSize {
+            crate::image::Image::new(
+                crate::image::ImageSize {
                     width: 1,
                     height: 1,
                 },
@@ -507,8 +507,8 @@ mod tests {
         use crate::image::ImageContainer;
         let image = || {
             std::sync::Arc::new(ImageContainer::new_f32_gray_from_image_test(
-                kornia_image::Image::new(
-                    kornia_image::ImageSize {
+                crate::image::Image::new(
+                    crate::image::ImageSize {
                         width: 1,
                         height: 1,
                     },
@@ -518,8 +518,8 @@ mod tests {
             ))
         };
         let mut ctx = crate::pipeline::pipeline_context::PipelineContext::new_from_image_test(
-            kornia_image::Image::new(
-                kornia_image::ImageSize {
+            crate::image::Image::new(
+                crate::image::ImageSize {
                     width: 1,
                     height: 1,
                 },

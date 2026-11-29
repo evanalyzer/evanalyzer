@@ -14,10 +14,10 @@
 
 use crate::ImageDimensionality;
 use crate::ImagePlane;
+use crate::image::Image;
+use crate::image::ImageSize;
 use crate::image::Point2d;
 use evanalyzer_cfg::core_types::InternalErrors;
-use kornia_image::Image;
-use kornia_image::ImageSize;
 use std::ops::Deref;
 use std::ops::DerefMut;
 
@@ -29,13 +29,13 @@ pub trait ImageTypeMarker: 'static {
 
     // Allows us to create the image without knowing the concrete type inside the function
     fn create_image(
-        size: kornia_image::ImageSize,
+        size: crate::image::ImageSize,
         tile_offset: Point2d,
         plane: ImagePlane,
     ) -> Result<Self::ImageRef, InternalErrors>;
 
     fn create_container(
-        size: kornia_image::ImageSize,
+        size: crate::image::ImageSize,
         tile_offset: Point2d,
         plane: ImagePlane,
     ) -> Result<ImageContainer, InternalErrors>;
@@ -57,7 +57,7 @@ impl ImageTypeMarker for F32Gray {
     type ImageRef = ManagedImage<f32, 1>;
 
     fn create_image(
-        size: kornia_image::ImageSize,
+        size: crate::image::ImageSize,
         tile_offset: Point2d,
         plane: ImagePlane,
     ) -> Result<Self::ImageRef, InternalErrors> {
@@ -71,12 +71,11 @@ impl ImageTypeMarker for F32Gray {
     }
 
     fn create_container(
-        size: kornia_image::ImageSize,
+        size: crate::image::ImageSize,
         tile_offset: Point2d,
         plane: ImagePlane,
     ) -> Result<ImageContainer, InternalErrors> {
-        let img = Image::<f32, 1>::new(size, vec![0f32; size.width * size.height])
-            .map_err(InternalErrors::from_kornia)?;
+        let img = Image::<f32, 1>::new(size, vec![0f32; size.width * size.height])?;
         Ok(ImageContainer::F32Gray(ManagedImage {
             data: img,
             tile_offset,
@@ -114,7 +113,7 @@ impl ImageTypeMarker for F32Rgb {
     type ImageRef = ManagedImage<f32, 3>;
 
     fn create_image(
-        size: kornia_image::ImageSize,
+        size: crate::image::ImageSize,
         tile_offset: Point2d,
         plane: ImagePlane,
     ) -> Result<Self::ImageRef, InternalErrors> {
@@ -128,12 +127,11 @@ impl ImageTypeMarker for F32Rgb {
     }
 
     fn create_container(
-        size: kornia_image::ImageSize,
+        size: crate::image::ImageSize,
         tile_offset: Point2d,
         plane: ImagePlane,
     ) -> Result<ImageContainer, InternalErrors> {
-        let img = Image::<f32, 3>::new(size, vec![0f32; size.width * size.height * 3])
-            .map_err(InternalErrors::from_kornia)?;
+        let img = Image::<f32, 3>::new(size, vec![0f32; size.width * size.height * 3])?;
         Ok(ImageContainer::F32Rgb(ManagedImage {
             data: img,
             tile_offset,
@@ -236,8 +234,7 @@ impl ImageContainer {
     pub fn clone_empty(&self) -> Self {
         match self {
             ImageContainer::F32Gray(img) => {
-                let new_img = kornia_image::Image::from_size_val(img.size(), 0.0)
-                    .expect("Failed to allocate scratch buffer");
+                let new_img = crate::image::Image::filled(img.size(), 0.0);
                 ImageContainer::F32Gray(ManagedImage {
                     data: new_img,
                     tile_offset: img.tile_offset.clone(),
@@ -246,8 +243,7 @@ impl ImageContainer {
                 })
             }
             ImageContainer::F32Rgb(img) => {
-                let new_img = kornia_image::Image::from_size_val(img.size(), 0.0)
-                    .expect("Failed to allocate scratch buffer");
+                let new_img = crate::image::Image::filled(img.size(), 0.0);
                 ImageContainer::F32Rgb(ManagedImage {
                     data: new_img,
                     tile_offset: img.tile_offset.clone(),
@@ -256,8 +252,7 @@ impl ImageContainer {
                 })
             }
             ImageContainer::U32(img) => {
-                let new_img = kornia_image::Image::from_size_val(img.size(), 0u32)
-                    .expect("Failed to allocate scratch buffer");
+                let new_img = crate::image::Image::filled(img.size(), 0u32);
                 ImageContainer::U32(ManagedImage {
                     data: new_img,
                     tile_offset: img.tile_offset.clone(),
@@ -348,8 +343,8 @@ impl<T, const C: usize> ManagedImage<T, C> {
 mod tests {
     use super::*;
 
-    fn test_size() -> kornia_image::ImageSize {
-        kornia_image::ImageSize {
+    fn test_size() -> crate::image::ImageSize {
+        crate::image::ImageSize {
             width: 4,
             height: 3,
         }
@@ -359,7 +354,7 @@ mod tests {
         ImagePlane { z: 1, c: 2, t: 3 }
     }
 
-    fn u32_container(size: kornia_image::ImageSize) -> ImageContainer {
+    fn u32_container(size: crate::image::ImageSize) -> ImageContainer {
         ImageContainer::U32(ManagedImage {
             data: Image::<u32, 1>::new(size, vec![0u32; size.width * size.height]).unwrap(),
             tile_offset: Point2d { x: 0, y: 0 },

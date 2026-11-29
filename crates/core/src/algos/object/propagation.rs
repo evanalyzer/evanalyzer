@@ -1112,10 +1112,10 @@ fn step_cost(frame: &Frame, a: (isize, isize), b: (isize, isize), weight: f64) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::image::{Image, ImageSize};
     use crate::image::{ImageContainer, ManagedImage, Point2d};
     use crate::pipeline::pipeline::PipelineImageMeta;
     use crate::pipeline::scope::Scope;
-    use kornia_image::{Image, ImageSize};
     use std::sync::Arc;
 
     /// A 10×10 image (`image[row][col]`), seeds at (row, col) with labels

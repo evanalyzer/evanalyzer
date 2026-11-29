@@ -525,8 +525,8 @@ fn normalize_label(s: &str) -> String {
 mod tests {
     use super::*;
     use crate::algos::{GaussianBlur, ImageAlgorithm};
+    use crate::image::{Image, ImageSize};
     use crate::pipeline::scope::Scope;
-    use kornia_image::{Image, ImageSize};
 
     fn map(entries: &[(&str, Dynamic)]) -> Map {
         entries
@@ -756,12 +756,12 @@ mod tests {
     fn host() -> ScriptHost {
         let mut data = vec![0.0f32; 49];
         data[24] = 1.0;
-        let image = Image::<f32, 1>::from_size_slice(
+        let image = Image::<f32, 1>::new(
             ImageSize {
                 width: 7,
                 height: 7,
             },
-            &data,
+            data.to_vec(),
         )
         .unwrap();
         ScriptHost {

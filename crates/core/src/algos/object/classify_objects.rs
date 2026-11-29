@@ -697,6 +697,7 @@ mod tests {
 
     use super::*;
     use crate::image::Point2d;
+    use crate::image::{Image, ImageSize};
     use crate::{
         ImageContainer, ImagePlane, ManagedImage,
         image::PixelSizes,
@@ -707,7 +708,6 @@ mod tests {
         },
     };
     use bitvec::prelude::*;
-    use kornia_image::{Image, ImageSize};
     use std::path::PathBuf;
 
     #[test]

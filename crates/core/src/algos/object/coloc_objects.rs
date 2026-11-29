@@ -581,6 +581,7 @@ mod tests {
 
     use super::*;
     use crate::image::Point2d;
+    use crate::image::{Image, ImageSize};
     use crate::{
         ImageContainer, ImagePlane, ImageTile, ManagedImage,
         image::PixelSizes,
@@ -591,7 +592,6 @@ mod tests {
     };
     use bitvec::prelude::*;
     use evanalyzer_cfg::core_types::{ObjectClass, ObjectId};
-    use kornia_image::{Image, ImageSize};
 
     fn make_ctx() -> PipelineContext {
         make_ctx_with_pixel_size(1.0)

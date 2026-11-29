@@ -16,6 +16,7 @@
 //! transformed shape either replaces the input object in place or is added as a new, separate object.
 //!
 use crate::ImageDimensionality;
+use crate::image::ImageSize;
 use crate::{
     algos::{ExecutionScope, ImageAlgorithm},
     image::PixelSizes,
@@ -24,7 +25,6 @@ use crate::{
 use evanalyzer_cfg::core_types::{
     CitationMetadata, InternalErrors, ObjectClass, ObjectId, SizeUnits,
 };
-use kornia_image::ImageSize;
 use macros::CommandsMeta;
 
 /// Each variant carries only the parameters it actually uses, so there's no shared field whose
@@ -514,6 +514,7 @@ fn bbox_max_dimension(object: &Object) -> f32 {
 mod tests {
     use super::*;
     use crate::image::Point2d;
+    use crate::image::{Image, ImageSize};
     use crate::pipeline::scope::Scope;
     use crate::{
         ImageContainer, ImagePlane, ImageTile, ManagedImage,
@@ -524,7 +525,6 @@ mod tests {
         },
     };
     use bitvec::prelude::*;
-    use kornia_image::{Image, ImageSize};
 
     const CLASS_IN: ObjectClass = ObjectClass::Global(1);
     const CLASS_OUT: ObjectClass = ObjectClass::Global(2);

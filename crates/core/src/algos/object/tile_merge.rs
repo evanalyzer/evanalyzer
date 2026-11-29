@@ -557,8 +557,8 @@ mod tests {
 
     fn dummy_ctx() -> crate::pipeline::pipeline_context::PipelineContext {
         crate::pipeline::pipeline_context::PipelineContext::new_from_image_test(
-            kornia_image::Image::<f32, 1>::new(
-                kornia_image::ImageSize {
+            crate::image::Image::<f32, 1>::new(
+                crate::image::ImageSize {
                     width: 1,
                     height: 1,
                 },
@@ -685,10 +685,10 @@ mod tests {
     /// the fragments'.
     #[test]
     fn a_merged_object_has_the_intensity_spread_of_its_whole_mask() {
+        use crate::image::{Image, ImageSize};
         use crate::image::{ManagedImage, Point2d};
         use crate::object::intensities::Spread;
         use crate::{ImageContainer, ImagePlane};
-        use kornia_image::{Image, ImageSize};
         use std::sync::Arc;
         // Two 10 x 20 tiles; pixel values 0, 1, 2, ... over the full 20 x 20.
         let value = |x: usize, y: usize| (y * 20 + x) as f32;
@@ -715,12 +715,12 @@ mod tests {
                 .flat_map(|y| (0..10).map(move |x| value(offset_x + x, y)))
                 .collect();
             let image = ImageContainer::F32Gray(ManagedImage {
-                data: Image::<f32, 1>::from_size_slice(
+                data: Image::<f32, 1>::new(
                     ImageSize {
                         width: 10,
                         height: 20,
                     },
-                    &samples,
+                    samples.to_vec(),
                 )
                 .unwrap(),
                 tile_offset: Point2d { x: offset_x, y: 0 },

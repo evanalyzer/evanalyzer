@@ -1485,9 +1485,9 @@ pub(crate) mod tests {
     /// and a label image gives no channel region.
     #[test]
     fn regions_from_containers_tell_rgb_and_refuse_label_images() {
+        use crate::image::{Image, ImageSize};
         use crate::image::{ManagedImage, Point2d};
         use crate::{ImageDimensionality, ImageTile};
-        use kornia_image::{Image, ImageSize};
         let size = ImageSize {
             width: 2,
             height: 1,
@@ -1505,16 +1505,16 @@ pub(crate) mod tests {
             dimensionality: ImageDimensionality::Planar,
         };
         let gray = ImageContainer::F32Gray(managed(
-            Image::<f32, 1>::from_size_slice(size, &[0.25, 0.5]).unwrap(),
+            Image::<f32, 1>::new(size, vec![0.25, 0.5]).unwrap(),
         ));
         let rgb = ImageContainer::F32Rgb(ManagedImage {
-            data: Image::<f32, 3>::from_size_slice(size, &[0.1, 0.2, 0.3, 0.4, 0.5, 0.6]).unwrap(),
+            data: Image::<f32, 3>::new(size, vec![0.1, 0.2, 0.3, 0.4, 0.5, 0.6]).unwrap(),
             tile_offset: Point2d { x: 4, y: 5 },
             plane: None,
             dimensionality: ImageDimensionality::Planar,
         });
         let labels = ImageContainer::U32(ManagedImage {
-            data: Image::<u32, 1>::from_size_slice(size, &[1, 2]).unwrap(),
+            data: Image::<u32, 1>::new(size, vec![1, 2]).unwrap(),
             tile_offset: Point2d { x: 4, y: 5 },
             plane: None,
             dimensionality: ImageDimensionality::Planar,

@@ -25,6 +25,7 @@ pub use self::image_container::ImageContainer;
 pub use self::image_container::ImageTypeMarker;
 pub use self::image_container::ManagedImage;
 pub use self::image_meta::*;
+pub use self::image_pixels::{Image, ImageSize};
 pub use self::image_reader::ImageChannel;
 pub use self::image_reader::ImageReader;
 pub use self::image_reader::ReadMode;

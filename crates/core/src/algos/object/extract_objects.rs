@@ -8,6 +8,7 @@
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
 use crate::ImageDimensionality;
+use crate::image::ImageSize;
 use crate::image::Point2d;
 use crate::object::ObjectClasses;
 use crate::pipeline::scope::Scope;
@@ -25,7 +26,6 @@ use evanalyzer_cfg::core_types::{
     CitationMetadata, InternalErrors, ObjectClass, ObjectId, SegmentationClass,
 };
 use indexmap::IndexMap;
-use kornia_image::ImageSize;
 use macros::CommandsMeta;
 use std::sync::Arc;
 
@@ -347,12 +347,12 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
+    use crate::image::{Image, ImageSize};
     use crate::{
         F32Gray, ImagePlane, ImageTile,
         image::{ManagedImage, PixelSizes},
     };
     use bitvec::slice::BitSlice;
-    use kornia_image::{Image, ImageSize};
     // Adjust imports based on your internal project structure
 
     #[test]
@@ -390,12 +390,12 @@ mod tests {
 
         // Load data into context (assuming your API allows this)
         ctx.image = Arc::new(crate::image::ImageContainer::F32Gray(ManagedImage {
-            data: Image::<f32, 1>::from_size_slice(
+            data: Image::<f32, 1>::new(
                 ImageSize {
                     width: 10,
                     height: 10,
                 },
-                &intensity,
+                intensity.to_vec(),
             )
             .expect("Failed to create test image"),
             tile_offset: Point2d { x: 0, y: 0 },
@@ -404,23 +404,23 @@ mod tests {
         }));
 
         ctx.segmentation_map = Some(
-            Image::<u32, 1>::from_size_slice(
+            Image::<u32, 1>::new(
                 ImageSize {
                     width: 10,
                     height: 10,
                 },
-                &labels,
+                labels.to_vec(),
             )
             .expect("Failed to create test image"),
         );
 
         ctx.instance_map = Some(
-            Image::<u32, 1>::from_size_slice(
+            Image::<u32, 1>::new(
                 ImageSize {
                     width: 10,
                     height: 10,
                 },
-                &classes,
+                classes.to_vec(),
             )
             .expect("Failed to create test image"),
         );
@@ -493,14 +493,14 @@ mod tests {
             let mut ctx = PipelineContext::new_test::<F32Gray>(size).unwrap();
             let mut cache = GlobalPipelineCache::default();
             ctx.image = Arc::new(crate::image::ImageContainer::F32Gray(ManagedImage {
-                data: Image::<f32, 1>::from_size_slice(size, &case.image).unwrap(),
+                data: Image::<f32, 1>::new(size, case.image.to_vec()).unwrap(),
                 tile_offset: Point2d { x: 0, y: 0 },
                 plane: Some(ImagePlane { z: 0, c: 0, t: 0 }),
                 dimensionality: ImageDimensionality::Planar,
             }));
             let semantic: Vec<u32> = case.labels.iter().map(|&l| u32::from(l > 0)).collect();
-            ctx.segmentation_map = Some(Image::<u32, 1>::from_size_slice(size, &semantic).unwrap());
-            ctx.instance_map = Some(Image::<u32, 1>::from_size_slice(size, &case.labels).unwrap());
+            ctx.segmentation_map = Some(Image::<u32, 1>::new(size, semantic.to_vec()).unwrap());
+            ctx.instance_map = Some(Image::<u32, 1>::new(size, case.labels.to_vec()).unwrap());
             cache.add_to_channel_cache(ctx.image.clone(), 0, ImageTile::default());
             ExtractObjects {
                 max_objects_before_fail: 100_000,
@@ -549,17 +549,17 @@ mod tests {
 
         // Mock ImageContainer in Context
         ctx.image = Arc::new(crate::image::ImageContainer::F32Gray(ManagedImage {
-            data: Image::<f32, 1>::from_size_slice(tile_size, &intensity).unwrap(),
+            data: Image::<f32, 1>::new(tile_size, intensity.to_vec()).unwrap(),
             tile_offset: offset,
             plane: Some(ImagePlane { z: 0, c: 0, t: 0 }),
             dimensionality: ImageDimensionality::Planar,
         }));
 
-        ctx.instance_map = Some(Image::<u32, 1>::from_size_slice(tile_size, &classes).unwrap());
+        ctx.instance_map = Some(Image::<u32, 1>::new(tile_size, classes.to_vec()).unwrap());
 
         // Semantic labels are required by the logic
         let labels = vec![1u32; 15 * 20];
-        ctx.segmentation_map = Some(Image::<u32, 1>::from_size_slice(tile_size, &labels).unwrap());
+        ctx.segmentation_map = Some(Image::<u32, 1>::new(tile_size, labels.to_vec()).unwrap());
 
         cache.add_to_channel_cache(ctx.image.clone(), 0, ImageTile::default());
 
@@ -623,15 +623,15 @@ mod tests {
         intensity[5 * 15 + 7] = 99.0;
 
         ctx.image = Arc::new(crate::image::ImageContainer::F32Gray(ManagedImage {
-            data: Image::<f32, 1>::from_size_slice(tile_size, &intensity).unwrap(),
+            data: Image::<f32, 1>::new(tile_size, intensity.to_vec()).unwrap(),
             tile_offset: offset,
             plane: Some(ImagePlane { z: 0, c: 0, t: 0 }),
             dimensionality: ImageDimensionality::Planar,
         }));
 
-        ctx.instance_map = Some(Image::<u32, 1>::from_size_slice(tile_size, &classes).unwrap());
+        ctx.instance_map = Some(Image::<u32, 1>::new(tile_size, classes.to_vec()).unwrap());
         let labels = vec![1u32; 15 * 20];
-        ctx.segmentation_map = Some(Image::<u32, 1>::from_size_slice(tile_size, &labels).unwrap());
+        ctx.segmentation_map = Some(Image::<u32, 1>::new(tile_size, labels.to_vec()).unwrap());
 
         cache.add_to_channel_cache(ctx.image.clone(), 0, ImageTile::default());
 
@@ -683,8 +683,8 @@ mod tests {
         }
         labels[0] = 2;
         instances[0] = 2;
-        ctx.segmentation_map = Some(Image::<u32, 1>::from_size_slice(size, &labels).unwrap());
-        ctx.instance_map = Some(Image::<u32, 1>::from_size_slice(size, &instances).unwrap());
+        ctx.segmentation_map = Some(Image::<u32, 1>::new(size, labels.to_vec()).unwrap());
+        ctx.instance_map = Some(Image::<u32, 1>::new(size, instances.to_vec()).unwrap());
         ctx
     }
 

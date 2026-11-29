@@ -19,13 +19,13 @@
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
 #[cfg(test)]
+use evanalyzer_app::images::Image;
+use evanalyzer_app::images::ImageSize;
+#[cfg(test)]
 use evanalyzer_app::images::ManagedImage;
 use evanalyzer_app::images::{ImageChannel, ImageContainer, Point2d};
 #[cfg(test)]
 use evanalyzer_cfg::core_types::{ImageDimensionality, InternalErrors};
-#[cfg(test)]
-use kornia_image::Image;
-use kornia_image::ImageSize;
 use rayon::prelude::*;
 use std::sync::Arc;
 
@@ -166,7 +166,7 @@ impl ViewChannel {
             width: self.width,
             height: self.height,
         };
-        let image = Image::<f32, 1>::new(size, values).map_err(InternalErrors::from_kornia)?;
+        let image = Image::<f32, 1>::new(size, values)?;
         Ok(Arc::new(ImageContainer::F32Gray(ManagedImage {
             data: image,
             tile_offset: self.tile_offset,

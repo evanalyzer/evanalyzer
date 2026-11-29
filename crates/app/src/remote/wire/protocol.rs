@@ -864,8 +864,8 @@ mod tests {
 
     fn gray(values: Vec<f32>) -> ImageContainer {
         ImageContainer::F32Gray(ManagedImage {
-            data: kornia_image::Image::new(
-                kornia_image::ImageSize {
+            data: evanalyzer_core::Image::new(
+                evanalyzer_core::ImageSize {
                     width: 2,
                     height: 2,
                 },
@@ -880,8 +880,8 @@ mod tests {
 
     fn labels(values: Vec<u32>) -> ImageContainer {
         ImageContainer::U32(ManagedImage {
-            data: kornia_image::Image::new(
-                kornia_image::ImageSize {
+            data: evanalyzer_core::Image::new(
+                evanalyzer_core::ImageSize {
                     width: 2,
                     height: 2,
                 },
