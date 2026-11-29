@@ -14,6 +14,7 @@
 
 use super::AiLearningController;
 use crate::{AiLearningState, DeepLearningSlint, MarkerData, ViewportObjectState};
+use evanalyzer_app::annotations::ObjectMetricSettingsExt;
 use evanalyzer_app::project::ImageEntryExt;
 use evanalyzer_app::project::ImageListExt;
 use evanalyzer_app::training::{

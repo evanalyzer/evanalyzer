@@ -38,8 +38,8 @@ const LARGE: usize = 1024;
 const SPACING: usize = 32;
 
 /// The settings to run `command` with: its defaults, or (where they don't
-/// run) valid ones.
-fn configured(command: PipelineCommand) -> PipelineCommand {
+/// run) valid ones. `spotnet` is the SpotNet model file to run.
+fn configured(command: PipelineCommand, spotnet: &std::path::Path) -> PipelineCommand {
     use PipelineCommand as C;
     match command {
         C::EdgeDetectionSobel(_) => {
@@ -83,6 +83,10 @@ fn configured(command: PipelineCommand) -> PipelineCommand {
             model_path: real_model(CELLPOSE),
             ..s
         }),
+        C::Spotnet(s) => C::Spotnet(SpotnetSettings {
+            model_path: spotnet.to_path_buf(),
+            ..s
+        }),
         other => other,
     }
 }
@@ -94,6 +98,31 @@ fn configured(command: PipelineCommand) -> PipelineCommand {
 const UNET: &str = "tests/romantic-shark/romantic-shark.evanet";
 const STARDIST: &str = "tests/stardist/2D_versatile_fluo.evanet";
 const CELLPOSE: &str = "tests/cellpose-sam/cpsam_v2.evanet";
+
+/// A SpotNet is trained in the app, so there is no model to convert: an
+/// untrained one of the size the app trains (`SpotNetConfig::default`, the
+/// spot channel alone like the step's default), written to `dir`. Its
+/// activations are those of a trained one; its random peaks only make the
+/// spot list longer than a trained model's - on the safe side.
+fn spotnet_model(dir: &std::path::Path) -> std::path::PathBuf {
+    use evanalyzer_nn::model::spotnet::{
+        PercentileNormalization, SpotNetConfig, SpotNetModel, SpotNetSettings,
+    };
+    let settings = SpotNetSettings {
+        network: SpotNetConfig {
+            in_channels: 1,
+            ..SpotNetConfig::default()
+        },
+        normalization: PercentileNormalization::default(),
+        sigma: 1.5,
+    };
+    let bytes = SpotNetModel::untrained(settings, 1, &evanalyzer_nn::Device::flex())
+        .to_bytes()
+        .expect("a SpotNet file");
+    let path = dir.join("spotnet.evanet");
+    std::fs::write(&path, bytes).expect("the SpotNet file written");
+    path
+}
 
 fn real_model(file: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -260,7 +289,8 @@ fn measure_tile_commands() {
 /// The AI model steps: real networks, ~0.7 TFLOP per Cellpose-SAM tile -
 /// hours in a debug build, so not part of
 /// `tile_commands_need_what_they_declare`. Release build, with the converted
-/// models (`UNET`, `STARDIST`, `CELLPOSE`):
+/// models (`UNET`, `STARDIST`, `CELLPOSE`; SpotNet untrained, see
+/// [`spotnet_model`]):
 /// `cargo test --release --target x86_64-unknown-linux-gnu -p evanalyzer_core --lib
 /// measure_ai_tile_commands -- --ignored --nocapture --test-threads=1`.
 #[test]
@@ -277,14 +307,23 @@ fn measure_ai_tile_commands() {
 
 fn is_ai_model(command: &PipelineCommand) -> bool {
     use PipelineCommand as C;
-    matches!(command, C::UNet(_) | C::Stardist(_) | C::Cellpose(_))
+    matches!(
+        command,
+        C::UNet(_) | C::Stardist(_) | C::Cellpose(_) | C::Spotnet(_)
+    )
 }
 
 /// Every tile command `wanted` takes: its RAM per tile pixel against what
 /// it declares.
 fn measure(wanted: fn(&PipelineCommand) -> bool) {
     let mut failed = Vec::new();
-    for command in (0..).map_while(default_command).map(configured) {
+    // Kept until the end: the SpotNet model lives in it.
+    let models = tempfile::tempdir().expect("a temporary folder");
+    let spotnet = spotnet_model(models.path());
+    for command in (0..)
+        .map_while(default_command)
+        .map(|command| configured(command, &spotnet))
+    {
         if !wanted(&command) {
             continue;
         }

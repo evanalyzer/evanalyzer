@@ -120,7 +120,7 @@ impl TrainedClassifier {
 }
 
 /// A trained deep-learning network: its model file (`.evanet`), ready for
-/// [`save_trained_network`](crate::ai::learning::save_trained_network).
+/// [`save_trained_network`](super::save_trained_network).
 /// Opaque so front ends never depend on `evanalyzer_core`.
 pub struct TrainedNetworkModel(pub(crate) Vec<u8>);
 
@@ -151,7 +151,7 @@ impl TrainedArtifact for TrainedClassifier {
         project_dir: &std::path::Path,
         model_name: &str,
     ) -> Result<PathBuf, InternalErrors> {
-        crate::ai::learning::save_trained_model(files, self, project_dir, model_name)
+        super::save_trained_model(files, self, project_dir, model_name)
     }
 }
 
@@ -168,7 +168,7 @@ impl TrainedArtifact for TrainedNetworkModel {
         project_dir: &std::path::Path,
         model_name: &str,
     ) -> Result<PathBuf, InternalErrors> {
-        crate::ai::learning::save_trained_network(files, self, project_dir, model_name)
+        super::save_trained_network(files, self, project_dir, model_name)
     }
 }
 
@@ -256,7 +256,7 @@ pub struct TrainingRequest {
     #[serde(default)]
     pub images: TrainingImages,
     /// Where the front end will save the model (with
-    /// [`save_trained_model`](crate::ai::learning::save_trained_model)).
+    /// [`save_trained_model`](super::save_trained_model)).
     /// On a server, a training with a destination keeps running when the
     /// client disconnects, and the worker saves the model there itself.
     pub save_to: Option<ModelDestination>,

@@ -178,8 +178,9 @@ impl ImageAlgorithm for Spotnet {
     }
 
     /// EVAnalyzer's own network: nothing to cite.
+    /// SpotNet is EVAnalyzer's own network.
     fn cite(&self) -> Vec<&'static CitationMetadata> {
-        Vec::new()
+        vec![&CitationMetadata::DANMAYR]
     }
 
     fn execution_scope(&self) -> ExecutionScope {

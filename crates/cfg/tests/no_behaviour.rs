@@ -45,6 +45,8 @@ const ALLOWED: &[&str] = &[
     "ObjectClass::from_text",
     "ImageMarker::number",
     "ImageMarker::from_number",
+    "TrainingRole::number",
+    "TrainingRole::from_number",
     "ImageMarker::name",
     "ImageMarker::from_name",
     "LeaveOut::reason_text",

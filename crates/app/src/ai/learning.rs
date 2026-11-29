@@ -13,15 +13,16 @@
 
 use crate::images::image_entry::ImageEntryExt;
 use crate::images::image_list::ImageListExt;
-use crate::training::TrainedClassifier;
-use evanalyzer_cfg::EVANALYZER_TRAINED_AI_MODELS;
+pub use crate::training::{
+    model_output_path, network_output_path, save_trained_model, save_trained_network,
+};
 use evanalyzer_cfg::core_types::{InternalErrors, ObjectClass, SegmentationClass};
 use evanalyzer_cfg::settings::ai_learning_settings::{
     AiLearningSettings, ObjectClassLabel, PixelClassLabel,
 };
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
 use serde::Deserialize;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Classes that appear in at least one non-excluded project object's
 /// `object_class` set, across every image (not just labeled/relevant ones -
@@ -352,49 +353,6 @@ pub fn classes_the_pipelines_give(project: &ProjectSettings) -> Vec<ObjectClass>
         .collect()
 }
 
-pub fn model_output_path(project_dir: &Path, model_name: &str) -> PathBuf {
-    project_dir
-        .join("models")
-        .join(format!("{model_name}.{EVANALYZER_TRAINED_AI_MODELS}"))
-}
-
-/// Persists a trained classifier under `<project_dir>/models/<model_name>`,
-/// creating the `models` directory if needed. Returns the path written to.
-///
-/// Written through `files` (the backend's), next to the project.
-pub fn save_trained_model(
-    files: &dyn crate::files::FileSystem,
-    classifier: &TrainedClassifier,
-    project_dir: &Path,
-    model_name: &str,
-) -> Result<PathBuf, InternalErrors> {
-    let path = model_output_path(project_dir, model_name);
-    files.write_file(&path, &classifier.to_bytes()?)?;
-    Ok(path)
-}
-
-/// Where a trained deep-learning network goes:
-/// `<project_dir>/models/<model_name>.evanet`.
-pub fn network_output_path(project_dir: &Path, model_name: &str) -> PathBuf {
-    project_dir
-        .join("models")
-        .join(format!("{model_name}.evanet"))
-}
-
-/// Persists a trained network under [`network_output_path`], creating the
-/// `models` directory if needed. Returns the path written to. Written
-/// through `files` (the backend's), next to the project.
-pub fn save_trained_network(
-    files: &dyn crate::files::FileSystem,
-    network: &crate::training::TrainedNetworkModel,
-    project_dir: &Path,
-    model_name: &str,
-) -> Result<PathBuf, InternalErrors> {
-    let path = network_output_path(project_dir, model_name);
-    files.write_file(&path, &network.0)?;
-    Ok(path)
-}
-
 /// Reads only the settings (metadata, backend, classes, features) a saved
 /// model file was trained with - all front ends need for info dialogs,
 /// class-mapping rows and "retrain from existing model", without exposing
@@ -424,6 +382,7 @@ pub fn load_classifier_settings(
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
 
     /// "Add to pipeline": a pixel model becomes classifier → connected
     /// components → extract objects on its first channel, its classes
@@ -963,12 +922,6 @@ mod tests {
         assert_eq!(labels[0].name, "Background");
         assert_eq!(labels[1].class, ObjectClass::Global(4));
         assert_eq!(labels[2].class, ObjectClass::Global(8));
-    }
-
-    #[test]
-    fn model_output_path_uses_the_models_subfolder_and_evamodel_extension() {
-        let path = model_output_path(Path::new("/proj"), "my-model");
-        assert_eq!(path, PathBuf::from("/proj/models/my-model.evamodel"));
     }
 
     // -- start_training ---------------------------------------------------

@@ -13,7 +13,9 @@
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
 pub(crate) mod local;
+mod models;
 pub(crate) mod network;
 mod types;
 
+pub use models::*;
 pub use types::*;
