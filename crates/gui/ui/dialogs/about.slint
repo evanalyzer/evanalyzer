@@ -16,6 +16,7 @@ import {
     InkSearchField,
     InkDivider,
 } from "../ink/ink.slint";
+import { InkDialogSurface } from "../ink/ink.slint";
 import { AppInfoState, DialogType, GlobalAppState } from "../api/state.slint";
 import { ScrollView } from "std-widgets.slint";
 import { Ink } from "../ink/palette.slint";
@@ -437,20 +438,15 @@ export component AboutDialog inherits Rectangle {
         }
     }
 
-    card := Rectangle {
+    // Rounder and its shadow deeper than a dialog's: a larger card.
+    card := InkDialogSurface {
         width: min(880px, root.width - 32px);
         height: min(600px, root.height - 32px);
         x: (root.width - self.width) / 2;
         y: (root.height - self.height) / 2;
-        // As InkDialog: glass and blur with "Blur behind panels".
-        background: Ink.panel-blur ? Ink.glass : Ink.panel;
-        backdrop-blur: Ink.backdrop;
         border-radius: 14px;
-        border-width: 1px;
-        border-color: Ink.border;
         drop-shadow-blur: 40px;
         drop-shadow-offset-y: 16px;
-        drop-shadow-color: Ink.shadow;
         clip: true;
         accessible-role: groupbox;
         accessible-label: "About EVAnalyzer";

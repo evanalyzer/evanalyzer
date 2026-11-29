@@ -7,19 +7,12 @@
 // (sure) - and ✕ to switch the overlay off.
 
 import { Ink, InkIcons, InkIconButton } from "../ink/ink.slint";
+import { InkPanelSurface } from "../ink/ink.slint";
 import { AiLearningState } from "../api/ai_learning.slint";
 
-export component PredictionLegend inherits Rectangle {
+export component PredictionLegend inherits InkPanelSurface {
     width: 230px;
     height: content.preferred-height;
-    background: Ink.glass;
-    backdrop-blur: Ink.backdrop;
-    border-radius: Ink.radius-lg;
-    border-width: 1px;
-    border-color: Ink.border;
-    drop-shadow-blur: 24px;
-    drop-shadow-offset-y: 8px;
-    drop-shadow-color: Ink.shadow;
     accessible-role: groupbox;
     accessible-label: "Prediction";
 
