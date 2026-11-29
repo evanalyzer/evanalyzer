@@ -2873,7 +2873,7 @@ fn _serde_default_cellpose_normalization()
 #[serde(default)]
 #[serde(rename_all = "camelCase")]
 pub struct CellposeSettings {
-    /// The Cellpose-SAM model file (EVAnalyzer's `.evanet` or `.safetensors`, converted
+    /// The Cellpose-SAM model file (EVAnalyzer's `.safetensors`, converted
     /// once from Cellpose's own, e.g. `cpsam_v2`).
     pub model_path: PathBuf,
     /// The class assigned to pixels of every detected object. All other
@@ -3083,7 +3083,7 @@ fn _serde_default_spotnet_normalization()
 -> AiSegmentationInputNormalizationInputNormalizationSettings {
     AiSegmentationInputNormalizationInputNormalizationSettings::ModelDefault
 }
-/// Spot detection with a SpotNet model trained in EVAnalyzer (`.evanet`):
+/// Spot detection with a SpotNet model trained in EVAnalyzer (`.safetensors`):
 /// a small network that gives every pixel the probability of being a spot's
 /// centre; the map's peaks above `threshold` become one-pixel objects, one
 /// per spot - also for touching spots, which a threshold would merge.
@@ -3097,7 +3097,7 @@ fn _serde_default_spotnet_normalization()
 #[serde(default)]
 #[serde(rename_all = "camelCase")]
 pub struct SpotnetSettings {
-    /// The SpotNet model file (EVAnalyzer's `.evanet`), trained in the app.
+    /// The SpotNet model file (EVAnalyzer's `.safetensors`), trained in the app.
     pub model_path: PathBuf,
     /// The class every found spot gets. All other pixels are assigned
     /// `SegmentationClass::BACKGROUND`.
@@ -3141,7 +3141,7 @@ fn _serde_default_stardist_normalization()
     AiSegmentationInputNormalizationInputNormalizationSettings::ModelDefault
 }
 /// Instance segmentation with a pretrained StarDist 2D model, from an
-/// EVAnalyzer model file (`.evanet`, converted once from StarDist's own,
+/// EVAnalyzer model file (`.safetensors`, converted once from StarDist's own,
 /// e.g. `2D_versatile_fluo` - `crates/nn`).
 ///
 /// For each grid cell the model gives the probability of an object's centre
@@ -3159,7 +3159,7 @@ fn _serde_default_stardist_normalization()
 #[serde(default)]
 #[serde(rename_all = "camelCase")]
 pub struct StardistSettings {
-    /// The StarDist model file (EVAnalyzer's `.evanet` or `.safetensors`).
+    /// The StarDist model file (EVAnalyzer's `.safetensors`).
     pub model_path: PathBuf,
     /// The class assigned to pixels of every detected object. All other
     /// pixels are assigned `SegmentationClass::BACKGROUND`.
@@ -3278,7 +3278,7 @@ fn _serde_default_unet_normalization() -> AiSegmentationInputNormalizationInputN
 }
 /// Semantic segmentation with a pretrained U-Net (torch-em `UNet2d`, the
 /// architecture of bioimage.io's U-Nets), from an EVAnalyzer model file
-/// (`.evanet`, converted once from the original - `crates/nn`).
+/// (`.safetensors`, converted once from the original - `crates/nn`).
 ///
 /// The model gives one or more channels per pixel: with one, its
 /// foreground probability; with more, `output_mode` and `foreground_channel`
@@ -3295,7 +3295,7 @@ fn _serde_default_unet_normalization() -> AiSegmentationInputNormalizationInputN
 #[serde(default)]
 #[serde(rename_all = "camelCase")]
 pub struct UNetSettings {
-    /// The U-Net model file (EVAnalyzer's `.evanet` or `.safetensors`).
+    /// The U-Net model file (EVAnalyzer's `.safetensors`).
     pub model_path: PathBuf,
     /// The class assigned to pixels whose predicted probability reaches
     /// `probability_threshold`. All other pixels are assigned `SegmentationClass::BACKGROUND`.

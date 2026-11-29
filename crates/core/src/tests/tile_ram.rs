@@ -95,9 +95,9 @@ fn configured(command: PipelineCommand, spotnet: &std::path::Path) -> PipelineCo
 /// (git-ignored, see `docs/nn_burn_migration_plan.md`): what the analysis
 /// keeps of an inference depends on the outputs (StarDist's candidates) -
 /// random weights would detect anything. Without them, not measured.
-const UNET: &str = "tests/romantic-shark/romantic-shark.evanet";
-const STARDIST: &str = "tests/stardist/2D_versatile_fluo.evanet";
-const CELLPOSE: &str = "tests/cellpose-sam/cpsam_v2.evanet";
+const UNET: &str = "tests/romantic-shark/romantic-shark.safetensors";
+const STARDIST: &str = "tests/stardist/2D_versatile_fluo.safetensors";
+const CELLPOSE: &str = "tests/cellpose-sam/cpsam_v2.safetensors";
 
 /// A SpotNet is trained in the app, so there is no model to convert: an
 /// untrained one of the size the app trains (`SpotNetConfig::default`, the
@@ -119,7 +119,7 @@ fn spotnet_model(dir: &std::path::Path) -> std::path::PathBuf {
     let bytes = SpotNetModel::untrained(settings, 1, &evanalyzer_nn::Device::flex())
         .to_bytes()
         .expect("a SpotNet file");
-    let path = dir.join("spotnet.evanet");
+    let path = dir.join("spotnet.safetensors");
     std::fs::write(&path, bytes).expect("the SpotNet file written");
     path
 }

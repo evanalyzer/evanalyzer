@@ -1057,7 +1057,7 @@ mod tests {
         assert_eq!(entry_kind(&file("a.czi"), &formats), 1);
         assert_eq!(entry_kind(&file("p.evaproj"), &formats), 2);
         assert_eq!(entry_kind(&file("m.evamodel"), &formats), 3);
-        assert_eq!(entry_kind(&file("cpsam_v2.evanet"), &formats), 3);
+        assert_eq!(entry_kind(&file("cpsam_v2.safetensors"), &formats), 3);
         assert_eq!(entry_kind(&file("cpsam_v2.safetensors"), &formats), 3);
         assert_eq!(entry_kind(&file("r.evadb"), &formats), 4);
         assert_eq!(entry_kind(&file("notes.txt"), &formats), 5);

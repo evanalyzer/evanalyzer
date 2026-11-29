@@ -552,7 +552,10 @@ fn a_remotely_trained_network_comes_back_and_saves_as_a_model_file() {
     let path = model
         .save(remote.files(), dir.path(), "remote-spots")
         .unwrap();
-    assert_eq!(path, dir.path().join("models").join("remote-spots.evanet"));
+    assert_eq!(
+        path,
+        dir.path().join("models").join("remote-spots.safetensors")
+    );
     assert!(std::fs::metadata(&path).unwrap().len() > 1000);
 }
 

@@ -944,7 +944,7 @@ mod tests {
         use evanalyzer_cfg::settings::pipeline_command::PipelineCommand;
         use evanalyzer_cfg::settings::pipeline_command_settings::AiSegmentationSpotnetSpotReferenceSettings;
         use evanalyzer_cfg::settings::pipeline_settings::StepContent;
-        let model = Path::new("/data/study/models/spots.evanet");
+        let model = Path::new("/data/study/models/spots.safetensors");
         let p = pipeline_for_network(model, ObjectClass::Global(4), 1, Some(3), PipelineId(9));
         assert_eq!(p.name, "AI · spots");
         assert_eq!(p.image_source, ImageAddress::Channel(1));

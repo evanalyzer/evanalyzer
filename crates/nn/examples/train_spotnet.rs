@@ -13,7 +13,7 @@
 //! "AI SpotNet Spot Detection" step in the app.
 //!
 //!   cargo build-linux -p evanalyzer_nn --example train_spotnet
-//!   target/x86_64-unknown-linux-gnu/release/examples/train_spotnet <out.evanet> [epochs] [seed] [cpu|gpu]
+//!   target/x86_64-unknown-linux-gnu/release/examples/train_spotnet <out.safetensors> [epochs] [seed] [cpu|gpu]
 //!
 //! Spot channel only (1 input channel); 6 images of 256 x 256, a fifth held
 //! back for validation, augmentation on, early stop after 20 epochs without
@@ -106,7 +106,7 @@ fn image(random: &mut Random) -> (OwnedImage, SpotLabels) {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let Some(out) = args.get(1) else {
-        eprintln!("usage: train_spotnet <out.evanet> [epochs] [seed] [cpu|gpu]");
+        eprintln!("usage: train_spotnet <out.safetensors> [epochs] [seed] [cpu|gpu]");
         std::process::exit(2);
     };
     let epochs: usize = args

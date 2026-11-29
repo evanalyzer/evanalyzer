@@ -120,7 +120,7 @@ const PREVIEW_MAX_PIXELS: usize = 4096 * 4096;
 
 /// A trained model, ready to be saved.
 pub trait TrainedModel: Send {
-    /// Writes its model file (`.evanet`).
+    /// Writes its model file (`.safetensors`).
     fn save(&self, path: &Path) -> Result<(), InternalErrors>;
     /// Its model file's bytes.
     fn to_bytes(&self) -> Result<Vec<u8>, InternalErrors>;

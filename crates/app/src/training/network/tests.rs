@@ -245,7 +245,7 @@ fn a_network_is_trained_on_the_project_and_saved_in_its_models_folder() {
     let path = model
         .save(&LocalFileSystem::default(), dir.path(), "spots")
         .unwrap();
-    assert_eq!(path, dir.path().join("models").join("spots.evanet"));
+    assert_eq!(path, dir.path().join("models").join("spots.safetensors"));
     // The AI step's model card knows it as a SpotNet file.
     use crate::ai::model_file::{ModelFileNote, ModelKind, model_file_note};
     let bytes = std::fs::read(&path).unwrap();

@@ -320,7 +320,7 @@ fn a_job_trains_a_spotnet_and_saves_it() {
         Some(TrainingProgressEvent::Finished { .. })
     ));
 
-    let path = dir.path().join("models").join("spots.evanet");
+    let path = dir.path().join("models").join("spots.safetensors");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     trained.model.save(&path).unwrap();
     let loaded = SpotNetModel::read(&path, &evanalyzer_nn::Device::flex()).unwrap();

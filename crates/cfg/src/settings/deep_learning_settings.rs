@@ -13,7 +13,7 @@
 //! targets - those are the network's own, in `nn`).
 //! Separate from the classifiers' `AiLearningSettings`: a network learns
 //! from images in epochs, with training and validation areas, and is saved
-//! as a model file (`.evanet`), not as a classifier.
+//! as a model file (`.safetensors`), not as a classifier.
 //!
 //! SERIALIZATION-CRITICAL: never rename or remove a field once settings are
 //! stored with it.

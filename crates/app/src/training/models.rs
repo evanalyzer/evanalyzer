@@ -38,11 +38,11 @@ pub fn save_trained_model(
 }
 
 /// Where a trained deep-learning network goes:
-/// `<project_dir>/models/<model_name>.evanet`.
+/// `<project_dir>/models/<model_name>.safetensors`.
 pub fn network_output_path(project_dir: &Path, model_name: &str) -> PathBuf {
     project_dir
         .join("models")
-        .join(format!("{model_name}.evanet"))
+        .join(format!("{model_name}.safetensors"))
 }
 
 /// Persists a trained network under [`network_output_path`], creating the
@@ -70,8 +70,8 @@ mod tests {
     }
 
     #[test]
-    fn network_output_path_uses_the_models_subfolder_and_evanet_extension() {
+    fn network_output_path_uses_the_models_subfolder_and_safetensors_extension() {
         let path = network_output_path(Path::new("/proj"), "spots");
-        assert_eq!(path, PathBuf::from("/proj/models/spots.evanet"));
+        assert_eq!(path, PathBuf::from("/proj/models/spots.safetensors"));
     }
 }

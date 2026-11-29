@@ -1371,7 +1371,7 @@ mod tests {
             .unwrap()
             .model;
         let dir = tempfile::TempDir::new().unwrap();
-        let path = dir.path().join("spots.evanet");
+        let path = dir.path().join("spots.safetensors");
         trained.save(&path).unwrap();
         let loaded =
             crate::model::spotnet::file::SpotNetModel::read(&path, &Device::flex()).unwrap();

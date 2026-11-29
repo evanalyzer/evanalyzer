@@ -10,7 +10,7 @@
 //! The training panel's Deep-Learning tab (mode 2): what the project's
 //! annotations give for the chosen classes (counts, readiness), the model
 //! file to fine-tune, and the training itself - a network trained by the
-//! backend and saved into the project's models folder as `.evanet`.
+//! backend and saved into the project's models folder as `.safetensors`.
 
 use super::AiLearningController;
 use crate::{AiLearningState, DeepLearningSlint, MarkerData, ViewportObjectState};
@@ -570,7 +570,7 @@ impl AiLearningController {
     /// The model file a fine-tuning starts from.
     fn browse_start_model(self: &Arc<Self>) {
         let request = crate::FileRequest::open_file("Fine-tune a model file")
-            .filter("EVAnalyzer network", &["evanet"]);
+            .filter("EVAnalyzer network", &["safetensors"]);
         let this = Arc::clone(self);
         self.app_state.file_browser.open(request, move |path| {
             let Some(path) = path else {
@@ -654,7 +654,7 @@ impl AiLearningController {
     }
 
     /// Trains the tab's network on the project's annotations (on the
-    /// backend) and saves it as `<project>/models/<model_name>.evanet`.
+    /// backend) and saves it as `<project>/models/<model_name>.safetensors`.
     pub(super) fn train_network(self: &Arc<Self>, model_name: String) {
         let Some(ui) = self.ui.upgrade() else {
             return;

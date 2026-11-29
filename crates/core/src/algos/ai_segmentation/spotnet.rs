@@ -28,7 +28,7 @@ use crate::{
     },
 };
 
-/// Spot detection with a SpotNet model trained in EVAnalyzer (`.evanet`):
+/// Spot detection with a SpotNet model trained in EVAnalyzer (`.safetensors`):
 /// a small network that gives every pixel the probability of being a spot's
 /// centre; the map's peaks above `threshold` become one-pixel objects, one
 /// per spot - also for touching spots, which a threshold would merge.
@@ -45,7 +45,7 @@ use crate::{
     display_name = "AI SpotNet Spot Detection"
 )]
 pub struct Spotnet {
-    /// The SpotNet model file (EVAnalyzer's `.evanet`), trained in the app.
+    /// The SpotNet model file (EVAnalyzer's `.safetensors`), trained in the app.
     #[cmdsmeta(file_extensions = NN_MODEL_EXTENSIONS)]
     pub model_path: PathBuf,
 
@@ -242,7 +242,7 @@ mod tests {
 
     /// A tiny random SpotNet of `in_channels` in a temp dir.
     fn model_file(dir: &tempfile::TempDir, in_channels: usize) -> PathBuf {
-        let path = dir.path().join("spots.evanet");
+        let path = dir.path().join("spots.safetensors");
         std::fs::write(
             &path,
             evanalyzer_nn::test_support::spotnet_file(in_channels),
@@ -353,7 +353,7 @@ mod tests {
     #[test]
     fn a_stardist_model_file_names_the_step_that_runs_it() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("cells.evanet");
+        let path = dir.path().join("cells.safetensors");
         let config = evanalyzer_nn::test_support::tiny_stardist_config([2, 2]);
         std::fs::write(&path, evanalyzer_nn::test_support::stardist_file(&config)).unwrap();
         let cmd = spotnet(path, 0.5, SpotReference::None);

@@ -2745,7 +2745,7 @@ mod tests {
         settings.mode = 2;
         s.set_settings(settings);
         *d.controller.last_network.lock().unwrap() = Some(deep_learning::TrainedSpotNet {
-            model: PathBuf::from("/study/models/spots.evanet"),
+            model: PathBuf::from("/study/models/spots.safetensors"),
             spot_class: ObjectClass::Global(2),
             spot_channel: 1,
             reference_channel: Some(0),
@@ -2763,7 +2763,10 @@ mod tests {
         let Some(PipelineCommand::Spotnet(step)) = added.steps[0].command() else {
             panic!("a SpotNet step")
         };
-        assert_eq!(step.model_path, PathBuf::from("/study/models/spots.evanet"));
+        assert_eq!(
+            step.model_path,
+            PathBuf::from("/study/models/spots.safetensors")
+        );
         drop(project);
         assert!(
             s.get_training_status()

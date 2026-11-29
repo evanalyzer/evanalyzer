@@ -7,7 +7,7 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 //!
-//! A trained SpotNet and its model file (`.evanet`: safetensors + metadata,
+//! A trained SpotNet and its model file (`.safetensors`: safetensors + metadata,
 //! [`crate::weights`]). The metadata holds everything prediction needs to
 //! give the trained answer again - the architecture, the normalisation and
 //! the target width - as `config`; how it was trained (seed and settings,
@@ -197,7 +197,7 @@ mod tests {
     #[test]
     fn a_saved_model_predicts_the_same_after_loading() {
         let dir = tempfile::TempDir::new().unwrap();
-        let path = dir.path().join("spots.evanet");
+        let path = dir.path().join("spots.safetensors");
         let original = model();
         original.save(&path).unwrap();
         let loaded = SpotNetModel::read(&path, &Device::flex()).unwrap();

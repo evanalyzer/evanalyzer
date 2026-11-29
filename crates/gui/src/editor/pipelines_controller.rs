@@ -9369,7 +9369,7 @@ mod tests {
         .to_string();
         let mut bytes = (header.len() as u64).to_le_bytes().to_vec();
         bytes.extend(header.as_bytes());
-        let path = dir.join(format!("{name}.evanet"));
+        let path = dir.join(format!("{name}.safetensors"));
         std::fs::write(&path, bytes).unwrap();
         path
     }
@@ -13628,8 +13628,11 @@ mod tests {
         // "cancelled" right away.
         let (ui, ui_state, _controller) = selected(vec![]);
         let token_before = ui.global::<PipelinesPanelState>().get_browse_result_token();
-        ui.global::<PipelinesPanelState>()
-            .invoke_browse_file("evanet".into(), "/tmp".into(), 3);
+        ui.global::<PipelinesPanelState>().invoke_browse_file(
+            "safetensors".into(),
+            "/tmp".into(),
+            3,
+        );
         assert_eq!(
             ui.global::<PipelinesPanelState>().get_browse_result_token(),
             token_before

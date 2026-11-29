@@ -119,7 +119,7 @@ impl TrainedClassifier {
     }
 }
 
-/// A trained deep-learning network: its model file (`.evanet`), ready for
+/// A trained deep-learning network: its model file (`.safetensors`), ready for
 /// [`save_trained_network`](super::save_trained_network).
 /// Opaque so front ends never depend on `evanalyzer_core`.
 pub struct TrainedNetworkModel(pub(crate) Vec<u8>);

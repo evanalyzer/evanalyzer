@@ -231,7 +231,7 @@ fn a_model_file_is_fine_tuned_and_keeps_its_settings() {
     // another sigma and network: the file's stay, the weights change.
     let first = quiet_training(None, &training_params(2)).unwrap().model;
     let dir = tempfile::TempDir::new().unwrap();
-    let path = dir.path().join("spots.evanet");
+    let path = dir.path().join("spots.safetensors");
     first.save(&path).unwrap();
     let mut other = training_params(2);
     other.sigma = 3.0;
@@ -249,7 +249,13 @@ fn a_model_file_is_fine_tuned_and_keeps_its_settings() {
 #[test]
 fn a_missing_model_file_to_fine_tune_is_an_error() {
     let dir = tempfile::TempDir::new().unwrap();
-    assert!(quiet_training(Some(&dir.path().join("none.evanet")), &training_params(1)).is_err());
+    assert!(
+        quiet_training(
+            Some(&dir.path().join("none.safetensors")),
+            &training_params(1)
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -328,7 +334,7 @@ fn another_normalisation_chosen_by_the_step_changes_the_input() {
 fn the_header_is_read_from_the_file_without_its_weights() {
     let model = random_model(2, 1);
     let dir = tempfile::TempDir::new().unwrap();
-    let path = dir.path().join("spots.evanet");
+    let path = dir.path().join("spots.safetensors");
     model.save(&path).unwrap();
     assert_eq!(SpotNetModel::header(&path).unwrap(), model.to_header());
     let loaded = SpotNetModel::load(&path, &Device::flex(), false).unwrap();
