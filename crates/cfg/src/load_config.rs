@@ -29,6 +29,9 @@ use crate::migration::migration_v2_to_v3::migrate_from_v2_to_v3;
 use crate::migration::migration_v3_to_v4::migrate_from_v3_to_v4;
 use crate::migration::migration_v4_to_v5::migrate_from_v4_to_v5;
 use crate::settings::ai_learning_settings::AiLearningSettings;
+use crate::settings::deep_learning_settings::{
+    CURRENT_DEEP_LEARNING_SETTINGS_SCHEMA_VERSION, DeepLearningSettings,
+};
 use crate::settings::project_settings::ProjectSettings;
 use crate::{CURRENT_AI_LEARNING_SETTINGS_SCHEMA_VERSION, CURRENT_PROJECT_SCHEMA_VERSION};
 use serde::de::DeserializeOwned;
@@ -128,6 +131,24 @@ pub fn load_ai_learning_settings(raw: Value) -> Result<AiLearningSettings, Inter
         "AI training settings",
     )?;
     migrate_and_deserialize(raw, version, AI_LEARNING_SETTINGS_MIGRATIONS)
+}
+
+/// Migration steps for [`DeepLearningSettings`] - see [`PROJECT_MIGRATIONS`]
+/// (one per version, `CURRENT_DEEP_LEARNING_SETTINGS_SCHEMA_VERSION` long).
+const DEEP_LEARNING_SETTINGS_MIGRATIONS: &[MigrationStep] = &[
+    |_raw| {}, // 0 -> 1: nothing to do (a file without a version)
+];
+
+/// Loads a [`DeepLearningSettings`] from its raw JSON (a `train network
+/// --settings` file), migrating it forward from its `schemaVersion`.
+pub fn load_deep_learning_settings(raw: Value) -> Result<DeepLearningSettings, InternalErrors> {
+    let version = schema_version_of(&raw, "schemaVersion");
+    reject_if_too_new(
+        version,
+        CURRENT_DEEP_LEARNING_SETTINGS_SCHEMA_VERSION,
+        "deep-learning training settings",
+    )?;
+    migrate_and_deserialize(raw, version, DEEP_LEARNING_SETTINGS_MIGRATIONS)
 }
 
 /// A single migration step: mutates a document currently at version `N`
@@ -283,6 +304,39 @@ mod tests {
                 class_labels: vec![],
             },
         }
+    }
+
+    #[test]
+    fn deep_learning_settings_migrations_track_the_current_version() {
+        assert_eq!(
+            DEEP_LEARNING_SETTINGS_MIGRATIONS.len(),
+            CURRENT_DEEP_LEARNING_SETTINGS_SCHEMA_VERSION as usize
+        );
+    }
+
+    #[test]
+    fn a_minimal_deep_learning_settings_file_gets_the_defaults() {
+        let raw = serde_json::json!({
+            "classes": { "objects": { "GLOBAL": 6 } },
+            "channels": [0, 3]
+        });
+        let settings = load_deep_learning_settings(raw).unwrap();
+        assert_eq!(settings.channels, vec![0, 3]);
+        assert_eq!(
+            settings.classes.objects,
+            crate::core_types::ObjectClass::Global(6)
+        );
+        assert_eq!(settings.training.epochs, 200);
+        assert_eq!(settings.seed, 1);
+    }
+
+    #[test]
+    fn load_deep_learning_settings_rejects_a_newer_schema_version() {
+        let raw = serde_json::json!({
+            "schemaVersion": CURRENT_DEEP_LEARNING_SETTINGS_SCHEMA_VERSION + 1
+        });
+        let err = load_deep_learning_settings(raw).expect_err("newer version");
+        assert!(err.to_string().contains("newer version"));
     }
 
     #[test]

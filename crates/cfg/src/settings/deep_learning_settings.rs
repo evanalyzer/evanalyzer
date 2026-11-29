@@ -27,9 +27,11 @@ use std::path::PathBuf;
 /// The newest layout of [`DeepLearningSettings`].
 pub const CURRENT_DEEP_LEARNING_SETTINGS_SCHEMA_VERSION: u32 = 1;
 
-/// A deep-learning training.
+/// A deep-learning training. What a file leaves out is the default (the
+/// Deep-Learning tab's), so a settings file for `train network` names only
+/// what differs.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct DeepLearningSettings {
     /// See [`CURRENT_DEEP_LEARNING_SETTINGS_SCHEMA_VERSION`].
     #[serde(default)]

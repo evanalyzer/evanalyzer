@@ -18,3 +18,4 @@ chrono = { workspace = true }
 duckdb = { workspace = true, features = ["bundled", "parquet"] }
 tempfile = { workspace = true }
 calamine = { workspace = true }
+image = { workspace = true }

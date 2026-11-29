@@ -27,10 +27,26 @@ pub enum CliCommand {
     /// run's results (docs/exports.md)
     #[command(subcommand)]
     Export(ExportSubCommand),
-    /// Train a pixel or object classifier from a project's labeled objects
+    /// Train a classifier or a deep-learning network from a project's
+    /// annotations
     ///
     /// The model is saved under the project's `models/` folder.
-    TrainClassifier(TrainClassifierArgs),
+    #[command(subcommand)]
+    Train(TrainSubCommand),
+}
+
+#[derive(Subcommand)]
+pub enum TrainSubCommand {
+    /// A pixel or object classifier (Random Forest, KNN, MLP): `.evamodel`
+    Classifier(TrainClassifierArgs),
+    /// A deep-learning network (SpotNet) as the app's Deep-Learning tab
+    /// trains it: `.safetensors`
+    ///
+    /// One line per epoch: the training loss and, when it checks itself, how
+    /// many of the held-back objects the network found. Ctrl+C stops after
+    /// the current epoch and keeps the best model so far; a second Ctrl+C
+    /// cancels without a model.
+    Network(TrainNetworkArgs),
 }
 
 #[derive(Subcommand)]
@@ -219,13 +235,15 @@ pub struct AnalyzeArgs {
     pub allow_scripts: bool,
 }
 
+/// What every training takes.
 #[derive(Args)]
-pub struct TrainClassifierArgs {
+pub struct TrainCommonArgs {
     /// Project file (.evaproj) to train from
     ///
-    /// The objects with an assigned class on the images marked for training
-    /// in the app's images list are training data (validation images left
-    /// out: a classifier doesn't check itself). No image marked: nothing.
+    /// The images marked for training in the app's images list are the
+    /// training data (a network also checks itself on the ones marked
+    /// Validation; a classifier doesn't check itself). No image marked:
+    /// nothing.
     #[arg(long)]
     pub project: PathBuf,
 
@@ -235,6 +253,25 @@ pub struct TrainClassifierArgs {
     #[arg(long)]
     pub image: Option<PathBuf>,
 
+    /// Name of the saved model file under <project-dir>/models/
+    ///
+    /// If omitted, the name from --settings's metadata.
+    #[arg(long)]
+    pub model_name: Option<String>,
+
+    /// How the analyses using the model handle z-stacks
+    ///
+    /// Each annotation is trained on its own plane (single-/all-stacks) or
+    /// on the projection of its time frame.
+    #[arg(long, value_enum, default_value = "single-stack")]
+    pub z_stack_handling: ZStackHandlingArg,
+}
+
+#[derive(Args)]
+pub struct TrainClassifierArgs {
+    #[command(flatten)]
+    pub common: TrainCommonArgs,
+
     /// JSON file describing the model
     ///
     /// An `AiLearningSettings` document: metadata, backend hyperparameters
@@ -243,22 +280,50 @@ pub struct TrainClassifierArgs {
     #[arg(long)]
     pub settings: PathBuf,
 
-    /// Name of the saved model file under <project-dir>/models/
-    ///
-    /// If omitted, the name from --settings's metadata.
-    #[arg(long)]
-    pub model_name: Option<String>,
-
     /// Image channel to read (pixel classifiers only)
     #[arg(long, default_value_t = 0)]
     pub channel: i32,
+}
 
-    /// How the analyses using the model handle z-stacks
+#[derive(Args)]
+pub struct TrainNetworkArgs {
+    #[command(flatten)]
+    pub common: TrainCommonArgs,
+
+    /// JSON file describing the training
     ///
-    /// Each annotation is trained on its own plane (single-/all-stacks) or
-    /// on the projection of its time frame.
-    #[arg(long, value_enum, default_value = "single-stack")]
-    pub z_stack_handling: ZStackHandlingArg,
+    /// A `DeepLearningSettings` document - what the Deep-Learning tab sets:
+    /// the model, the classes (what it learns, the training and validation
+    /// areas), the channels, the training values, the seed and the device.
+    /// What it leaves out is the tab's default, e.g. a SpotNet of the spots
+    /// of class 6 in channel 0 with channel 3 as reference:
+    /// `{"classes": {"objects": {"GLOBAL": 6}}, "channels": [0, 3]}`.
+    #[arg(long)]
+    pub settings: PathBuf,
+
+    /// Train this many epochs instead of the file's
+    #[arg(long)]
+    pub epochs: Option<usize>,
+
+    /// Train on this device instead of the file's
+    #[arg(long, value_enum)]
+    pub device: Option<TrainDeviceArg>,
+
+    /// Fine-tune this model file (`.safetensors`) instead of the file's
+    /// start
+    #[arg(long)]
+    pub start_from: Option<PathBuf>,
+
+    /// Also write every epoch's numbers into this CSV file
+    #[arg(long)]
+    pub log: Option<PathBuf>,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum TrainDeviceArg {
+    /// The first GPU AI runs on - the CPU when there is none
+    Gpu,
+    Cpu,
 }
 
 #[derive(Copy, Clone, ValueEnum)]

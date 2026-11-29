@@ -388,7 +388,9 @@ pub(super) fn settings_of(
 
 /// The result line of a network's training.
 pub(super) fn result_line(stats: Option<&TrainingStats>) -> String {
-    stats.map(super::format_training_stats).unwrap_or_default()
+    stats
+        .map(evanalyzer_app::training::describe_training_stats)
+        .unwrap_or_default()
 }
 
 impl AiLearningController {

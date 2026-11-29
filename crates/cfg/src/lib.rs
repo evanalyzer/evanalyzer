@@ -16,7 +16,8 @@ mod types;
 mod utils;
 
 pub use load_config::{
-    load_ai_learning_settings, load_project_settings, load_project_settings_from_str,
+    load_ai_learning_settings, load_deep_learning_settings, load_project_settings,
+    load_project_settings_from_str,
 };
 pub use load_problems::closest as closest_name;
 
@@ -33,7 +34,7 @@ pub const CURRENT_PROJECT_SCHEMA_VERSION: u32 = 5;
 
 /// Current on-disk format version for
 /// [`settings::ai_learning_settings::AiLearningSettings`] - both the
-/// standalone `--settings` file `train-classifier` reads and the copy
+/// standalone `--settings` file `train classifier` reads and the copy
 /// embedded in every saved `.evamodel` classifier. Bump alongside a new
 /// migration step in `load_config::AI_LEARNING_SETTINGS_MIGRATIONS` whenever a
 /// change to `AiLearningSettings` would break deserialization of a file

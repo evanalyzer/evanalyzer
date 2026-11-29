@@ -4013,6 +4013,7 @@ dependencies = [
  "duckdb",
  "evanalyzer_app",
  "evanalyzer_cfg",
+ "image",
  "serde_json",
  "tempfile",
 ]

@@ -15,7 +15,9 @@
 pub(crate) mod local;
 mod models;
 pub(crate) mod network;
+mod summary;
 mod types;
 
 pub use models::*;
+pub use summary::describe_training_stats;
 pub use types::*;
