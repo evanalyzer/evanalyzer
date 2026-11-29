@@ -2923,7 +2923,9 @@ export component PipelinesPanel inherits Rectangle {
 
         // -- Unfolded: the pipelines in a rounded inset a tone darker than
         // the panel --
-        if root.list-shown: Rectangle {
+        // Not without pipelines: it would be an empty tray (the empty
+        // state below offers New pipeline).
+        if root.list-shown && PipelinesPanelState.pipelines.length > 0: Rectangle {
             vertical-stretch: 0;
             height: tray.preferred-height;
 

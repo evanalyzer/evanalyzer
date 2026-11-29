@@ -4739,9 +4739,12 @@ impl PipelinesController {
     /// Another project: no pipeline shown (the panel lists them) - also
     /// when its pipeline ids match the last project's.
     pub fn project_switched(self: &Arc<Self>) {
-        let ui_weak = self.ui.clone();
+        let weak = Arc::downgrade(self);
         crate::helper::ui_thread::invoke_from_event_loop(move || {
-            if let Some(ui) = ui_weak.upgrade() {
+            let Some(manager) = weak.upgrade() else {
+                return;
+            };
+            if let Some(ui) = manager.ui.upgrade() {
                 let state = ui.global::<PipelinesPanelState>();
                 state.set_active_pipeline_id(-1);
                 state.set_active_pipeline_name("".into());
@@ -4749,6 +4752,9 @@ impl PipelinesController {
                 state.set_active_commands(ModelRc::default());
                 state.set_tuned_settings(ModelRc::default());
             }
+            // The new project's problems: the old ones stayed when no
+            // pipeline gets shown (they are only set with a pipeline's steps).
+            manager.refresh_problems();
         })
         .ok();
         self.sync_pipelines_to_slint();
