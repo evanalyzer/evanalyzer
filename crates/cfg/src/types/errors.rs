@@ -36,6 +36,17 @@ pub enum InternalErrors {
     #[error("Kornia error: {0}")]
     Kornia(String),
 
+    #[error(
+        "Image size: {width}x{height} with {channels} channels needs {expected} values, got {found}"
+    )]
+    ImageSize {
+        width: usize,
+        height: usize,
+        channels: usize,
+        expected: usize,
+        found: usize,
+    },
+
     #[error("Generic error: {0}")]
     ParseError(String),
 

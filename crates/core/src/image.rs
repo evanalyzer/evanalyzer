@@ -13,6 +13,7 @@ mod image_debug;
 mod image_container;
 mod image_meta;
 mod image_ome_parser;
+mod image_pixels;
 mod image_reader;
 
 #[cfg(test)]
