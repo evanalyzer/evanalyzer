@@ -415,7 +415,10 @@ export component InkOptionCard inherits Rectangle {
     border-radius: Ink.radius-md;
     border-width: 1px;
     border-color: root.checked ? Ink.focus : ta.has-hover ? Ink.row-lift-ring : Ink.border;
-    background: ta.has-hover && !root.checked ? Ink.hover : Ink.panel;
+    // See-through: on a glass dialog the dialog's glass and blur show
+    // through (an opaque fill stood out as a white block; no blur of its
+    // own - it lies inside the panel).
+    background: ta.has-hover && !root.checked ? Ink.row-hover : transparent;
 
     // The chosen one's ring, as the focus ring of a field.
     if root.checked: Rectangle {

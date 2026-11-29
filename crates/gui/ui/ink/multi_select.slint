@@ -16,6 +16,7 @@
 // hand back `items`.
 import { ScrollView } from "std-widgets.slint";
 import { Ink } from "palette.slint";
+import { InkPopupSurface } from "surface.slint";
 import { InkIcons } from "icons.slint";
 import { InkSearchField } from "field.slint";
 import { InkCaption } from "panel.slint";
@@ -291,17 +292,10 @@ export component InkMultiSelect inherits Rectangle {
         // where they visually appeared to be).
         height: root.popup-height;
 
-        Rectangle {
+        InkPopupSurface {
+            compact: true;
             width: max(root.pill-width, 320px);
             height: root.popup-height;
-            background: Ink.panel-blur ? Ink.glass : Ink.panel;
-            backdrop-blur: Ink.backdrop;
-            border-width: 1px;
-            border-color: Ink.border;
-            border-radius: Ink.radius-md;
-            drop-shadow-color: Ink.shadow;
-            drop-shadow-blur: 24px;
-            drop-shadow-offset-y: 8px;
             clip: true;
 
             VerticalLayout {

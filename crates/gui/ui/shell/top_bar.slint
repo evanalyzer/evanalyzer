@@ -24,6 +24,7 @@ import {
     InkProgressBar,
     InkTone,
 } from "../ink/ink.slint";
+import { InkPopupSurface } from "../ink/ink.slint";
 import { Appearance } from "../api/appearance.slint";
 import { LayoutState, WorkspaceMode } from "../api/layout.slint";
 import { ToolbarState } from "../api/toolbar.slint";
@@ -183,7 +184,7 @@ component QuickImageRow inherits Rectangle {
 // The image chip's dropdown: type to narrow the project's images down
 // (Rust filters, see `ImagesListState.quick-search`), arrows to move,
 // Enter to open, Escape to close.
-component QuickImagePicker inherits Rectangle {
+component QuickImagePicker inherits InkPopupSurface {
     property <length> row-h: 30px;
     property <length> list-h: min(10 * root.row-h, max(1, ImagesListState.quick-images.length) * root.row-h);
     // The highlighted row (the one Enter opens).
@@ -234,14 +235,6 @@ component QuickImagePicker inherits Rectangle {
     }
 
     width: 460px;
-    background: Ink.panel-blur ? Ink.glass : Ink.panel;
-    backdrop-blur: Ink.backdrop;
-    border-radius: Ink.radius-lg;
-    border-width: 1px;
-    border-color: Ink.border;
-    drop-shadow-blur: 20px;
-    drop-shadow-offset-y: 6px;
-    drop-shadow-color: Ink.shadow;
     clip: true;
 
     VerticalLayout {

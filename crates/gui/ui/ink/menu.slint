@@ -13,11 +13,12 @@
 //     }
 
 import { Ink } from "palette.slint";
+import { InkPopupSurface } from "surface.slint";
 import { InkIcons } from "icons.slint";
 import { InkNewTag } from "marker.slint";
 
 /// The menu's card; its items go inside, one under the other.
-export component InkMenuFrame inherits Rectangle {
+export component InkMenuFrame inherits InkPopupSurface {
     in property <length> menu-width: 240px;
     /// Where the menu opens, in window coordinates - the caller's
     /// `absolute-position.y` plus the popup's `y` (not read from the popup
@@ -36,14 +37,6 @@ export component InkMenuFrame inherits Rectangle {
     max-width: root.menu-width;
     min-height: root.menu-height;
     max-height: root.menu-height;
-    background: Ink.panel-blur ? Ink.glass : Ink.panel;
-    backdrop-blur: Ink.backdrop;
-    border-radius: Ink.radius-lg;
-    border-width: 1px;
-    border-color: Ink.border;
-    drop-shadow-blur: 20px;
-    drop-shadow-offset-y: 6px;
-    drop-shadow-color: Ink.shadow;
     clip: true;
 
     property <bool> scrolls: items.preferred-height > root.max-menu-height + 0.5px;

@@ -49,6 +49,7 @@ import {
     InkCaretDir,
     InkDiamond,
 } from "../ink/ink.slint";
+import { InkPopupSurface } from "../ink/ink.slint";
 
 import { FocusModeButton } from "pipeline_focus.slint";
 import { PipelineRow, InsertBar } from "pipeline_rows.slint";
@@ -187,13 +188,8 @@ component ClassDropdown inherits Rectangle {
         width: max(root.width, 220px);
         height: 300px;
 
-        Rectangle {
-            background: Ink.panel;
-            border-width: 1px;
-            border-color: Ink.border;
-            border-radius: Ink.radius-md;
-            drop-shadow-blur: 12px;
-            drop-shadow-color: Ink.shadow;
+        InkPopupSurface {
+            compact: true;
             clip: true;
 
             // Opens with the chosen entry in sight: its row's `init` notes
@@ -556,13 +552,8 @@ export component MultiClassDropdown inherits Rectangle {
         height: 300px;
         close-policy: no-auto-close;
 
-        Rectangle {
-            background: Ink.panel;
-            border-width: 1px;
-            border-color: Ink.border;
-            border-radius: 6px;
-            drop-shadow-blur: 12px;
-            drop-shadow-color: #000000.with-alpha(0.4);
+        InkPopupSurface {
+            compact: true;
             clip: true;
 
             VerticalLayout {

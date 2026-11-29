@@ -9,6 +9,7 @@
 
 import { TextEdit } from "std-widgets.slint";
 import { Ink, InkIcons, InkCheckbox, InkTipZone, InkSegmented } from "../ink/ink.slint";
+import { InkPopupSurface } from "../ink/ink.slint";
 import { ImageReviewState, ImageReviewData } from "../api/image_review.slint";
 import { ImagesListState } from "../api/images_list.slint";
 
@@ -219,21 +220,13 @@ export component ImageReviewCard inherits VerticalLayout {
 }
 
 // The card as a popover (in a `PopupWindow`): the image's name on top, ✕.
-export component ImageReviewPopover inherits Rectangle {
+export component ImageReviewPopover inherits InkPopupSurface {
     callback close;
 
     min-width: 320px;
     max-width: 320px;
     min-height: body.preferred-height;
     max-height: body.preferred-height;
-    background: Ink.panel-blur ? Ink.glass : Ink.panel;
-    backdrop-blur: Ink.backdrop;
-    border-radius: Ink.radius-lg;
-    border-width: 1px;
-    border-color: Ink.border;
-    drop-shadow-blur: 20px;
-    drop-shadow-offset-y: 6px;
-    drop-shadow-color: Ink.shadow;
 
     // Clicks on the card stay in it (the popup closes on clicks outside).
     TouchArea { }

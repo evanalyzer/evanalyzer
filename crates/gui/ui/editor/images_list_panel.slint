@@ -11,6 +11,7 @@ import { ImageReviewState } from "../api/image_review.slint";
 import { ImageReviewPopover, MarkerFilterRow } from "image_review_card.slint";
 import { ListView } from "std-widgets.slint";
 import { Ink, InkIcons, InkCheckbox, InkSearchField, InkBusy, InkButton, InkButtonKind, InkIconButton, InkHint, InkSegmented, InkTipZone } from "../ink/ink.slint";
+import { InkPopupSurface } from "../ink/ink.slint";
 
 // How far an image is, as a dot: analysed filled, preview an amber ring,
 // new a faint ring - the legend above the list says so.
@@ -346,7 +347,7 @@ component FolderRow inherits Rectangle {
 
 // A folder's / group's ⋯ popover: what every one of its images is used for
 // in training (no current choice shown: its images may differ).
-component FolderTrainingPopover inherits Rectangle {
+component FolderTrainingPopover inherits InkPopupSurface {
     in property <string> name;
     in property <int> count;
     callback picked(int);
@@ -356,14 +357,6 @@ component FolderTrainingPopover inherits Rectangle {
     max-width: 300px;
     min-height: body.preferred-height;
     max-height: body.preferred-height;
-    background: Ink.panel-blur ? Ink.glass : Ink.panel;
-    backdrop-blur: Ink.backdrop;
-    border-radius: Ink.radius-lg;
-    border-width: 1px;
-    border-color: Ink.border;
-    drop-shadow-blur: 20px;
-    drop-shadow-offset-y: 6px;
-    drop-shadow-color: Ink.shadow;
 
     // Clicks on the card stay in it (the popup closes on clicks outside).
     TouchArea { }
