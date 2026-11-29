@@ -17,11 +17,10 @@ use crate::files::FileSystem;
 use crate::images::ImageMeta;
 use crate::images::image_list::ImageListExt;
 use crate::project::ProjectWithRuntime;
-use crate::project::utils::{get_relative_key, is_in_root};
+use crate::project::utils::{get_relative_key, is_in_root, natural_cmp};
 use evanalyzer_cfg::settings::images_settings::SeriesSettings;
 use evanalyzer_cfg::settings::images_settings::{ChannelSettings, PixelSizeSettings};
 use evanalyzer_cfg::settings::images_settings::{ImageEntry, ImageSettings};
-use human_sort::compare;
 use log::{info, trace, warn};
 use rayon::prelude::*;
 use std::collections::BTreeMap;
@@ -392,7 +391,7 @@ impl ProjectWithRuntime {
         found_images.sort_by(|a, b| {
             let path_a = a.0.to_string_lossy();
             let path_b = b.0.to_string_lossy();
-            compare(&path_a, &path_b)
+            natural_cmp(&path_a, &path_b)
         });
 
         let start = Instant::now();

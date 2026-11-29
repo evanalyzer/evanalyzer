@@ -31,7 +31,7 @@ tungstenite = { workspace = true }
 rustls = { workspace = true }
 rcgen = { workspace = true }
 ring = { workspace = true }
-i-slint-backend-testing = "=1.19.0"
+i-slint-backend-testing = { workspace = true }
 duckdb = { workspace = true, features = ["bundled", "parquet"] }
 tempfile = { workspace = true }
 

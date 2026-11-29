@@ -15,12 +15,101 @@ use evanalyzer_cfg::settings::pipeline_settings::{
     PipelineSettings, PipelineStepSettings, StepContent,
 };
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
-use pathdiff::diff_paths;
+use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
+
+/// `path` relative to `base`, with `..` where `base` goes deeper than the
+/// part both share, e.g. `/a/b/c` against `/a/x` is `../b/c`.
+///
+/// `None` for a relative `path` against an absolute `base` and wherever
+/// `base` steps up (`..`) after the shared part - there is no answer without
+/// the file system. An absolute `path` against a relative `base` stays as
+/// it is. Nothing is resolved on disk.
+pub fn diff_paths(path: &Path, base: &Path) -> Option<PathBuf> {
+    if path.is_absolute() != base.is_absolute() {
+        return path.is_absolute().then(|| path.to_path_buf());
+    }
+    let mut path_parts = path.components();
+    let mut base_parts = base.components();
+    let mut out: Vec<Component> = Vec::new();
+    loop {
+        match (path_parts.next(), base_parts.next()) {
+            (None, None) => break,
+            (Some(part), None) => {
+                out.push(part);
+                out.extend(path_parts.by_ref());
+                break;
+            }
+            (None, Some(_)) => out.push(Component::ParentDir),
+            // Still in the shared part.
+            (Some(part), Some(other)) if out.is_empty() && part == other => {}
+            (Some(part), Some(Component::CurDir)) => out.push(part),
+            (Some(_), Some(Component::ParentDir)) => return None,
+            (Some(part), Some(_)) => {
+                // `base` goes on: one `..` for this and each further part.
+                out.push(Component::ParentDir);
+                out.extend(base_parts.by_ref().map(|_| Component::ParentDir));
+                out.push(part);
+                out.extend(path_parts.by_ref());
+                break;
+            }
+        }
+    }
+    Some(out.iter().map(|c| c.as_os_str()).collect())
+}
+
+/// Natural order for image paths: runs of ASCII digits compare as numbers,
+/// so `img2` sorts before `img10`; everything else compares character by
+/// character. Strings that are equal up to where one ends fall back to plain
+/// string order.
+///
+/// Kept exactly as the image list always sorted (it was the `human-sort`
+/// crate), quirks included, so no project's image order changes:
+/// - After two numbers with the same value but other digits (`01`, `1`)
+///   the next character of both is skipped unseen, e.g. `a01x2` sorts
+///   after `a1y1`.
+/// - Numbers wrap at `u32` (more than 9 digits).
+/// - A non-ASCII numeric character (`²`, `٣`) counts as the number 0 and
+///   is skipped together with the other side's character.
+pub fn natural_cmp(a: &str, b: &str) -> Ordering {
+    let mut left = a.chars().peekable();
+    let mut right = b.chars().peekable();
+    while let (Some(&x), Some(&y)) = (left.peek(), right.peek()) {
+        if x == y {
+            left.next();
+            right.next();
+        } else if x.is_numeric() && y.is_numeric() {
+            match take_number(&mut left).cmp(&take_number(&mut right)) {
+                Ordering::Equal => {
+                    left.next();
+                    right.next();
+                }
+                unequal => return unequal,
+            }
+        } else {
+            return x.cmp(&y);
+        }
+    }
+    a.cmp(b)
+}
+
+/// The ASCII digits at the front of `chars` as one number (wrapping), taken
+/// off `chars`.
+fn take_number(chars: &mut std::iter::Peekable<std::str::Chars>) -> u32 {
+    let mut number = 0u32;
+    while let Some(digit) = chars
+        .peek()
+        .and_then(|c| c.is_ascii_digit().then(|| *c as u32 - '0' as u32))
+    {
+        number = number.wrapping_mul(10).wrapping_add(digit);
+        chars.next();
+    }
+    number
+}
 
 pub fn get_relative_key(image_path: &Path, images_root: Option<&PathBuf>) -> Option<PathBuf> {
     match images_root {
@@ -581,6 +670,46 @@ mod tests {
             get_relative_key(image, Some(&root)),
             Some(PathBuf::from("well_A1/img.tif"))
         );
+    }
+
+    // ---- diff_paths ----
+
+    #[test]
+    fn diff_paths_goes_up_from_base_to_the_shared_part() {
+        let d = |p: &str, b: &str| diff_paths(Path::new(p), Path::new(b));
+        assert_eq!(d("/a/b/c", "/a/x"), Some(PathBuf::from("../b/c")));
+        assert_eq!(d("/a/b", "/a/b/c/d"), Some(PathBuf::from("../..")));
+        assert_eq!(d("/a/b", "/a/b"), Some(PathBuf::new()));
+        assert_eq!(d("a/b", "a"), Some(PathBuf::from("b")));
+        assert_eq!(d("a/b", "./a"), Some(PathBuf::from("a/../b")));
+        assert_eq!(d("/a", "b"), Some(PathBuf::from("/a")));
+        assert_eq!(d("a", "/b"), None);
+        assert_eq!(d("a/b", "a/../c"), None);
+    }
+
+    // ---- natural_cmp ----
+
+    #[test]
+    fn natural_cmp_orders_numbers_by_value() {
+        use Ordering::*;
+        assert_eq!(natural_cmp("img2.tif", "img10.tif"), Less);
+        assert_eq!(natural_cmp("A10/x", "A9/x"), Greater);
+        assert_eq!(natural_cmp("img", "img1"), Less);
+        assert_eq!(natural_cmp("img01", "img1"), Less); // equal numbers: plain order
+        assert_eq!(natural_cmp("a", "B"), Greater); // no case folding
+        assert_eq!(natural_cmp("same", "same"), Equal);
+    }
+
+    #[test]
+    fn natural_cmp_keeps_the_human_sort_quirks() {
+        // After two numbers with the same value but other digits, the next
+        // character of both is skipped unseen.
+        assert_eq!(natural_cmp("a01x2", "a1y1"), Ordering::Greater);
+        // Numbers wrap at u32 (as human-sort did in a release build):
+        // 4294967296 is 0.
+        assert_eq!(natural_cmp("t4294967296", "t1"), Ordering::Less);
+        // A non-ASCII numeric character counts as 0 and is skipped.
+        assert_eq!(natural_cmp("x²b", "x0a"), Ordering::Greater);
     }
 
     #[test]
