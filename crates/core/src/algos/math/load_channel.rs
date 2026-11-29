@@ -58,7 +58,7 @@ impl ImageAlgorithm for LoadChannel {
         ctx: &mut PipelineContext,
         cache: &mut GlobalPipelineCache,
     ) -> Result<(), InternalErrors> {
-        let tile = ctx.image_meta.image_tile_info.clone();
+        let tile = ctx.image_meta.image_tile_info;
         let channel = self.channel.0 as i32;
         let address = match self.channel_variant() {
             Some(variant) => CacheAddress::ChannelVariant((variant, tile)),
@@ -177,7 +177,7 @@ mod tests {
     #[test]
     fn the_channel_becomes_the_current_image() {
         let mut ctx = ctx();
-        let tile = ctx.image_meta.image_tile_info.clone();
+        let tile = ctx.image_meta.image_tile_info;
         let mut cache = GlobalPipelineCache::default();
         cache.add_to_channel_cache(gray(5.0), 0, tile);
         cache.add_to_channel_cache(gray(7.0), 1, tile);
@@ -199,7 +199,7 @@ mod tests {
     #[test]
     fn a_missing_channel_names_the_ones_the_image_has() {
         let mut ctx = ctx();
-        let tile = ctx.image_meta.image_tile_info.clone();
+        let tile = ctx.image_meta.image_tile_info;
         let mut cache = GlobalPipelineCache::default();
         cache.add_to_channel_cache(gray(5.0), 0, tile);
         cache.add_to_channel_cache(gray(7.0), 2, tile);

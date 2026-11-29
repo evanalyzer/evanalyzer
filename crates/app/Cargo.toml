@@ -44,3 +44,6 @@ calamine = { workspace = true }
 name = "evanalyzer_app"
 path = "src/lib.rs"
 doctest = false
+
+[lints]
+workspace = true

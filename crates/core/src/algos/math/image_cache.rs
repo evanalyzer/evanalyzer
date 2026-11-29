@@ -69,7 +69,7 @@ impl ImageAlgorithm for ImageCache {
             ImageAddress::Scratchpad => CacheAddress::Scratchpad,
             ImageAddress::Memory(memory_id) => CacheAddress::memory(memory_id, ctx.scope)?,
             ImageAddress::Channel(channel_idx) => {
-                CacheAddress::Channel((channel_idx, ctx.image_meta.image_tile_info.clone()))
+                CacheAddress::Channel((channel_idx, ctx.image_meta.image_tile_info))
             }
             ImageAddress::None => {
                 return Err(InternalErrors::InvalidArgument(
@@ -177,7 +177,7 @@ mod tests {
 
         // 3. Test STORE mode
         let store_algo = ImageCache {
-            address: address.clone(),
+            address,
             mode: ImageCacheMode::Store,
         };
 
@@ -198,7 +198,7 @@ mod tests {
 
         // 5. Test LOAD mode
         let load_algo = ImageCache {
-            address: address.clone(),
+            address,
             mode: ImageCacheMode::Load,
         };
 
@@ -271,14 +271,15 @@ mod tests {
         let address = ImageAddress::Channel(3);
 
         ImageCache {
-            address: address.clone(),
+            address,
             mode: ImageCacheMode::Store,
         }
         .execute(&mut ctx, &mut cache)?;
-        assert!(cache.image_cache.contains_key(&CacheAddress::Channel((
-            3,
-            ctx.image_meta.image_tile_info.clone()
-        ))));
+        assert!(
+            cache
+                .image_cache
+                .contains_key(&CacheAddress::Channel((3, ctx.image_meta.image_tile_info)))
+        );
 
         ctx.image = Arc::new(ImageContainer::new_f32_gray_from_image_test(Image::new(
             size,

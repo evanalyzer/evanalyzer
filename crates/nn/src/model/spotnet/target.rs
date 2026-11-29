@@ -133,7 +133,7 @@ mod tests {
     /// Prints `map` as a grid, one row per line, two decimals per value
     /// (`.` for 0, so the hills stand out). See it with
     /// `cargo test -p evanalyzer_nn --lib gaussian_map -- --nocapture`.
-    fn print_vec(width: usize, height: usize, map: &Vec<f32>) {
+    fn print_vec(width: usize, height: usize, map: &[f32]) {
         for y in 0..height {
             let row: Vec<String> = map[y * width..(y + 1) * width]
                 .iter()

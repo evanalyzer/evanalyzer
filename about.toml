@@ -73,7 +73,7 @@ ignore = true
 # the `LicenseItem::Other` arm keeps the clarified files whose license does
 # *not* name the LicenseRef). With the id itself the text is dropped ("has
 # no license file" warning). If a newer cargo-about fixes that, the CI diff
-# shows the Slint text gone - then use the id itself here (and for scopeio).
+# shows the Slint text gone - then use the id itself here.
 [i-slint-backend-selector]
 accepted = ["LicenseRef-Slint-Royalty-free-2.0"]
 [i-slint-backend-selector.clarify]
@@ -163,23 +163,12 @@ path = "LICENSES/LicenseRef-Slint-Royalty-free-2.0.md"
 license = "LicenseRef-Slint-Royalty-free-2.0-text"
 checksum = "5167f5056e850419106ab6265efbdca7cba4d99c849d1445ca0bbf6a1e2315fe"
 
-# scopeio (image reading) is AGPL-3.0-only with an additional permission for
-# EVAnalyzer (its LICENSE-EXCEPTION): combined with EVAnalyzer it may be
-# conveyed under EVAnalyzer's license terms. Same author as evanalyzer. The
-# clarify lists the exception's text next to the AGPL text (the files'
-# `license` values work around cargo-about 0.9.3, see Slint above).
+# scopeio (image reading) is PolyForm-Noncommercial-1.0.0 from 0.1.0 on -
+# same author and same license as EVAnalyzer, so not a copyleft exception.
+# It is a git dependency, not a private workspace crate, so it is listed
+# (and needs its license accepted) like any other dependency.
 [scopeio]
-accepted = ["AGPL-3.0-only", "LicenseRef-scopeio-EVAnalyzer-exception"]
-[scopeio.clarify]
-license = "AGPL-3.0-only AND LicenseRef-scopeio-EVAnalyzer-exception"
-[[scopeio.clarify.files]]
-path = "LICENSE"
-license = "AGPL-3.0-only AND LicenseRef-scopeio-EVAnalyzer-exception"
-checksum = "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0"
-[[scopeio.clarify.files]]
-path = "LICENSE-EXCEPTION"
-license = "LicenseRef-scopeio-EVAnalyzer-exception-text"
-checksum = "2fdef09e45fb8067fb50dfcbda3f38b82695d6e3294f2c491b290d493b864d87"
+accepted = ["PolyForm-Noncommercial-1.0.0"]
 
 # MPL-2.0: smartstring (via rhai) and option-ext (via dirs -> dirs-sys).
 # Owner reviewed 2026-10-26 - MPL-2.0 is file-level copyleft; both crates

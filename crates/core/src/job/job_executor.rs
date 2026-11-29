@@ -44,7 +44,7 @@ use rayon::prelude::*;
 use std::{
     collections::{HashMap, HashSet},
     ops::RangeInclusive,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -54,6 +54,9 @@ use std::{
     time::Instant,
 };
 
+// `BreakpointReached` (three images) is the big one, sent once per
+// breakpoint - boxing it would only add a pointer to every handler.
+#[allow(clippy::large_enum_variant)]
 pub enum ProgressEvent {
     Started {
         total: usize,
@@ -241,7 +244,7 @@ pub struct JobExecutor {
     pub class_colors: Arc<HashMap<ObjectClass, u32>>,
 }
 
-impl<'a> JobExecutor {
+impl JobExecutor {
     pub fn new(
         project_path: PathBuf,
         output_path: PathBuf,
@@ -645,7 +648,7 @@ impl<'a> JobExecutor {
     fn analyze_image(
         &self,
         image_rel_path: &PathBuf,
-        image_path: &PathBuf,
+        image_path: &Path,
         image_entry: &ImageEntry,
         order: &[PipelineId],
         exporter: Arc<dyn PipelineResultExporter>,
@@ -1019,24 +1022,25 @@ impl<'a> JobExecutor {
                     }
 
                     // Snapshot: send the captured buffers but continue merging normally.
-                    if let Some(capture) = snapshot_capture {
-                        if is_bp_target && let Some(sender) = &sender {
-                            sender
-                                .send(ProgressEvent::BreakpointReached {
-                                    image: (*capture.image).clone(),
-                                    segmentation: capture.segmentation.map(|s| (*s).clone()),
-                                    instances: capture.instances.map(|i| (*i).clone()),
-                                    tile_offset_x: tile.offset_x,
-                                    tile_offset_y: tile.offset_y,
-                                    tile_width: tile.width,
-                                    tile_height: tile.height,
-                                    nr_bits,
-                                    channel_idx: breakpoint_channel_idx,
-                                })
-                                .ok();
-                        }
-                        // fall through — the full pipeline ran, merge results normally.
+                    if let Some(capture) = snapshot_capture
+                        && is_bp_target
+                        && let Some(sender) = &sender
+                    {
+                        sender
+                            .send(ProgressEvent::BreakpointReached {
+                                image: (*capture.image).clone(),
+                                segmentation: capture.segmentation.map(|s| (*s).clone()),
+                                instances: capture.instances.map(|i| (*i).clone()),
+                                tile_offset_x: tile.offset_x,
+                                tile_offset_y: tile.offset_y,
+                                tile_width: tile.width,
+                                tile_height: tile.height,
+                                nr_bits,
+                                channel_idx: breakpoint_channel_idx,
+                            })
+                            .ok();
                     }
+                    // fall through — the full pipeline ran, merge results normally.
 
                     // Stop: send the buffers, discard this tile's (partial) output
                     // instead of merging it in - an empty copy of `global_cache`
@@ -1486,9 +1490,7 @@ impl<'a> JobExecutor {
             ZStackHandling::SingleStack => {
                 (ZProjection::None, settings.z_range.clone().unwrap_or(0..=0))
             }
-            ZStackHandling::AllStacks => {
-                (ZProjection::None, 0..=(image_info.nr_z_stacks as i32 - 1))
-            }
+            ZStackHandling::AllStacks => (ZProjection::None, 0..=(image_info.nr_z_stacks - 1)),
             ZStackHandling::MaxIntensity => (ZProjection::MaxIntensity, 0..=0),
             ZStackHandling::MinIntensity => (ZProjection::MinIntensity, 0..=0),
             ZStackHandling::AvgIntensity => (ZProjection::AvgIntensity, 0..=0),
@@ -1496,9 +1498,7 @@ impl<'a> JobExecutor {
             ZStackHandling::TakeTheMiddle => (ZProjection::TakeTheMiddle, 0..=0),
             // Every plane, read as one volume - refused by the caller until
             // the commands can run on volumes.
-            ZStackHandling::Volume3d => {
-                (ZProjection::None, 0..=(image_info.nr_z_stacks as i32 - 1))
-            }
+            ZStackHandling::Volume3d => (ZProjection::None, 0..=(image_info.nr_z_stacks - 1)),
         };
 
         (projection, handling, range)
@@ -1551,7 +1551,7 @@ impl<'a> JobExecutor {
         let loaded_channels = image_reader.read_image_tile_combined(
             self.active_series(&image_entry),
             resolution_index,
-            z_projection.clone(),
+            *z_projection,
             z_range,
             t_stack,
             None,
@@ -1582,7 +1582,7 @@ impl<'a> JobExecutor {
 
         for img in loaded_channels {
             global_cache.image_cache.insert(
-                CacheAddress::Channel((img.c_stack, image_meta.image_tile_info.clone())),
+                CacheAddress::Channel((img.c_stack, image_meta.image_tile_info)),
                 img.image,
             );
         }
@@ -1660,7 +1660,7 @@ impl<'a> JobExecutor {
                 Some(image) => image,
                 None => {
                     let z_range =
-                        (variant.projection == ZProjection::None).then(|| variant.z..=variant.z);
+                        (variant.projection == ZProjection::None).then_some(variant.z..=variant.z);
                     let Some(read) = reader
                         .read_image_tile_combined(
                             self.active_series(image_entry),
@@ -1759,7 +1759,7 @@ impl<'a> JobExecutor {
                 panic!("Circular dependency detected!");
             }
             if !visited.contains(name) {
-                temp_visited.insert(name.clone());
+                temp_visited.insert(*name);
                 if let Some(p) = pre_pipelines.get(name).or_else(|| post_pipelines.get(name)) {
                     for dep in &p.dependencies {
                         visit(
@@ -1773,8 +1773,8 @@ impl<'a> JobExecutor {
                     }
                 }
                 temp_visited.remove(name);
-                visited.insert(name.clone());
-                order.push(name.clone());
+                visited.insert(*name);
+                order.push(*name);
             }
         }
 
@@ -3605,8 +3605,8 @@ mod full_run_integration_tests {
             job.add_post_process_pipeline(check);
             let (tx, _rx) = std::sync::mpsc::channel();
             job.run(1, tx, Arc::new(AtomicBool::new(false))).unwrap();
-            let excluded = recorder.0.lock().unwrap().clone();
-            excluded
+
+            recorder.0.lock().unwrap().clone()
         };
 
         let [excluded] = &run(RuleComparison::Above)[..] else {

@@ -467,11 +467,13 @@ mod tests {
     /// A project with module SMOOTH (two blurs and the module INNER) used in
     /// pipeline 1.
     fn project() -> ProjectSettings {
-        let mut project = ProjectSettings::default();
-        project.modules = vec![
-            definition("SMOOTH", vec![blur(1, 3), uses(2, "INNER")]),
-            definition("INNER", vec![blur(1, 5)]),
-        ];
+        let mut project = ProjectSettings {
+            modules: vec![
+                definition("SMOOTH", vec![blur(1, 3), uses(2, "INNER")]),
+                definition("INNER", vec![blur(1, 5)]),
+            ],
+            ..Default::default()
+        };
         project.pipelines.push(PipelineSettings {
             id: PipelineId(1),
             name: "p".into(),

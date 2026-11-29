@@ -332,8 +332,10 @@ mod tests {
         };
         let mut project = ProjectSettings::default();
         project.images.root = Some(dir.to_path_buf());
-        let mut entry = ImageEntry::default();
-        entry.rel_path = PathBuf::from("img.tif");
+        let mut entry = ImageEntry {
+            rel_path: PathBuf::from("img.tif"),
+            ..Default::default()
+        };
         entry.series.insert(
             0,
             SeriesSettings {

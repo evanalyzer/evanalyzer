@@ -244,7 +244,7 @@ impl ImagesListController {
                 .images
                 .list
                 .values()
-                .any(|image| super::images_list_controller::shows_filter_row(image));
+                .any(super::images_list_controller::shows_filter_row);
         if let Some(ui) = self.ui.upgrade() {
             ui.global::<ImagesListState>().set_any_marker(any_marker);
         }

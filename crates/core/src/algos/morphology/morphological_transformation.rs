@@ -120,7 +120,7 @@ impl ImageAlgorithm for MorphologicalCommand {
         ctx: &mut PipelineContext,
         _cache: &mut GlobalPipelineCache,
     ) -> Result<(), InternalErrors> {
-        if self.kernel_size % 2 == 0 {
+        if self.kernel_size.is_multiple_of(2) {
             return Err(InternalErrors::InvalidArgument(format!(
                 "Morphological Transform: the kernel size must be an odd number (3, 5, 7, ...), got {}",
                 self.kernel_size
@@ -423,7 +423,7 @@ mod tests {
             height: 3,
         };
         // RGB: (y*width + x)*3 + c
-        let mut data = vec![0.0f32; 3 * 3 * 3];
+        let mut data = [0.0f32; 3 * 3 * 3];
         data[(1 * 3 + 1) * 3 + 0] = 1.0; // Center pixel, Red channel
 
         let img = Image::<f32, 3>::new(size, data.to_vec())?;
@@ -471,7 +471,7 @@ mod tests {
             width: 1,
             height: 1,
         };
-        let data = vec![0u32; 1];
+        let data = [0u32; 1];
         let img = Image::<u32, 1>::new(size, data.to_vec()).unwrap();
 
         // Setup context with a U32 image

@@ -53,3 +53,6 @@ ignored = ["zune-core"]
 [lib]
 name = "evanalyzer_core"
 doctest = false
+
+[lints]
+workspace = true

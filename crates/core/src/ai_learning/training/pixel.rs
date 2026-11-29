@@ -201,7 +201,7 @@ fn split_rgb(rgb: &ManagedImage<f32, 3>) -> Result<[Arc<ImageContainer>; 3], Int
         Vec::with_capacity(pixels),
         Vec::with_capacity(pixels),
     ];
-    for pixel in rgb.as_slice().chunks_exact(3) {
+    for pixel in rgb.as_slice().as_chunks::<3>().0 {
         for (plane, value) in planes.iter_mut().zip(pixel) {
             plane.push(*value);
         }

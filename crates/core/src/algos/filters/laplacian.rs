@@ -174,7 +174,7 @@ fn apply_laplacian<const C: usize>(
         let mut out_slice = out_view.slice_mut(ndarray::s![1..h - 1, 1..w - 1, ..]);
 
         // This single line triggers SIMD instructions (vectorization)
-        out_slice.assign(&(&top + &bottom + &left + &right - (4.0 * &center)));
+        out_slice.assign(&(&top + &bottom + left + right - (4.0 * &center)));
     } else {
         let (d, g) = separable_kernels(k);
         let mut out_slice = out_view.slice_mut(ndarray::s![pad..h - pad, pad..w - pad, ..]);

@@ -114,7 +114,7 @@ impl ImageAlgorithm for StructureTensor {
         let mut gx = Image::<f32, 1>::new(size, vec![0.0; size.width * size.height])?;
 
         let mut gy = Image::<f32, 1>::new(size, vec![0.0; size.width * size.height])?;
-        spatial_gradient(&input, Some(&mut gx), Some(&mut gy))?;
+        spatial_gradient(input, Some(&mut gx), Some(&mut gy))?;
 
         // Structure tensor components
         // Pre-allocate the images directly (no intermediate temp vectors)

@@ -523,8 +523,10 @@ fn a_remotely_trained_network_comes_back_and_saves_as_a_model_file() {
     };
     let mut project = ProjectSettings::default();
     project.images.root = Some(dir.path().to_path_buf());
-    let mut entry = ImageEntry::default();
-    entry.rel_path = PathBuf::from("spots.tif");
+    let mut entry = ImageEntry {
+        rel_path: PathBuf::from("spots.tif"),
+        ..Default::default()
+    };
     entry.series.insert(
         0,
         SeriesSettings {
@@ -680,8 +682,10 @@ fn projects_save_and_load_through_the_server() {
     let (dir, settings) = project_with_fixture_image();
     let path = dir.path().join("remote.evaproj");
 
-    let mut project = ProjectWithRuntime::default();
-    project.settings = settings;
+    let mut project = ProjectWithRuntime {
+        settings,
+        ..Default::default()
+    };
     project.save_project_as(remote.files(), &path).unwrap();
 
     let loaded = evanalyzer_app::project::load_project(remote.files(), &path).unwrap();
@@ -968,7 +972,7 @@ fn remote_grouped_matrix_and_chart_queries_match_local_ones() {
     let image = remote_db.get_images().unwrap()[0].rel_path.clone();
 
     let grouped = GroupedByImageFilter {
-        plane: plane.clone(),
+        plane,
         images: evanalyzer_app::results::ImageSet::All,
         object_classes: None,
         columns: vec![Column::Count, Column::AreaSizePx],
@@ -989,7 +993,7 @@ fn remote_grouped_matrix_and_chart_queries_match_local_ones() {
     );
 
     let plate = PlateFilter {
-        plane: plane.clone(),
+        plane,
         grouping: Grouping::Auto,
         aggregation: Aggregation::Avg,
         object_class: class,
@@ -1006,7 +1010,7 @@ fn remote_grouped_matrix_and_chart_queries_match_local_ones() {
         );
     }
     let well = WellFilter {
-        plane: plane.clone(),
+        plane,
         group_name: String::new(),
         grouping: Grouping::Auto,
         aggregation: Aggregation::Avg,
@@ -1030,7 +1034,7 @@ fn remote_grouped_matrix_and_chart_queries_match_local_ones() {
         );
     }
     let heatmap = ImageHeatmapFilter {
-        plane: plane.clone(),
+        plane,
         image_rel_path: image.to_string_lossy().into_owned(),
         aggregation: Aggregation::Avg,
         object_class: class,
@@ -1053,7 +1057,7 @@ fn remote_grouped_matrix_and_chart_queries_match_local_ones() {
         ),
     );
     let boxplot = BoxplotFilter {
-        plane: plane.clone(),
+        plane,
         images: None,
         object_classes: None,
         column: Column::AreaSizePx,

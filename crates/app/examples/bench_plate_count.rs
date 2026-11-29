@@ -73,7 +73,7 @@ fn main() {
     for (class_name, class) in classes {
         for (name, column) in &columns {
             let filter = PlateFilter {
-                plane: plane.clone(),
+                plane,
                 grouping: Grouping::Auto,
                 aggregation: Aggregation::Avg,
                 object_class: class,
@@ -103,7 +103,7 @@ fn main() {
         ),
     ] {
         let filter = PlateFilterMulti {
-            plane: plane.clone(),
+            plane,
             grouping: Grouping::Auto,
             aggregation: aggregations.clone(),
             object_class: vec![ObjectClass::Unset],

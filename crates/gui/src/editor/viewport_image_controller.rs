@@ -26,6 +26,7 @@ use evanalyzer_cfg::settings::images_settings::{
 use log::warn;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -236,7 +237,7 @@ impl ViewportImageController {
         self.app_state.save_viewport_memory_settings(settings);
     }
 
-    pub fn attach_callbacks(self: &Arc<Self>) {
+    pub fn attach_callbacks(self: &Rc<Self>) {
         let ui_handle = self.ui.clone();
         if let Some(ui) = ui_handle.upgrade() {
             // The software renderer stores scene coordinates as
@@ -302,7 +303,7 @@ impl ViewportImageController {
             );
 
             // The 3D view on/off, turned or zoomed
-            let manager = Arc::clone(self);
+            let manager = Rc::clone(self);
             ui.global::<ViewportSlintState>().on_volume_view_changed(
                 move |on, yaw, pitch, zoom, turning| {
                     let camera = crate::editor::viewport_volume::Camera { yaw, pitch, zoom };
@@ -313,17 +314,17 @@ impl ViewportImageController {
             );
 
             // The orthogonal views on/off, their crosshair moved
-            let manager = Arc::clone(self);
+            let manager = Rc::clone(self);
             ui.global::<ViewportSlintState>()
                 .on_ortho_changed(move |on| manager.viewport_controller.set_ortho(on));
-            let manager = Arc::clone(self);
+            let manager = Rc::clone(self);
             ui.global::<ViewportSlintState>()
                 .on_ortho_cross_moved(move |x, y| {
                     manager.viewport_controller.set_ortho_cross(x, y)
                 });
 
             // Viewport mouse moved
-            let manager = Arc::clone(self);
+            let manager = Rc::clone(self);
             ui.global::<ViewportSlintState>()
                 .on_report_mouse_moved(move |x, y| {
                     manager.update_mouse_position_in_viewport_state(x, y);
@@ -331,7 +332,7 @@ impl ViewportImageController {
                 });
 
             // Channel options changed
-            let manager = Arc::clone(self);
+            let manager = Rc::clone(self);
             ui.global::<ChannelState>().on_channel_state_changed(
                 move |channels_model,
                       _series,
@@ -351,7 +352,7 @@ impl ViewportImageController {
             );
 
             // Active series changed
-            let manager = Arc::clone(self);
+            let manager = Rc::clone(self);
             ui.global::<ChannelState>()
                 .on_active_series_changed(move |active_series| {
                     manager.update_active_series_in_project(&active_series);
@@ -360,14 +361,14 @@ impl ViewportImageController {
                 });
 
             // Active channel changed
-            let manager = Arc::clone(self);
+            let manager = Rc::clone(self);
             ui.global::<ChannelState>()
                 .on_active_channel_changed(move |active_channel| {
                     manager.update_active_channel_in_project(&active_channel);
                 });
 
             // Play button toggeled
-            let manager = Arc::clone(self);
+            let manager = Rc::clone(self);
             ui.global::<ChannelState>()
                 .on_toggle_play(move |_play_active| {
                     manager.handle_play_button_toggled();
@@ -393,7 +394,7 @@ impl ViewportImageController {
     /// * `Ok(())` if the viewport state was successfully updated.
     /// * `Err(InternalErrors)` if the state lock is poisoned or internal bounds are invalid.
     pub fn update_viewport_size_in_viewport_state(
-        self: &Arc<Self>,
+        self: &Rc<Self>,
         width: f32,
         height: f32,
     ) -> Result<(), InternalErrors> {
@@ -447,7 +448,7 @@ impl ViewportImageController {
     /// Common follow-up of a pan, zoom or resize: the layers already follow
     /// the new transform in Slint, so only the navigator is updated now and
     /// the re-render waits until the gesture settles.
-    fn on_viewport_transform_changed(self: &Arc<Self>) {
+    fn on_viewport_transform_changed(self: &Rc<Self>) {
         self.viewport_controller
             .sync_navigator_from_viewport_state();
 
@@ -463,7 +464,7 @@ impl ViewportImageController {
     }
 
     pub fn update_viewport_zoom_in_viewport_state(
-        self: &Arc<Self>,
+        self: &Rc<Self>,
         zoom: f32,
         offset_x: f32,
         offset_y: f32,
@@ -485,7 +486,7 @@ impl ViewportImageController {
     }
 
     pub fn update_viewport_position_in_viewport_state(
-        self: &Arc<Self>,
+        self: &Rc<Self>,
         offset_x: f32,
         offset_y: f32,
     ) -> Result<(), InternalErrors> {
@@ -536,7 +537,7 @@ impl ViewportImageController {
     /// (so the first move after the cursor was still feels instant), otherwise
     /// coalesces further moves into a single trailing update once the window
     /// elapses - so a fast drag doesn't leave a stale readout once it stops.
-    pub fn sync_pixel_info_throttled(self: &Arc<Self>) {
+    pub fn sync_pixel_info_throttled(self: &Rc<Self>) {
         let now = Instant::now();
         let should_run_now = {
             let mut last = self.last_pixel_info_sync.lock().expect("Poisoned");
@@ -618,7 +619,7 @@ impl ViewportImageController {
         }
         self.pointer_on_image.store(true, Ordering::Relaxed);
 
-        let idx = (local_y as usize * ctx.image_w as usize) + local_x as usize;
+        let idx = (local_y as usize * ctx.image_w) + local_x as usize;
         let bits = ctx.bit_depth;
         let value_text = |normalized: f32| -> SharedString {
             slint::format!(
@@ -767,7 +768,7 @@ impl ViewportImageController {
         };
 
         let plane_before = project.get_shown_plane();
-        let analyzed_before = analyzed_plane(&*project);
+        let analyzed_before = analyzed_plane(&project);
 
         // Between planes (2D) and volumes (3D) the size settings change
         // meaning (an area, a volume): the ones set need a look.
@@ -789,8 +790,8 @@ impl ViewportImageController {
         project.set_global_preferences(&allowed);
 
         project.images.settings.set_global_z_stack(&ZStackSettings {
-            z_projection: z_projection,
-            z_range: z_range,
+            z_projection,
+            z_range,
         });
 
         // Frame navigation must not touch the project's frame interval.
@@ -801,7 +802,7 @@ impl ViewportImageController {
             .as_ref()
             .and_then(|t| t.frame_interval);
         project.images.settings.set_global_t_stack(&TStackSettings {
-            playback_speed: playback_speed as f32,
+            playback_speed,
             t_stack,
             stack_handling: TStackHandling::AllStacks,
             frame_interval,
@@ -810,7 +811,7 @@ impl ViewportImageController {
         let redraw_objects = project.get_shown_plane() != plane_before
             && (!project.get_objects().unwrap_or(&[]).is_empty()
                 || !project.get_preview_objects().is_empty());
-        let analyzed_changed = analyzed_plane(&*project) != analyzed_before;
+        let analyzed_changed = analyzed_plane(&project) != analyzed_before;
         drop(project);
 
         self.viewport_controller
@@ -973,7 +974,7 @@ impl ViewportImageController {
     /// `attach_callbacks` before it had done anything, so the very first
     /// Play click of every session was silently swallowed and only took
     /// effect on the second click.
-    pub fn handle_play_button_toggled(self: &Arc<Self>) {
+    pub fn handle_play_button_toggled(self: &Rc<Self>) {
         let Some(ui) = self.ui.upgrade() else {
             warn!("UI not available for play button toggle");
             return;
@@ -1005,7 +1006,7 @@ impl ViewportImageController {
                 move || {
                     if let Some(ui_tick) = inner_handle.upgrade() {
                         let viewport = ui_tick.global::<ViewportSlintState>();
-                        if viewport.get_high_res_ready() {}
+                        viewport.get_high_res_ready();
                         let state = ui_tick.global::<ChannelState>();
                         let meta = ui_tick.global::<ImageMetaData>();
 
@@ -1115,7 +1116,7 @@ mod tests {
     use evanalyzer_app::project::ImageListExt;
     use evanalyzer_cfg::core_types::ImageDimensionality;
 
-    fn make_controller() -> (Arc<UiState>, Arc<ViewportImageController>) {
+    fn make_controller() -> (Arc<UiState>, Rc<ViewportImageController>) {
         let ui_state = test_ui_state_with_project(project_with_one_image());
         let viewport_cache = Arc::new(ViewportCache::new(ui_state.clone()));
         let viewport_controller = Arc::new(ViewportController::new(
@@ -1133,7 +1134,7 @@ mod tests {
             ui_state.clone(),
             viewport_controller.clone(),
         ));
-        let controller = Arc::new(ViewportImageController::new(
+        let controller = Rc::new(ViewportImageController::new(
             slint::Weak::default(),
             ui_state.clone(),
             viewport_controller,
@@ -1428,7 +1429,7 @@ mod tests {
 
     fn make_controller_with_ui(
         ui: slint::Weak<AppWindow>,
-    ) -> (Arc<UiState>, Arc<ViewportImageController>) {
+    ) -> (Arc<UiState>, Rc<ViewportImageController>) {
         let ui_state = test_ui_state_with_project(project_with_one_image());
         let viewport_controller = Arc::new(ViewportController::new(
             ui.clone(),
@@ -1448,7 +1449,7 @@ mod tests {
             ui_state.clone(),
             viewport_controller.clone(),
         ));
-        let controller = Arc::new(ViewportImageController::new(
+        let controller = Rc::new(ViewportImageController::new(
             ui,
             ui_state.clone(),
             viewport_controller,
@@ -1528,7 +1529,7 @@ mod tests {
         take_task(&controller.viewport_controller.drawing_tasks.low_res_task)
     }
 
-    fn attached() -> (AppWindow, Arc<UiState>, Arc<ViewportImageController>) {
+    fn attached() -> (AppWindow, Arc<UiState>, Rc<ViewportImageController>) {
         let ui = test_ui_window();
         let (ui_state, controller) = make_controller_with_ui(ui.as_weak());
         controller.attach_callbacks();
@@ -1742,7 +1743,7 @@ mod tests {
 
     /// The bar at the bottom of the image with an image of `z` planes and
     /// `channels` values under the pointer, the window `width` wide.
-    fn image_bar(z: i32, channels: usize, width: f32) -> (AppWindow, Arc<ViewportImageController>) {
+    fn image_bar(z: i32, channels: usize, width: f32) -> (AppWindow, Rc<ViewportImageController>) {
         use crate::ImageMetaData;
         let (ui, _, controller) = attached();
         let meta = ui.global::<ImageMetaData>();

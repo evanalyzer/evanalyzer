@@ -90,7 +90,7 @@ impl ImageAlgorithm for MeasureImageQuality {
         let pixels_of = |tile: &ImageTile| {
             cache
                 .image_cache
-                .get(&CacheAddress::Channel((channel, tile.clone())))
+                .get(&CacheAddress::Channel((channel, *tile)))
                 .ok_or_else(no_channel)
         };
         let stats = tiles
@@ -781,10 +781,11 @@ mod tests {
 
         // What it reported is what the project offers for its settings
         // (`measurement_outputs` via the settings).
-        let mut settings =
-            evanalyzer_cfg::settings::pipeline_command_settings::MeasureImageQualitySettings::default();
-        settings.id = "qc".into();
-        settings.channel = ImageChannelIdx(2);
+        let settings =
+            evanalyzer_cfg::settings::pipeline_command_settings::MeasureImageQualitySettings {
+                id: "qc".into(),
+                channel: ImageChannelIdx(2),
+            };
         let offered = crate::measurement_outputs(
             &evanalyzer_cfg::settings::pipeline_command::PipelineCommand::MeasureImageQuality(
                 settings,

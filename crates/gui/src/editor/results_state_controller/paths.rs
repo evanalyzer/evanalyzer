@@ -521,9 +521,11 @@ mod tests {
         assert_eq!(y_range("turning", [500.0].into_iter()), (-180.0, 180.0));
         assert_eq!(y_range("msd_alpha", [1.2].into_iter()), (0.0, 2.0));
         let row = |lin: Option<f64>, turning: Option<f64>| {
-            let mut motion = TrackMotion::default();
-            motion.lin = lin;
-            motion.turning = turning;
+            let motion = TrackMotion {
+                lin,
+                turning,
+                ..Default::default()
+            };
             TrackSummary {
                 motion,
                 ..TrackSummary::default()

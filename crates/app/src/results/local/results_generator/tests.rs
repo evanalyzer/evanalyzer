@@ -5317,13 +5317,13 @@ fn the_object_a_value_names_is_a_column_and_can_be_listed() {
         vec![Column::AreaSizePx],
         Some(RelatedTo::RelatedOf(first.key.clone(), a.clone())),
     );
-    assert_eq!(opened.row_names, [b.clone()]);
+    assert_eq!(opened.row_names, std::slice::from_ref(b));
     // A's parent of class 1 - C.
     let parent = list(
         vec![Column::AreaSizePx],
         Some(RelatedTo::ParentOf(ObjectClass::Global(1), a.clone())),
     );
-    assert_eq!(parent.row_names, [c.clone()]);
+    assert_eq!(parent.row_names, std::slice::from_ref(c));
 }
 
 // -- more list, grouped and status cases --------------------------------

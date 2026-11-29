@@ -29,12 +29,12 @@ use std::time::Instant;
 
 impl ProjectWithRuntime {
     /// Retrieves a shared pointer to an `ImageEntry` using an absolute file path.
-    pub fn find_image(&self, absolute_path: &PathBuf) -> Option<&ImageEntry> {
+    pub fn find_image(&self, absolute_path: &Path) -> Option<&ImageEntry> {
         let relative = get_relative_key(absolute_path, self.images.root.as_ref())?;
         self.images.list.get(&relative)
     }
 
-    pub fn find_image_mut(&mut self, absolute_path: &PathBuf) -> Option<&mut ImageEntry> {
+    pub fn find_image_mut(&mut self, absolute_path: &Path) -> Option<&mut ImageEntry> {
         let relative = get_relative_key(absolute_path, self.images.root.as_ref())?;
         self.images.list.get_mut(&relative)
     }
@@ -142,13 +142,13 @@ impl ProjectWithRuntime {
         };
 
         // No root set
-        return true;
+        true
     }
 
     pub fn does_project_image_exists_at_path(
         &self,
         files: &dyn FileSystem,
-        new_root: &PathBuf,
+        new_root: &Path,
     ) -> bool {
         let sample_rel_path = { self.images.list.keys().next().cloned() };
 
@@ -159,19 +159,15 @@ impl ProjectWithRuntime {
                 return false;
             }
         }
-        return true;
+        true
     }
 
     pub fn is_image_part_of_the_root(&self, absolute_path: &Path) -> bool {
         if let Some(existing_root) = self.images.root.as_deref() {
-            if is_in_root(absolute_path, existing_root) {
-                return true;
-            } else {
-                return false;
-            }
+            is_in_root(absolute_path, existing_root)
         } else {
             // No root yet set
-            return false;
+            false
         }
     }
 
@@ -200,14 +196,12 @@ impl ProjectWithRuntime {
             match backend.read_image_meta(absolute_path) {
                 Ok(image_meta) => {
                     self.add_image(absolute_path, &image_meta);
-                    return ProjectAction::Success;
+                    ProjectAction::Success
                 }
-                Err(ex) => {
-                    return ProjectAction::Failure(ex.to_string());
-                }
+                Err(ex) => ProjectAction::Failure(ex.to_string()),
             }
         } else {
-            return ProjectAction::Failure("Unsupported device".into());
+            ProjectAction::Failure("Unsupported device".into())
         }
     }
 
@@ -287,7 +281,7 @@ impl ProjectWithRuntime {
                             *ch_idx,
                             ChannelSettings {
                                 name: data.name.clone(),
-                                emission_wave_length: Some(data.emission_wave_length.clone()),
+                                emission_wave_length: Some(data.emission_wave_length),
                                 visible: None,
                                 histogram: None,
                             },
@@ -303,8 +297,8 @@ impl ProjectWithRuntime {
                 let pixel_sizes = data.pixel_sizes.clone();
                 let settings = SeriesSettings {
                     selected_channel: None,
-                    image_width: image_width,
-                    image_height: image_height,
+                    image_width,
+                    image_height,
                     channels,
                     pixel_sizes: PixelSizeSettings {
                         x: pixel_sizes.px_size_x,
@@ -396,7 +390,7 @@ impl ProjectWithRuntime {
 
         let start = Instant::now();
         for (path, meta) in found_images {
-            self.add_image(&mut &path, &meta);
+            self.add_image(&path, &meta);
         }
         if !before.is_empty() {
             let list = std::sync::Arc::make_mut(&mut self.images.list.0);
@@ -500,10 +494,10 @@ fn same_image(old: &ImageEntry, new: &ImageEntry) -> bool {
 
 pub fn collect_images_at_root(backend: &dyn Backend, dir: &Path) -> Vec<(PathBuf, ImageMeta)> {
     // 1. Check if the current directory itself is named "results"
-    if let Some(name) = dir.file_name().and_then(|n| n.to_str()) {
-        if name.eq_ignore_ascii_case("results") {
-            return vec![]; // Skip this folder and everything inside it
-        }
+    if let Some(name) = dir.file_name().and_then(|n| n.to_str())
+        && name.eq_ignore_ascii_case("results")
+    {
+        return vec![]; // Skip this folder and everything inside it
     }
 
     let Ok(entries) = backend.files().list_dir(dir) else {
@@ -537,7 +531,7 @@ pub(super) fn is_supported_image_path(path: &Path, formats: &[String]) -> bool {
         .and_then(|ext| ext.to_str())
         .map(|ext| {
             let ext = ext.to_lowercase();
-            formats.iter().any(|format| *format == ext)
+            formats.contains(&ext)
         })
         .unwrap_or(false)
 }

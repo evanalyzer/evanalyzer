@@ -992,7 +992,7 @@ impl ResultsStateController {
             state.set_list_children_items(model(children_items));
             state.set_list_children_summary(children_summary.into());
             state.set_list_child_aggregation_items(model(child_aggregation_items));
-            state.set_list_child_aggregate(child_aggregate_summary.into());
+            state.set_list_child_aggregate(child_aggregate_summary);
             state.set_list_parent_items(model(parent_items));
             state.set_list_parent_summary(parent_summary.into());
             let state_items: Vec<MultiSelectItem> = image_state_items()

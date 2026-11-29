@@ -335,12 +335,14 @@ fn slide_in(side: usize, tile: usize, cache_bytes: u64) -> GlobalPipelineCache {
 fn peak_bytes(command: &PipelineCommand, slide: &GlobalPipelineCache, side: usize) -> usize {
     let algorithm = into_algorithm(command.clone()).unwrap();
     let mut cache = slide.clone();
-    let mut meta = PipelineImageMeta::default();
-    meta.full_image_width = ImageSize {
-        width: side,
-        height: side,
+    let meta = PipelineImageMeta {
+        full_image_width: ImageSize {
+            width: side,
+            height: side,
+        },
+        nr_of_bits: 16,
+        ..Default::default()
     };
-    meta.nr_of_bits = 16;
     let mut ctx = PipelineContext::without_image(std::path::PathBuf::new(), meta).unwrap();
     // One thread: work in parallel holds a tile or a window per thread -
     // bounded, but more of them on the larger slide.
@@ -507,12 +509,14 @@ fn bench_huge_object(wanted: fn(&PipelineCommand) -> bool) {
         };
         let algorithm = into_algorithm(command.clone()).unwrap();
         let mut cache = slide.clone();
-        let mut meta = PipelineImageMeta::default();
-        meta.full_image_width = ImageSize {
-            width: side,
-            height: side,
+        let meta = PipelineImageMeta {
+            full_image_width: ImageSize {
+                width: side,
+                height: side,
+            },
+            nr_of_bits: 16,
+            ..Default::default()
         };
-        meta.nr_of_bits = 16;
         let mut ctx = PipelineContext::without_image(std::path::PathBuf::new(), meta).unwrap();
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(1)

@@ -242,10 +242,12 @@ mod tests {
     }
 
     fn run(step: &RelateObjects, cache: &mut GlobalPipelineCache) -> Result<(), InternalErrors> {
-        let mut meta = PipelineImageMeta::default();
-        meta.full_image_width = ImageSize {
-            width: 100,
-            height: 100,
+        let meta = PipelineImageMeta {
+            full_image_width: ImageSize {
+                width: 100,
+                height: 100,
+            },
+            ..Default::default()
         };
         let mut ctx = PipelineContext::without_image(std::path::PathBuf::new(), meta).unwrap();
         step.execute(&mut ctx, cache)

@@ -641,12 +641,14 @@ mod tests {
                 }),
             )],
         };
-        let mut project = ProjectSettings::default();
-        project.pipelines = vec![
-            pipeline(1, "Cells", true, 50.0),
-            pipeline(2, "Spots", true, 0.0),
-            pipeline(3, "Off", false, 50.0),
-        ];
+        let project = ProjectSettings {
+            pipelines: vec![
+                pipeline(1, "Cells", true, 50.0),
+                pipeline(2, "Spots", true, 0.0),
+                pipeline(3, "Off", false, 50.0),
+            ],
+            ..Default::default()
+        };
         assert_eq!(
             size_settings_set(&project),
             ["Cells › ClassifyObjects: Min Size"]

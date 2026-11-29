@@ -446,13 +446,13 @@ impl ServerConfig {
         {
             return invalid(format!("users.single.password must be {SUPPORTED_FORMATS}"));
         }
-        if let Some(home) = &single.home {
-            if !home.is_absolute() {
-                return invalid(format!(
-                    "users.single.home must be an absolute path, got {}",
-                    home.display()
-                ));
-            }
+        if let Some(home) = &single.home
+            && !home.is_absolute()
+        {
+            return invalid(format!(
+                "users.single.home must be an absolute path, got {}",
+                home.display()
+            ));
         }
         if let Some(data_dir) = &self.data_dir
             && !data_dir.is_absolute()
@@ -589,14 +589,14 @@ pub(crate) fn warn_if_others_can_read(path: &Path) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        if let Ok(meta) = std::fs::metadata(path) {
-            if meta.permissions().mode() & 0o044 != 0 {
-                log::warn!(
-                    "{} holds password hashes but other accounts can read it - \
+        if let Ok(meta) = std::fs::metadata(path)
+            && meta.permissions().mode() & 0o044 != 0
+        {
+            log::warn!(
+                "{} holds password hashes but other accounts can read it - \
                      `chmod 600` it",
-                    path.display()
-                );
-            }
+                path.display()
+            );
         }
     }
     #[cfg(not(unix))]
@@ -800,8 +800,10 @@ mod tests {
     fn the_single_user_s_default_home_is_a_folder_of_its_own_and_all_they_may_access() {
         use crate::user_management::AuthenticationStatus;
         let dir = tempfile::tempdir().unwrap();
-        let mut config = ServerConfig::default();
-        config.data_dir = Some(dir.path().to_path_buf());
+        let mut config = ServerConfig {
+            data_dir: Some(dir.path().to_path_buf()),
+            ..Default::default()
+        };
         config.users.single.password = Some("plain:pw".into());
 
         let users = config.user_management().unwrap();

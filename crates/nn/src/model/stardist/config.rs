@@ -67,7 +67,8 @@ impl StarDistConfig {
         {
             return bad("unet_depth 1-6, unet_filter_base 1-256, unet_conv_per_depth 1-4");
         }
-        if self.kernel_size % 2 == 0 || self.kernel_size > 7 || self.conv_after_unet > 1024 {
+        if self.kernel_size.is_multiple_of(2) || self.kernel_size > 7 || self.conv_after_unet > 1024
+        {
             return bad("kernel_size odd up to 7, conv_after_unet up to 1024");
         }
         Ok(())

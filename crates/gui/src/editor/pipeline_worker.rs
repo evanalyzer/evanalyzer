@@ -563,10 +563,10 @@ impl PipelineWorker {
             let connection_lost = job_result.is_err() && !backend.is_connected();
             // Seen through to its end here: no need to report it again
             // the next time a window opens.
-            if let (Some(id), false) = (&job_id, connection_lost) {
-                if let Err(e) = backend.forget_job(id) {
-                    log::warn!("Could not forget analysis {id} on the server: {e}");
-                }
+            if let (Some(id), false) = (&job_id, connection_lost)
+                && let Err(e) = backend.forget_job(id)
+            {
+                log::warn!("Could not forget analysis {id} on the server: {e}");
             }
             // The whole image's objects, for its note.
             let mut objects_found = None;

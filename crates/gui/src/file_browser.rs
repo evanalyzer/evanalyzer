@@ -1480,7 +1480,7 @@ mod tests {
 
         f.state().invoke_add_place();
         f.state().invoke_add_place();
-        assert_eq!(store.load(), [sub.clone()], "added once");
+        assert_eq!(store.load(), std::slice::from_ref(&sub), "added once");
         assert_eq!(user_rows(&f), [("sub".to_string(), sub_text.clone())]);
         assert!(f.state().get_current_is_place());
 

@@ -77,7 +77,9 @@ pub struct TrackLap {
 
 impl DatasetAlgorithm for TrackLap {
     fn execute(&self, ctx: &mut DatasetContext) -> Result<(), InternalErrors> {
-        if !(self.max_distance > 0.0) || (self.max_gap_frames > 0 && !(self.max_gap_distance > 0.0))
+        if (self.max_distance.is_nan() || self.max_distance <= 0.0)
+            || (self.max_gap_frames > 0
+                && (self.max_gap_distance.is_nan() || self.max_gap_distance <= 0.0))
         {
             return Err(InternalErrors::InvalidArgument(
                 "Track LAP: the maximum distances must be greater than 0".into(),
@@ -370,8 +372,10 @@ mod store_tests {
             // Frame 1 missing: bridged.
             ("b.tif", vec![cell(4, 1, 0, 10, 0), cell(5, 1, 2, 13, 0)]),
         ] {
-            let mut cache = GlobalPipelineCache::default();
-            cache.image_rel_path = image.into();
+            let mut cache = GlobalPipelineCache {
+                image_rel_path: image.into(),
+                ..Default::default()
+            };
             cache.image_meta.nr_of_bits = 8;
             for object in objects {
                 cache.object_cache.insert(object.id.clone(), object);

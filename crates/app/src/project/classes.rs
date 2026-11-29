@@ -111,19 +111,19 @@ impl ClassificationExt for ClassificationSettings {
     }
 
     fn move_up(&mut self, class_id: ObjectClass) {
-        if let Some(i) = self.classes().iter().position(|c| c.global() == class_id) {
-            if i > 1 {
-                // Background class must always be on top, therefore 1 and not 0
-                self.classes_mut().swap(i, i - 1);
-            }
+        if let Some(i) = self.classes().iter().position(|c| c.global() == class_id)
+            && i > 1
+        {
+            // Background class must always be on top, therefore 1 and not 0
+            self.classes_mut().swap(i, i - 1);
         }
     }
 
     fn move_down(&mut self, class_id: ObjectClass) {
-        if let Some(i) = self.classes().iter().position(|c| c.global() == class_id) {
-            if i < self.classes().len() - 1 {
-                self.classes_mut().swap(i, i + 1);
-            }
+        if let Some(i) = self.classes().iter().position(|c| c.global() == class_id)
+            && i < self.classes().len() - 1
+        {
+            self.classes_mut().swap(i, i + 1);
         }
     }
 
@@ -215,7 +215,7 @@ impl ProjectWithRuntime {
     }
 
     pub fn get_selected_object_class(&self) -> ObjectClass {
-        self.tmp_settings.selected_object_class.clone()
+        self.tmp_settings.selected_object_class
     }
 
     /// Gives class `from` the id `to` with every reference to it (see

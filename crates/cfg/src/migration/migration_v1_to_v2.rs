@@ -56,10 +56,10 @@ fn camel_case_to_screaming_snake_case(s: &str) -> String {
 fn migrate_command_type_tags_to_screaming_snake_case(raw: &mut Value) {
     match raw {
         Value::Object(map) => {
-            if let Some(Value::String(ty)) = map.get_mut("type") {
-                if ty.starts_with(|c: char| c.is_ascii_lowercase()) {
-                    *ty = camel_case_to_screaming_snake_case(ty);
-                }
+            if let Some(Value::String(ty)) = map.get_mut("type")
+                && ty.starts_with(|c: char| c.is_ascii_lowercase())
+            {
+                *ty = camel_case_to_screaming_snake_case(ty);
             }
             for value in map.values_mut() {
                 migrate_command_type_tags_to_screaming_snake_case(value);

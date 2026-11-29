@@ -211,7 +211,7 @@ impl ImageAlgorithm for Threshold {
         // Resolved before the mutable borrow below, since `RawImage` needs to
         // know which channel the pipeline's current image belongs to.
         let channel = ctx.get_image_plane().map(|p| p.c);
-        let tile = ctx.image_meta.image_tile_info.clone();
+        let tile = ctx.image_meta.image_tile_info;
         let scope = ctx.scope;
         let (input_data, segmentation_map) = ctx.get_f32_gray_and_segmentation_mask_mut()?;
         let actual_slice = input_data.as_slice();
@@ -260,7 +260,7 @@ impl ImageAlgorithm for Threshold {
                 } => with_source_slice(
                     s.value_source,
                     channel,
-                    tile.clone(),
+                    tile,
                     scope,
                     cache,
                     actual_slice,
@@ -276,16 +276,18 @@ impl ImageAlgorithm for Threshold {
                 )?
                 .clamp(floor, ceiling),
                 method => {
-                    if !hist_memo.contains_key(&s.value_source) {
+                    if let std::collections::hash_map::Entry::Vacant(e) =
+                        hist_memo.entry(s.value_source)
+                    {
                         let hist = build_source_histogram(
                             s.value_source,
                             channel,
-                            tile.clone(),
+                            tile,
                             scope,
                             cache,
                             actual_slice,
                         )?;
-                        hist_memo.insert(s.value_source, hist);
+                        e.insert(hist);
                     }
                     let (hist, dmin, dmax) = hist_memo.get(&s.value_source).unwrap();
                     // Every histogram method returns `k`, the last
@@ -1912,7 +1914,7 @@ mod tests {
         // (min_threshold 0.0) and is background, not class 10: the reference
         // treats the lower bound as exclusive and the upper bound as
         // inclusive.
-        let expected = vec![10, 20, 30, 0, 30, 20];
+        let expected = [10, 20, 30, 0, 30, 20];
         assert_eq!(
             result_pixels,
             &expected[..],
@@ -3137,7 +3139,7 @@ mod tests {
         cache.add_to_channel_cache(
             Arc::new(ImageContainer::new_f32_gray_from_image_test(raw_image)),
             channel,
-            ctx.image_meta.image_tile_info.clone(),
+            ctx.image_meta.image_tile_info,
         );
 
         let cmd = Threshold {
@@ -3239,7 +3241,7 @@ mod tests {
         cache.add_to_channel_cache(
             Arc::new(ImageContainer::new_f32_rgb_from_image_test(rgb_image)),
             channel,
-            ctx.image_meta.image_tile_info.clone(),
+            ctx.image_meta.image_tile_info,
         );
 
         let cmd = Threshold {
@@ -3272,7 +3274,7 @@ mod tests {
         cache.add_to_channel_cache(
             Arc::new(ImageContainer::new_f32_gray_from_image_test(raw_image)),
             channel,
-            ctx.image_meta.image_tile_info.clone(),
+            ctx.image_meta.image_tile_info,
         );
 
         let cmd = Threshold {

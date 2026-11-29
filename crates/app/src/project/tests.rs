@@ -278,7 +278,7 @@ fn project_with_one_image() -> ProjectWithRuntime {
 
 fn class(id: u32, name: &str) -> Class {
     Class {
-        id: id,
+        id,
         name: name.into(),
         ..Default::default()
     }
@@ -389,10 +389,10 @@ fn toggle_class_visibility_is_a_flip_flop() {
         "classes are visible by default"
     );
 
-    project.toggle_class_visibility(c.clone());
+    project.toggle_class_visibility(c);
     assert!(!project.is_class_visible(&c));
 
-    project.toggle_class_visibility(c.clone());
+    project.toggle_class_visibility(c);
     assert!(project.is_class_visible(&c));
 }
 
@@ -502,7 +502,7 @@ fn count_objects_for_class_counts_both_series_and_preview_objects() {
 
     project.add_object(&ObjectMetricSettings {
         id: ObjectId(1),
-        object_class: [target.clone()].into(),
+        object_class: [target].into(),
         ..Default::default()
     });
     project.add_object(&ObjectMetricSettings {
@@ -514,7 +514,7 @@ fn count_objects_for_class_counts_both_series_and_preview_objects() {
         .preview_objects
         .push(ObjectMetricSettings {
             id: ObjectId(3),
-            object_class: [target.clone()].into(),
+            object_class: [target].into(),
             ..Default::default()
         });
 
@@ -1952,7 +1952,7 @@ fn auto_add_classes_creates_one_class_per_channel_of_the_first_image() {
         .classification
         .classes()
         .iter()
-        .filter_map(|c| Some(c.id))
+        .map(|c| c.id)
         .collect();
     assert_eq!(
         ids.len(),

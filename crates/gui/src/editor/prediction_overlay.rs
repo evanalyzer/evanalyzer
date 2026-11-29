@@ -420,7 +420,7 @@ mod tests {
     const BLUE: [u8; 3] = [0x2a, 0x6b, 0xdf];
 
     fn draw(tiles: &[PredictionTile], width: u32, zoom: f32, off_x: f32) -> Vec<slint::Rgba8Pixel> {
-        let mut buffer = vec![slint::Rgba8Pixel::default(); (width * 1) as usize];
+        let mut buffer = vec![slint::Rgba8Pixel::default(); width as usize];
         let view = ScreenTransform {
             width,
             height: 1,
@@ -698,7 +698,9 @@ mod tests {
 
     /// The legend of an object prediction: the model's classes in their
     /// project classes' colours.
+    // The fields are the settings' (through `DerefMut`), no struct literal.
     #[test]
+    #[allow(clippy::field_reassign_with_default)]
     fn the_legend_of_an_object_prediction_has_its_classes() {
         use evanalyzer_cfg::settings::classification_settings::{Class, ClassificationSettings};
         let mut project = evanalyzer_app::project::ProjectWithRuntime::default();

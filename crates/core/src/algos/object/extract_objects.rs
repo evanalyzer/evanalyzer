@@ -30,7 +30,6 @@ use macros::CommandsMeta;
 use std::sync::Arc;
 
 /// Represents a bounded object extracted from a labeled image.
-
 /// A command to extract spatial statistics and bounding boxes from labeled objects.
 #[derive(CommandsMeta)]
 #[cmdsmeta(category = "extract", next = "object")]
@@ -101,10 +100,10 @@ impl ImageAlgorithm for ExtractObjects {
         ctx: &mut PipelineContext,
         cache: &mut GlobalPipelineCache,
     ) -> Result<(), InternalErrors> {
-        let tile = ctx.image_meta.image_tile_info.clone();
+        let tile = ctx.image_meta.image_tile_info;
         let scope = ctx.scope;
         let size = ctx.get_image_size();
-        let (w, h) = (size.width as usize, size.height as usize);
+        let (w, h) = (size.width, size.height);
 
         // Semantic Labels (Pixel Class which defines which pixel belongs to which class)
         let segmentation_slice = ctx.get_segmentation_map()?.as_slice();
@@ -210,7 +209,7 @@ impl ImageAlgorithm for ExtractObjects {
                 for (ci, (is_rgb, slice)) in channel_slices.iter().enumerate() {
                     let val = sample_channel_pixel(*is_rgb, slice, sample) as f64;
                     let k = base + ci;
-                    i_sum[k] += val as f64;
+                    i_sum[k] += val;
                     if val < i_min[k] {
                         i_min[k] = val;
                     }
@@ -319,7 +318,7 @@ impl ImageAlgorithm for ExtractObjects {
                     sum_xy: sum_xy[id],
                     intensities,
                     plane,
-                    source_tile: tile.clone(),
+                    source_tile: tile,
                     ..Default::default()
                 });
 

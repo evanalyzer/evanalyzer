@@ -1153,7 +1153,7 @@ fn expand_in_pipeline(
     let definition = definition(project, &instance.key)?.clone();
 
     // Each local class → a new project class.
-    let mut next_id = project
+    let first_id = project
         .classification
         .classes()
         .iter()
@@ -1162,7 +1162,7 @@ fn expand_in_pipeline(
         .unwrap_or(0)
         + 1;
     let mut to_global = std::collections::BTreeMap::new();
-    for class in &definition.classes {
+    for (next_id, class) in (first_id..).zip(&definition.classes) {
         project.classification.classes_mut().push(Class {
             id: next_id,
             color: class.color,
@@ -1171,7 +1171,6 @@ fn expand_in_pipeline(
             results: class.results,
         });
         to_global.insert(class.id, next_id);
-        next_id += 1;
     }
 
     let mut steps: Vec<PipelineStepSettings> = steps
@@ -2732,7 +2731,7 @@ mod tests {
             .steps
             .iter()
             .map(|s| match s.command() {
-                Some(PipelineCommand::ImageCache(c)) => c.address.clone(),
+                Some(PipelineCommand::ImageCache(c)) => c.address,
                 _ => panic!("image cache"),
             })
             .collect();
@@ -3100,7 +3099,7 @@ mod tests {
                 "OUTER",
                 &[("cells", ParamValue::Text("4".into()))]
             ),
-            before.iter().cloned().collect::<Vec<_>>(),
+            before.to_vec(),
             "the outer module runs what it ran"
         );
     }
@@ -4058,15 +4057,17 @@ mod tests {
     /// loading it.
     #[test]
     fn several_loaded_channels_get_a_numbered_parameter_each() {
-        let mut project = ProjectSettings::default();
-        project.pipelines = vec![pipeline(
-            1,
-            vec![
-                step(1, load_channel(1)),
-                step(2, load_channel(2)),
-                step(3, load_channel(1)),
-            ],
-        )];
+        let mut project = ProjectSettings {
+            pipelines: vec![pipeline(
+                1,
+                vec![
+                    step(1, load_channel(1)),
+                    step(2, load_channel(2)),
+                    step(3, load_channel(1)),
+                ],
+            )],
+            ..Default::default()
+        };
 
         create_module(&mut project, PipelineId(1), 0..=2, "Load", &[]).unwrap();
 
@@ -4224,7 +4225,6 @@ mod tests {
                             segmentation_class: SegmentationClass(5),
                             object_class: five,
                         }],
-                        ..Default::default()
                     }),
                 ),
             ],

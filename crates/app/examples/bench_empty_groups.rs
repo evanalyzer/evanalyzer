@@ -122,7 +122,7 @@ fn main() {
     println!("{path}: {} images, {iters} iters", images.len());
 
     let plate = |column: Column, aggregation: Aggregation| PlateFilter {
-        plane: plane.clone(),
+        plane,
         grouping: Grouping::Auto,
         aggregation,
         object_class: ObjectClass::Unset,
@@ -157,7 +157,7 @@ fn main() {
     }
 
     let plate_multi = PlateFilterMulti {
-        plane: plane.clone(),
+        plane,
         grouping: Grouping::Auto,
         aggregation: vec![Aggregation::Avg, Aggregation::Sum],
         object_class: vec![ObjectClass::Unset],
@@ -186,7 +186,7 @@ fn main() {
         .cloned()
         .unwrap_or_default();
     let well = WellFilter {
-        plane: plane.clone(),
+        plane,
         group_name: first_well,
         grouping: Grouping::Auto,
         aggregation: Aggregation::Sum,
@@ -211,7 +211,7 @@ fn main() {
     }
 
     let wells = WellsBatchFilter {
-        plane: plane.clone(),
+        plane,
         grouping: Grouping::Auto,
         aggregation: Aggregation::Sum,
         object_class: ObjectClass::Unset,
@@ -234,7 +234,7 @@ fn main() {
     }
 
     let wells_multi = WellsBatchFilterMulti {
-        plane: plane.clone(),
+        plane,
         grouping: Grouping::Auto,
         aggregation: vec![Aggregation::Avg, Aggregation::Sum],
         object_class: vec![ObjectClass::Unset],
@@ -277,7 +277,7 @@ fn main() {
             continue;
         }
         let filter = GroupedByImageFilter {
-            plane: plane.clone(),
+            plane,
             images: evanalyzer_app::results::ImageSet::All,
             object_classes: None,
             columns: vec![Column::Count, Column::AreaSizePx],
@@ -359,7 +359,7 @@ fn main() {
 
     for transposed in [false, true] {
         let by_image = |after: Option<String>, limit: i32| GroupedByImageFilter {
-            plane: plane.clone(),
+            plane,
             images: evanalyzer_app::results::ImageSet::All,
             object_classes: None,
             columns: vec![Column::Count, Column::AreaSizePx],
@@ -406,7 +406,7 @@ fn main() {
     }
 
     let heatmap = ImageHeatmapFilter {
-        plane: plane.clone(),
+        plane,
         image_rel_path: first_image,
         aggregation: Aggregation::Avg,
         object_class: ObjectClass::Unset,
@@ -438,7 +438,7 @@ fn main() {
             time(iters, || {
                 source
                     .boxplot(&BoxplotFilter {
-                        plane: plane.clone(),
+                        plane,
                         images: None,
                         object_classes: None,
                         column: Column::AreaSizePx,
@@ -458,7 +458,7 @@ fn main() {
             time(iters, || {
                 source
                     .histogram(&HistogramFilter {
-                        plane: plane.clone(),
+                        plane,
                         images: None,
                         object_classes: Some(vec![ObjectClass::Global(4)]),
                         column: Column::AreaSizePx,
@@ -477,7 +477,7 @@ fn main() {
             time(iters, || {
                 source
                     .get_object_list(&ListFilter {
-                        plane: plane.clone(),
+                        plane,
                         images: evanalyzer_app::results::ImageSet::All,
                         object_classes: None,
                         columns: vec![Column::AreaSizePx],
@@ -549,7 +549,7 @@ fn main() {
         .map(|c| c.key.clone())
         .collect();
     let list_page = |columns: Vec<Column>, with_coloc_details| ListFilter {
-        plane: plane.clone(),
+        plane,
         images: evanalyzer_app::results::ImageSet::All,
         object_classes: None,
         columns,
@@ -590,22 +590,22 @@ fn main() {
             }),
         );
     }
-    if wanted("plate coloc count") {
-        if let Some(coloc) = &coloc_column {
-            let filter = plate(coloc.clone(), Aggregation::Avg);
-            match generator.get_group_by_plate(&filter, &View::List) {
-                Ok(_) => report(
-                    "plate coloc count",
-                    time(iters, || {
-                        generator
-                            .get_group_by_plate(&filter, &View::List)
-                            .unwrap()
-                            .rows
-                            .len()
-                    }),
-                ),
-                Err(e) => println!("{:<42} n/a ({e})", "plate coloc count"),
-            }
+    if wanted("plate coloc count")
+        && let Some(coloc) = &coloc_column
+    {
+        let filter = plate(coloc.clone(), Aggregation::Avg);
+        match generator.get_group_by_plate(&filter, &View::List) {
+            Ok(_) => report(
+                "plate coloc count",
+                time(iters, || {
+                    generator
+                        .get_group_by_plate(&filter, &View::List)
+                        .unwrap()
+                        .rows
+                        .len()
+                }),
+            ),
+            Err(e) => println!("{:<42} n/a ({e})", "plate coloc count"),
         }
     }
     if wanted("plate intensity avg") {

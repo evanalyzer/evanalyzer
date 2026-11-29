@@ -261,7 +261,7 @@ mod tests {
             .enumerate()
         {
             let parent = case.parent_of_child[i];
-            o.set_parent(CELL, (parent > 0).then(|| ObjectId(parent as u128)));
+            o.set_parent(CELL, (parent > 0).then_some(ObjectId(parent as u128)));
             cache.object_cache.insert(o.id.clone(), o);
         }
         let step = MeasureObjectDistanceToParent {

@@ -871,7 +871,7 @@ mod tests {
             .intensities
             .get(&CHANNEL)
             .expect("Voronoi region should have measured intensities for the channel");
-        assert_eq!(intensity.sum_intensity, 100.0 * VALUE as f64);
+        assert_eq!(intensity.sum_intensity, 100.0 * VALUE);
         assert_eq!(intensity.avg_intensity, VALUE);
         assert_eq!(intensity.min_intensity, VALUE);
         assert_eq!(intensity.max_intensity, VALUE);
@@ -1378,12 +1378,12 @@ mod tests {
         // (its tile's left edge).
         let objects = || {
             vec![
-                tile_fragment(ID_A, [8, 4, 9, 5], CENTER_CLASS, tile_a.clone()),
-                tile_fragment(ID_B, [10, 4, 11, 5], CENTER_CLASS, tile_b.clone()),
+                tile_fragment(ID_A, [8, 4, 9, 5], CENTER_CLASS, tile_a),
+                tile_fragment(ID_B, [10, 4, 11, 5], CENTER_CLASS, tile_b),
                 // An unrelated, genuinely separate center, entirely interior
                 // to its own tile - a fixed point the region count is
                 // checked against.
-                tile_fragment(300_000, [0, 0, 1, 1], CENTER_CLASS, tile_a.clone()),
+                tile_fragment(300_000, [0, 0, 1, 1], CENTER_CLASS, tile_a),
             ]
         };
 

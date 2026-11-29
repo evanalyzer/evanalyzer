@@ -84,7 +84,7 @@ fn scan_module_root(root: &str, commands: &mut Vec<CommandInfo>, enums: &mut Vec
                     feature.as_deref(),
                     &mod_root_overrides,
                 );
-            } else if path.extension().map_or(false, |ext| ext == "rs") {
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
                 extract_command_structs(&path, commands, enums, feature.as_deref());
             }
         }
@@ -240,9 +240,19 @@ fn field_value_expr(
         }
     } else if is_user_enum(&field.ty, enums) || is_user_struct(&field.ty, commands) {
         format!("{}::from({})", field.ty, field_access)
-    } else if field.ty.starts_with("Vec<") {
+    } else if let Some(inner) = field
+        .ty
+        .strip_prefix("Vec<")
+        .and_then(|t| t.strip_suffix('>'))
+        && (is_user_enum(inner, enums) || is_user_struct(inner, commands))
+    {
         format!("{}.into_iter().map(|v| v.into()).collect()", field_access)
-    } else if field.ty.starts_with("Option<") {
+    } else if let Some(inner) = field
+        .ty
+        .strip_prefix("Option<")
+        .and_then(|t| t.strip_suffix('>'))
+        && (is_user_enum(inner, enums) || is_user_struct(inner, commands))
+    {
         format!("{}.map(|v| v.into())", field_access)
     } else {
         field_access
@@ -328,9 +338,7 @@ fn generate_config_code(commands: &[CommandInfo], enums: &[EnumInfo]) -> String 
         let settings_name = enum_info.settings_name();
         let is_rich = enum_info.is_rich();
 
-        for doc in &enum_info.doc_comments {
-            out.push_str(&format!("/// {}\n", doc));
-        }
+        push_doc_comments(&mut out, "", &enum_info.doc_comments);
         // `#[default]` only fits a unit variant: a first variant carrying a value
         // (`Number(i64)`) gets a hand-rolled Default below.
         let first_carries_value = enum_info
@@ -357,11 +365,14 @@ fn generate_config_code(commands: &[CommandInfo], enums: &[EnumInfo]) -> String 
             );
             out.push_str("#[serde(rename_all = \"SCREAMING_SNAKE_CASE\")]\n");
         }
+        // Variant names come from the core enum and are the serde names: kept
+        // even when they all share a word.
+        if variants_share_word(&enum_info.variants) {
+            out.push_str("#[allow(clippy::enum_variant_names)]\n");
+        }
         out.push_str(&format!("pub enum {} {{\n", settings_name));
         for (vi, variant) in enum_info.variants.iter().enumerate() {
-            for doc in &variant.doc_comments {
-                out.push_str(&format!("    /// {}\n", doc));
-            }
+            push_doc_comments(&mut out, "    ", &variant.doc_comments);
             if !is_rich && !first_carries_value && vi == 0 {
                 out.push_str("    #[default]\n");
             }
@@ -373,9 +384,7 @@ fn generate_config_code(commands: &[CommandInfo], enums: &[EnumInfo]) -> String 
                 out.push_str(&serde_variant_alias_attr(&variant.name));
                 out.push_str(&format!("    {} {{\n", variant.name));
                 for field in &variant.named_fields {
-                    for doc in &field.doc_comments {
-                        out.push_str(&format!("        /// {}\n", doc));
-                    }
+                    push_doc_comments(&mut out, "        ", &field.doc_comments);
                     let mut range_parts = Vec::new();
                     if let Some(min) = field.meta.min {
                         range_parts.push(format!("min = {}", min));
@@ -414,17 +423,15 @@ fn generate_config_code(commands: &[CommandInfo], enums: &[EnumInfo]) -> String 
                 first.name
             ));
         }
-        if is_rich {
-            if let Some(first) = enum_info.variants.first() {
-                out.push_str(&format!("impl Default for {} {{\n", settings_name));
-                out.push_str("    fn default() -> Self {\n");
-                out.push_str(&format!("        Self::{} {{\n", first.name));
-                for field in &first.named_fields {
-                    let default_expr = field_default_expr(field, enums, commands);
-                    out.push_str(&format!("            {}: {},\n", field.name, default_expr));
-                }
-                out.push_str("        }\n    }\n}\n\n");
+        if is_rich && let Some(first) = enum_info.variants.first() {
+            out.push_str(&format!("impl Default for {} {{\n", settings_name));
+            out.push_str("    fn default() -> Self {\n");
+            out.push_str(&format!("        Self::{} {{\n", first.name));
+            for field in &first.named_fields {
+                let default_expr = field_default_expr(field, enums, commands);
+                out.push_str(&format!("            {}: {},\n", field.name, default_expr));
             }
+            out.push_str("        }\n    }\n}\n\n");
         }
     }
 
@@ -460,6 +467,26 @@ fn generate_config_code(commands: &[CommandInfo], enums: &[EnumInfo]) -> String 
                     .fields
                     .iter()
                     .any(|f| f.meta.default.is_some() || f.meta.default_expr.is_some());
+                // Every default is the field type's own: derive `Default` instead of
+                // a hand-written impl with the same values (clippy's `derivable_impls`).
+                let derive_default = has_explicit_defaults
+                    && cmd.fields.iter().all(|f| {
+                        f.meta.default_expr.is_none()
+                            && f.meta.default.is_none_or(|val| {
+                                matches!(
+                                    f.ty.as_str(),
+                                    "f32"
+                                        | "f64"
+                                        | "usize"
+                                        | "u32"
+                                        | "u64"
+                                        | "i32"
+                                        | "i64"
+                                        | "bool"
+                                ) && format_default_for_type(&f.ty, val)
+                                    == format_default_for_type(&f.ty, 0.0)
+                            })
+                    });
 
                 // Generate serde default helper functions for optional fields that
                 // carry an explicit default value. A plain `#[serde(default)]` would
@@ -482,9 +509,7 @@ fn generate_config_code(commands: &[CommandInfo], enums: &[EnumInfo]) -> String 
                     ));
                 }
 
-                for doc in &cmd.doc_comments {
-                    out.push_str(&format!("/// {}\n", doc));
-                }
+                push_doc_comments(&mut out, "", &cmd.doc_comments);
                 if has_explicit_defaults {
                     // `serde(default)`, not `schemars(default)`: a field with a
                     // default may be missing from the file and is then filled
@@ -492,7 +517,15 @@ fn generate_config_code(commands: &[CommandInfo], enums: &[EnumInfo]) -> String 
                     // old projects; saving writes them). schemars reads the same
                     // attribute, so the schema marks these fields not required
                     // and loader and schema always agree.
-                    out.push_str("#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone)]\n");
+                    if derive_default {
+                        out.push_str(
+                            "#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Default)]\n",
+                        );
+                    } else {
+                        out.push_str(
+                            "#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone)]\n",
+                        );
+                    }
                     out.push_str("#[serde(default)]\n");
                 } else {
                     out.push_str(
@@ -503,9 +536,7 @@ fn generate_config_code(commands: &[CommandInfo], enums: &[EnumInfo]) -> String 
                 out.push_str(&format!("pub struct {} {{\n", settings_name));
 
                 for field in &cmd.fields {
-                    for doc in &field.doc_comments {
-                        out.push_str(&format!("    /// {}\n", doc));
-                    }
+                    push_doc_comments(&mut out, "    ", &field.doc_comments);
 
                     // schemars constraints
                     let meta = &field.meta;
@@ -543,7 +574,7 @@ fn generate_config_code(commands: &[CommandInfo], enums: &[EnumInfo]) -> String 
                 }
                 out.push_str("}\n\n");
 
-                if has_explicit_defaults {
+                if has_explicit_defaults && !derive_default {
                     out.push_str(&format!("impl Default for {} {{\n", settings_name));
                     out.push_str("    fn default() -> Self {\n");
                     out.push_str("        Self {\n");
@@ -621,7 +652,11 @@ fn generate_from_impls(commands: &[CommandInfo], enums: &[EnumInfo]) -> String {
                 ));
                 for field in &variant.named_fields {
                     let value = field_value_expr(field, field.name.clone(), enums, commands);
-                    out.push_str(&format!("                {}: {},\n", field.name, value));
+                    if value == field.name {
+                        out.push_str(&format!("                {},\n", field.name));
+                    } else {
+                        out.push_str(&format!("                {}: {},\n", field.name, value));
+                    }
                 }
                 out.push_str("            },\n");
             } else if variant.data_type.is_some() {
@@ -781,8 +816,8 @@ fn scan_directory(
             let path = entry.path();
             if path.is_dir() {
                 scan_directory(&path, commands, enums, feature, mod_root_overrides);
-            } else if path.extension().map_or(false, |ext| ext == "rs")
-                && path.file_name().map_or(false, |n| n != "mod.rs")
+            } else if path.extension().is_some_and(|ext| ext == "rs")
+                && path.file_name().is_some_and(|n| n != "mod.rs")
             {
                 // A file-specific gate (from the mod-root file) takes precedence over
                 // the inherited directory-level `feature`; a declaration with no cfg
@@ -1089,10 +1124,10 @@ fn extract_command_structs(
                     .and_then(|(path, _)| path.segments.last())
                     .map(|s| s.ident.to_string())
                     .unwrap_or_default();
-                if let Some(kind) = StepKind::from_trait(&trait_name) {
-                    if let Type::Path(tp) = item_impl.self_ty.as_ref() {
-                        return tp.path.segments.last().map(|s| (s.ident.to_string(), kind));
-                    }
+                if let Some(kind) = StepKind::from_trait(&trait_name)
+                    && let Type::Path(tp) = item_impl.self_ty.as_ref()
+                {
+                    return tp.path.segments.last().map(|s| (s.ident.to_string(), kind));
                 }
             }
             None
@@ -1273,26 +1308,57 @@ fn parse_struct_meta(attrs: &[syn::Attribute]) -> StructMetadata {
     meta
 }
 
+/// Whether three or more variants all start or all end with the same
+/// CamelCase word - what clippy's `enum_variant_names` flags.
+fn variants_share_word(variants: &[EnumVariant]) -> bool {
+    if variants.len() < 3 {
+        return false;
+    }
+    let words = |name: &str| -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for c in name.chars() {
+            match out.last_mut() {
+                Some(w) if !c.is_uppercase() => w.push(c),
+                _ => out.push(c.to_string()),
+            }
+        }
+        out
+    };
+    let all: Vec<Vec<String>> = variants.iter().map(|v| words(&v.name)).collect();
+    let same = |pick: fn(&Vec<String>) -> Option<&String>| {
+        let first = pick(&all[0]);
+        first.is_some() && all.iter().all(|w| pick(w) == first)
+    };
+    same(|w| w.first()) || same(|w| w.last())
+}
+
+/// Writes `docs` (trimmed source doc lines) as `///` comments, each line
+/// as it is - the generated docs and the JSON schema descriptions read
+/// exactly like the source.
+fn push_doc_comments(out: &mut String, indent: &str, docs: &[String]) {
+    for doc in docs {
+        out.push_str(&format!("{indent}/// {doc}\n"));
+    }
+}
+
 fn extract_doc_comments(attrs: &[syn::Attribute]) -> Vec<String> {
     let mut docs = Vec::new();
     for attr in attrs {
-        if attr.path().is_ident("doc") {
-            if let syn::Meta::NameValue(nv) = &attr.meta {
-                if let syn::Expr::Lit(syn::ExprLit {
-                    lit: syn::Lit::Str(s),
-                    ..
-                }) = &nv.value
-                {
-                    // `/// text` lowers to `#[doc = " text"]` - the leading
-                    // space is part of the attribute value, not a stylistic
-                    // choice. Trimming only the end (as this used to) leaves
-                    // it in, so re-emitting via `format!("/// {}\n", doc)`
-                    // below doubles it up into `///  text`. `trim()` (both
-                    // ends) strips it, matching `extract_enum_variants`,
-                    // which already gets this right for variant docs.
-                    docs.push(s.value().trim().to_string());
-                }
-            }
+        if attr.path().is_ident("doc")
+            && let syn::Meta::NameValue(nv) = &attr.meta
+            && let syn::Expr::Lit(syn::ExprLit {
+                lit: syn::Lit::Str(s),
+                ..
+            }) = &nv.value
+        {
+            // `/// text` lowers to `#[doc = " text"]` - the leading
+            // space is part of the attribute value, not a stylistic
+            // choice. Trimming only the end (as this used to) leaves
+            // it in, so re-emitting via `format!("/// {}\n", doc)`
+            // below doubles it up into `///  text`. `trim()` (both
+            // ends) strips it, matching `extract_enum_variants`,
+            // which already gets this right for variant docs.
+            docs.push(s.value().trim().to_string());
         }
     }
     docs
@@ -1340,16 +1406,14 @@ fn extract_enum_variants(item_enum: &ItemEnum) -> Vec<EnumVariant> {
             let mut display_name: Option<String> = None;
             let mut visibility = Visibility::Default;
             for attr in &v.attrs {
-                if attr.path().is_ident("doc") {
-                    if let syn::Meta::NameValue(nv) = &attr.meta {
-                        if let syn::Expr::Lit(syn::ExprLit {
-                            lit: syn::Lit::Str(s),
-                            ..
-                        }) = &nv.value
-                        {
-                            doc_comments.push(s.value().trim().to_string());
-                        }
-                    }
+                if attr.path().is_ident("doc")
+                    && let syn::Meta::NameValue(nv) = &attr.meta
+                    && let syn::Expr::Lit(syn::ExprLit {
+                        lit: syn::Lit::Str(s),
+                        ..
+                    }) = &nv.value
+                {
+                    doc_comments.push(s.value().trim().to_string());
                 }
                 if attr.path().is_ident("cmdsmeta") {
                     let _ = attr.parse_nested_meta(|meta| {
@@ -1413,26 +1477,23 @@ fn type_to_string(ty: &Type) -> String {
                     result.push_str("::");
                 }
                 result.push_str(&segment.ident.to_string());
-                match &segment.arguments {
-                    PathArguments::AngleBracketed(args) => {
-                        result.push('<');
-                        for (i, arg) in args.args.iter().enumerate() {
-                            if i > 0 {
-                                result.push_str(", ");
-                            }
-                            match arg {
-                                GenericArgument::Type(inner_ty) => {
-                                    result.push_str(&type_to_string(inner_ty));
-                                }
-                                GenericArgument::Const(expr) => {
-                                    result.push_str(&quote::quote!(#expr).to_string());
-                                }
-                                _ => result.push('_'),
-                            }
+                if let PathArguments::AngleBracketed(args) = &segment.arguments {
+                    result.push('<');
+                    for (i, arg) in args.args.iter().enumerate() {
+                        if i > 0 {
+                            result.push_str(", ");
                         }
-                        result.push('>');
+                        match arg {
+                            GenericArgument::Type(inner_ty) => {
+                                result.push_str(&type_to_string(inner_ty));
+                            }
+                            GenericArgument::Const(expr) => {
+                                result.push_str(&quote::quote!(#expr).to_string());
+                            }
+                            _ => result.push('_'),
+                        }
                     }
-                    _ => {}
+                    result.push('>');
                 }
             }
             result
@@ -1441,7 +1502,7 @@ fn type_to_string(ty: &Type) -> String {
             format!(
                 "[{}; {}]",
                 type_to_string(&type_array.elem),
-                quote::quote!(&type_array.len).to_string()
+                quote::quote!(&type_array.len)
             )
         }
         _ => "Unknown".to_string(),
@@ -1519,17 +1580,17 @@ fn parse_custom_meta(field: &syn::Field) -> FieldMetadata {
                 } else if meta.path.is_ident("summary") {
                     // Default to true; if "= false" is present, honour it.
                     metadata.summary = true;
-                    if let Ok(stream) = meta.value() {
-                        if let Ok(b) = stream.parse::<syn::LitBool>() {
-                            metadata.summary = b.value;
-                        }
+                    if let Ok(stream) = meta.value()
+                        && let Ok(b) = stream.parse::<syn::LitBool>()
+                    {
+                        metadata.summary = b.value;
                     }
                 } else if meta.path.is_ident("optional") {
                     metadata.optional = true;
-                    if let Ok(stream) = meta.value() {
-                        if let Ok(b) = stream.parse::<syn::LitBool>() {
-                            metadata.optional = b.value;
-                        }
+                    if let Ok(stream) = meta.value()
+                        && let Ok(b) = stream.parse::<syn::LitBool>()
+                    {
+                        metadata.optional = b.value;
                     }
                 } else if meta.path.is_ident("visibility") {
                     metadata.visibility = parse_visibility(&meta)?;
@@ -1570,10 +1631,10 @@ fn parse_custom_meta(field: &syn::Field) -> FieldMetadata {
                     metadata.measurement = true;
                 } else if meta.path.is_ident("script") {
                     metadata.script = true;
-                    if let Ok(stream) = meta.value() {
-                        if let Ok(b) = stream.parse::<syn::LitBool>() {
-                            metadata.script = b.value;
-                        }
+                    if let Ok(stream) = meta.value()
+                        && let Ok(b) = stream.parse::<syn::LitBool>()
+                    {
+                        metadata.script = b.value;
                     }
                 }
                 Ok(())
@@ -1594,7 +1655,7 @@ fn pascal_to_title_case(s: &str) -> String {
             // Standard lower→upper boundary (e.g. "addOutput" → "add Output")
             // OR start of a new capitalized word after an acronym (e.g. "HTMLParser" → "HTML Parser")
             if prev.is_lowercase()
-                || (prev.is_uppercase() && next.map_or(false, |n| n.is_lowercase()))
+                || (prev.is_uppercase() && next.is_some_and(|n| n.is_lowercase()))
             {
                 result.push(' ');
             }
@@ -1985,6 +2046,9 @@ fn concat_param_vecs(parts: &[String]) -> String {
 /// `default_access` is the field's default value expression: rendered like the value
 /// itself, it becomes `default_value` (the UI tells changed settings by it); `None`
 /// leaves it empty.
+// Each argument is a distinct piece of the literal; five call sites pass them
+// straight through, so bundling them into a struct would only add noise.
+#[allow(clippy::too_many_arguments)]
 fn leaf_param_def_literal(
     ty: &str,
     meta: &FieldMetadata,
@@ -2076,17 +2140,17 @@ fn leaf_parts(
         }
         "usize" | "u32" | "u64" | "i32" | "i64" => {
             // min == max → read-only label; value is shown but not editable.
-            if let (Some(min_v), Some(max_v)) = (meta.min, meta.max) {
-                if (min_v - max_v).abs() < f32::EPSILON {
-                    return Some((
-                        "ParamType::Label",
-                        format!("format!(\"{{}}\", {access})"),
-                        "vec![]".to_string(),
-                        no_flags(),
-                        0.0,
-                        0.0,
-                    ));
-                }
+            if let (Some(min_v), Some(max_v)) = (meta.min, meta.max)
+                && (min_v - max_v).abs() < f32::EPSILON
+            {
+                return Some((
+                    "ParamType::Label",
+                    format!("format!(\"{{}}\", {access})"),
+                    "vec![]".to_string(),
+                    no_flags(),
+                    0.0,
+                    0.0,
+                ));
             }
             if let (Some(step), Some(min_v), Some(max_v)) = (meta.step, meta.min, meta.max) {
                 if step > 0.0 && min_v < max_v {
@@ -2228,17 +2292,26 @@ fn leaf_parts(
         // channel): the image-address picker, limited to memory kinds by the
         // third option `"memory"`. Same value format, so module insights,
         // slot renaming and script checks treat it like any image address.
-        "MemoryId" => (
-            "ParamType::ImageAddress",
-            format!(
-                "ImageAddress::Memory({{ let __m: &MemoryId = &{access}; *__m }}).to_param_value()"
-            ),
-            format!(
-                "{{ let (kind, nr) = ImageAddress::Memory({{ let __m: &MemoryId = &{access}; *__m }}).param_parts(); vec![kind.to_string(), nr.to_string(), \"memory\".to_string()] }}"
-            ),
-            0.0_f32,
-            0.0_f32,
-        ),
+        // `access` is a field place or the `__inner` binding of a tuple variant
+        // matched by reference; `mem_ref` is a `&MemoryId` for both.
+        "MemoryId" => {
+            let mem_ref = if access == "__inner" {
+                access.to_string()
+            } else {
+                format!("&{access}")
+            };
+            (
+                "ParamType::ImageAddress",
+                format!(
+                    "ImageAddress::Memory({{ let __m: &MemoryId = {mem_ref}; *__m }}).to_param_value()"
+                ),
+                format!(
+                    "{{ let (kind, nr) = ImageAddress::Memory({{ let __m: &MemoryId = {mem_ref}; *__m }}).param_parts(); vec![kind.to_string(), nr.to_string(), \"memory\".to_string()] }}"
+                ),
+                0.0_f32,
+                0.0_f32,
+            )
+        }
         "PixelUnits" => (
             "ParamType::PixelUnits",
             format!(
@@ -2270,7 +2343,8 @@ fn leaf_parts(
             0.0_f32,
         ),
         _ => {
-            if let Some(enum_info) = enums.iter().find(|e| e.enum_name.as_str() == ty) {
+            {
+                let enum_info = enums.iter().find(|e| e.enum_name.as_str() == ty)?;
                 // A rich (named-field) enum's own fields are exposed by the caller as
                 // additional sibling ParameterDefs, conditional on the active variant — here
                 // we only render the discriminant dropdown itself.
@@ -2334,9 +2408,6 @@ fn leaf_parts(
                     0.0_f32,
                     0.0_f32,
                 ));
-            } else {
-                // Unknown type - skip
-                return None;
             }
         }
     };
@@ -2391,27 +2462,23 @@ fn enum_variant_param_defs(
                             .map(|s| s.to_string())
                             .unwrap_or_else(|| snake_to_title_case(&f.name));
                         let description = escape_doc_comments(&f.doc_comments);
-                        if let Some(nested_enum) = enums.iter().find(|e| e.enum_name == f.ty) {
-                            if nested_enum.has_variant_payload() {
-                                let dropdown = leaf_param_def_literal(
-                                    &f.ty,
-                                    &f.meta,
-                                    &f.name,
-                                    &routing_name,
-                                    &display_label,
-                                    &description,
-                                    enums,
-                                    Some(&field_default_expr(f, enums, &[])),
-                                )
-                                .expect("enum dropdown literal is always Some");
-                                let nested_fields = enum_variant_param_defs(
-                                    nested_enum,
-                                    &f.name,
-                                    &routing_name,
-                                    enums,
-                                );
-                                return vec![format!("vec![{dropdown}]"), nested_fields];
-                            }
+                        if let Some(nested_enum) = enums.iter().find(|e| e.enum_name == f.ty)
+                            && nested_enum.has_variant_payload()
+                        {
+                            let dropdown = leaf_param_def_literal(
+                                &f.ty,
+                                &f.meta,
+                                &f.name,
+                                &routing_name,
+                                &display_label,
+                                &description,
+                                enums,
+                                Some(&field_default_expr(f, enums, &[])),
+                            )
+                            .expect("enum dropdown literal is always Some");
+                            let nested_fields =
+                                enum_variant_param_defs(nested_enum, &f.name, &routing_name, enums);
+                            return vec![format!("vec![{dropdown}]"), nested_fields];
                         }
                         leaf_param_def_literal(
                             &f.ty,
@@ -2483,7 +2550,7 @@ fn tuple_variant_param_def_literal(
             "{access}.iter().filter(|c| **c != ObjectClass::Unset).map(|c| c.to_text()).collect::<Vec<_>>().join(\",\")"
         );
         let flags_expr = format!(
-            "(0u32..33u32).map(|__idx| if {access}.iter().any(|c| c.to_u32().map_or(false, |v| v == __idx)) {{ \"1\".to_string() }} else {{ \"0\".to_string() }}).collect::<Vec<_>>()"
+            "(0u32..33u32).map(|__idx| if {access}.iter().any(|c| c.to_u32() == Some(__idx)) {{ \"1\".to_string() }} else {{ \"0\".to_string() }}).collect::<Vec<_>>()"
         );
         return Some(format!(
             "ParameterDef {{ name: \"{routing_name}\".to_string(), display_name: \"{display_label}\".to_string(), description: \"{description}\".to_string(), value: {value_expr}, param_type: ParamType::MultiObjClass, options: {flags_expr}, min: 0.0f32, max: 0.0f32, step: 1.0000f32, groups: vec![], default_value: {default_expr}, advanced: {advanced}, option_advanced: vec![], section: String::new() }}"
@@ -2596,7 +2663,7 @@ fn field_param_defs(
             );
             let default_expr = value_expr.replace(&access, &format!("({default_list})"));
             let flags_expr = format!(
-                "(0u32..33u32).map(|__idx| if {access}.iter().any(|c| c.to_u32().map_or(false, |v| v == __idx)) {{ \"1\".to_string() }} else {{ \"0\".to_string() }}).collect::<Vec<_>>()"
+                "(0u32..33u32).map(|__idx| if {access}.iter().any(|c| c.to_u32() == Some(__idx)) {{ \"1\".to_string() }} else {{ \"0\".to_string() }}).collect::<Vec<_>>()"
             );
             return vec![format!(
                 "vec![ParameterDef {{ name: \"{routing_name}\".to_string(), display_name: \"{display_label}\".to_string(), description: \"{description}\".to_string(), value: {value_expr}, param_type: ParamType::MultiObjClass, options: {flags_expr}, min: 0.0f32, max: 0.0f32, step: 1.0000f32, groups: vec![], default_value: {default_expr}, advanced: {advanced}, option_advanced: vec![], section: String::new() }}]"
@@ -2640,27 +2707,27 @@ fn field_param_defs(
     // dropdown, PLUS a second expression that switches in the active variant's own
     // field(s). This is what makes the *set* of visible parameters change with the
     // dropdown, not just one field's value.
-    if let Some(enum_info) = enums.iter().find(|e| e.enum_name.as_str() == ty.as_str()) {
-        if enum_info.has_variant_payload() {
-            let dropdown = leaf_param_def_literal(
-                ty,
-                meta,
-                &access,
-                &routing_name,
-                &display_label,
-                &description,
-                enums,
-                Some(&field_default_expr(field, enums, commands)),
-            )
-            .expect("enum dropdown literal is always Some");
-            let dropdown = if meta.read_only {
-                as_label(&dropdown)
-            } else {
-                dropdown
-            };
-            let variant_fields = enum_variant_param_defs(enum_info, &access, &routing_name, enums);
-            return vec![format!("vec![{dropdown}]"), variant_fields];
-        }
+    if let Some(enum_info) = enums.iter().find(|e| e.enum_name.as_str() == ty.as_str())
+        && enum_info.has_variant_payload()
+    {
+        let dropdown = leaf_param_def_literal(
+            ty,
+            meta,
+            &access,
+            &routing_name,
+            &display_label,
+            &description,
+            enums,
+            Some(&field_default_expr(field, enums, commands)),
+        )
+        .expect("enum dropdown literal is always Some");
+        let dropdown = if meta.read_only {
+            as_label(&dropdown)
+        } else {
+            dropdown
+        };
+        let variant_fields = enum_variant_param_defs(enum_info, &access, &routing_name, enums);
+        return vec![format!("vec![{dropdown}]"), variant_fields];
     }
 
     match leaf_param_def_literal(
@@ -2696,14 +2763,16 @@ fn as_label(literal: &str) -> String {
     )
 }
 
-/// Returns (label, value_expr) pairs for fields with `summary = true`.
+/// Returns (label, format_spec, value_expr) triples for fields with
+/// `summary = true`. `format_spec` is the part after `:` inside the `{}`
+/// placeholder (e.g. `.3`), empty for plain `{}`.
 fn collect_summary_exprs(
     field: &FieldInfo,
     enums: &[EnumInfo],
     commands: &[CommandInfo],
     var: &str,
     name_prefix: &str,
-) -> Vec<(String, String)> {
+) -> Vec<(String, &'static str, String)> {
     let ty = &field.ty;
     let name = &field.name;
     let meta = &field.meta;
@@ -2738,12 +2807,9 @@ fn collect_summary_exprs(
         .as_deref()
         .map(|s| s.to_string())
         .unwrap_or_else(|| snake_to_title_case(name));
-    let expr = match ty.as_str() {
-        "f32" | "f64" | "usize" | "u32" | "u64" | "i32" | "i64" => {
-            format!("format!(\"{{:.3}}\", {var}.{name})")
-        }
-        "bool" => format!("format!(\"{{}}\", {var}.{name})"),
-        "String" => format!("{var}.{name}.clone()"),
+    let (spec, expr) = match ty.as_str() {
+        "f32" | "f64" | "usize" | "u32" | "u64" | "i32" | "i64" => (".3", format!("{var}.{name}")),
+        "bool" | "String" => ("", format!("{var}.{name}")),
         _ => {
             if let Some(enum_info) = enums.iter().find(|e| e.enum_name == *ty) {
                 let settings_name = enum_info.settings_name();
@@ -2770,13 +2836,13 @@ fn collect_summary_exprs(
                     })
                     .collect::<Vec<_>>()
                     .join(", ");
-                format!("match {var}.{name} {{ {match_arms} }}")
+                ("", format!("match {var}.{name} {{ {match_arms} }}"))
             } else {
                 return vec![];
             }
         }
     };
-    vec![(label, expr)]
+    vec![(label, spec, expr)]
 }
 
 /// Statements pushing every project object class held by `expr` (of type
@@ -2853,7 +2919,8 @@ fn class_collect_stmts(
     }
     if let Some(enum_info) = enums.iter().find(|e| e.enum_name == ty) {
         let settings_name = enum_info.settings_name();
-        let arms: Vec<String> = enum_info
+        // (pattern, body) per variant holding classes.
+        let arms: Vec<(String, String)> = enum_info
             .variants
             .iter()
             .filter_map(|v| {
@@ -2876,11 +2943,13 @@ fn class_collect_stmts(
                         }
                     }
                     (!body.is_empty()).then(|| {
-                        format!(
-                            "{settings_name}::{} {{ {}, .. }} => {{ {} }}",
-                            v.name,
-                            bindings.join(", "),
-                            body.join(" ")
+                        (
+                            format!(
+                                "{settings_name}::{} {{ {}, .. }}",
+                                v.name,
+                                bindings.join(", ")
+                            ),
+                            body.join(" "),
                         )
                     })
                 } else if let Some(data_ty) = &v.data_type {
@@ -2888,10 +2957,9 @@ fn class_collect_stmts(
                     let body =
                         class_collect_stmts(data_ty, &binding, true, enums, commands, depth + 1);
                     (!body.is_empty()).then(|| {
-                        format!(
-                            "{settings_name}::{}({binding}) => {{ {} }}",
-                            v.name,
-                            body.join(" ")
+                        (
+                            format!("{settings_name}::{}({binding})", v.name),
+                            body.join(" "),
                         )
                     })
                 } else {
@@ -2902,6 +2970,16 @@ fn class_collect_stmts(
         if arms.is_empty() {
             return vec![];
         }
+        // One arm of a multi-variant enum: `if let` (clippy's `single_match`).
+        if let [(pattern, body)] = arms.as_slice()
+            && enum_info.variants.len() > 1
+        {
+            return vec![format!("if let {pattern} = &{expr} {{ {body} }}")];
+        }
+        let arms: Vec<String> = arms
+            .iter()
+            .map(|(pattern, body)| format!("{pattern} => {{ {body} }}"))
+            .collect();
         return vec![format!(
             "#[allow(unreachable_patterns)] match &{expr} {{ {}, _ => {{}} }}",
             arms.join(", ")
@@ -2965,7 +3043,7 @@ fn field_to_apply_change(
                             {var}.{name}.push(SegmentationClass(id)); \
                         }} \
                     }} else {{ \
-                        {var}.{name} = value.split(',').filter(|x| !x.is_empty()).filter_map(|x| x.trim().parse::<u32>().ok()).map(|v| SegmentationClass(v)).collect(); \
+                        {var}.{name} = value.split(',').filter(|x| !x.is_empty()).filter_map(|x| x.trim().parse::<u32>().ok()).map(SegmentationClass).collect(); \
                     }} \
                 }}"
             );
@@ -2988,23 +3066,17 @@ fn field_to_apply_change(
                     .map(|b| {
                         b.replace("param_name ==", "nested_name ==")
                             .replace("param_name.starts_with", "nested_name.starts_with")
+                            .replace("param_name.strip_prefix", "nested_name.strip_prefix")
                     })
                     .collect();
                 let prefix = format!("{display_name}.");
-                let prefix_len = prefix.len();
-                let mut code = format!(
-                    "if param_name.starts_with(\"{prefix}\") {{ \
-                     let rest = &param_name[{prefix_len}..]; \
-                     let mut _p = rest.splitn(2, '.'); \
-                     if let (Some(_i), Some(nested_name)) = (_p.next(), _p.next()) {{ \
-                     if let Ok(_idx) = _i.parse::<usize>() {{ \
-                     if let Some(item) = {var}.{name}.get_mut(_idx) {{",
+                let cond = format!(
+                    "let Some(rest) = param_name.strip_prefix(\"{prefix}\") \
+                     && let Some((_i, nested_name)) = rest.split_once('.') \
+                     && let Ok(_idx) = _i.parse::<usize>() \
+                     && let Some(item) = {var}.{name}.get_mut(_idx)",
                 );
-                for b in &nested_branches {
-                    code.push_str(&format!(" {b}"));
-                }
-                code.push_str(" } } } }");
-                return vec![code];
+                return vec![if_collapsed(&cond, &nested_branches.join("\n"))];
             }
         }
         return vec![];
@@ -3035,17 +3107,17 @@ fn field_to_apply_change(
     // Enum with a data-carrying variant → setting the field itself picks a variant
     // (constructed with its own field/payload defaults); setting "{field}.{inner}"
     // mutates the active variant's field(s) without disturbing which one is active.
-    if let Some(enum_info) = enums.iter().find(|e| e.enum_name.as_str() == ty.as_str()) {
-        if enum_info.has_variant_payload() {
-            let access = format!("{var}.{name}");
-            return vec![enum_variant_apply_change(
-                enum_info,
-                &access,
-                &display_name,
-                enums,
-                commands,
-            )];
-        }
+    if let Some(enum_info) = enums.iter().find(|e| e.enum_name.as_str() == ty.as_str())
+        && enum_info.has_variant_payload()
+    {
+        let access = format!("{var}.{name}");
+        return vec![enum_variant_apply_change(
+            enum_info,
+            &access,
+            &display_name,
+            enums,
+            commands,
+        )];
     }
 
     let access = format!("{var}.{name}");
@@ -3103,7 +3175,8 @@ fn leaf_apply_change_branch(
             "{assign} = match value {{ \"nm\" => SizeUnitsRel::NanoMeter, \"%\" => SizeUnitsRel::Percent, _ => SizeUnitsRel::Pixels }};"
         ),
         _ => {
-            if let Some(enum_info) = enums.iter().find(|e| e.enum_name.as_str() == ty) {
+            {
+                let enum_info = enums.iter().find(|e| e.enum_name.as_str() == ty)?;
                 let settings_name = enum_info.settings_name();
                 // Only plain unit variants can be picked by label here; data-carrying
                 // variants (tuple or rich) need their own fields supplied, which a flat
@@ -3132,12 +3205,84 @@ fn leaf_apply_change_branch(
                 // *owned* clone, not cloning the dereferenced place. Wrapping
                 // `assign` keeps both cases correct.
                 format!("{assign} = match value {{ {arms}_ => ({assign}).clone() }};")
-            } else {
-                return None;
             }
         }
     };
-    Some(format!("if param_name == \"{condition}\" {{ {body} }}"))
+    Some(if_collapsed(
+        &format!("param_name == \"{condition}\""),
+        &body,
+    ))
+}
+
+/// `if {cond} {{ {body} }}`, with a `body` that is itself one `if` without
+/// `else` merged into the condition as a let-chain
+/// (`if {cond} && {inner_cond} {{ {inner_body} }}`), which does exactly the
+/// same but keeps the generated code free of clippy's `collapsible_if`.
+fn if_collapsed(cond: &str, body: &str) -> String {
+    match split_single_if(body) {
+        Some((inner_cond, inner_body)) => {
+            format!("if {cond} && {inner_cond} {{ {inner_body} }}")
+        }
+        None => format!("if {cond} {{ {body} }}"),
+    }
+}
+
+/// Splits generated code that is exactly one `if COND { BODY }` statement
+/// (no `else`, nothing before or after, no `||` in `COND`) into
+/// `(COND, BODY)`. Anything else gives `None`. String and char literals are
+/// skipped so their content never counts as code.
+fn split_single_if(code: &str) -> Option<(&str, &str)> {
+    let code = code.trim();
+    let rest = code.strip_prefix("if ")?;
+    let bytes = rest.as_bytes();
+    let mut depth = 0usize;
+    let mut last_open = None;
+    let mut last_close = None;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match b {
+            b'"' => {
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'"' {
+                    if bytes[i] == b'\\' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+            }
+            b'\'' if i + 2 < bytes.len() && bytes[i + 2] == b'\'' => i += 2,
+            b'{' => {
+                if depth == 0 {
+                    last_open = Some(i);
+                }
+                depth += 1;
+            }
+            b'}' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    last_close = Some(i);
+                }
+            }
+            b';' if depth == 0 => return None,
+            b'|' if depth == 0 && bytes.get(i + 1) == Some(&b'|') => return None,
+            _ if depth == 0 => {
+                let word_start =
+                    i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+                let tail = &rest[i..];
+                if word_start && (tail.starts_with("if ") || tail.starts_with("else")) {
+                    return None;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let (open, close) = (last_open?, last_close?);
+    if depth != 0 || close + 1 != rest.len() || open > close {
+        return None;
+    }
+    Some((rest[..open].trim(), rest[open + 1..close].trim()))
 }
 
 /// Builds the apply_param_change branches for a rich enum field: one to switch the active
@@ -3224,16 +3369,16 @@ fn enum_variant_apply_change(
                     // `leaf_apply_change_branch`'s fallback only supports picking a plain
                     // unit variant by label - it would silently no-op switching `classes`
                     // to `Three`, and could never reach `Three`'s own `middle_class` field.
-                    if let Some(nested_enum) = enums.iter().find(|e| e.enum_name == f.ty) {
-                        if nested_enum.has_variant_payload() {
-                            return Some(enum_variant_apply_change(
-                                nested_enum,
-                                &assign,
-                                &condition,
-                                enums,
-                                commands,
-                            ));
-                        }
+                    if let Some(nested_enum) = enums.iter().find(|e| e.enum_name == f.ty)
+                        && nested_enum.has_variant_payload()
+                    {
+                        return Some(enum_variant_apply_change(
+                            nested_enum,
+                            &assign,
+                            &condition,
+                            enums,
+                            commands,
+                        ));
                     }
                     leaf_apply_change_branch(&f.ty, &assign, &condition, enums)
                 })
@@ -3241,11 +3386,14 @@ fn enum_variant_apply_change(
             if inner.is_empty() {
                 continue;
             }
-            nested_branches.push_str(&format!(
-                "if let {settings_name}::{} {{ {bindings} }} = {access} {{ {} }} ",
-                v.name,
-                inner.join(" ")
+            nested_branches.push_str(&if_collapsed(
+                &format!(
+                    "let {settings_name}::{} {{ {bindings} }} = {access}",
+                    v.name
+                ),
+                &inner.join("\n"),
             ));
+            nested_branches.push('\n');
             continue;
         }
         if let Some(data_ty) = &v.data_type {
@@ -3253,15 +3401,19 @@ fn enum_variant_apply_change(
             if let Some(branch) =
                 tuple_variant_apply_change_branch(data_ty, "__inner", &condition, enums)
             {
-                nested_branches.push_str(&format!(
-                    "if let {settings_name}::{}(ref mut __inner) = {access} {{ {branch} }} ",
-                    v.name
+                nested_branches.push_str(&if_collapsed(
+                    &format!(
+                        "let {settings_name}::{}(ref mut __inner) = {access}",
+                        v.name
+                    ),
+                    &branch,
                 ));
+                nested_branches.push('\n');
             }
         }
     }
 
-    format!("{switch_branch} {nested_branches}")
+    format!("{switch_branch}\n{nested_branches}")
 }
 
 /// Builds the single `apply_param_change` branch for a tuple variant's lone
@@ -3767,7 +3919,7 @@ fn generate_pipeline_command_enum(commands: &[CommandInfo], enums: &[EnumInfo]) 
     out.push_str("    pub fn to_summary(&self) -> String {\n");
     out.push_str("        match self {\n");
     for cmd in &algo_commands {
-        let parts: Vec<(String, String)> = cmd
+        let parts: Vec<(String, &str, String)> = cmd
             .fields
             .iter()
             .flat_map(|f| collect_summary_exprs(f, enums, commands, "s", ""))
@@ -3780,12 +3932,18 @@ fn generate_pipeline_command_enum(commands: &[CommandInfo], enums: &[EnumInfo]) 
         } else {
             let fmt_str: String = parts
                 .iter()
-                .map(|(lbl, _)| format!("{lbl}: {{}}"))
+                .map(|(lbl, spec, _)| {
+                    if spec.is_empty() {
+                        format!("{lbl}: {{}}")
+                    } else {
+                        format!("{lbl}: {{:{spec}}}")
+                    }
+                })
                 .collect::<Vec<_>>()
                 .join(" · ");
             let args: String = parts
                 .iter()
-                .map(|(_, expr)| expr.clone())
+                .map(|(_, _, expr)| expr.clone())
                 .collect::<Vec<_>>()
                 .join(", ");
             out.push_str(&format!(

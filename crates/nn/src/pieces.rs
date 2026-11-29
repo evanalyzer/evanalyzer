@@ -363,7 +363,7 @@ pub fn receptive_halo(
     let center = PROBE / 2;
     let empty = vec![0.0; channels * PROBE * PROBE];
     let mut bright = empty.clone();
-    for plane in bright.chunks_exact_mut(PROBE * PROBE) {
+    for plane in bright.as_chunks_mut::<{ PROBE * PROBE }>().0 {
         plane[center * PROBE + center] = 1.0;
     }
     let (a, b) = (

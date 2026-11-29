@@ -207,7 +207,7 @@ impl ImageAlgorithm for TransformObjects {
                 }
                 continue;
             }
-            let (segmentation_class, plane) = (object.segmentation_class, object.plane.clone());
+            let (segmentation_class, plane) = (object.segmentation_class, object.plane);
 
             // Build the transformed shape as its own (not-yet-inserted) object so
             // intensities can be sampled against the *new* mask via
@@ -217,7 +217,7 @@ impl ImageAlgorithm for TransformObjects {
             let transformed = Object::new(ObjectInit {
                 id: ObjectId::next(),
                 segmentation_class,
-                plane: plane.clone(),
+                plane,
                 bbox: geometry.bbox,
                 area: geometry.area,
                 mask_data: geometry.mask_data.clone(),
@@ -696,9 +696,9 @@ mod tests {
         let [x_min, y_min, x_max, y_max] = scaled.bbox;
         let width = x_max - x_min + 1;
         let height = y_max - y_min + 1;
-        assert!(width >= 7 && width <= 9, "expected ~8px wide, got {width}");
+        assert!((7..=9).contains(&width), "expected ~8px wide, got {width}");
         assert!(
-            height >= 7 && height <= 9,
+            (7..=9).contains(&height),
             "expected ~8px tall, got {height}"
         );
         assert!(
@@ -770,7 +770,7 @@ mod tests {
         let [x_min, y_min, x_max, y_max] = circle.bbox;
         let diameter = (x_max - x_min + 1).max(y_max - y_min + 1);
         // Diameter should track the original 6px bounding box, not collapse to ~0.
-        assert!(diameter >= 5 && diameter <= 8, "got diameter {diameter}");
+        assert!((5..=8).contains(&diameter), "got diameter {diameter}");
     }
 
     #[test]

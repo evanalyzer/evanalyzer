@@ -234,15 +234,16 @@ fn number_end(src: &str, start: usize) -> usize {
     while i < bytes.len() {
         let b = bytes[i];
         let next_is_digit = bytes.get(i + 1).is_some_and(u8::is_ascii_digit);
-        if b.is_ascii_alphanumeric() || b == b'_' {
-            i += 1;
-        } else if b == b'.' && !is_radix && next_is_digit {
-            i += 1;
-        } else if (b == b'+' || b == b'-') && !is_radix && matches!(bytes[i - 1], b'e' | b'E') {
-            i += 1;
-        } else {
+        let part_of_number = b.is_ascii_alphanumeric()
+            || b == b'_'
+            // A decimal point.
+            || (b == b'.' && !is_radix && next_is_digit)
+            // An exponent's sign.
+            || ((b == b'+' || b == b'-') && !is_radix && matches!(bytes[i - 1], b'e' | b'E'));
+        if !part_of_number {
             break;
         }
+        i += 1;
     }
     i
 }
@@ -522,7 +523,7 @@ fn command_docs() -> Vec<CommandDoc> {
             })
         })
         .collect();
-    docs.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    docs.sort_by_key(|a| a.name.to_lowercase());
     docs
 }
 

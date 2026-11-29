@@ -19,7 +19,7 @@ pub enum TaskDispatch {
     Volume,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct DrawingTask {
     pub(crate) auto_adjust_selected: bool,
     pub(crate) auto_adjust_if_not_set: bool, // Apply auto adjustment only not yet set
@@ -31,20 +31,6 @@ pub struct DrawingTask {
     pub(crate) is_new_image: bool,
     pub(crate) fit_to_screen: bool,
     pub(crate) is_new_series: bool,
-}
-
-impl Default for DrawingTask {
-    fn default() -> Self {
-        Self {
-            auto_adjust_selected: false,
-            auto_adjust_if_not_set: false,
-            auto_adjust_all: false,
-            fit_axis_selected: false,
-            is_new_image: false,
-            fit_to_screen: false,
-            is_new_series: false,
-        }
-    }
 }
 
 impl DrawingTask {

@@ -9,6 +9,8 @@
 
 pub mod image_cache;
 pub mod object_cache;
+// The `Pipeline` type, named like its parent folder.
+#[allow(clippy::module_inception)]
 pub mod pipeline;
 pub mod pipeline_cache;
 pub mod pipeline_context;

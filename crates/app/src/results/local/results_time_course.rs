@@ -584,10 +584,11 @@ impl<'a> TimeCourseQuery<'a> {
                     }
                     let t = t.value(row) as u32;
                     let class_id = class_id.value(row) as u32;
-                    let line = line
-                        .is_valid(row)
-                        .then(|| line.value(row))
-                        .unwrap_or_default();
+                    let line = if line.is_valid(row) {
+                        line.value(row)
+                    } else {
+                        Default::default()
+                    };
                     // Overwritten in place: no allocation per row.
                     point.t = t;
                     point.z = z.value(row) as u32;

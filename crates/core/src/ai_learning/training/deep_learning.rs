@@ -659,7 +659,7 @@ fn read_plane(
     tile: &ImageTile,
 ) -> Result<OwnedImage, InternalErrors> {
     let path = image.display();
-    let reader = ImageReader::new(&image.to_path_buf(), ReadMode::Default).map_err(|_| {
+    let reader = ImageReader::new(image, ReadMode::Default).map_err(|_| {
         InternalErrors::InvalidArgument(format!("The training image '{path}' can't be read"))
     })?;
     let loaded = reader.read_image_tile_combined(

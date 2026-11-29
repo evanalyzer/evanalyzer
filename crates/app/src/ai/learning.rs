@@ -636,23 +636,25 @@ mod tests {
             enabled,
             steps,
         };
-        let mut project = ProjectSettings::default();
-        project.pipelines = vec![
-            pipeline(
-                1,
-                false,
-                vec![classifier(1, true, "models/nuclei.evamodel")],
-            ),
-            pipeline(
-                2,
-                true,
-                vec![
-                    classifier(2, false, "models/nuclei.evamodel"),
-                    classifier(3, true, "models/spots.evamodel"),
-                    classifier(4, true, "models/nuclei.evamodel"),
-                ],
-            ),
-        ];
+        let project = ProjectSettings {
+            pipelines: vec![
+                pipeline(
+                    1,
+                    false,
+                    vec![classifier(1, true, "models/nuclei.evamodel")],
+                ),
+                pipeline(
+                    2,
+                    true,
+                    vec![
+                        classifier(2, false, "models/nuclei.evamodel"),
+                        classifier(3, true, "models/spots.evamodel"),
+                        classifier(4, true, "models/nuclei.evamodel"),
+                    ],
+                ),
+            ],
+            ..Default::default()
+        };
         let target = |pipeline, step| {
             Some(PredictionTarget {
                 pipeline_id: PipelineId(pipeline),
@@ -679,24 +681,26 @@ mod tests {
         use evanalyzer_cfg::settings::pipeline_settings::{
             PipelineSettings, PipelineStepSettings, StepContent,
         };
-        let mut project = ProjectSettings::default();
-        project.pipelines = vec![PipelineSettings {
-            id: PipelineId(1),
-            name: "p1".into(),
-            description: None,
-            image_source: Default::default(),
-            enabled: true,
-            steps: vec![PipelineStepSettings {
-                id: StepId(7),
+        let project = ProjectSettings {
+            pipelines: vec![PipelineSettings {
+                id: PipelineId(1),
+                name: "p1".into(),
+                description: None,
+                image_source: Default::default(),
                 enabled: true,
-                content: StepContent::Command(PipelineCommand::AiObjectClassifier(
-                    AiObjectClassifierSettings {
-                        model_path: PathBuf::from("models/mitosis.evamodel"),
-                        ..Default::default()
-                    },
-                )),
+                steps: vec![PipelineStepSettings {
+                    id: StepId(7),
+                    enabled: true,
+                    content: StepContent::Command(PipelineCommand::AiObjectClassifier(
+                        AiObjectClassifierSettings {
+                            model_path: PathBuf::from("models/mitosis.evamodel"),
+                            ..Default::default()
+                        },
+                    )),
+                }],
             }],
-        }];
+            ..Default::default()
+        };
         assert_eq!(
             prediction_target(&project, Some(Path::new("/x/models/mitosis.evamodel"))),
             Some(PredictionTarget {

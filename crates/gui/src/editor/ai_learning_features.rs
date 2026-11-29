@@ -179,7 +179,7 @@ impl PixelFeatureTable {
     pub fn add_size(&mut self, size: f32) -> bool {
         if !(size > 0.0 && size <= MAX_SIZE)
             || self.sizes.len() >= MAX_SIZES
-            || self.sizes.iter().any(|s| *s == size)
+            || self.sizes.contains(&size)
         {
             return false;
         }

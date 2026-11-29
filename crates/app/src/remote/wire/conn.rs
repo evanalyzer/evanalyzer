@@ -85,11 +85,11 @@ pub(crate) fn run_io<S: Socket>(
                 }
             }
         }
-        if let Err(e) = ws.flush() {
-            if !is_timeout(&e) {
-                log::warn!("Connection flush failed: {e}");
-                return;
-            }
+        if let Err(e) = ws.flush()
+            && !is_timeout(&e)
+        {
+            log::warn!("Connection flush failed: {e}");
+            return;
         }
         match ws.read() {
             Ok(Message::Binary(bytes)) => {

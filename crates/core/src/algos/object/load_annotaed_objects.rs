@@ -429,7 +429,7 @@ mod tests {
             .intensities
             .get(&CHANNEL)
             .expect("loaded object should be measured on the cached channel");
-        assert_eq!(intensity.sum_intensity, 9.0 * VALUE as f64);
+        assert_eq!(intensity.sum_intensity, 9.0 * VALUE);
         assert_eq!(intensity.avg_intensity, VALUE);
         assert_eq!(intensity.min_intensity, VALUE);
         assert_eq!(intensity.max_intensity, VALUE);

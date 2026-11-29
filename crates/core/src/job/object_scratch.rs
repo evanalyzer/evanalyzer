@@ -136,7 +136,7 @@ mod tests {
         let object = rect_object(1, [21, 1, 24, 4], ObjectClass::Global(7));
 
         store
-            .write_tile(0, original_tile.clone(), vec![object.clone()])
+            .write_tile(0, original_tile, vec![object.clone()])
             .expect("write must succeed");
         let (read_tile, read_objects) = store.read_tile(0).expect("read must succeed");
 

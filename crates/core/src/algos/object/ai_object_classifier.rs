@@ -697,7 +697,7 @@ mod tests {
             test_support::predict_with_certainty(&unsure_in_the_middle().classifier, &[vec![50.0]]);
         assert!(share[0] < 1.0, "the trees disagree at 50: {share:?}");
 
-        assert_eq!(run(0.0)[0], true);
+        assert!(run(0.0)[0]);
         let [small, middle] = run(1.0);
         assert!(small, "a sure object is classified");
         assert!(!middle, "an unsure one keeps its classes");

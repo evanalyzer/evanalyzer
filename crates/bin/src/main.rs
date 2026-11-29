@@ -99,7 +99,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     log::info!("Compute backend: {}", backend.description());
 
-    let ret = match args.command {
+    match args.command {
         Some(cmd) => match cmd {
             TopCommand::Cli { command } => start_cli(&backend, command),
             TopCommand::Worker {
@@ -128,9 +128,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         },
         None => start_gui(backend, args.project),
-    };
-
-    ret
+    }
 }
 
 /// Generate a backend
@@ -217,7 +215,7 @@ fn start_cli(
             }
         }
     }
-    return Ok(());
+    Ok(())
 }
 
 /// `evanalyzer worker`: serve a local backend to remote clients over WebSocket.
@@ -273,7 +271,7 @@ fn start_worker(
         None => backend,
     };
     worker.run(Arc::new(backend));
-    return Ok(());
+    Ok(())
 }
 
 /// The server's settings: defaults, then the `--config` file, then the

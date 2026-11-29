@@ -374,10 +374,12 @@ mod tests {
         x: f64,
         y: f64,
     ) -> ObjectMetricSettings {
-        let mut o = ObjectMetricSettings::default();
-        o.id = ObjectId(id);
-        o.object_class = [class].into();
-        o.t_stack = t;
+        let mut o = ObjectMetricSettings {
+            id: ObjectId(id),
+            object_class: [class].into(),
+            t_stack: t,
+            ..Default::default()
+        };
         // The store takes the centre of the box: a 1-pixel box at (x, y).
         o.bbox = [x as u32, y as u32, x as u32, y as u32];
         o.track.id = TrackId(track);

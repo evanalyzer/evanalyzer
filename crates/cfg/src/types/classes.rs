@@ -97,16 +97,16 @@ impl ObjectClass {
         ObjectClass::Global(class.0)
     }
 
-    pub fn to_u32(&self) -> Option<u32> {
+    pub fn to_u32(self) -> Option<u32> {
         match self {
-            ObjectClass::Global(val) => Some(*val),
+            ObjectClass::Global(val) => Some(val),
             ObjectClass::Unset | ObjectClass::Local(_) => None,
         }
     }
     /// The class as a command parameter's text value (`ParameterDef::value`,
     /// `apply_param_change`): `"-1"` unset, `"3"` a project class, `"L3"` a
     /// module's local class.
-    pub fn to_text(&self) -> String {
+    pub fn to_text(self) -> String {
         match self {
             ObjectClass::Unset => "-1".to_string(),
             ObjectClass::Global(n) => n.to_string(),
@@ -126,10 +126,10 @@ impl ObjectClass {
         }
     }
 
-    pub fn to_i32(&self) -> i32 {
+    pub fn to_i32(self) -> i32 {
         match self {
             ObjectClass::Unset | ObjectClass::Local(_) => -1,
-            ObjectClass::Global(val) => *val as i32,
+            ObjectClass::Global(val) => val as i32,
         }
     }
 }

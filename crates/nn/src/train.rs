@@ -129,7 +129,7 @@ impl NetworkTrainParams {
         if self.patches_per_epoch == 0 || self.batch_size == 0 || self.patch_size == 0 {
             return bad("patches per epoch, batch size and patch size must be at least 1");
         }
-        if !(self.learning_rate > 0.0) {
+        if self.learning_rate.is_nan() || self.learning_rate <= 0.0 {
             return bad("the learning rate must be above 0");
         }
         if self.patience == Some(0) {

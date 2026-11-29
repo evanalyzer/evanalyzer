@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::path::Path;
 
 use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors};
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
@@ -59,7 +59,7 @@ pub fn command_citations(
 pub fn cite_project(
     files: &dyn crate::files::FileSystem,
     config: &ProjectSettings,
-    output_file: &PathBuf,
+    output_file: &Path,
 ) -> Result<(), InternalErrors> {
     let mut out = String::new();
     let mut citations: BTreeMap<&'static str, &'static CitationMetadata> = BTreeMap::new();

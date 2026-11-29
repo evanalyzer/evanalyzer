@@ -250,8 +250,7 @@ impl GlobalPipelineCache {
     }
 
     pub fn get_image_from_memory_cache(&self, memory_id: MemoryId) -> Option<Arc<ImageContainer>> {
-        self.image_cache
-            .get(&CacheAddress::Memory(memory_id.clone()))
+        self.image_cache.get(&CacheAddress::Memory(memory_id))
     }
 
     pub fn get_image_from_cache(
@@ -294,12 +293,12 @@ impl GlobalPipelineCache {
                     dimensionality: ImageDimensionality::Planar,
                 }))),
             },
-            CacheAddress::Memory(memory_id) => self.get_image_from_memory_cache(memory_id.clone()),
+            CacheAddress::Memory(memory_id) => self.get_image_from_memory_cache(*memory_id),
             CacheAddress::ModuleMemory(..)
             | CacheAddress::ChannelVariant(_)
             | CacheAddress::Kept(_) => self.image_cache.get(cache_slot),
             CacheAddress::Channel(channel_idx) => {
-                self.get_image_from_channel_cache_for_tile(channel_idx.clone())
+                self.get_image_from_channel_cache_for_tile(*channel_idx)
             }
         }
     }

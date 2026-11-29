@@ -108,14 +108,14 @@ impl ImageAlgorithm for PixelClassifier {
             check_input_color(*input_color, ctx.image.as_ref(), &self.model_path)?;
             compute_pixel_features(ctx, feature_spec)?
         } else {
-            let tile = ctx.image_meta.image_tile_info.clone();
+            let tile = ctx.image_meta.image_tile_info;
             let images = feature_spec
                 .image_channels
                 .iter()
                 .map(|channel| {
                     cache
                         .image_cache
-                        .get(&CacheAddress::Channel((*channel, tile.clone())))
+                        .get(&CacheAddress::Channel((*channel, tile)))
                         .ok_or_else(|| {
                             InternalErrors::InvalidArgument(format!(
                                 "'{}' needs image channel {channel}, which this image doesn't have",
@@ -587,7 +587,7 @@ mod tests {
         };
 
         let mut ctx = gray_ctx(2, 1, vec![10.05, 0.05]);
-        let tile = ctx.image_meta.image_tile_info.clone();
+        let tile = ctx.image_meta.image_tile_info;
         let mut cache = GlobalPipelineCache::default();
         let channel_1 = gray_ctx(2, 1, vec![0.05, 10.05]).image.clone();
         cache.add_to_channel_cache(channel_1, 1, tile);

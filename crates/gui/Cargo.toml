@@ -35,4 +35,5 @@ i-slint-backend-testing = { workspace = true }
 duckdb = { workspace = true, features = ["bundled", "parquet"] }
 tempfile = { workspace = true }
 
-
+[lints]
+workspace = true

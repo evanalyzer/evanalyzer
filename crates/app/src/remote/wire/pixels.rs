@@ -95,7 +95,7 @@ pub fn image_from_raw(info: &RawImageInfo, bytes: &[u8]) -> Result<ImageContaine
         .and_then(|n| n.checked_mul(4))
         .ok_or_else(|| InternalErrors::InvalidArgument("image dimensions overflow".into()))?;
     let depth = info.dimensionality.depth() as usize;
-    if depth == 0 || info.height % depth != 0 {
+    if depth == 0 || !info.height.is_multiple_of(depth) {
         return Err(InternalErrors::InvalidArgument(format!(
             "an image {} pixels high can't be a volume of {depth} planes",
             info.height
@@ -120,7 +120,9 @@ pub fn image_from_raw(info: &RawImageInfo, bytes: &[u8]) -> Result<ImageContaine
     };
     let f32s = || -> Vec<f32> {
         bytes
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
             .collect()
     };
@@ -139,7 +141,9 @@ pub fn image_from_raw(info: &RawImageInfo, bytes: &[u8]) -> Result<ImageContaine
         }),
         PixelKind::Label32U => {
             let u32s = bytes
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
                 .collect();
             ImageContainer::U32(ManagedImage {

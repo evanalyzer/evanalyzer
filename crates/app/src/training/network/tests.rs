@@ -57,8 +57,10 @@ fn project(dir: &Path, images: Vec<(&str, Vec<ObjectMetricSettings>)>) -> Projec
     project.images.root = Some(dir.to_path_buf());
     for (name, objects) in images {
         write_spot_tiff(&dir.join(name), &[(10, 10), (30, 20)]);
-        let mut entry = ImageEntry::default();
-        entry.rel_path = PathBuf::from(name);
+        let mut entry = ImageEntry {
+            rel_path: PathBuf::from(name),
+            ..Default::default()
+        };
         entry.series.insert(
             0,
             SeriesSettings {

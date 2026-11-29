@@ -21,24 +21,23 @@ impl ResultsGenerator {
                  coalesce(note, ''), marker FROM images ORDER BY image_name",
             )
             .map_err(err)?;
-        let map = stmt
-            .query_map([], |row| {
-                Ok(ImageEntry {
-                    name: row.get(0)?,
-                    rel_path: PathBuf::from(row.get::<_, String>(1)?),
-                    disabled: row.get(2)?,
-                    disabled_reason: row.get(3)?,
-                    disabled_by: row.get(4)?,
-                    note: row.get(5)?,
-                    marker: row
-                        .get::<_, Option<i64>>(6)?
-                        .and_then(ImageMarker::from_number),
-                })
+
+        stmt.query_map([], |row| {
+            Ok(ImageEntry {
+                name: row.get(0)?,
+                rel_path: PathBuf::from(row.get::<_, String>(1)?),
+                disabled: row.get(2)?,
+                disabled_reason: row.get(3)?,
+                disabled_by: row.get(4)?,
+                note: row.get(5)?,
+                marker: row
+                    .get::<_, Option<i64>>(6)?
+                    .and_then(ImageMarker::from_number),
             })
-            .map_err(err)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(err);
-        map
+        })
+        .map_err(err)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(err)
     }
 
     /// Enables or disables `image_rel_path` (the `images` table's primary

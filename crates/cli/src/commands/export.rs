@@ -317,7 +317,7 @@ fn view_export(
     project: &Path,
     name: &str,
 ) -> Result<DataExport, InternalErrors> {
-    let project = load_project(backend.files(), &project.to_path_buf())?;
+    let project = load_project(backend.files(), project)?;
     let views = &project.results_views.views;
     let Some(view) = views
         .iter()

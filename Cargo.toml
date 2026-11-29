@@ -22,7 +22,7 @@ evanalyzer_app = { path = "crates/app" }
 evanalyzer_gui    = { path = "crates/gui" }
 evanalyzer_cli    = { path = "crates/cli" }
 evanalyzer_server = { path = "crates/server" }
-scopeio = { git = "https://github.com/evanalyzer/scopeio", tag = "0.0.0-alpha.7" }
+scopeio = "0.1.0"
 postcard = { version = "1.2.0", default-features = false, features = ["use-std"] }
 tungstenite = "0.30.0"
 rustls = { version = "0.23.46", default-features = false, features = ["std", "ring", "logging"] }
@@ -81,6 +81,14 @@ argon2 = "0.6.0"
 yescrypt = { version = "0.1.0", default-features = false, features = ["password-hash"] }
 rhai = "1.27.0"
 libc = "0.2.191"
+
+
+[workspace.lints.clippy]
+doc_lazy_continuation = "allow"
+identity_op = "allow"
+too_many_arguments = "allow"
+type_complexity = "allow"
+needless_range_loop = "allow"
 
 [profile.release]
 strip = true

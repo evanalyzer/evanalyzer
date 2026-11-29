@@ -872,12 +872,14 @@ impl ViewportController {
         self.bump_content_generation();
         self.reset_high_res_barrier();
         self.start_opening();
-        let mut task: DrawingTask = DrawingTask::default();
-        task.auto_adjust_if_not_set = true;
-        task.auto_adjust_selected = false;
-        task.is_new_image = true;
-        task.fit_to_screen = true;
-        task.is_new_series = true;
+        let task = DrawingTask {
+            auto_adjust_if_not_set: true,
+            auto_adjust_selected: false,
+            is_new_image: true,
+            fit_to_screen: true,
+            is_new_series: true,
+            ..Default::default()
+        };
         self.dispatch_worker_task(task.clone(), TaskDispatch::HighResAndLowRes);
         self.dispatch_worker_task(task, TaskDispatch::Objects);
     }
@@ -887,12 +889,14 @@ impl ViewportController {
         self.bump_content_generation();
         self.reset_high_res_barrier();
         self.start_opening();
-        let mut task: DrawingTask = DrawingTask::default();
-        task.auto_adjust_if_not_set = true;
-        task.auto_adjust_selected = false;
-        task.is_new_image = false;
-        task.fit_to_screen = true;
-        task.is_new_series = true;
+        let task = DrawingTask {
+            auto_adjust_if_not_set: true,
+            auto_adjust_selected: false,
+            is_new_image: false,
+            fit_to_screen: true,
+            is_new_series: true,
+            ..Default::default()
+        };
         self.dispatch_worker_task(task.clone(), TaskDispatch::HighResAndLowRes);
         self.dispatch_worker_task(task, TaskDispatch::Objects);
     }
@@ -903,12 +907,14 @@ impl ViewportController {
     /// (see [`Self::dispatch_sharp_first`]).
     pub fn trigger_image_redraw(&self) {
         self.bump_content_generation();
-        let mut task: DrawingTask = DrawingTask::default();
-        task.auto_adjust_if_not_set = false;
-        task.auto_adjust_selected = false;
-        task.is_new_image = false;
-        task.fit_to_screen = false;
-        task.is_new_series = false;
+        let task = DrawingTask {
+            auto_adjust_if_not_set: false,
+            auto_adjust_selected: false,
+            is_new_image: false,
+            fit_to_screen: false,
+            is_new_series: false,
+            ..Default::default()
+        };
         self.dispatch_sharp_first(task);
     }
 
@@ -946,12 +952,14 @@ impl ViewportController {
 
     pub fn trigger_image_redraw_with_auto_adjust(&self) {
         self.bump_content_generation();
-        let mut task: DrawingTask = DrawingTask::default();
-        task.auto_adjust_if_not_set = false;
-        task.auto_adjust_selected = true;
-        task.is_new_image = false;
-        task.fit_to_screen = false;
-        task.is_new_series = false;
+        let task = DrawingTask {
+            auto_adjust_if_not_set: false,
+            auto_adjust_selected: true,
+            is_new_image: false,
+            fit_to_screen: false,
+            is_new_series: false,
+            ..Default::default()
+        };
         self.dispatch_worker_task(task, TaskDispatch::HighResAndLowRes);
     }
 
@@ -1208,7 +1216,7 @@ impl ViewportController {
     /// prediction shown, in their colours - and, of an object classifier,
     /// the objects it is least sure of for the training panel.
     fn post_prediction_legend(&self) {
-        let legend = self.prediction.legend(&*self.app_state.get_project());
+        let legend = self.prediction.legend(&self.app_state.get_project());
         let unsure = self.prediction.most_unsure_objects(UNSURE_OBJECTS_LISTED);
         let ui_weak = self.ui.clone();
         crate::helper::ui_thread::invoke_from_event_loop(move || {
@@ -1706,7 +1714,7 @@ impl ViewportController {
 
         // Draw order: selected object > selected class > class list order
         // (first class in the list on top) > unclassified. Resolved once here.
-        let z = ZOrder::new(&*project);
+        let z = ZOrder::new(&project);
 
         // The selected object's family (Relate Objects' links, design canvas
         // "Object relations in the results", board 4): its children light
@@ -1761,7 +1769,7 @@ impl ViewportController {
             if !rect.intersects(object.bbox) {
                 continue;
             }
-            if !is_object_drawn(&*project, hide_unclassified, &object.object_class) {
+            if !is_object_drawn(&project, hide_unclassified, &object.object_class) {
                 continue;
             }
             let Some(mask) = object.mask_on_plane(shown) else {
@@ -1824,7 +1832,7 @@ impl ViewportController {
                 off_x: off_x + margin,
                 off_y: off_y + margin,
             },
-            |class| class_rgb(&*project, class),
+            |class| class_rgb(&project, class),
         );
         let links = family.as_ref().map_or(&[][..], |(_, _, links)| &links[..]);
         draw_objects(
@@ -1973,8 +1981,7 @@ impl ViewportController {
             .viewport_state
             .read()
             .expect("Failed to acquire read lock on viewport state")
-            .zoom
-            .clone();
+            .zoom;
 
         crate::helper::ui_thread::invoke_from_event_loop(move || {
             if let Some(ui_ready) = ui_weak.upgrade() {
@@ -2018,8 +2025,7 @@ impl ViewportController {
             .viewport_state
             .read()
             .expect("Failed to acquire read lock on viewport state")
-            .zoom
-            .clone();
+            .zoom;
         let nanos_per_pixel_px = pixel_sizes.x;
         let target_screen_px = 150.0;
         // How many nanometers are currently in our 150px target?

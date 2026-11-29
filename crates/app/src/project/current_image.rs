@@ -37,7 +37,7 @@ impl ProjectWithRuntime {
         F: FnOnce(&mut ImageEntry) -> R,
     {
         let relative = self.get_current_relative_path()?;
-        self.images.list.get_mut(&relative).map(|entry| f(entry))
+        self.images.list.get_mut(&relative).map(f)
     }
 
     /// Internal helper to execute a closure with a mutable reference to the current series settings.
@@ -64,9 +64,7 @@ impl ProjectWithRuntime {
 
     // Returns the relative image path of the currently selected image
     pub fn get_current_rel_image_path_cloned(&self) -> Option<PathBuf> {
-        let Some(path) = self.get_current_image_path_cloned() else {
-            return None;
-        };
+        let path = self.get_current_image_path_cloned()?;
         get_relative_key(&path, self.images.root.as_ref()).clone()
     }
 
@@ -227,7 +225,7 @@ impl ProjectWithRuntime {
     pub fn get_selected_image_channel(&self) -> Option<&ChannelSettings> {
         let idx = self.get_selected_image_channel_idx();
         self.get_current_image_channel_settings()
-            .and_then(|(_, s)| s.channels.get(&idx).clone())
+            .and_then(|(_, s)| s.channels.get(&idx))
     }
 
     /// Sets the T-stack settings for the current image series.

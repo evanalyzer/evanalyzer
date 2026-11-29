@@ -48,7 +48,7 @@ pub struct TrackNearestNeighbor {
 
 impl DatasetAlgorithm for TrackNearestNeighbor {
     fn execute(&self, ctx: &mut DatasetContext) -> Result<(), InternalErrors> {
-        if !(self.max_distance > 0.0) {
+        if self.max_distance.is_nan() || self.max_distance <= 0.0 {
             return Err(InternalErrors::InvalidArgument(
                 "Track Nearest Neighbor: the maximum distance must be greater than 0".into(),
             ));
@@ -335,8 +335,10 @@ mod store_tests {
             &Default::default(),
         )
         .unwrap();
-        let mut cache = GlobalPipelineCache::default();
-        cache.image_rel_path = "movie.tif".into();
+        let mut cache = GlobalPipelineCache {
+            image_rel_path: "movie.tif".into(),
+            ..Default::default()
+        };
         cache.image_meta.nr_of_bits = 8;
         for object in [
             cell(1, 1, 0, 10, 0),

@@ -399,8 +399,8 @@ fn spot_steps(how: &str) -> Vec<PipelineCommand> {
         }),
         other => panic!("--spot-size circle|grow, not {other}"),
     };
-    let store =
-        (how == "grow" && arg_text("--grow-source").as_deref() == Some("memory")).then(|| {
+    let store = (how == "grow" && arg_text("--grow-source").as_deref() == Some("memory"))
+        .then_some({
             PipelineCommand::ImageCache(ImageCacheSettings {
                 mode: MathImageCacheImageCacheModeSettings::Store,
                 address: ImageAddress::Memory(

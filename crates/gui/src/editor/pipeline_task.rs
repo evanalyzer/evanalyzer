@@ -11,7 +11,7 @@ use std::path::PathBuf;
 
 use evanalyzer_cfg::{core_types::BreakpointSettings, settings::project_settings::ProjectSettings};
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct PipelineTask {
     pub project_settings: ProjectSettings,
     pub project_path: PathBuf,
@@ -30,21 +30,6 @@ pub struct PipelineTask {
     /// Run only the dataset steps, on a copy of this earlier analysis's
     /// results database - see `AnalysisRequest::base_results`.
     pub base_results: Option<PathBuf>,
-}
-
-impl Default for PipelineTask {
-    fn default() -> Self {
-        Self {
-            project_settings: ProjectSettings::default(),
-            project_path: PathBuf::default(),
-            preview: false,
-            whole_image: false,
-            breakpoint: None,
-            job_name: None,
-            attach: None,
-            base_results: None,
-        }
-    }
 }
 
 impl PipelineTask {}

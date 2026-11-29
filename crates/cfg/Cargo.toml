@@ -37,3 +37,6 @@ chrono = { workspace = true, features = ["serde"] }
 [lib]
 name = "evanalyzer_cfg"
 doctest = false
+
+[lints]
+workspace = true

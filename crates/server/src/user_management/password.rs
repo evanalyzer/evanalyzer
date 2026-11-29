@@ -95,7 +95,7 @@ pub(crate) fn verify_password(password: &str, stored: &str) -> bool {
 pub(crate) fn is_supported_format(stored: &str) -> bool {
     stored
         .strip_prefix(PLAIN_PREFIX)
-        .map_or(false, |plain| !plain.is_empty())
+        .is_some_and(|plain| !plain.is_empty())
         || [&ARGON2_PREFIXES[..], &BCRYPT_PREFIXES, &CRYPT_PREFIXES]
             .concat()
             .iter()

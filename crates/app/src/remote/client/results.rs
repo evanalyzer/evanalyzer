@@ -1142,7 +1142,7 @@ mod tests {
                         Vec::new(),
                     ),
                     ClientMsg::Request { id, request } => {
-                        let (reply, blobs) = match (request, odd) {
+                        let (reply, blobs) = match (*request, odd) {
                             (Request::OpenResults { .. }, Odd::Open) => (Reply::Done, Vec::new()),
                             (Request::OpenResults { .. }, _) => {
                                 (Reply::ResultsOpened { handle: 1 }, Vec::new())
@@ -1163,7 +1163,13 @@ mod tests {
                             ),
                             _ => (Reply::Done, Vec::new()),
                         };
-                        (ServerMsg::Reply { id, reply }, blobs)
+                        (
+                            ServerMsg::Reply {
+                                id,
+                                reply: Box::new(reply),
+                            },
+                            blobs,
+                        )
                     }
                     _ => continue,
                 };

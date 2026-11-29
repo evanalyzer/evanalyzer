@@ -1634,10 +1634,12 @@ mod tests {
     }
 
     fn run(step: &Propagation, cache: &mut GlobalPipelineCache) -> Result<(), InternalErrors> {
-        let mut meta = PipelineImageMeta::default();
-        meta.full_image_width = ImageSize {
-            width: 20,
-            height: 10,
+        let meta = PipelineImageMeta {
+            full_image_width: ImageSize {
+                width: 20,
+                height: 10,
+            },
+            ..Default::default()
         };
         let mut ctx = PipelineContext::without_image(std::path::PathBuf::new(), meta).unwrap();
         step.execute(&mut ctx, cache)
@@ -1783,8 +1785,10 @@ mod tests {
         );
         let nucleus = filled(1, [1, 1, 2, 2], NUCLEUS);
         cache.object_cache.insert(nucleus.id.clone(), nucleus);
-        let mut meta = PipelineImageMeta::default();
-        meta.full_image_width = ImageSize { width, height };
+        let meta = PipelineImageMeta {
+            full_image_width: ImageSize { width, height },
+            ..Default::default()
+        };
         let mut ctx = PipelineContext::without_image(std::path::PathBuf::new(), meta).unwrap();
         step().execute(&mut ctx, &mut cache).unwrap();
         let cells = cells(&cache);
@@ -1860,10 +1864,12 @@ mod tests {
             }
         }
         let before_mb = peak_rss_mb();
-        let mut meta = PipelineImageMeta::default();
-        meta.full_image_width = ImageSize {
-            width: size,
-            height: size,
+        let meta = PipelineImageMeta {
+            full_image_width: ImageSize {
+                width: size,
+                height: size,
+            },
+            ..Default::default()
         };
         let mut ctx = PipelineContext::without_image(std::path::PathBuf::new(), meta).unwrap();
         let start = std::time::Instant::now();

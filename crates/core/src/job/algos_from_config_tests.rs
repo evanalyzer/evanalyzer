@@ -1377,13 +1377,13 @@ fn intensity_filter_settings_convert_metric_comparison_and_clamp_threshold() {
             unit: PixelUnits::Bit,
         });
         assert_eq!(filter.channel, ImageChannelIdx(i as u32));
-        let metric_ok = match (i, &filter.metric) {
-            (0, IntensityMetric::Avg) => true,
-            (1, IntensityMetric::Sum) => true,
-            (2, IntensityMetric::Min) => true,
-            (3, IntensityMetric::Max) => true,
-            _ => false,
-        };
+        let metric_ok = matches!(
+            (i, &filter.metric),
+            (0, IntensityMetric::Avg)
+                | (1, IntensityMetric::Sum)
+                | (2, IntensityMetric::Min)
+                | (3, IntensityMetric::Max)
+        );
         assert!(metric_ok, "metric #{i} converted to the wrong variant");
         if i % 2 == 0 {
             assert!(matches!(filter.comparison, IntensityComparison::Above));

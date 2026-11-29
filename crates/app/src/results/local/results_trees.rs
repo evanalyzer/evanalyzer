@@ -179,7 +179,7 @@ pub(super) fn tree_neurons(
         return Ok(TreeNeurons::default());
     };
     let image_filter = match images {
-        Some(images) if images.is_empty() => return Ok(TreeNeurons::default()),
+        Some([]) => return Ok(TreeNeurons::default()),
         Some(images) => format!("AND o.image_rel_path IN ({})", sql_string_in_list(images)),
         None => String::new(),
     };

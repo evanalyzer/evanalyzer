@@ -463,6 +463,7 @@ impl Session {
         };
         match msg {
             ClientMsg::Request { id, request } => {
+                let request = *request;
                 // An export has no "started" reply: the client may cancel it
                 // right away, before its thread runs - so its cancel flag is
                 // known here already, where a `Cancel` is handled.
@@ -504,7 +505,13 @@ impl Session {
     }
 
     fn reply(&self, id: u64, reply: Reply, blobs: Vec<Vec<u8>>) {
-        match frame::encode(&ServerMsg::Reply { id, reply }, &blobs) {
+        match frame::encode(
+            &ServerMsg::Reply {
+                id,
+                reply: Box::new(reply),
+            },
+            &blobs,
+        ) {
             // A send error means the connection is gone; the cancel-all on
             // disconnect stops the work.
             Ok(bytes) => {
@@ -1224,7 +1231,7 @@ mod session_tests {
             panic!("expected a reply");
         };
         assert!(rx.try_recv().is_err(), "exactly one reply");
-        (id, reply)
+        (id, *reply)
     }
 
     fn failure_text(reply: Reply) -> String {
@@ -1309,7 +1316,7 @@ mod session_tests {
             panic!("expected a reply");
         };
         assert_eq!(id, 8);
-        assert!(failure_text(reply).contains("write_file is broken"));
+        assert!(failure_text(*reply).contains("write_file is broken"));
     }
 
     #[test]

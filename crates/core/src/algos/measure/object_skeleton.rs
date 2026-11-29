@@ -284,7 +284,7 @@ struct SkeletonGraph {
 
 /// The length of the step from `p` to its neighbour `k` ([`RING`] order).
 pub(crate) fn step_length(k: usize) -> f64 {
-    if k % 2 == 0 {
+    if k.is_multiple_of(2) {
         1.0
     } else {
         std::f64::consts::SQRT_2

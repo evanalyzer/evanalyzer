@@ -36,7 +36,7 @@ fn watch_slint_files(dir: &std::path::Path) {
             let path = entry.path();
             if path.is_dir() {
                 watch_slint_files(&path);
-            } else if path.extension().map_or(false, |e| e == "slint") {
+            } else if path.extension().is_some_and(|e| e == "slint") {
                 println!("cargo:rerun-if-changed={}", path.display());
             }
         }

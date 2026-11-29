@@ -77,7 +77,7 @@ impl UserManagement for SingleUser {
             });
         }
 
-        return super::AuthenticationStatus::PasswordWrong;
+        super::AuthenticationStatus::PasswordWrong
     }
 }
 

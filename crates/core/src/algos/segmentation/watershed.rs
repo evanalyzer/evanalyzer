@@ -180,7 +180,7 @@ impl ImageAlgorithm for Watershed {
         // roughness, so this is usually unnecessary).
         let smoothed;
         let edm: &[f32] = if self.smoothing_sigma > 0.0 {
-            smoothed = Self::smooth_edm(&edm_image, self.smoothing_sigma)?;
+            smoothed = Self::smooth_edm(edm_image, self.smoothing_sigma)?;
             smoothed.as_slice()
         } else {
             edm_image.as_slice()
@@ -647,8 +647,8 @@ mod tests {
             width: 12,
             height: 12,
         };
-        let mut data = vec![0u32; (size.width * size.height) as usize];
-        let w = size.width as usize;
+        let mut data = vec![0u32; size.width * size.height];
+        let w = size.width;
 
         // --- 1. U-Shape (Equivalence / Merger Test) ---
         // Two vertical legs connected by a horizontal bar at the bottom

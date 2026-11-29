@@ -98,8 +98,10 @@ fn main() {
         // Each column grows at its own rate - something to see per well.
         let growth = 0.1 + col as f64 * 0.05;
         for t in 0..times {
-            let mut cache = GlobalPipelineCache::default();
-            cache.image_rel_path = PathBuf::from(&name);
+            let mut cache = GlobalPipelineCache {
+                image_rel_path: PathBuf::from(&name),
+                ..Default::default()
+            };
             cache.image_meta.nr_of_bits = 16;
             for k in 0..per_image {
                 let track = (image * per_image + k) as u64 + 1;

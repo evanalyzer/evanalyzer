@@ -87,7 +87,7 @@ impl ImageAlgorithm for RollingBall {
         // `build_ball`/`sliding_paraboloid_background` divide by it (e.g.
         // `0.5 / self.radius`), silently producing Inf/NaN baseline values
         // instead of a clean error.
-        if !(self.radius > 0.0) {
+        if self.radius.is_nan() || self.radius <= 0.0 {
             return Err(InternalErrors::Generic(format!(
                 "RollingBall requires a positive radius, got {}",
                 self.radius
@@ -162,8 +162,8 @@ impl ImageAlgorithm for RollingBall {
 
         // 2. Shrink (Downsample optimized sequential blocks)
         let (s_width, s_height, s_data) = if ball.shrink_factor > 1 {
-            let sw = (size.width + ball.shrink_factor - 1) / ball.shrink_factor;
-            let sh = (size.height + ball.shrink_factor - 1) / ball.shrink_factor;
+            let sw = size.width.div_ceil(ball.shrink_factor);
+            let sh = size.height.div_ceil(ball.shrink_factor);
             let mut sd = vec![f32::MAX; sw * sh];
 
             for y_s in 0..sh {
@@ -1537,9 +1537,9 @@ mod tests {
 
         #[rustfmt::skip]
         let expected: [(usize, usize, f32); 6] = [
-            (0, 6, 100.259224), (1, 6, 100.101540),
-            (0, 7, 100.343147), (1, 7, 100.151917),
-            (0, 8, 100.259224), (1, 8, 100.101540),
+            (0, 6, 100.259224), (1, 6, 100.101_54),
+            (0, 7, 100.343_15), (1, 7, 100.151_92),
+            (0, 8, 100.259224), (1, 8, 100.101_54),
         ];
         for (x, y, want) in expected {
             let got = bg(x, y);
@@ -2119,7 +2119,8 @@ mod tests {
                 }
                 // Finite input only: a dense mix of NaN and infinity kept the
                 // (unchanged) line slide busy for minutes.
-                for finite in [true] {
+                {
+                    let finite = true;
                     let input: Vec<f32> = random_image(w, h, i as u64 + 21)
                         .into_iter()
                         .map(|v| if finite && !v.is_finite() { 0.125 } else { v })

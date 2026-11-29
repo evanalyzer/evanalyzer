@@ -57,7 +57,7 @@ fn class_counts<'a>(
             add(ObjectClass::Unset);
         }
         for class in &object.object_class {
-            add(class.clone());
+            add(*class);
         }
     }
     counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.to_i32().cmp(&b.0.to_i32())));
@@ -93,7 +93,7 @@ fn manual_copy(
     }
     copy.segmentation_class = SegmentationClass::MANUAL_ANNOTATED;
     if let Some(class) = object_class {
-        copy.object_class = [class.clone()].into();
+        copy.object_class = [*class].into();
     }
     copy.exclude_from_training = false;
     copy.colocalized_with.clear();
