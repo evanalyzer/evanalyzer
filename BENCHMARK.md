@@ -3066,3 +3066,53 @@ without rayon: 2048² Dilate Box 101 5.3 ms (peak 40 MB, was 55 MB on 22
 threads), Dilate Ellipse 21 18.8 ms, mask Close Box 3 6.8 ms; 4096² mask Close
 Cross 3 48 ms, Open Ellipse 7 86 ms (old code on 22 threads: 135 / 155 ms
 wall, 641 / 1357 ms CPU).
+
+## Blur: every window summed on its own (2026-11-29)
+
+The running sums (previous section) left rounding errors behind an object:
+on a test image of 16-bit values on a background of 0, 69-82 % of the pixels
+whose whole window is 0 came out as about ±1e-7 instead of 0 (kernel 3: 50,323
+of 73,140). Now every pixel is the sum of its own window, divided once by the
+number of pixels: the window from fixed pieces - sums of 2, 4, 8, 16
+neighbours, each from two of half the length - first down the columns (rings
+of a few rows per length), then along the row; every addition a loop over a
+whole line (SIMD). A window of zeros gives exactly 0, a pixel depends on its
+window only (tests `background_beside_an_object_stays_exactly_zero`,
+`a_pixel_depends_on_its_window_only`). Results differ from before in the last
+digits: largest error against the mean computed in f64 below 1e-7 (before
+4e-7); 2 % (kernel 3) to 13 % (kernel 27) of the pixels are one last digit
+off the correctly rounded mean (before 70-82 %). ImageJ for comparison (source
+read, public domain): Smooth sums the 9 neighbours directly in float; Mean
+keeps a running sum in double and starts it anew on every line.
+
+Command alone, release, one thread, a fresh process per case, median of 9-31
+runs, order old, new, new, old; load 8-12 from other sessions. Old = the
+running sums of the previous section. Peak RSS (the test image and its
+output included) is the same for both: 14-15 / 38-39 / 135 MB gray, 103 MB
+colour.
+
+| Case | Wall, old → new | CPU, old → new |
+|---|---|---|
+| 1024² gray, kernel 3 | 1.08-1.14 → 0.40 ms | 1.0 → 0.3 ms |
+| 1024² gray, kernel 9 | 1.16-1.21 → 0.88-1.08 ms | 1.0 → 0.6-1.3 ms |
+| 1024² gray, kernel 27 | 1.18-1.21 → 1.20-1.32 ms | 1.3 → 1.3 ms |
+| 2048² gray, kernel 3 | 5.37-5.39 → 2.34-2.53 ms | 6.2-6.7 → 2.4-2.9 ms |
+| 2048² gray, kernel 9 | 5.21-5.37 → 4.23-4.35 ms | 6.2 → 4.3-5.7 ms |
+| 2048² gray, kernel 27 | 5.08-5.22 → 5.53-5.64 ms | 5.2-6.2 → 5.7-6.2 ms |
+| 2048² colour, kernel 3 | 13.6-14.0 → 8.6 ms | 14.5-15.5 → 8.2 ms |
+| 2048² colour, kernel 9 | 13.7-14.0 → 13.7-13.8 ms | 14.5-16.4 → 13.6-14.5 ms |
+| 2048² colour, kernel 27 | 12.8-14.1 → 17.7-18.3 ms | 13.6 → 18.2 ms |
+| 4096² gray, kernel 3 (a slide tile) | 21.4 → 11.3 ms | 25.6-26.7 → 12.2 ms |
+| 4096² gray, kernel 9 (a slide tile) | 20.1-20.6 → 17.4-18.0 ms | 24.4-25.6 → 16.7-18.9 ms |
+| 4096² gray, kernel 27 (a slide tile) | 21.4-21.6 → 23.6 ms | 24.4 → 23.3-24.4 ms |
+
+The default kernel 3 is 1.6-2.7x faster, kernel 9 up to 1.3x; the largest
+kernel 27 is slower: gray 0-10 %, colour ~35 % (seven additions per line and
+direction instead of one running step). Taken for the exact zeros and the one
+behaviour for all sizes; the alternative for large kernels - a running sum in
+double, as ImageJ's Mean - was measured as a prototype before (2048² gray,
+kernel 27: 5.7-5.9 ms against 7.0-7.2 ms for the pieces then; correctly
+rounded on this data, zeros exact for values from integers, not guaranteed
+for any floats). The rings hold only the rows in use (kernel 27: 3, 5, 9 and
+12 rows for the lengths 2-16 instead of 28 each) - with 28 each the colour
+case took 25 ms. `ram_per_tile_pixel` stays 0.
