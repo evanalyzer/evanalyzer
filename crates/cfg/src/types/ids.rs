@@ -71,7 +71,7 @@ impl ImageAddress {
 
     /// The pipeline UI's value string, e.g. "channel:2" or "scratchpad".
     /// Round-trips through [`ImageAddress::from_param_value`].
-    pub fn to_param_value(&self) -> String {
+    pub fn to_param_value(self) -> String {
         match self.param_parts() {
             ("scratchpad", _) => "scratchpad".to_string(),
             ("none", _) => "none".to_string(),

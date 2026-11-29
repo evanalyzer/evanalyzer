@@ -61,7 +61,7 @@ impl PipelineContext {
     }
 
     pub fn pixel_sizes(&self) -> &PixelSizes {
-        return &self.image_meta.pixel_sizes;
+        &self.image_meta.pixel_sizes
     }
 
     pub fn new<T: ImageTypeMarker>(
@@ -549,7 +549,7 @@ impl PipelineContext {
                     expected: "Initialized segmentation buffer".into(),
                     found: "None (Buffer not initialized)".into(),
                 })?;
-        Ok((&image, segmentation_ref))
+        Ok((image, segmentation_ref))
     }
 
     /// Like [`Self::get_f32_gray_and_segmentation_mask_mut`], but also exposes a
@@ -676,7 +676,7 @@ impl PipelineContext {
     }
 
     pub fn does_segmentation_map_exist(&self) -> bool {
-        return self.segmentation_map.is_some();
+        self.segmentation_map.is_some()
     }
 }
 

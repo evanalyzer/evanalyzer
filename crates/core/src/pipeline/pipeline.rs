@@ -472,19 +472,21 @@ mod tests {
         full_h: usize,
         tiles: &[((usize, usize), (usize, usize), [usize; 4])],
     ) -> GlobalPipelineCache {
-        let mut whole_image_cache = GlobalPipelineCache::default();
-        whole_image_cache.image_meta = GlobalImageMeta {
-            full_image_width: ImageSize {
-                width: full_w,
-                height: full_h,
+        let mut whole_image_cache = GlobalPipelineCache {
+            image_meta: GlobalImageMeta {
+                full_image_width: ImageSize {
+                    width: full_w,
+                    height: full_h,
+                },
+                is_rgb: false,
+                nr_of_bits: 8,
+                pixel_sizes: crate::image::PixelSizes {
+                    px_size_x: 1.0,
+                    px_size_y: 1.0,
+                    px_size_z: 1.0,
+                },
             },
-            is_rgb: false,
-            nr_of_bits: 8,
-            pixel_sizes: crate::image::PixelSizes {
-                px_size_x: 1.0,
-                px_size_y: 1.0,
-                px_size_z: 1.0,
-            },
+            ..Default::default()
         };
 
         for &(tile_offset, tile_size, object_rect) in tiles {
@@ -502,8 +504,10 @@ mod tests {
                 },
             };
 
-            let mut cache = GlobalPipelineCache::default();
-            cache.image_meta = meta;
+            let mut cache = GlobalPipelineCache {
+                image_meta: meta,
+                ..Default::default()
+            };
             let channel = Image::<f32, 1>::new(
                 ImageSize {
                     width: tile_size.0,
@@ -765,8 +769,10 @@ mod tests {
             Box::new(FakePredictor { marker: 3 }),
         );
         let run = |prediction_step: Option<StepId>| {
-            let mut cache = GlobalPipelineCache::default();
-            cache.image_meta = default_image_meta(size);
+            let mut cache = GlobalPipelineCache {
+                image_meta: default_image_meta(size),
+                ..Default::default()
+            };
             let tile = crate::ImageTile {
                 offset_x: 0,
                 offset_y: 0,
@@ -814,8 +820,10 @@ mod tests {
             dimensionality: ImageDimensionality::Planar,
         }));
 
-        let mut cache = GlobalPipelineCache::default();
-        cache.image_meta = default_image_meta(size);
+        let mut cache = GlobalPipelineCache {
+            image_meta: default_image_meta(size),
+            ..Default::default()
+        };
         cache.add_to_channel_cache(
             Arc::clone(&channel_image),
             0,
@@ -873,8 +881,10 @@ mod tests {
             dimensionality: ImageDimensionality::Planar,
         }));
 
-        let mut cache = GlobalPipelineCache::default();
-        cache.image_meta = default_image_meta(size);
+        let mut cache = GlobalPipelineCache {
+            image_meta: default_image_meta(size),
+            ..Default::default()
+        };
         cache.add_to_channel_cache(
             Arc::clone(&channel_image),
             0,
@@ -953,10 +963,12 @@ mod tests {
             dimensionality: ImageDimensionality::Planar,
         }));
 
-        let mut cache = GlobalPipelineCache::default();
-        cache.image_meta = GlobalImageMeta {
-            is_rgb: true,
-            ..default_image_meta(size)
+        let mut cache = GlobalPipelineCache {
+            image_meta: GlobalImageMeta {
+                is_rgb: true,
+                ..default_image_meta(size)
+            },
+            ..Default::default()
         };
         cache.add_to_channel_cache(
             Arc::clone(&rgb_image),

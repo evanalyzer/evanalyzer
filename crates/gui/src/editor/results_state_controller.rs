@@ -933,7 +933,7 @@ impl ResultsStateController {
             ui.global::<ResultsState>()
                 .on_list_image_selected(move |key, selected| {
                     let rel_path = PathBuf::from(key.to_string());
-                    let mut list_filter = manager.list_filter.lock().expect("Poisened".into());
+                    let mut list_filter = manager.list_filter.lock().expect("Poisened");
                     if selected {
                         if !list_filter.image_rel_path.contains(&rel_path) {
                             list_filter.image_rel_path.push(rel_path);
@@ -971,7 +971,7 @@ impl ResultsStateController {
                         warn!("Unknown class selected: {class_name}");
                         return;
                     };
-                    let mut list_filter = manager.list_filter.lock().expect("Poisened".into());
+                    let mut list_filter = manager.list_filter.lock().expect("Poisened");
                     // `[Unset]` is "none" (`select_none_classes`): a real
                     // class ticked replaces it, the last one unticked
                     // brings it back - an empty list would be "all".
@@ -1009,7 +1009,7 @@ impl ResultsStateController {
                         return;
                     };
                     drop(classes);
-                    let mut list_filter = manager.list_filter.lock().expect("Poisened".into());
+                    let mut list_filter = manager.list_filter.lock().expect("Poisened");
                     if selected {
                         if !list_filter.columns.contains(&column) {
                             list_filter.columns.push(column);
@@ -1119,7 +1119,7 @@ impl ResultsStateController {
                             Some(sort)
                                 if sort.column == column && sort.aggregation == aggregation =>
                             {
-                                (!sort.descending).then(|| evanalyzer_app::results::SortBy {
+                                (!sort.descending).then_some(evanalyzer_app::results::SortBy {
                                     column,
                                     aggregation,
                                     descending: true,
@@ -1254,7 +1254,7 @@ impl ResultsStateController {
                         warn!("Unknown aggregation key selected: {key}");
                         return;
                     };
-                    let mut list_filter = manager.list_filter.lock().expect("Poisened".into());
+                    let mut list_filter = manager.list_filter.lock().expect("Poisened");
                     if selected {
                         if !list_filter.aggregations.contains(&aggregation) {
                             list_filter.aggregations.push(aggregation);
@@ -3108,7 +3108,7 @@ impl ResultsStateController {
                 .ok();
 
                 self.show_results_window();
-                *self.result_generator.lock().expect("Poisned".into()) = Some(results);
+                *self.result_generator.lock().expect("Poisned") = Some(results);
                 self.push_plate_settings_in_slint();
                 // The project's view shown: its settings, kind and split.
                 self.apply_active_view();
@@ -4303,7 +4303,7 @@ impl ResultsStateController {
         };
         drop(plane_filter);
 
-        let list_filter = self.list_filter.lock().expect("Poisened".into());
+        let list_filter = self.list_filter.lock().expect("Poisened");
         let images = list_images(
             &list_filter.image_rel_path,
             list_filter.image_state,
@@ -4827,11 +4827,11 @@ impl ResultsStateController {
                 self.update_image_heatmap_view(&image_rel_path);
                 return;
             }
-        } else if level == MatrixLevel::Well {
-            if let Some(well_id) = self.current_well.lock().expect("Poisned").clone() {
-                self.update_well_view(&well_id);
-                return;
-            }
+        } else if level == MatrixLevel::Well
+            && let Some(well_id) = self.current_well.lock().expect("Poisned").clone()
+        {
+            self.update_well_view(&well_id);
+            return;
         }
         self.update_matrix_view_now();
     }
@@ -5130,7 +5130,7 @@ impl ResultsStateController {
         .ok();
     }
 
-    pub fn set_object_classes_in_slint(&self, object_classes: &Vec<Class>) {
+    pub fn set_object_classes_in_slint(&self, object_classes: &[Class]) {
         let ui_weak = self.ui.clone();
         let items = class_filter_items(object_classes, true);
         let matrix_items = class_filter_items(object_classes, false);
@@ -5160,7 +5160,7 @@ impl ResultsStateController {
         .ok();
     }
 
-    pub fn set_columns_in_slint(&self, columns: &Vec<ColumnEntry>) {
+    pub fn set_columns_in_slint(&self, columns: &[ColumnEntry]) {
         let ui_weak = self.ui.clone();
         let classes = self.classes.lock().expect("Poisened");
         let items = column_items(columns, &classes, |key| DEFAULT_LIST_COLUMNS.contains(key));
@@ -5261,7 +5261,7 @@ impl ResultsStateController {
         .ok();
     }
 
-    pub fn set_images_in_slint(&self, images: &Vec<ImageEntry>) {
+    pub fn set_images_in_slint(&self, images: &[ImageEntry]) {
         let ui_weak = self.ui.clone();
         let items = image_items(images, false);
         let summary = image_summary_text(
@@ -7287,7 +7287,7 @@ pub(crate) mod tests {
                 marker: None,
             },
         ];
-        let selected_paths = vec![PathBuf::from("A1_01.tif")];
+        let selected_paths = [PathBuf::from("A1_01.tif")];
         let is_selected = |path: &Path| selected_paths.iter().any(|p| p == path);
 
         let matches = filtered_image_items(&images, is_selected, "a1");
@@ -10388,10 +10388,10 @@ pub(crate) mod tests {
             Aggregation::Min
         );
 
-        let class = matrix_filter_value(&o, |f| f.object_classe.clone());
+        let class = matrix_filter_value(&o, |f| f.object_classe);
         state.invoke_matrix_class_selected("ClassB".into(), false);
         state.invoke_matrix_class_selected("No such class".into(), true);
-        assert_eq!(matrix_filter_value(&o, |f| f.object_classe.clone()), class);
+        assert_eq!(matrix_filter_value(&o, |f| f.object_classe), class);
 
         let mode = matrix_filter_value(&o, |f| f.plate.grouping_mode);
         state.invoke_matrix_grouping_selected("Folder".into(), false);

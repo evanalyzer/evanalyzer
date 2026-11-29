@@ -22,7 +22,7 @@ use evanalyzer_cfg::{
     PROJECT_FILE_TEMPLATE_EXTENSIONS,
 };
 use log::{info, warn};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 impl ProjectWithRuntime {
@@ -42,9 +42,9 @@ impl ProjectWithRuntime {
     pub fn save_project_as(
         &mut self,
         files: &dyn FileSystem,
-        path: &PathBuf,
+        path: &Path,
     ) -> Result<(), InternalErrors> {
-        let mut final_path = path.clone();
+        let mut final_path = path.to_path_buf();
 
         // Check if the extension matches; if not, set it to evaproj
         if final_path.extension().and_then(|s| s.to_str()) != Some(PROJECT_FILE_EXTENSIONS) {
@@ -92,7 +92,7 @@ impl ProjectWithRuntime {
         &mut self,
         files: &dyn FileSystem,
         mut meta: MetaData,
-        path: &PathBuf,
+        path: &Path,
     ) -> Result<(), InternalErrors> {
         meta.app_version = env!("CARGO_PKG_VERSION").to_string();
         let template = ProjectTemplate {
@@ -104,7 +104,7 @@ impl ProjectWithRuntime {
             modules: self.modules.clone(),
         };
 
-        let mut final_path = path.clone();
+        let mut final_path = path.to_path_buf();
         if final_path.extension().and_then(|s| s.to_str()) != Some(PROJECT_FILE_TEMPLATE_EXTENSIONS)
         {
             final_path.set_extension(PROJECT_FILE_TEMPLATE_EXTENSIONS);
@@ -132,7 +132,7 @@ impl ProjectWithRuntime {
     pub fn new_project(
         &mut self,
         files: &dyn FileSystem,
-        path: &PathBuf,
+        path: &Path,
     ) -> Result<ProjectWithRuntime, InternalErrors> {
         let mut project = ProjectWithRuntime::default();
         project.save_project_as(files, path)?;
@@ -178,7 +178,7 @@ pub enum SaveProjectActions {
 /// remote mode).
 pub fn load_project(
     files: &dyn FileSystem,
-    path: &PathBuf,
+    path: &Path,
 ) -> Result<ProjectWithRuntime, InternalErrors> {
     let data = read_text(files, path)?;
     let mut inner: ProjectSettings = evanalyzer_cfg::load_project_settings_from_str(&data)?;
@@ -223,7 +223,7 @@ pub fn load_project(
         settings: inner,
         tmp_settings: ProjectTmpSettings::default(),
     };
-    project.tmp_settings.current_project = Some(path.clone());
+    project.tmp_settings.current_project = Some(path.to_path_buf());
     Ok(project)
 }
 

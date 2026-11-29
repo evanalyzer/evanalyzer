@@ -37,7 +37,7 @@ impl TryFrom<&str> for LengthUnit {
 }
 
 impl LengthUnit {
-    pub fn to_nanometers_factor(&self) -> f32 {
+    pub fn to_nanometers_factor(self) -> f32 {
         match self {
             LengthUnit::Meter => 1_000_000_000.0,
             LengthUnit::Centimeter => 10_000_000.0,
@@ -184,9 +184,9 @@ mod tests {
     fn wavelength_components_are_normalised() {
         for wl in [380.0f32, 450.0, 500.0, 550.0, 600.0, 650.0, 700.0, 780.0] {
             let [r, g, b] = wavelength_to_rgb_float(wl);
-            assert!(r >= 0.0 && r <= 1.0, "r out of range at {wl}");
-            assert!(g >= 0.0 && g <= 1.0, "g out of range at {wl}");
-            assert!(b >= 0.0 && b <= 1.0, "b out of range at {wl}");
+            assert!((0.0..=1.0).contains(&r), "r out of range at {wl}");
+            assert!((0.0..=1.0).contains(&g), "g out of range at {wl}");
+            assert!((0.0..=1.0).contains(&b), "b out of range at {wl}");
         }
     }
 

@@ -126,7 +126,8 @@ pub(crate) fn start_training(
     chosen: &TrainingImages,
 ) -> Result<RunningTraining, StartTrainingError> {
     let job = build_training_job(project, settings, pixel_params, chosen);
-    let ret = match job {
+
+    match job {
         Ok(job) => {
             let items = job.items();
             if items.count() == 0 {
@@ -142,8 +143,7 @@ pub(crate) fn start_training(
             ))
         }
         Err(error) => Err(StartTrainingError::Failed(error)),
-    };
-    ret
+    }
 }
 
 /// `project.images.list` is keyed by path *relative* to `project.images.root`

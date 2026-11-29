@@ -133,7 +133,7 @@ impl From<&TileKey> for TileGroupKey {
             level: key.level,
             subsample: key.subsample,
             t: key.t,
-            z_projection: key.z_projection.clone(),
+            z_projection: key.z_projection,
             z_range: key.z_range.clone(),
         }
     }
@@ -605,7 +605,7 @@ impl ViewportCache {
             width: key_w,
             height: key_h,
             subsample,
-            z_projection: z_projection.clone(),
+            z_projection,
             z_range: z_range.clone(),
             t: t_stack,
         };
@@ -762,7 +762,6 @@ impl ViewportCache {
     /// Create a new image reader or use an existing if the image is the same
     ///
     /// This creates an image reader.
-
     #[inline(always)]
     fn calc_draw_pos(
         &self,
@@ -1001,12 +1000,8 @@ fn look_for_best_matching_resolution_index(
 
     let max_res = resolutions.get(&0);
     match max_res {
-        Some(res) => {
-            return (0, res.width as f32, res.height as f32);
-        }
-        None => {
-            return (0, 0.0, 0.0);
-        }
+        Some(res) => (0, res.width as f32, res.height as f32),
+        None => (0, 0.0, 0.0),
     }
 }
 
@@ -1231,7 +1226,7 @@ impl GridView {
             width: cell.min(self.level_w - x),
             height: cell.min(self.level_h - y),
             subsample: self.subsample.max(1),
-            z_projection: self.z_projection.clone(),
+            z_projection: self.z_projection,
             z_range: self.z_range.clone(),
             t: self.t,
         }
@@ -1467,7 +1462,7 @@ fn read_runs(
                 let request = TileRequest {
                     series: view.series,
                     resolution_idx: view.level,
-                    z_projection: view.z_projection.clone(),
+                    z_projection: view.z_projection,
                     z_range: view.z_range.clone(),
                     t_stack: view.t,
                     tile: ImageTile {
@@ -1728,8 +1723,8 @@ pub(crate) fn scale_image(
     new_h: usize,
 ) -> Result<Vec<ImageChannel>, InternalErrors> {
     let new_size = evanalyzer_app::images::ImageSize {
-        width: new_w as usize,
-        height: new_h as usize,
+        width: new_w,
+        height: new_h,
     };
 
     channels
@@ -2637,7 +2632,7 @@ mod tests {
             1,
             "the fixture has no pyramid"
         );
-        let planes = source.meta().series[&0].nr_z_stacks.max(1) as i32;
+        let planes = source.meta().series[&0].nr_z_stacks.max(1);
         let (w, h) = (level.width as usize, level.height as usize);
 
         for z in 0..planes {

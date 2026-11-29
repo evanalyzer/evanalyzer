@@ -830,7 +830,7 @@ mod tests {
                 .map(|i| {
                     engine
                         .in_slot(&path, Counting::load, |_| {
-                            Ok((0..100).into_par_iter().map(|j| j * 0 + i).sum::<usize>())
+                            Ok((0..100).into_par_iter().map(|_| i).sum::<usize>())
                         })
                         .unwrap()
                 })

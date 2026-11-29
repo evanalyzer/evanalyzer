@@ -595,15 +595,17 @@ fn generate_job_from_project_settings_intenal(
         ));
     };
 
-    let pixel_sizes = match &config.images.settings.pixel_sizes {
-        Some(data) => Some(PixelSizes {
+    let pixel_sizes = config
+        .images
+        .settings
+        .pixel_sizes
+        .as_ref()
+        .map(|data| PixelSizes {
             px_size_x: data.x,
             px_size_y: data.y,
             // 0: unknown, as the image reader's.
             px_size_z: data.z.unwrap_or(0.0),
-        }),
-        None => None,
-    };
+        });
 
     let class_colors = config
         .classification
@@ -664,14 +666,14 @@ fn generate_job_from_project_settings_intenal(
         }
 
         let mut pipeline_pre_process = Pipeline::new(
-            pipeline_setting.id.clone(),
+            pipeline_setting.id,
             CorePipelineSettings {
                 start_image: pipeline_setting.image_source,
             },
         );
 
         let mut pipeline_post_process = Pipeline::new(
-            pipeline_setting.id.clone(),
+            pipeline_setting.id,
             CorePipelineSettings {
                 start_image: ImageAddress::Scratchpad,
             },
@@ -1480,8 +1482,10 @@ mod tests {
             None,
         )
         .unwrap();
-        let mut cache = GlobalPipelineCache::default();
-        cache.image_rel_path = PathBuf::from("a.tif");
+        let mut cache = GlobalPipelineCache {
+            image_rel_path: PathBuf::from("a.tif"),
+            ..Default::default()
+        };
         cache.image_meta.nr_of_bits = 8;
         for (id, class) in [(1u128, 7u32), (2, 8)] {
             cache.object_cache.insert(
@@ -2204,8 +2208,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let db = dir.join(format!("base.{RESULTS_FILE_EXTENSION}"));
         let exporter = DuckDbExporter::new(&db, Default::default(), &Default::default()).unwrap();
-        let mut cache = GlobalPipelineCache::default();
-        cache.image_rel_path = PathBuf::from("a.tif");
+        let mut cache = GlobalPipelineCache {
+            image_rel_path: PathBuf::from("a.tif"),
+            ..Default::default()
+        };
         cache.image_meta.nr_of_bits = 8;
         for id in 1..=3u128 {
             cache.object_cache.insert(

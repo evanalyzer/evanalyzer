@@ -36,7 +36,7 @@ fn noise(n: usize, seed: u64) -> Vec<f32> {
             s ^= s << 17;
             // Negative and positive, a few exact zeros, varied magnitudes.
             let v = (s % 20001) as f32 - 10000.0;
-            if s % 17 == 0 { 0.0 } else { v * 0.013 }
+            if s.is_multiple_of(17) { 0.0 } else { v * 0.013 }
         })
         .collect()
 }

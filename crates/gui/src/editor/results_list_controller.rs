@@ -182,7 +182,7 @@ impl ResultsListController {
         }
 
         // Newest first
-        items.sort_by(|a, b| b.0.cmp(&a.0));
+        items.sort_by_key(|a| std::cmp::Reverse(a.0));
         let slint_items: Vec<ResultItemData> = items.into_iter().map(|(_, d)| d).collect();
 
         let ui_handle = self.ui.clone();

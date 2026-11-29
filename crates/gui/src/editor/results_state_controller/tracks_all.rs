@@ -950,11 +950,13 @@ mod tests {
     /// its VCL and LIN from them.
     fn track(id: u64, image: &str, points: u32, path: f64, moved: f64) -> TrackSummary {
         let frames = f64::from(points.saturating_sub(1));
-        let mut motion = TrackMotion::default();
-        motion.path_length = Some(path);
-        motion.displacement = Some(moved);
-        motion.vcl = (frames > 0.0).then(|| path / frames);
-        motion.lin = (path > 0.0).then(|| moved / path);
+        let motion = TrackMotion {
+            path_length: Some(path),
+            displacement: Some(moved),
+            vcl: (frames > 0.0).then(|| path / frames),
+            lin: (path > 0.0).then(|| moved / path),
+            ..Default::default()
+        };
         TrackSummary {
             image: image.into(),
             track_id: id,

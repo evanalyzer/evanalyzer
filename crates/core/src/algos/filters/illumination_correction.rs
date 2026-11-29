@@ -318,7 +318,7 @@ impl IlluminationCorrection {
         match self.smoothing {
             SmoothingMethod::None => {}
             SmoothingMethod::Gaussian { sigma } => {
-                if !(sigma > 0.0) {
+                if sigma.is_nan() || sigma <= 0.0 {
                     return Err(InternalErrors::Generic(
                         "IlluminationCorrection requires a positive Gaussian sigma".into(),
                     ));

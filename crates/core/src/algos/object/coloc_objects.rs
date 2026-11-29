@@ -202,7 +202,7 @@ impl ImageAlgorithm for ColocalizeObjects {
                 }
             }
 
-            class_buckets.insert(target_class.clone(), matched_ids);
+            class_buckets.insert(*target_class, matched_ids);
         }
 
         // Spatial index per class bucket, used below to prune the "does this anchor
@@ -430,13 +430,13 @@ impl ImageAlgorithm for ColocalizeObjects {
                     if let Some((_, first_ids)) = matches_iter.next() {
                         // Seed: anchor ∩ each object from the first other class
                         for first_id in first_ids {
-                            if let Some(first_object) = cache.object_cache.get(first_id) {
-                                if let Some(intersection) = anchor_object.overlaps(first_object) {
-                                    states.push((
-                                        intersection,
-                                        vec![anchor_id.clone(), first_id.clone()],
-                                    ));
-                                }
+                            if let Some(first_object) = cache.object_cache.get(first_id)
+                                && let Some(intersection) = anchor_object.overlaps(first_object)
+                            {
+                                states.push((
+                                    intersection,
+                                    vec![anchor_id.clone(), first_id.clone()],
+                                ));
                             }
                         }
 
@@ -445,14 +445,13 @@ impl ImageAlgorithm for ColocalizeObjects {
                             let mut next_states = Vec::new();
                             for (current_object, current_ids) in &states {
                                 for next_id in next_ids {
-                                    if let Some(next_object) = cache.object_cache.get(next_id) {
-                                        if let Some(intersection) =
+                                    if let Some(next_object) = cache.object_cache.get(next_id)
+                                        && let Some(intersection) =
                                             current_object.overlaps(next_object)
-                                        {
-                                            let mut new_ids = current_ids.clone();
-                                            new_ids.push(next_id.clone());
-                                            next_states.push((intersection, new_ids));
-                                        }
+                                    {
+                                        let mut new_ids = current_ids.clone();
+                                        new_ids.push(next_id.clone());
+                                        next_states.push((intersection, new_ids));
                                     }
                                 }
                             }
@@ -1375,7 +1374,7 @@ mod tests {
             .intensities
             .get(&CHANNEL)
             .expect("overlap object should have measured intensities for the channel");
-        assert_eq!(intensity.sum_intensity, 9.0 * VALUE as f64);
+        assert_eq!(intensity.sum_intensity, 9.0 * VALUE);
         assert_eq!(intensity.avg_intensity, VALUE);
         assert_eq!(intensity.min_intensity, VALUE);
         assert_eq!(intensity.max_intensity, VALUE);
@@ -2523,7 +2522,7 @@ mod tests {
                             .filter(|other_id| {
                                 cache
                                     .object_cache
-                                    .get(*other_id)
+                                    .get(other_id)
                                     .and_then(|other| anchor_object.overlaps(other))
                                     .is_some()
                             })
@@ -2625,8 +2624,8 @@ mod tests {
         // each fragment overlaps CLASS_B by only 4px.
         let objects = || {
             vec![
-                tile_fragment(ID_A, [8, 4, 9, 5], CLASS_A, tile_a.clone()),
-                tile_fragment(200_001, [10, 4, 11, 5], CLASS_A, tile_b.clone()),
+                tile_fragment(ID_A, [8, 4, 9, 5], CLASS_A, tile_a),
+                tile_fragment(200_001, [10, 4, 11, 5], CLASS_A, tile_b),
                 make_filled_object(ID_B, [8, 4, 11, 5], ImagePlane::default(), CLASS_B),
             ]
         };

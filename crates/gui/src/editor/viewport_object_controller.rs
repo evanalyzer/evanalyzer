@@ -351,11 +351,11 @@ impl ViewPortObjectController {
         let idx = (local_y as usize * ctx.image_w) + local_x as usize;
         let mut values = Vec::new();
         for channel in image_data.iter() {
-            if !channel.is_rgb {
-                if let Some(raw_val) = channel.value_at(idx) {
-                    let scaled = crate::editor::view_channel::raw_value(raw_val, ctx.bit_depth);
-                    values.push(format!("{}: {:.0}", channel.name, scaled));
-                }
+            if !channel.is_rgb
+                && let Some(raw_val) = channel.value_at(idx)
+            {
+                let scaled = crate::editor::view_channel::raw_value(raw_val, ctx.bit_depth);
+                values.push(format!("{}: {:.0}", channel.name, scaled));
             }
         }
         values.join(" | ")
@@ -418,7 +418,7 @@ impl ViewPortObjectController {
         {
             return None;
         }
-        let idx = local_y as usize * ctx.image_w as usize + local_x as usize;
+        let idx = local_y as usize * ctx.image_w + local_x as usize;
         let colour = |c: i32| {
             channels
                 .iter()
@@ -445,7 +445,7 @@ impl ViewPortObjectController {
         } else {
             let (x1, y1) = (fx as u32, fy as u32);
             let project = self.app_state.get_project();
-            let z = ZOrder::new(&*project);
+            let z = ZOrder::new(&project);
             let hide_unclassified = project.hide_unclassified_objects();
             let shown = project.get_shown_plane();
 
@@ -456,7 +456,7 @@ impl ViewPortObjectController {
                 .into_iter()
                 .flatten()
                 .chain(project.get_preview_objects())
-                .filter(|o| is_object_drawn(&*project, hide_unclassified, &o.object_class))
+                .filter(|o| is_object_drawn(&project, hide_unclassified, &o.object_class))
                 .collect();
             pick(objects.iter().map(|o| {
                 // A point object is hit where its dot is drawn.
@@ -937,7 +937,7 @@ impl ViewPortObjectController {
             && fy >= 0.0
             && fx < read_context.full_image_w as f32
             && fy < read_context.full_image_h as f32;
-        inside.then(|| (fx as u32, fy as u32))
+        inside.then_some((fx as u32, fy as u32))
     }
 
     /// Places a spot - an object of one pixel in the class painted as - at
@@ -982,14 +982,14 @@ impl ViewPortObjectController {
             .clone();
         let id = {
             let project = self.app_state.get_project();
-            let z = ZOrder::new(&*project);
+            let z = ZOrder::new(&project);
             let hide_unclassified = project.hide_unclassified_objects();
             let shown = project.get_shown_plane();
             let spots: Vec<_> = project
                 .get_objects()
                 .unwrap_or(&[])
                 .iter()
-                .filter(|o| is_object_drawn(&*project, hide_unclassified, &o.object_class))
+                .filter(|o| is_object_drawn(&project, hide_unclassified, &o.object_class))
                 .filter(|o| {
                     o.mask_on_plane(shown)
                         .is_some_and(|mask| is_point(o.bbox, mask))
@@ -1445,7 +1445,7 @@ mod tests {
             .get_objects()
             .expect("current series must have objects");
         assert_eq!(objects.len(), 1);
-        assert_eq!(objects[0].object_class.contains(&new_class), true);
+        assert!(objects[0].object_class.contains(&new_class));
         assert_eq!(objects[0].object_class.len(), 1);
         assert_eq!(objects[0].bbox, [2, 2, 5, 5]);
         // A rectangle mask fills every pixel in its bbox.
@@ -1833,7 +1833,7 @@ mod tests {
             .expect("current series must have objects");
         assert_eq!(objects.len(), 1);
         assert_eq!(objects[0].bbox, [2, 2, 10, 10]);
-        assert_eq!(objects[0].object_class.contains(&new_class), true);
+        assert!(objects[0].object_class.contains(&new_class));
         assert_eq!(objects[0].object_class.len(), 1);
         assert!(objects[0].area > 0, "the triangle interior must be filled");
         // Measured on the triangle's own pixels, not its whole bounding box.

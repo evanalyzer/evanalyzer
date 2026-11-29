@@ -224,7 +224,7 @@ mod tests {
     #[test]
     fn test_save_command_execution() {
         // 1. Create a dummy 2x2 grayscale image (4 pixels)
-        let image_data = vec![0.0f32, 0.5, 0.5, 1.0];
+        let image_data = [0.0f32, 0.5, 0.5, 1.0];
         let input_img = Image::<f32, 1>::new(
             ImageSize {
                 width: 2,
@@ -322,7 +322,7 @@ mod tests {
             width: 1,
             height: 1,
         };
-        let data = vec![0u32; 1];
+        let data = [0u32; 1];
         let unsupported_img = Image::<u32, 1>::new(size, data.to_vec()).unwrap();
 
         // 2. Setup context
@@ -455,7 +455,7 @@ mod tests {
             width: 2,
             height: 2,
         };
-        let data = vec![0.0f32; 1]; // 1 pixel, not the 4 a 2x2 image needs
+        let data = [0.0f32; 1]; // 1 pixel, not the 4 a 2x2 image needs
 
         let result = Image::<f32, 1>::new(size, data.to_vec());
 

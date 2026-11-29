@@ -517,9 +517,9 @@ impl SlidingMedian {
 // ImageJ 1.x RankFilters.makeLineRadii
 fn get_kernel_geometry(radius: f64) -> (Vec<i32>, i32, usize) {
     let mut r: f64 = radius;
-    if r >= 1.5 && r < 1.75 {
+    if (1.5..1.75).contains(&r) {
         r = 1.75;
-    } else if r >= 2.5 && r < 2.85 {
+    } else if (2.5..2.85).contains(&r) {
         r = 2.85;
     }
 

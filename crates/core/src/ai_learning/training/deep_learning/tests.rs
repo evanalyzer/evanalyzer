@@ -410,14 +410,15 @@ mod from_settings {
     };
 
     fn settings() -> DeepLearningSettings {
-        let mut settings = DeepLearningSettings::default();
-        settings.classes = DeepLearningClassSettings {
-            objects: SPOT,
-            area: Some(AREA),
-            validation: Some(VALIDATION),
-        };
-        settings.channels = vec![0, 4];
-        settings
+        DeepLearningSettings {
+            classes: DeepLearningClassSettings {
+                objects: SPOT,
+                area: Some(AREA),
+                validation: Some(VALIDATION),
+            },
+            channels: vec![0, 4],
+            ..Default::default()
+        }
     }
 
     fn job_of(settings: &DeepLearningSettings) -> Result<DeepLearningTrainingJob, InternalErrors> {

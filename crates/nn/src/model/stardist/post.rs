@@ -285,7 +285,7 @@ fn rasterize_polygon(polygon: &[(f32, f32)], bbox: [i64; 4]) -> Bits {
         // skipping that check, not the primary fix.
         crossings.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
 
-        for pair in crossings.chunks_exact(2) {
+        for pair in crossings.as_chunks::<2>().0 {
             let x_start = (pair[0].round() as i64 - min_x).clamp(0, local_w as i64 - 1);
             let x_end = (pair[1].round() as i64 - min_x).clamp(0, local_w as i64 - 1);
             for x in x_start..=x_end {

@@ -276,6 +276,8 @@ mod tests {
     /// "Varroa detection" (a threshold with one entry as step 3, a
     /// watershed as step 9) and "Varroa detection.v2" (a find maxima as
     /// step 1) - a pipeline name another one starts with, holding a dot.
+    // The fields are the settings' (through `DerefMut`), no struct literal.
+    #[allow(clippy::field_reassign_with_default)]
     fn project() -> ProjectWithRuntime {
         let mut threshold = PipelineCommand::default_for_key("threshold").unwrap();
         if let PipelineCommand::Threshold(settings) = &mut threshold {

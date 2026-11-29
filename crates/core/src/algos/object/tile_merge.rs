@@ -768,7 +768,7 @@ mod tests {
             [0, 0, 9, 19],
             ObjectClass::Global(1),
             ImagePlane::default(),
-            same_tile.clone(),
+            same_tile,
             false,
         );
         let b = rect_object(

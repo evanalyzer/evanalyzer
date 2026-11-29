@@ -197,7 +197,7 @@ impl ObjectListController {
                                 .map(|i| (manual_len + i) as i32)
                                 .unwrap_or(-1)
                         });
-                    let (parents, children) = relations_text(&object, &preview_objects, &project);
+                    let (parents, children) = relations_text(&object, preview_objects, &project);
                     let coloc_with = coloc_text(&object, &project);
                     class_state.set_selected_card(crate::editor::object_card::object_card(
                         &object,
@@ -713,9 +713,9 @@ fn object_rust_to_object_slint(
         name: "Annotation".into(),
         display_name: display_name.into(),
         display_color,
-        class_names: ModelRc::new(slint::VecModel::from(class_names_vec)).into(),
-        class_colors: ModelRc::new(slint::VecModel::from(class_colors_vec)).into(),
-        class_ids: ModelRc::new(slint::VecModel::from(class_ids_vec)).into(),
+        class_names: ModelRc::new(slint::VecModel::from(class_names_vec)),
+        class_colors: ModelRc::new(slint::VecModel::from(class_colors_vec)),
+        class_ids: ModelRc::new(slint::VecModel::from(class_ids_vec)),
         label_id: object.segmentation_class.as_u32() as i32,
         label_name: object.segmentation_class.to_string().into(),
         // Set by the caller, which knows the list the object is in.
@@ -734,9 +734,8 @@ fn object_rust_to_object_slint(
             sums
         } else {
             Vec::new()
-        }))
-        .into(),
-        intensity_avgs: ModelRc::new(slint::VecModel::from(avgs)).into(),
+        })),
+        intensity_avgs: ModelRc::new(slint::VecModel::from(avgs)),
         circularity: format_circularity(object),
         coloc_with: if full_metrics {
             coloc_text(object, project).into()

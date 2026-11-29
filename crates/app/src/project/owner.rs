@@ -17,6 +17,7 @@ use evanalyzer_cfg::{
     settings::{object_settings::ObjectMetricSettings, project_settings::ProjectSettings},
 };
 use std::collections::{BTreeSet, HashSet};
+use std::path::Path;
 use std::{
     ops::{Deref, DerefMut},
     path::PathBuf,
@@ -79,7 +80,7 @@ pub struct PipelineFocus {
 
 /// ProjectTmpSettings transient, never serialised
 /// Lives alongside ProjectSettings but owned by evanalyzer_app.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct ProjectTmpSettings {
     /// Path of the currently open project file (None = unsaved).
     pub current_project: Option<PathBuf>,
@@ -110,36 +111,12 @@ pub struct ProjectTmpSettings {
     pub skipped_groups: BTreeSet<String>,
 }
 
-impl Default for ProjectTmpSettings {
-    fn default() -> Self {
-        Self {
-            current_project: None,
-            current_image: None,
-            current_image_planes: None,
-            selected_object_class: ObjectClass::default(),
-            preview_objects: Vec::new(),
-            preview_measurements: Vec::new(),
-            selected_object: None,
-            pipeline_focus: None,
-            skipped_groups: BTreeSet::new(),
-        }
-    }
-}
-
 /// ProjectWithRuntime pairs serialisable settings with runtime state.
 /// Derefs to ProjectSettings so all existing field access still works.
+#[derive(Default)]
 pub struct ProjectWithRuntime {
     pub settings: ProjectSettings,
     pub tmp_settings: ProjectTmpSettings,
-}
-
-impl Default for ProjectWithRuntime {
-    fn default() -> Self {
-        Self {
-            settings: ProjectSettings::default(),
-            tmp_settings: ProjectTmpSettings::default(),
-        }
-    }
 }
 
 impl Deref for ProjectWithRuntime {
@@ -209,10 +186,10 @@ impl ProjectOwner {
     }
 
     /// Loads a project from disk replacing the current project.
-    pub fn load_project(&self, path: &PathBuf) -> Result<(), InternalErrors> {
+    pub fn load_project(&self, path: &Path) -> Result<(), InternalErrors> {
         let project = crate::project::load_project(self.backend.get().files(), path)?;
         *lock_project_write(&self.project) = project;
-        *self.current_path.lock().unwrap() = Some(path.clone());
+        *self.current_path.lock().unwrap() = Some(path.to_path_buf());
         Ok(())
     }
 
@@ -225,7 +202,7 @@ impl ProjectOwner {
     }
 
     /// Saves the current project to disk.
-    pub fn save_project(&self, path: &PathBuf) -> Result<(), InternalErrors> {
+    pub fn save_project(&self, path: &Path) -> Result<(), InternalErrors> {
         let mut project = lock_project_write(&self.project);
         project.settings.schema_version = evanalyzer_cfg::CURRENT_PROJECT_SCHEMA_VERSION;
         let content = serde_json::to_string_pretty(&project.settings)
@@ -234,7 +211,7 @@ impl ProjectOwner {
             .get()
             .files()
             .write_file(path, content.as_bytes())?;
-        *self.current_path.lock().unwrap() = Some(path.clone());
+        *self.current_path.lock().unwrap() = Some(path.to_path_buf());
         Ok(())
     }
 
@@ -279,7 +256,7 @@ impl AppHandle {
     }
 
     /// Loads a project from disk replacing the current project.
-    pub fn load_project(&self, path: &PathBuf) -> Result<(), InternalErrors> {
+    pub fn load_project(&self, path: &Path) -> Result<(), InternalErrors> {
         let project = crate::project::load_project(self.backend().files(), path)?;
         *lock_project_write(&self.project) = project;
         Ok(())
@@ -327,7 +304,7 @@ impl AppHandle {
     /// (Image info › Format metadata), read on request through the backend.
     pub fn read_format_metadata(
         &self,
-        path: &PathBuf,
+        path: &Path,
         series: i32,
     ) -> Result<Vec<(String, String)>, InternalErrors> {
         self.backend().read_format_metadata(path, series)
@@ -342,10 +319,10 @@ impl AppHandle {
         new_path: &PathBuf,
     ) -> Result<Arc<dyn ImageSource>, InternalErrors> {
         let mut cached = self.image_source.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((path, source)) = cached.as_ref() {
-            if path == new_path {
-                return Ok(Arc::clone(source));
-            }
+        if let Some((path, source)) = cached.as_ref()
+            && path == new_path
+        {
+            return Ok(Arc::clone(source));
         }
         let source = self.backend().open_image(new_path)?;
         *cached = Some((new_path.clone(), Arc::clone(&source)));
@@ -355,7 +332,7 @@ impl AppHandle {
 
 impl ProjectWithRuntime {
     pub fn get_preview_objects(&self) -> &Vec<ObjectMetricSettings> {
-        return &self.tmp_settings.preview_objects;
+        &self.tmp_settings.preview_objects
     }
 
     /// The preview's objects belong to the image (and series) it ran on:
@@ -384,7 +361,7 @@ impl ProjectWithRuntime {
     }
 
     pub fn get_selected_object_id(&self) -> Option<ObjectId> {
-        return self.tmp_settings.selected_object.clone();
+        self.tmp_settings.selected_object.clone()
     }
 
     pub fn get_selected_object(&self) -> Option<ObjectMetricSettings> {
@@ -402,22 +379,20 @@ impl ProjectWithRuntime {
                 return self.get_selected_preview_object_from();
             };
         }
-        return self.get_selected_preview_object_from();
+        self.get_selected_preview_object_from()
     }
 
     pub fn get_selected_preview_object_from(&self) -> Option<ObjectMetricSettings> {
         let id = self.get_selected_object_id();
-        if let Some(id_some) = id {
-            let found = self
-                .tmp_settings
+        {
+            let id_some = id?;
+
+            self.tmp_settings
                 .preview_objects
                 .iter()
                 .find(|object| object.id == id_some)
-                .cloned();
-            return found;
-        } else {
-            return None;
-        };
+                .cloned()
+        }
     }
 }
 

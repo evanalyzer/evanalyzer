@@ -299,10 +299,10 @@ fn resize_well_values(model: &ModelRc<i32>, rows: i32, cols: i32) {
 fn classes_to_flags(classes: &[ObjectClass]) -> Vec<slint::SharedString> {
     let mut flags = vec![slint::SharedString::from("0"); 33];
     for c in classes {
-        if let Some(id) = c.to_u32() {
-            if let Some(slot) = flags.get_mut(id as usize) {
-                *slot = "1".into();
-            }
+        if let Some(id) = c.to_u32()
+            && let Some(slot) = flags.get_mut(id as usize)
+        {
+            *slot = "1".into();
         }
     }
     flags
@@ -332,12 +332,11 @@ fn toggle_tile_merge_class(model: &ModelRc<SharedString>, value: &str) {
     if let Some(vec_model) = model
         .as_any()
         .downcast_ref::<slint::VecModel<slint::SharedString>>()
+        && index < vec_model.row_count()
     {
-        if index < vec_model.row_count() {
-            let current = vec_model.row_data(index).unwrap_or_default();
-            let flipped: slint::SharedString = if current == "1" { "0" } else { "1" }.into();
-            vec_model.set_row_data(index, flipped);
-        }
+        let current = vec_model.row_data(index).unwrap_or_default();
+        let flipped: slint::SharedString = if current == "1" { "0" } else { "1" }.into();
+        vec_model.set_row_data(index, flipped);
     }
 }
 

@@ -739,8 +739,8 @@ impl MaximumFinder {
                 if next_level > 0 {
                     let nl = next_level as usize;
                     let mut new_next_level_end = level_start[nl] + hist[nl] as usize;
-                    let mut p = level_start[lv];
-                    for _ in 0..remaining {
+                    let start = level_start[lv];
+                    for p in start..start + remaining.max(0) as usize {
                         let xy = coordinates[p];
                         let x = (xy & self.int_encode_x_mask) as i32;
                         let y = ((xy & self.int_encode_y_mask) >> self.int_encode_shift) as i32;
@@ -762,7 +762,6 @@ impl MaximumFinder {
                             coordinates[new_next_level_end] = xy;
                             new_next_level_end += 1;
                         }
-                        p += 1;
                     }
                     hist[nl] = (new_next_level_end - level_start[nl]) as i32;
                 }

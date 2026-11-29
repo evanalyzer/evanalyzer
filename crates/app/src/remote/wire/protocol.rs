@@ -106,7 +106,9 @@ pub(crate) enum ClientMsg {
     },
     Request {
         id: u64,
-        request: Request,
+        /// Boxed: one request is much bigger than every other message (on the
+        /// wire a `Box` is the value itself).
+        request: Box<Request>,
     },
     Cancel {
         id: u64,
@@ -242,7 +244,8 @@ pub(crate) enum ServerMsg {
     },
     Reply {
         id: u64,
-        reply: Reply,
+        /// Boxed like [`ClientMsg::Request`]'s request.
+        reply: Box<Reply>,
     },
 }
 

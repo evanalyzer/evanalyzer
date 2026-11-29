@@ -73,7 +73,7 @@ impl ImageAlgorithm for MeasureImageIntensity {
                 |mut stats, tile| {
                     let pixels = cache
                         .image_cache
-                        .get(&CacheAddress::Channel((channel, tile.clone())))
+                        .get(&CacheAddress::Channel((channel, *tile)))
                         .ok_or_else(|| {
                             InternalErrors::InvalidArgument(format!(
                                 "Image intensity: the image has no channel {channel}"
@@ -258,7 +258,7 @@ impl IntensityStats {
     }
 
     fn total(&self) -> Option<f64> {
-        self.has_pixels().then(|| self.mean * self.n)
+        self.has_pixels().then_some(self.mean * self.n)
     }
 
     fn mean(&self) -> Option<f64> {

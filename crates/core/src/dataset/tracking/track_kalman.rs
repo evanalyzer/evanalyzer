@@ -117,14 +117,17 @@ pub struct TrackKalman {
 impl DatasetAlgorithm for TrackKalman {
     fn execute(&self, ctx: &mut DatasetContext) -> Result<(), InternalErrors> {
         let distances = [self.initial_max_distance, self.max_distance];
-        if distances.iter().any(|d| !(*d > 0.0))
-            || (self.max_gap_frames > 0 && !(self.max_gap_distance > 0.0))
+        if distances.iter().any(|d| d.is_nan() || *d <= 0.0)
+            || (self.max_gap_frames > 0
+                && (self.max_gap_distance.is_nan() || self.max_gap_distance <= 0.0))
         {
             return Err(InternalErrors::InvalidArgument(
                 "Track Kalman: the maximum distances must be greater than 0".into(),
             ));
         }
-        if !(self.position_noise > 0.0) || !(self.velocity_noise >= 0.0) {
+        if (self.position_noise.is_nan() || self.position_noise <= 0.0)
+            || (self.velocity_noise.is_nan() || self.velocity_noise < 0.0)
+        {
             return Err(InternalErrors::InvalidArgument(
                 "Track Kalman: the position noise must be greater than 0, the velocity noise at least 0"
                     .into(),
@@ -632,8 +635,10 @@ mod tests {
             &Default::default(),
         )
         .unwrap();
-        let mut cache = GlobalPipelineCache::default();
-        cache.image_rel_path = "a.tif".into();
+        let mut cache = GlobalPipelineCache {
+            image_rel_path: "a.tif".into(),
+            ..Default::default()
+        };
         cache.image_meta.nr_of_bits = 8;
         for object in [
             stored_cell(1, 1, 0, 10, 0),

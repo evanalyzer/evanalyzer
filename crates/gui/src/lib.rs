@@ -20,7 +20,7 @@ use evanalyzer_app::user::{ColorScheme, InterfaceSize};
 use evanalyzer_cfg::core_types::InternalErrors;
 pub use file_browser::{FileBrowser, FileMode, FileRequest};
 use slint::ComponentHandle;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
@@ -727,7 +727,7 @@ impl UiState {
     /// metadata), read on request through the backend.
     pub fn read_format_metadata(
         &self,
-        path: &PathBuf,
+        path: &Path,
         series: i32,
     ) -> Result<Vec<(String, String)>, InternalErrors> {
         self.app.read_format_metadata(path, series)
@@ -755,7 +755,7 @@ impl UiState {
     }
 
     /// Loads a project from disk replacing the current project.
-    pub fn load_project(&self, path: &PathBuf) -> Result<(), InternalErrors> {
+    pub fn load_project(&self, path: &Path) -> Result<(), InternalErrors> {
         self.app.load_project(path)?;
         self.clear_undo_history();
         self.clear_image_states();
@@ -955,7 +955,7 @@ fn run(
     // layout events to fire before the Rust callbacks were registered, so the
     // viewport size was never reported to Rust until the user manually resized.
     startup_phase("settings");
-    let editor = Arc::new(editor::Editor::new(ui_handle.clone(), ui_state.clone()));
+    let editor = std::rc::Rc::new(editor::Editor::new(ui_handle.clone(), ui_state.clone()));
     editor.attach_callbacks();
     startup_phase("controllers ready");
     // `--project`: opened like "File > Open" - a file that can't be read
@@ -1389,6 +1389,26 @@ fn color_scheme_from_ui(scheme: InkScheme) -> ColorScheme {
         InkScheme::Light => ColorScheme::Light,
         InkScheme::Dark => ColorScheme::Dark,
         InkScheme::Dim => ColorScheme::Dim,
+    }
+}
+
+/// The folders the user added to the file dialog's places, in the user
+/// settings.
+impl file_browser::UserPlaces for UiState {
+    fn load(&self) -> Vec<PathBuf> {
+        self.load_app_settings().file_places
+    }
+
+    fn save(&self, places: Vec<PathBuf>) {
+        self.update_app_settings(|s| s.file_places = places);
+    }
+
+    fn project_folders(&self) -> file_browser::ProjectFolders {
+        let project = self.get_project();
+        file_browser::ProjectFolders {
+            project_file: project.tmp_settings.current_project.clone(),
+            images: project.images.root.clone(),
+        }
     }
 }
 
@@ -2420,26 +2440,6 @@ mod ui_state_tests {
                 button.y + button_size.height,
                 top.y + view.height
             );
-        }
-    }
-}
-
-/// The folders the user added to the file dialog's places, in the user
-/// settings.
-impl file_browser::UserPlaces for UiState {
-    fn load(&self) -> Vec<PathBuf> {
-        self.load_app_settings().file_places
-    }
-
-    fn save(&self, places: Vec<PathBuf>) {
-        self.update_app_settings(|s| s.file_places = places);
-    }
-
-    fn project_folders(&self) -> file_browser::ProjectFolders {
-        let project = self.get_project();
-        file_browser::ProjectFolders {
-            project_file: project.tmp_settings.current_project.clone(),
-            images: project.images.root.clone(),
         }
     }
 }

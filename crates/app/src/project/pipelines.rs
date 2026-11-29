@@ -19,18 +19,18 @@ use std::collections::BTreeMap;
 
 impl ProjectWithRuntime {
     pub fn move_pipeline_up(&mut self, pipeline_id: PipelineId) {
-        if let Some(i) = self.pipelines.iter().position(|c| c.id == pipeline_id) {
-            if i > 0 {
-                self.pipelines.swap(i, i - 1);
-            }
+        if let Some(i) = self.pipelines.iter().position(|c| c.id == pipeline_id)
+            && i > 0
+        {
+            self.pipelines.swap(i, i - 1);
         }
     }
 
     pub fn move_pipeline_down(&mut self, pipeline_id: PipelineId) {
-        if let Some(i) = self.pipelines.iter().position(|c| c.id == pipeline_id) {
-            if i < self.pipelines.len() - 1 {
-                self.pipelines.swap(i, i + 1);
-            }
+        if let Some(i) = self.pipelines.iter().position(|c| c.id == pipeline_id)
+            && i < self.pipelines.len() - 1
+        {
+            self.pipelines.swap(i, i + 1);
         }
     }
 
@@ -41,10 +41,10 @@ impl ProjectWithRuntime {
     }
 
     pub fn enable_pipeline_step(&mut self, enabled: bool, pipeline_id: PipelineId, step_id: usize) {
-        if let Some(i) = self.pipelines.iter().position(|c| c.id == pipeline_id) {
-            if let Some(step) = self.pipelines[i].steps.get_mut(step_id) {
-                step.enabled = enabled;
-            }
+        if let Some(i) = self.pipelines.iter().position(|c| c.id == pipeline_id)
+            && let Some(step) = self.pipelines[i].steps.get_mut(step_id)
+        {
+            step.enabled = enabled;
         }
     }
 

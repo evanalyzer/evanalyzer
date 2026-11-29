@@ -146,7 +146,7 @@ fn the_classes_are_smartcores() {
         theirs.predict(&dense_matrix(&pixels, 2).unwrap()).unwrap()
     );
     assert!(
-        p.certainty.iter().any(|&s| s == 0.5),
+        p.certainty.contains(&0.5),
         "the data has ties (3 of 6 trees)"
     );
     assert!(

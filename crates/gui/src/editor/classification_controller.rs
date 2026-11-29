@@ -503,9 +503,11 @@ impl ClassificationController {
         if let Err(e) = crate::helper::ui_thread::invoke_from_event_loop(move || {
             if let Some(ui) = ui_weak.upgrade() {
                 let class_settings_state = ui.global::<ClassificationSettingsState>();
-                let mut class_settings_slint: ClassSettingsSlint = ClassSettingsSlint::default();
-                class_settings_slint.class_id = class.id as i32;
-                class_settings_slint.new_id = class.id as i32;
+                let mut class_settings_slint = ClassSettingsSlint {
+                    class_id: class.id as i32,
+                    new_id: class.id as i32,
+                    ..Default::default()
+                };
                 // Its own id first, then the free ones.
                 let id_options: Vec<SharedString> = std::iter::once(class.id)
                     .chain(free_ids)

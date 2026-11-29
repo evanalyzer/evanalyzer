@@ -100,7 +100,7 @@ fn mask(id: u128, size: u32) -> (BitVec<u64, Lsb0>, usize) {
 fn object(id: u128, size: u32, spread: bool) -> Object {
     let class = (id % 21) as u32 + 1;
     let mut object_class: HashSet<ObjectClass> = HashSet::from([ObjectClass::Global(class)]);
-    if id % 20 == 0 {
+    if id.is_multiple_of(20) {
         object_class.insert(ObjectClass::Global(class % 21 + 1));
     }
     let intensities: IndexMap<i32, Intensity> = (0..6)
@@ -126,8 +126,8 @@ fn object(id: u128, size: u32, spread: bool) -> Object {
         })
         .collect();
     let mut colocalized_with: IndexMap<ObjectClass, Vec<ObjectId>> = IndexMap::new();
-    if id % 4 == 0 && id > 2 {
-        let partners = if id % 8 == 0 {
+    if id.is_multiple_of(4) && id > 2 {
+        let partners = if id.is_multiple_of(8) {
             vec![ObjectId(id - 1), ObjectId(id - 2)]
         } else {
             vec![ObjectId(id - 1)]
@@ -187,8 +187,10 @@ fn main() {
     let mut write_time = std::time::Duration::ZERO;
     let mut next_id: u128 = 1;
     for image in 0..images {
-        let mut cache = GlobalPipelineCache::default();
-        cache.image_rel_path = PathBuf::from(format!("A{}_{:02}.tif", image % 12 + 1, image));
+        let mut cache = GlobalPipelineCache {
+            image_rel_path: PathBuf::from(format!("A{}_{:02}.tif", image % 12 + 1, image)),
+            ..Default::default()
+        };
         cache.image_meta.nr_of_bits = 16;
         for _ in 0..per_image {
             cache

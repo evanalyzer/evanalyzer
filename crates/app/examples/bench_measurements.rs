@@ -167,7 +167,7 @@ fn main() {
 
     for (label, column) in [("area", Column::AreaSizePx), ("measurement", measurement)] {
         let plate = PlateFilter {
-            plane: plane.clone(),
+            plane,
             grouping: Grouping::Auto,
             aggregation: Aggregation::Avg,
             object_class: ObjectClass::Unset,
@@ -192,7 +192,7 @@ fn main() {
         let name = format!("per-image Avg {label} (first page, 500)");
         if wanted(&name) {
             let filter = GroupedByImageFilter {
-                plane: plane.clone(),
+                plane,
                 images: evanalyzer_app::results::ImageSet::All,
                 object_classes: None,
                 columns: vec![column.clone()],
@@ -216,7 +216,7 @@ fn main() {
         let name = format!("object list {label} (first page, 500)");
         if wanted(&name) {
             let filter = ListFilter {
-                plane: plane.clone(),
+                plane,
                 images: evanalyzer_app::results::ImageSet::All,
                 object_classes: None,
                 columns: vec![Column::AreaSizePx, column.clone()],
@@ -239,7 +239,7 @@ fn main() {
         let name = format!("histogram {label}");
         if wanted(&name) {
             let filter = HistogramFilter {
-                plane: plane.clone(),
+                plane,
                 images: None,
                 object_classes: None,
                 column: column.clone(),

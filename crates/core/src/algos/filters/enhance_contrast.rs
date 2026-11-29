@@ -149,7 +149,9 @@ impl EnhanceContrast {
 
         // Extract Luminance (Rec. 709 weights)
         let luminance: Vec<f32> = slice
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|rgb| 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2])
             .collect();
 
@@ -159,7 +161,7 @@ impl EnhanceContrast {
         // Apply Transformation
         if self.equalize_histogram {
             let lut = calculate_equalization_lut(&hist);
-            for (i, rgb) in slice.chunks_exact_mut(3).enumerate() {
+            for (i, rgb) in slice.as_chunks_mut::<3>().0.iter_mut().enumerate() {
                 let old_lum = luminance[i];
                 let new_lum = sample_lut(&lut, old_lum);
                 apply_luminance_ratio(rgb, old_lum, new_lum);
@@ -168,7 +170,7 @@ impl EnhanceContrast {
             let (hmin, hmax) = get_stretch_bounds(&hist, luminance.len(), self.saturated_pixels);
             let range = (hmax - hmin).max(1e-6);
 
-            for (i, rgb) in slice.chunks_exact_mut(3).enumerate() {
+            for (i, rgb) in slice.as_chunks_mut::<3>().0.iter_mut().enumerate() {
                 let old_lum = luminance[i];
                 let new_lum = ((old_lum - hmin) / range).clamp(0.0, 1.0);
                 apply_luminance_ratio(rgb, old_lum, new_lum);
@@ -178,13 +180,15 @@ impl EnhanceContrast {
         // Color-Safe Normalization (Global stretch to 1.0 based on max brightness)
         if self.normalize {
             let max_lum = slice
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .map(|rgb| 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2])
                 .fold(0.0f32, |a, b| a.max(b));
 
             if max_lum > 1e-6 && max_lum < 1.0 {
                 let ratio = 1.0 / max_lum;
-                for rgb in slice.chunks_exact_mut(3) {
+                for rgb in slice.as_chunks_mut::<3>().0 {
                     rgb[0] = (rgb[0] * ratio).clamp(0.0, 1.0);
                     rgb[1] = (rgb[1] * ratio).clamp(0.0, 1.0);
                     rgb[2] = (rgb[2] * ratio).clamp(0.0, 1.0);
@@ -580,7 +584,9 @@ mod tests {
         if let ImageContainer::F32Rgb(output) = ctx.image.as_ref() {
             let pixels = output.as_slice();
             let max_lum = pixels
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .map(|rgb| 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2])
                 .fold(0.0f32, f32::max);
             assert!(

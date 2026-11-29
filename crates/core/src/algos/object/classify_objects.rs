@@ -30,6 +30,8 @@ use evanalyzer_cfg::settings::pipeline_command_settings::ClassifyObjectsSettings
 use log::{debug, info, warn};
 use macros::CommandsMeta;
 
+// The variant names are the file format's (serde), all on "…Match".
+#[allow(clippy::enum_variant_names)]
 #[derive(CommandsMeta)]
 pub enum ClassifyMatchHandling {
     #[cmdsmeta(display_name = "Add class on match", visibility = Advanced)]

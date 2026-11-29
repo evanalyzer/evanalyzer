@@ -84,7 +84,7 @@ pub fn png(
 
     // Straight (not premultiplied) RGBA for the PNG, in place: no second
     // picture in RAM.
-    for pixel in pixmap.data_mut().chunks_exact_mut(4) {
+    for pixel in pixmap.data_mut().as_chunks_mut::<4>().0 {
         let alpha = u32::from(pixel[3]);
         if alpha != 0 && alpha != 255 {
             for channel in &mut pixel[..3] {

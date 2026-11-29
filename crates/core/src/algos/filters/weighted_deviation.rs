@@ -210,17 +210,14 @@ mod tests {
         // Either compute correctly (self-heal to F32Gray) or fail loudly -
         // never silently succeed while handing the pipeline back a stale
         // F32Rgb buffer instead of a deviation map.
-        match result {
-            Ok(()) => {
-                assert!(
-                    matches!(ctx.image.as_ref(), ImageContainer::F32Gray(_)),
-                    "WeightedDeviation reported success but left ctx.image as {:?} \
-                     instead of the computed F32Gray deviation map - the stale RGB \
-                     scratch buffer leaked through unnoticed",
-                    ctx.image
-                );
-            }
-            Err(_) => {} // Loud failure is an acceptable outcome too.
+        if let Ok(()) = result {
+            assert!(
+                matches!(ctx.image.as_ref(), ImageContainer::F32Gray(_)),
+                "WeightedDeviation reported success but left ctx.image as {:?} \
+                 instead of the computed F32Gray deviation map - the stale RGB \
+                 scratch buffer leaked through unnoticed",
+                ctx.image
+            );
         }
         Ok(())
     }

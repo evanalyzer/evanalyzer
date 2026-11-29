@@ -153,7 +153,7 @@ impl ImageListExt for ImageList {
     fn iter_mut(&mut self) -> impl ExactSizeIterator<Item = (&PathBuf, &mut ImageEntry)> {
         Arc::make_mut(&mut self.0)
             .iter_mut()
-            .map(|(path, entry)| (&*path, Arc::make_mut(entry)))
+            .map(|(path, entry)| (path, Arc::make_mut(entry)))
     }
 
     fn into_index_map(self) -> IndexMap<PathBuf, ImageEntry> {

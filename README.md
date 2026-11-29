@@ -399,25 +399,9 @@ reviewed and listed per crate there.
 
 ### Licensing rules for contributors
 
-EVAnalyzer is a clean-room implementation: no GPL/LGPL/AGPL code, and new
-dependencies must be permissive (the only MPL-2.0 crates, `smartstring` via
-`rhai`, `option-ext` via `dirs`, and `buildid` / `colored` via `burn`, are
-reviewed per-crate exceptions).
-
-- **Algorithms come from papers.** Implement a method from its publication and
-  cite it (`CitationMetadata`); other tools may only serve as black boxes for
-  reference values or as documentation of a file/model format. Never read or
-  translate the code of GPL/AGPL projects (ImageJ's `AutoThresholder` is
-  Landini's GPL plugin, not public-domain ImageJ 1 code; Ultralytics YOLO is
-  AGPL; ilastik, QuPath, TrackMate and Fiji plugins are GPL).
-- **Ports from permissive code** (BSD, MIT, Apache, public domain) are allowed:
-  name the source in the file header and add its full license text to
-  `crates/gui/src/third_party_notices.json` (then regenerate
-  `THIRD-PARTY-NOTICES.txt`, see above).
-- **Test data** needs a license that allows redistribution and commercial use,
-  with its attribution in `crates/core/tests/README.md`. Not usable: BBBC035
-  and other Cell Tracking Challenge data (copying forbidden, commercial use
-  needs permission).
+EVAnalyzer is a clean-room implementation: no copyleft code, permissive
+dependencies only, and images, data and models that may be used
+commercially. The rules are in [CONTRIBUTING.md](CONTRIBUTING.md#licensing-rules-for-code-dependencies-and-data).
 
 ---
 
@@ -500,47 +484,10 @@ and in the GitHub signing keys. Existing releases stay valid.
 
 ## Contributing
 
-Contributions are welcome. Please open an issue first for larger changes, so
-we can agree on the direction. Then fork the repository, work on a branch and
-open a pull request.
-
+Contributions are welcome - see [CONTRIBUTING.md](CONTRIBUTING.md) for how to
+build and test, the licensing rules, commit messages and how to report bugs.
 Before your first pull request can be merged, you need to accept the
-[Contributor License Agreement](CLA.md). It transfers the rights in your
-contribution to the maintainer, so EVAnalyzer can stay available under both
-non-commercial and commercial licenses.
-
-### Commit messages
-
-Commit messages and pull request titles follow
-[Conventional Commits](https://www.conventionalcommits.org/). The
-`conventional-commits` workflow checks every pull request:
-
-```
-type(scope): description
-```
-
-- `scope` is optional, lowercase (`a-z`, `0-9`, `-`).
-- The description starts right after `": "`, is at most 100 characters and
-  doesn't end with a period.
-- A `!` before the colon (`feat(cfg)!: ...`) marks a breaking change; explain
-  it in a `BREAKING CHANGE:` footer.
-
-| Type | Use it for |
-|---|---|
-| `feat` | A new feature or a new user-visible capability |
-| `fix` | A bug fix, including results that were computed wrongly |
-| `perf` | A speed or memory improvement without changing behavior |
-| `refactor` | Restructured code without changing behavior or performance |
-| `test` | New or changed tests only |
-| `docs` | Documentation and comments only |
-| `build` | Build system, Cargo features, dependencies (`build(deps)`) |
-| `ci` | GitHub workflows and other CI configuration |
-| `style` | Formatting or visual polish without changing behavior |
-| `chore` | Maintenance that fits none of the above |
-| `revert` | Reverting an earlier commit |
-
-Common scopes are the crate or area a change is in: `core`, `gui`, `app`,
-`cfg`, `ai`, `cli`, `server`, `results`, `viewport`, `deps`, `release`.
+[Contributor License Agreement](CLA.md).
 
 ## License
 
@@ -551,12 +498,17 @@ commercial product or service - needs a separate license; please
 [open an issue](https://github.com/evanalyzer/evanalyzer/issues) or contact the
 maintainer.
 
+Contributions are accepted under the
+[EVAnalyzer Contributor License Agreement](CLA.md): contributors keep their
+copyright and grant the maintainer a license to publish their contributions
+under any terms, including commercial licenses. See
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
 Third-party components keep their own licenses (listed in the About dialog
 and in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt), which every release
 archive carries next to `LICENSE`).
-The image reader [scopeio](https://github.com/evanalyzer/scopeio) is AGPL-3.0
-with an exception that lets it be distributed with EVAnalyzer under
-EVAnalyzer's license.
+The image reader [scopeio](https://github.com/evanalyzer/scopeio) is by the same
+author and also licensed under the PolyForm Noncommercial License 1.0.0.
 
 ## Acknowledgements
 

@@ -413,7 +413,7 @@ mod tests {
         let lattice = rng.below(4) == 0;
         let step = 2 + rng.below(6);
         (0..count)
-            .filter_map(|i| {
+            .map(|i| {
                 let (x0, y0) = if lattice {
                     (
                         (i * step) % width,
@@ -430,7 +430,7 @@ mod tests {
                 }
                 mask.set(0, true);
                 let area = mask.count_ones();
-                Some(Object::new(ObjectInit {
+                Object::new(ObjectInit {
                     id: ObjectId(i as u128 + 1),
                     bbox: [
                         x0 as u32,
@@ -441,7 +441,7 @@ mod tests {
                     area,
                     mask_data: mask,
                     ..Default::default()
-                }))
+                })
             })
             .collect()
     }

@@ -27,3 +27,6 @@ gui = ["dep:evanalyzer_gui"]
 [[bin]]
 name = "evanalyzer"
 path = "src/main.rs"
+
+[lints]
+workspace = true

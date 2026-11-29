@@ -186,7 +186,7 @@ impl PipelinesController {
         Self {
             ui,
             app_state: app_state.clone(),
-            object_list_controller: object_list_controller,
+            object_list_controller,
             viewport_controller,
             template_controller,
             task_request: Arc::new((Mutex::new(None), Condvar::new())),
@@ -436,11 +436,11 @@ impl PipelinesController {
                     let state = ui.global::<PipelinesPanelState>();
                     let commands = state.get_active_commands();
                     for i in 0..commands.row_count() {
-                        if let Some(mut cmd) = commands.row_data(i) {
-                            if cmd.id == step_id {
-                                cmd.show_advanced = !cmd.show_advanced;
-                                commands.set_row_data(i, cmd);
-                            }
+                        if let Some(mut cmd) = commands.row_data(i)
+                            && cmd.id == step_id
+                        {
+                            cmd.show_advanced = !cmd.show_advanced;
+                            commands.set_row_data(i, cmd);
                         }
                     }
                     let pipeline_id = PipelineId(state.get_active_pipeline_id() as u32);
@@ -751,7 +751,7 @@ impl PipelinesController {
                             .pipelines
                             .iter()
                             .find(|p| p.id.0 == pipeline_id as u32)
-                            .and_then(|p| Some(p.name.clone()))
+                            .map(|p| p.name.clone())
                             .unwrap_or_else(|| format!("Pipeline {}", pipeline_id))
                     };
                     let Some(ui) = manager.ui.upgrade() else {
@@ -2560,8 +2560,8 @@ impl PipelinesController {
                         let mut old_field_names = Vec::new();
                         let mut old_fields_model = None;
                         for i in 0..params.row_count() {
-                            if let Some(p) = params.row_data(i) {
-                                if p.name.as_str() == group_name {
+                            if let Some(p) = params.row_data(i)
+                                && p.name.as_str() == group_name {
                                     if let Some(item) = p.group_items.row_data(idx) {
                                         let fields = item.fields.clone();
                                         old_field_names = (0..fields.row_count())
@@ -2573,7 +2573,6 @@ impl PipelinesController {
                                     }
                                     break;
                                 }
-                            }
                         }
 
                         if old_field_names != new_field_names {
@@ -2591,8 +2590,8 @@ impl PipelinesController {
                             .unwrap_or_default();
                         if let Some(fields) = old_fields_model {
                             for k in 0..fields.row_count() {
-                                if let Some(mut lp) = fields.row_data(k) {
-                                    if lp.name.as_str() == field_name {
+                                if let Some(mut lp) = fields.row_data(k)
+                                    && lp.name.as_str() == field_name {
                                         lp.value = new_param_value.clone().into();
                                         if let Some(options) = &new_options {
                                             lp.options = string_model(options);
@@ -2600,7 +2599,6 @@ impl PipelinesController {
                                         fields.set_row_data(k, lp);
                                         break;
                                     }
-                                }
                             }
                         }
                         // The Tuning panel's copy, if pinned.
@@ -2652,8 +2650,8 @@ impl PipelinesController {
                             .unwrap_or_default();
                         'patch: for list in [&params, &advanced_ui] {
                             for i in 0..list.row_count() {
-                                if let Some(mut p) = list.row_data(i) {
-                                    if p.name.as_str() == param_name {
+                                if let Some(mut p) = list.row_data(i)
+                                    && p.name.as_str() == param_name {
                                         p.value = new_param_value.clone().into();
                                         if let Some(options) = &new_options {
                                             p.options = string_model(options);
@@ -2696,7 +2694,6 @@ impl PipelinesController {
                                         list.set_row_data(i, p);
                                         break 'patch;
                                     }
-                                }
                             }
                         }
                         model.set_row_data(step_idx as usize, cmd);
@@ -4702,16 +4699,16 @@ impl PipelinesController {
         {
             let mut project = self.app_state.get_project_write();
             let mut removed_from: Option<evanalyzer_cfg::core_types::StepId> = None;
-            if let Some(steps) = self.shown_steps_mut(&mut project, pipeline_id) {
-                if let Some(step) = steps.get_mut(step_idx) {
-                    let step_id = step.id;
-                    if let Some(command) = step.command_mut() {
-                        if add {
-                            command.add_group_item(&param_name);
-                        } else if let Some(idx) = remove_idx {
-                            command.remove_group_item(&param_name, idx);
-                            removed_from = Some(step_id);
-                        }
+            if let Some(steps) = self.shown_steps_mut(&mut project, pipeline_id)
+                && let Some(step) = steps.get_mut(step_idx)
+            {
+                let step_id = step.id;
+                if let Some(command) = step.command_mut() {
+                    if add {
+                        command.add_group_item(&param_name);
+                    } else if let Some(idx) = remove_idx {
+                        command.remove_group_item(&param_name, idx);
+                        removed_from = Some(step_id);
                     }
                 }
             }
@@ -6218,13 +6215,13 @@ impl PipelinesController {
                 // Keep the pipeline tab's step counts in sync
                 let pipelines = state.get_pipelines();
                 for i in 0..pipelines.row_count() {
-                    if let Some(mut p) = pipelines.row_data(i) {
-                        if p.id == pid {
-                            p.total_step_count = total_steps_count;
-                            p.enabled_step_count = enabled_steps_count;
-                            pipelines.set_row_data(i, p);
-                            break;
-                        }
+                    if let Some(mut p) = pipelines.row_data(i)
+                        && p.id == pid
+                    {
+                        p.total_step_count = total_steps_count;
+                        p.enabled_step_count = enabled_steps_count;
+                        pipelines.set_row_data(i, p);
+                        break;
                     }
                 }
                 state.set_total_enabled_steps(total_enabled_across_all);
@@ -6924,7 +6921,8 @@ fn to_command_def_in(m: &CommandMeta, section: CommandCategory) -> CommandDef {
 
 fn to_command_def(m: &CommandMeta) -> CommandDef {
     let cat = step_category(m.category);
-    let detail = CommandDef {
+
+    CommandDef {
         id: m.id,
         name: m.name.into(),
         summary: m.summary.into(),
@@ -6941,8 +6939,7 @@ fn to_command_def(m: &CommandMeta) -> CommandDef {
         citations: ModelRc::default(),
         ram: "".into(),
         also: "".into(),
-    };
-    detail
+    }
 }
 
 /// What `command` (its defaults) takes in RAM on the analysis tiles of an
@@ -7742,7 +7739,7 @@ fn source_kind(source: &ImageAddress) -> &'static str {
 /// Scratchpad / None).
 fn source_index(source: &ImageAddress) -> i32 {
     match source {
-        ImageAddress::Channel(c) => *c as i32,
+        ImageAddress::Channel(c) => *c,
         ImageAddress::Memory(
             MemoryId::PipelineContext(s) | MemoryId::ProjectCache(s) | MemoryId::ModuleContext(s),
         ) => *s as i32,
@@ -8771,7 +8768,8 @@ mod tests {
         ui.global::<GlobalAppState>()
             .set_active_dialog(DialogType::CommandSelectionDialog);
 
-        for (detail, author_text) in [(module, "Ada · Lab")] {
+        {
+            let (detail, author_text) = (module, "Ada · Lab");
             let created_text = format!("Created {}", detail.creation_time);
             let picker = ui.global::<CommandPickerState>();
             picker.set_detail(detail);
@@ -11626,7 +11624,8 @@ mod tests {
         // All of a module's actions (its values, view, edit in place or
         // for all uses) are in the card's ⋯ menu ("Step actions"), none on
         // the card itself.
-        for label in ["Step actions"] {
+        {
+            let label = "Step actions";
             fits(label);
         }
         // What a step does is in ⋯ › About, not an ⓘ on every row.

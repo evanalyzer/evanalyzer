@@ -108,7 +108,7 @@ mod tests {
     #[test]
     fn test_blur_execution() {
         // 1. Create a simple 5x5 grayscale image with a white dot in the middle
-        let mut image_data = vec![0.0f32; 25];
+        let mut image_data = [0.0f32; 25];
         image_data[12] = 1.0; // Central pixel is white
         let input_img = Image::<f32, 1>::new(
             ImageSize {
@@ -221,7 +221,7 @@ mod tests {
     #[test]
     fn test_blur_format_mismatch_error() {
         // Create a 5x5 U32 image (Unsupported type for Gaussian Blur)
-        let image_data = vec![0u32; 25];
+        let image_data = [0u32; 25];
         let input_img = Image::<u32, 1>::new(
             ImageSize {
                 width: 5,

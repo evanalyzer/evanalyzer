@@ -166,8 +166,10 @@ mod tests {
     fn project(roles: &[(&str, Option<TrainingRole>)]) -> ProjectSettings {
         let mut project = ProjectSettings::default();
         for (name, role) in roles {
-            let mut entry = ImageEntry::default();
-            entry.rel_path = PathBuf::from(name);
+            let mut entry = ImageEntry {
+                rel_path: PathBuf::from(name),
+                ..Default::default()
+            };
             entry.review.training = *role;
             project.images.list.insert(PathBuf::from(name), entry);
         }

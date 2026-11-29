@@ -724,7 +724,7 @@ const LEVELS: f32 = 65535.0;
 fn level(v: f32) -> Option<usize> {
     (0.0..=1.0)
         .contains(&v)
-        .then(|| (v * LEVELS + 0.5) as usize)
+        .then_some((v * LEVELS + 0.5) as usize)
 }
 
 impl DenseRanks {

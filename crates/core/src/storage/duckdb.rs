@@ -2686,8 +2686,10 @@ mod tests {
             },
         )
         .unwrap();
-        let mut cache = GlobalPipelineCache::default();
-        cache.image_rel_path = PathBuf::from("a.tif");
+        let mut cache = GlobalPipelineCache {
+            image_rel_path: PathBuf::from("a.tif"),
+            ..Default::default()
+        };
         cache.image_meta.nr_of_bits = 8;
         cache
             .object_cache
@@ -2726,8 +2728,10 @@ mod tests {
     }
 
     fn cache_with_objects(image: &str, count: u128) -> GlobalPipelineCache {
-        let mut cache = GlobalPipelineCache::default();
-        cache.image_rel_path = PathBuf::from(image);
+        let mut cache = GlobalPipelineCache {
+            image_rel_path: PathBuf::from(image),
+            ..Default::default()
+        };
         cache.image_meta.nr_of_bits = 8;
         for id in 1..=count {
             cache
@@ -3431,8 +3435,10 @@ mod tests {
             ..Default::default()
         };
         exporter.export(&a).unwrap();
-        let mut b = GlobalPipelineCache::default();
-        b.image_rel_path = PathBuf::from("b.tif");
+        let mut b = GlobalPipelineCache {
+            image_rel_path: PathBuf::from("b.tif"),
+            ..Default::default()
+        };
         b.image_meta.nr_of_bits = 8;
         b.object_cache
             .insert(ObjectId(3), object_in_classes(3, &[1]));
@@ -3613,8 +3619,10 @@ mod tests {
             },
         )
         .unwrap();
-        let mut cache = GlobalPipelineCache::default();
-        cache.image_rel_path = PathBuf::from("a.tif");
+        let mut cache = GlobalPipelineCache {
+            image_rel_path: PathBuf::from("a.tif"),
+            ..Default::default()
+        };
         cache.image_meta.nr_of_bits = 8; // gray value = 0..1 value * 255
         let mut object = object_in_classes(1, &[4]);
         // Channels 0 and 2 measured, channel 1 not; channel 2 without its
@@ -3695,8 +3703,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("results.evadb");
         let exporter = test_exporter(&path);
-        let mut cache = GlobalPipelineCache::default();
-        cache.image_rel_path = PathBuf::from("a.tif");
+        let mut cache = GlobalPipelineCache {
+            image_rel_path: PathBuf::from("a.tif"),
+            ..Default::default()
+        };
         let mut spot = object_in_classes(1, &[5]);
         spot.set_parent(ObjectClass::Global(3), Some(ObjectId(2)));
         spot.set_parent(ObjectClass::Global(9), Some(ObjectId(3)));
@@ -3768,8 +3778,10 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("results.evadb");
             let exporter = test_exporter(&path).with_masks(store);
-            let mut cache = GlobalPipelineCache::default();
-            cache.image_rel_path = PathBuf::from("a.tif");
+            let mut cache = GlobalPipelineCache {
+                image_rel_path: PathBuf::from("a.tif"),
+                ..Default::default()
+            };
             cache.object_cache.insert(ObjectId(1), ring());
             exporter.export(&cache).unwrap();
             let conn = shared_connection(&path).unwrap();
@@ -3794,8 +3806,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("results.evadb");
         let exporter = test_exporter(&path);
-        let mut cache = GlobalPipelineCache::default();
-        cache.image_rel_path = PathBuf::from("a.tif");
+        let mut cache = GlobalPipelineCache {
+            image_rel_path: PathBuf::from("a.tif"),
+            ..Default::default()
+        };
         // An L: a full first column and a full last row of a 4×4 box.
         let mut mask = bitvec::vec::BitVec::<u64, bitvec::order::Lsb0>::repeat(false, 16);
         for i in 0..4 {
@@ -3870,8 +3884,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("results.evadb");
         let exporter = test_exporter(&path);
-        let mut cache = GlobalPipelineCache::default();
-        cache.image_rel_path = PathBuf::from("a.tif");
+        let mut cache = GlobalPipelineCache {
+            image_rel_path: PathBuf::from("a.tif"),
+            ..Default::default()
+        };
         cache.image_meta.nr_of_bits = 8;
         cache.image_meta.pixel_sizes = crate::image::PixelSizes {
             px_size_x: 100.0,
@@ -3977,8 +3993,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("results.evadb");
         let exporter = test_exporter(&path);
-        let mut cache = GlobalPipelineCache::default();
-        cache.image_rel_path = PathBuf::from("a.tif");
+        let mut cache = GlobalPipelineCache {
+            image_rel_path: PathBuf::from("a.tif"),
+            ..Default::default()
+        };
         cache.image_meta.nr_of_bits = 8;
         let mut object = frame_object(1, 1, 0);
         object.plane.z = 2;
@@ -4234,8 +4252,10 @@ mod tests {
             ("b.tif", vec![frame_object(3, 1, 1), frame_object(4, 2, 0)]),
             ("a.tif", vec![frame_object(1, 1, 1), frame_object(2, 1, 0)]),
         ] {
-            let mut cache = GlobalPipelineCache::default();
-            cache.image_rel_path = PathBuf::from(image);
+            let mut cache = GlobalPipelineCache {
+                image_rel_path: PathBuf::from(image),
+                ..Default::default()
+            };
             cache.image_meta.nr_of_bits = 8;
             for object in objects {
                 cache.object_cache.insert(object.id.clone(), object);
@@ -4311,8 +4331,10 @@ mod tests {
             ("b.tif", vec![frame_object(3, 1, 0)]),
             ("a.tif", vec![frame_object(1, 1, 0), frame_object(2, 2, 0)]),
         ] {
-            let mut cache = GlobalPipelineCache::default();
-            cache.image_rel_path = PathBuf::from(image);
+            let mut cache = GlobalPipelineCache {
+                image_rel_path: PathBuf::from(image),
+                ..Default::default()
+            };
             cache.image_meta.nr_of_bits = 8;
             for object in objects {
                 cache.object_cache.insert(object.id.clone(), object);
@@ -4393,8 +4415,10 @@ mod tests {
         drop(conn);
 
         let exporter = DuckDbExporter::open_existing(&path).unwrap();
-        let mut cache = GlobalPipelineCache::default();
-        cache.image_rel_path = PathBuf::from("a.tif");
+        let mut cache = GlobalPipelineCache {
+            image_rel_path: PathBuf::from("a.tif"),
+            ..Default::default()
+        };
         cache.image_meta.nr_of_bits = 8;
         let object = frame_object(1, 1, 0);
         cache.object_cache.insert(object.id.clone(), object);

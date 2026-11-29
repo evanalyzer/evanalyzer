@@ -206,13 +206,15 @@ mod tests {
 
     #[test]
     fn settings_written_and_read_back_are_the_same() {
-        let mut settings = DeepLearningSettings::default();
-        settings.classes = DeepLearningClassSettings {
-            objects: ObjectClass::Global(1),
-            area: Some(ObjectClass::Global(2)),
-            validation: Some(ObjectClass::Global(3)),
+        let mut settings = DeepLearningSettings {
+            classes: DeepLearningClassSettings {
+                objects: ObjectClass::Global(1),
+                area: Some(ObjectClass::Global(2)),
+                validation: Some(ObjectClass::Global(3)),
+            },
+            channels: vec![0, 4],
+            ..Default::default()
         };
-        settings.channels = vec![0, 4];
         settings.training.validation = ValidationSettings::Areas;
         let json = serde_json::to_string(&settings).unwrap();
         let back: DeepLearningSettings = serde_json::from_str(&json).unwrap();

@@ -167,12 +167,11 @@ pub(crate) fn referenced_commands(source: &str) -> Vec<String> {
             let len = rest
                 .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
                 .unwrap_or(rest.len());
-            if &rest[..len] == "run" {
-                if let Some(name) = literal_first_argument(&rest[len..]) {
-                    if !found.iter().any(|f| f == name) {
-                        found.push(name.to_string());
-                    }
-                }
+            if &rest[..len] == "run"
+                && let Some(name) = literal_first_argument(&rest[len..])
+                && !found.iter().any(|f| f == name)
+            {
+                found.push(name.to_string());
             }
             i += len;
         } else {
@@ -754,7 +753,7 @@ mod tests {
     }
 
     fn host() -> ScriptHost {
-        let mut data = vec![0.0f32; 49];
+        let mut data = [0.0f32; 49];
         data[24] = 1.0;
         let image = Image::<f32, 1>::new(
             ImageSize {

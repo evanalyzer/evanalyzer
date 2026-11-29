@@ -233,7 +233,7 @@ impl ConnectedComponents {
         }
     }
 
-    fn find_root(&self, parent: &mut Vec<u32>, mut i: u32) -> u32 {
+    fn find_root(&self, parent: &mut [u32], mut i: u32) -> u32 {
         while parent[i as usize] != i {
             parent[i as usize] = parent[parent[i as usize] as usize]; // Path compression
             i = parent[i as usize];
@@ -241,7 +241,7 @@ impl ConnectedComponents {
         i
     }
 
-    fn union_roots(&self, parent: &mut Vec<u32>, i: u32, j: u32) {
+    fn union_roots(&self, parent: &mut [u32], i: u32, j: u32) {
         let root_i = self.find_root(parent, i);
         let root_j = self.find_root(parent, j);
         if root_i != root_j {
@@ -345,8 +345,8 @@ mod tests {
             width: 12,
             height: 12,
         };
-        let mut data = vec![0u32; (size.width * size.height) as usize];
-        let w = size.width as usize;
+        let mut data = vec![0u32; size.width * size.height];
+        let w = size.width;
 
         // --- 1. U-Shape (Equivalence / Merger Test) ---
         // Two vertical legs connected by a horizontal bar at the bottom
@@ -453,7 +453,7 @@ mod tests {
             height: 10,
         };
         let mut data = vec![0u32; 100];
-        let w = size.width as usize;
+        let w = size.width;
 
         // --- 1. Create two touching objects with DIFFERENT labels ---
         // Object A (Label 1) - A 2x2 square
@@ -520,7 +520,7 @@ mod tests {
             height: 10,
         };
         let mut data = vec![0u32; 100];
-        let w = size.width as usize;
+        let w = size.width;
 
         // Small object (1 px) - discovered first by the raster scan, so it
         // would normally receive the lowest ID.

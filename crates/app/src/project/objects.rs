@@ -124,10 +124,10 @@ impl ProjectWithRuntime {
     /// * `id` - The ObjectId of the object to modify
     /// * `object_class` - The ObjectClass to add to the object
     pub fn add_class_to_object(&mut self, id: ObjectId, object_class: ObjectClass) {
-        if let Some(series) = self.get_selected_image_series_mut() {
-            if let Some(object) = series.objects.iter_mut().find(|object| object.id == id) {
-                object.add_object_class(object_class);
-            }
+        if let Some(series) = self.get_selected_image_series_mut()
+            && let Some(object) = series.objects.iter_mut().find(|object| object.id == id)
+        {
+            object.add_object_class(object_class);
         }
     }
 
@@ -140,11 +140,11 @@ impl ProjectWithRuntime {
     /// * `id` - The ObjectId of the object to modify
     /// * `object_class` - The ObjectClass to add to the object
     pub fn replace_classes_of_object(&mut self, id: ObjectId, object_class: ObjectClass) {
-        if let Some(series) = self.get_selected_image_series_mut() {
-            if let Some(object) = series.objects.iter_mut().find(|object| object.id == id) {
-                object.remove_all_object_classes();
-                object.add_object_class(object_class);
-            }
+        if let Some(series) = self.get_selected_image_series_mut()
+            && let Some(object) = series.objects.iter_mut().find(|object| object.id == id)
+        {
+            object.remove_all_object_classes();
+            object.add_object_class(object_class);
         }
     }
 
@@ -157,10 +157,10 @@ impl ProjectWithRuntime {
     /// * `id` - The ObjectId of the object to modify
     /// * `object_class` - The ObjectClass to remove from the object
     pub fn remove_class_from_object(&mut self, id: ObjectId, object_class: &ObjectClass) {
-        if let Some(series) = self.get_selected_image_series_mut() {
-            if let Some(object) = series.objects.iter_mut().find(|object| object.id == id) {
-                object.remove_object_class(object_class);
-            }
+        if let Some(series) = self.get_selected_image_series_mut()
+            && let Some(object) = series.objects.iter_mut().find(|object| object.id == id)
+        {
+            object.remove_object_class(object_class);
         }
     }
 
@@ -212,7 +212,7 @@ impl ProjectWithRuntime {
                     (x_start + width) as u32,
                     (y_start + height) as u32,
                 ],
-                mask_data: mask_data,
+                mask_data,
                 segmentation_class: SegmentationClass(1),
                 object_class: object_class_set_from_u32!(1),
                 area: 31415,
@@ -266,7 +266,7 @@ mod tests {
         let width = 4usize;
         let height = 3usize;
         let mut mask_data = BitVec::<u64, Lsb0>::repeat(false, width * height);
-        mask_data.set(1 * width + 1, true);
+        mask_data.set(width + 1, true);
         ObjectMetricSettings {
             bbox: [10, 20, 13, 22],
             mask_data,

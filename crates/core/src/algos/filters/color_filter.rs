@@ -137,8 +137,8 @@ impl ImageAlgorithm for ColorFilterCommand {
         {
             ctx.scratch_pad = Arc::new(ImageContainer::F32Gray(ManagedImage {
                 data: Image::<f32, 1>::filled(input.size(), 0.0),
-                tile_offset: input.tile_offset.clone(),
-                plane: input.plane.clone(),
+                tile_offset: input.tile_offset,
+                plane: input.plane,
                 dimensionality: input.dimensionality,
             }));
         }

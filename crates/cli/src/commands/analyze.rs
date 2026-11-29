@@ -781,34 +781,36 @@ mod tests {
             enabled: true,
             content: StepContent::Command(command),
         };
-        let mut settings = ProjectSettings::default();
-        settings.pipelines = vec![PipelineSettings {
-            id: PipelineId(1),
-            name: "Varroa detection".to_string(),
-            description: None,
-            image_source: ImageAddress::Channel(0),
-            enabled: true,
-            steps: vec![
-                step(
-                    1,
-                    PipelineCommand::Threshold(ThresholdSettings {
-                        id: String::new(),
-                        thresholds: vec![ThresholdEntrySettings {
-                            segmentation_class: SegmentationClass(1),
-                            ..Default::default()
-                        }],
-                    }),
-                ),
-                step(
-                    2,
-                    PipelineCommand::ConnectedComponents(ConnectedComponentsSettings::default()),
-                ),
-                step(
-                    3,
-                    PipelineCommand::ExtractObjects(ExtractObjectsSettings::default()),
-                ),
-            ],
-        }];
+        let settings = ProjectSettings {
+            pipelines: vec![PipelineSettings {
+                id: PipelineId(1),
+                name: "Varroa detection".to_string(),
+                description: None,
+                image_source: ImageAddress::Channel(0),
+                enabled: true,
+                steps: vec![
+                    step(
+                        1,
+                        PipelineCommand::Threshold(ThresholdSettings {
+                            id: String::new(),
+                            thresholds: vec![ThresholdEntrySettings {
+                                segmentation_class: SegmentationClass(1),
+                                ..Default::default()
+                            }],
+                        }),
+                    ),
+                    step(
+                        2,
+                        PipelineCommand::ConnectedComponents(ConnectedComponentsSettings::default()),
+                    ),
+                    step(
+                        3,
+                        PipelineCommand::ExtractObjects(ExtractObjectsSettings::default()),
+                    ),
+                ],
+            }],
+            ..Default::default()
+        };
         let file = TempProjectFile::new(&settings);
         let images_dir = file.path.parent().unwrap().join("images");
         std::fs::create_dir_all(&images_dir).unwrap();

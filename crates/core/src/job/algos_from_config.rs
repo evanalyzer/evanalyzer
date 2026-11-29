@@ -249,7 +249,7 @@ impl From<MathSubtractReferenceChannelFactorSettings> for Factor {
                 noise_factor: noise_factor.clamp(0.0, 100.0),
                 min_percentile: min_percentile.clamp(0.0, 100.0),
                 outlier_k: outlier_k.clamp(0.5, 100.0),
-                fit_offset: fit_offset,
+                fit_offset,
                 max_uncertainty: max_uncertainty.clamp(0.01, 10.0),
                 fallback: fallback.clamp(0.0, 1000.0),
                 min_value: min_value.clamp(0.0, 1000.0),
@@ -567,9 +567,7 @@ impl From<AiSegmentationPieceSizePieceSizeSettings> for PieceSize {
     fn from(_s: AiSegmentationPieceSizePieceSizeSettings) -> Self {
         match _s {
             AiSegmentationPieceSizePieceSizeSettings::Auto => PieceSize::Auto,
-            AiSegmentationPieceSizePieceSizeSettings::Fixed { side } => {
-                PieceSize::Fixed { side: side }
-            }
+            AiSegmentationPieceSizePieceSizeSettings::Fixed { side } => PieceSize::Fixed { side },
         }
     }
 }
@@ -666,7 +664,7 @@ impl From<ObjectGrowRegionsSmoothingSettings> for Smoothing {
             ObjectGrowRegionsSmoothingSettings::None => Smoothing::None,
             ObjectGrowRegionsSmoothingSettings::Gaussian { sigma, unit } => Smoothing::Gaussian {
                 sigma: sigma.clamp(0.1, 100.0),
-                unit: unit,
+                unit,
             },
         }
     }
@@ -682,7 +680,7 @@ impl From<FiltersIlluminationCorrectionSmoothingMethodSettings> for SmoothingMet
                 }
             }
             FiltersIlluminationCorrectionSmoothingMethodSettings::Median { radius } => {
-                SmoothingMethod::Median { radius: radius }
+                SmoothingMethod::Median { radius }
             }
             FiltersIlluminationCorrectionSmoothingMethodSettings::FitPolynomial => {
                 SmoothingMethod::FitPolynomial
@@ -696,7 +694,7 @@ impl From<AiSegmentationSpotnetSpotReferenceSettings> for SpotReference {
         match _s {
             AiSegmentationSpotnetSpotReferenceSettings::None => SpotReference::None,
             AiSegmentationSpotnetSpotReferenceSettings::Channel { channel } => {
-                SpotReference::Channel { channel: channel }
+                SpotReference::Channel { channel }
             }
         }
     }
@@ -752,12 +750,12 @@ impl From<ObjectGrowRegionsStopRuleSettings> for StopRule {
             ObjectGrowRegionsStopRuleSettings::Tolerance { tolerance, unit } => {
                 StopRule::Tolerance {
                     tolerance: tolerance.clamp(0.0, 65535.0),
-                    unit: unit,
+                    unit,
                 }
             }
             ObjectGrowRegionsStopRuleSettings::Threshold { level, unit } => StopRule::Threshold {
                 level: level.clamp(0.0, 65535.0),
-                unit: unit,
+                unit,
             },
             ObjectGrowRegionsStopRuleSettings::Noise { noise_factor } => StopRule::Noise {
                 noise_factor: noise_factor.clamp(0.0, 100.0),
@@ -773,7 +771,7 @@ impl From<MathSubtractReferenceChannelTargetSourceSettings> for TargetSource {
                 TargetSource::CurrentImage
             }
             MathSubtractReferenceChannelTargetSourceSettings::Channel { channel } => {
-                TargetSource::Channel { channel: channel }
+                TargetSource::Channel { channel }
             }
         }
     }
@@ -830,10 +828,10 @@ impl From<SegmentationThresholdThresholdMethodSettings> for ThresholdMethod {
                 averaging_method,
                 deviations_above_average,
             } => ThresholdMethod::RobustBackground {
-                lower_outlier_fraction: lower_outlier_fraction,
-                upper_outlier_fraction: upper_outlier_fraction,
+                lower_outlier_fraction,
+                upper_outlier_fraction,
                 averaging_method: Averaging::from(averaging_method),
-                deviations_above_average: deviations_above_average,
+                deviations_above_average,
             },
         }
     }
@@ -866,19 +864,19 @@ impl From<ObjectTransformObjectsTransformFunctionSettings> for TransformFunction
             ObjectTransformObjectsTransformFunctionSettings::SnapArea { extra_size, unit } => {
                 TransformFunction::SnapArea {
                     extra_size: extra_size.clamp(0.0, 65535.0),
-                    unit: unit,
+                    unit,
                 }
             }
             ObjectTransformObjectsTransformFunctionSettings::MinCircle { min_diameter, unit } => {
                 TransformFunction::MinCircle {
                     min_diameter: min_diameter.clamp(0.0, 65535.0),
-                    unit: unit,
+                    unit,
                 }
             }
             ObjectTransformObjectsTransformFunctionSettings::DrawCircle { diameter, unit } => {
                 TransformFunction::DrawCircle {
                     diameter: diameter.clamp(0.0, 65535.0),
-                    unit: unit,
+                    unit,
                 }
             }
             ObjectTransformObjectsTransformFunctionSettings::FittingEllipse { scale } => {
@@ -889,7 +887,7 @@ impl From<ObjectTransformObjectsTransformFunctionSettings> for TransformFunction
             ObjectTransformObjectsTransformFunctionSettings::Expand { margin, unit } => {
                 TransformFunction::Expand {
                     margin: margin.clamp(0.0, 65535.0),
-                    unit: unit,
+                    unit,
                 }
             }
             ObjectTransformObjectsTransformFunctionSettings::ExpandWithoutOverlap {
@@ -897,12 +895,12 @@ impl From<ObjectTransformObjectsTransformFunctionSettings> for TransformFunction
                 unit,
             } => TransformFunction::ExpandWithoutOverlap {
                 margin: margin.clamp(0.0, 65535.0),
-                unit: unit,
+                unit,
             },
             ObjectTransformObjectsTransformFunctionSettings::Shrink { margin, unit } => {
                 TransformFunction::Shrink {
                     margin: margin.clamp(0.0, 65535.0),
-                    unit: unit,
+                    unit,
                 }
             }
         }
@@ -951,12 +949,8 @@ impl From<AiObjectClassifierSettings> for AiObjectClassifier {
                 .into_iter()
                 .map(|v| v.into())
                 .collect(),
-            origin_segmentation: _s
-                .origin_segmentation
-                .into_iter()
-                .map(|v| v.into())
-                .collect(),
-            input_classes: _s.input_classes.into_iter().map(|v| v.into()).collect(),
+            origin_segmentation: _s.origin_segmentation,
+            input_classes: _s.input_classes,
             match_handling: AiClassifyMatchHandling::from(_s.match_handling),
             min_certainty: _s.min_certainty.clamp(0.0, 1.0),
         }
@@ -1011,12 +1005,8 @@ impl From<ClassificationMappingSettings> for ClassificationMapping {
 impl From<ClassifyObjectsSettings> for ClassifyObjects {
     fn from(_s: ClassifyObjectsSettings) -> Self {
         ClassifyObjects {
-            origin_segmentation: _s
-                .origin_segmentation
-                .into_iter()
-                .map(|v| v.into())
-                .collect(),
-            input_classes: _s.input_classes.into_iter().map(|v| v.into()).collect(),
+            origin_segmentation: _s.origin_segmentation,
+            input_classes: _s.input_classes,
             match_handling: ClassifyMatchHandling::from(_s.match_handling),
             output_class: _s.output_class,
             overlapping_with: _s.overlapping_with,
@@ -1043,16 +1033,16 @@ impl From<ClassifyObjectsSettings> for ClassifyObjects {
 impl From<ColocalizeObjectsSettings> for ColocalizeObjects {
     fn from(_s: ColocalizeObjectsSettings) -> Self {
         ColocalizeObjects {
-            classes_to_coloc: _s.classes_to_coloc.into_iter().map(|v| v.into()).collect(),
+            classes_to_coloc: _s.classes_to_coloc,
             all_combinations: _s.all_combinations,
-            exclude_classes: _s.exclude_classes.into_iter().map(|v| v.into()).collect(),
+            exclude_classes: _s.exclude_classes,
             min_coloc_size: _s.min_coloc_size,
             size_unit: _s.size_unit,
             multiplicity: ColocMultiplicity::from(_s.multiplicity),
             class_for_overlapping_areas: _s.class_for_overlapping_areas,
             mark_objects_of: _s.mark_objects_of,
             mark_as: _s.mark_as,
-            filter_classes: _s.filter_classes.into_iter().map(|v| v.into()).collect(),
+            filter_classes: _s.filter_classes,
         }
     }
 }
@@ -1323,7 +1313,7 @@ impl From<LaplacianOfGaussianSettings> for LaplacianOfGaussian {
 impl From<LoadAnnotatedObjectsSettings> for LoadAnnotatedObjects {
     fn from(_s: LoadAnnotatedObjectsSettings) -> Self {
         LoadAnnotatedObjects {
-            input_classes: _s.input_classes.into_iter().map(|v| v.into()).collect(),
+            input_classes: _s.input_classes,
             output_class: _s.output_class,
             keep_annotated_classes: _s.keep_annotated_classes,
             use_on: AnnotationUse::from(_s.use_on),
@@ -1518,11 +1508,7 @@ impl From<ObjectMathSettings> for ObjectMath {
             operation: ObjectSetOperation::from(_s.operation),
             input_class: _s.input_class,
             other_class: _s.other_class,
-            other_filter_classes: _s
-                .other_filter_classes
-                .into_iter()
-                .map(|v| v.into())
-                .collect(),
+            other_filter_classes: _s.other_filter_classes,
             size_unit: _s.size_unit,
             min_overlap_size: _s.min_overlap_size,
             output_class: _s.output_class,
@@ -1570,8 +1556,8 @@ impl From<RankFilterSettings> for RankFilter {
 impl From<RelateObjectsSettings> for RelateObjects {
     fn from(_s: RelateObjectsSettings) -> Self {
         RelateObjects {
-            child_classes: _s.child_classes.into_iter().map(|v| v.into()).collect(),
-            parent_classes: _s.parent_classes.into_iter().map(|v| v.into()).collect(),
+            child_classes: _s.child_classes,
+            parent_classes: _s.parent_classes,
             rule: RelateRule::from(_s.rule),
             remove_without_parent: _s.remove_without_parent,
         }
@@ -1600,7 +1586,7 @@ impl From<SaveImageSettings> for SaveImage {
 impl From<ScriptSettings> for Script {
     fn from(_s: ScriptSettings) -> Self {
         Script {
-            classes: _s.classes.into_iter().map(|v| v.into()).collect(),
+            classes: _s.classes,
             source: _s.source,
             values: _s.values,
         }
@@ -1845,17 +1831,9 @@ impl From<VoronoiSettings> for Voronoi {
     fn from(_s: VoronoiSettings) -> Self {
         Voronoi {
             centers: _s.centers,
-            center_filter_classes: _s
-                .center_filter_classes
-                .into_iter()
-                .map(|v| v.into())
-                .collect(),
+            center_filter_classes: _s.center_filter_classes,
             mask: _s.mask,
-            mask_filter_classes: _s
-                .mask_filter_classes
-                .into_iter()
-                .map(|v| v.into())
-                .collect(),
+            mask_filter_classes: _s.mask_filter_classes,
             output_class: _s.output_class,
             unit: _s.unit,
             max_radius: _s.max_radius,

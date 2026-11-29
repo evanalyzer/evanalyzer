@@ -42,8 +42,10 @@ fn pipeline(id: u32, name: &str, steps: Vec<PipelineStepSettings>) -> PipelineSe
 
 /// A valid project with two pipelines, as written on save.
 fn valid_project() -> Value {
-    let mut project = ProjectSettings::default();
-    project.schema_version = CURRENT_PROJECT_SCHEMA_VERSION;
+    let mut project = ProjectSettings {
+        schema_version: CURRENT_PROJECT_SCHEMA_VERSION,
+        ..Default::default()
+    };
     project.pipelines.push(pipeline(
         1,
         "Nuclei",

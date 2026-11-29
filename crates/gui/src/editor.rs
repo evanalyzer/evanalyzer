@@ -23,6 +23,7 @@ use crate::{
         viewport_object_controller::ViewPortObjectController,
     },
 };
+use std::rc::Rc;
 use std::sync::Arc;
 
 pub mod ai_learning_controller;
@@ -75,7 +76,7 @@ pub struct Editor {
     image_list_controller: Arc<images_list_controller::ImagesListController>,
     project_controller: Arc<project_controller::ProjectController>,
     histogram_controller: Arc<histogram_controller::HistogramController>,
-    viewport_image_controller: Arc<viewport_image_controller::ViewportImageController>,
+    viewport_image_controller: Rc<viewport_image_controller::ViewportImageController>,
     viewport_object_controller: Arc<viewport_object_controller::ViewPortObjectController>,
     viewport_worker: Arc<viewport_worker::ViewportWorker>,
     image_meta_controller: Arc<ImageMetaController>,
@@ -211,7 +212,7 @@ impl Editor {
             template_controller.clone(),
         ));
 
-        let viewport_image_controller = Arc::new(ViewportImageController::new(
+        let viewport_image_controller = Rc::new(ViewportImageController::new(
             ui.clone(),
             app_state.clone(),
             viewport_controller.clone(),
@@ -309,7 +310,7 @@ impl Editor {
         }
     }
 
-    pub fn attach_callbacks(self: &Arc<Self>) {
+    pub fn attach_callbacks(self: &Rc<Self>) {
         self.image_list_controller.attach_callbacks();
         self.project_controller.attach_callbacks();
         self.start_page_controller.attach_callbacks();

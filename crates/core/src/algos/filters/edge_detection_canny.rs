@@ -92,7 +92,7 @@ impl ImageAlgorithm for EdgeDetectionCanny {
             crate::image::Image::filled(input.size(), 0.0);
         let mut grad_y: crate::image::Image<f32, 1> =
             crate::image::Image::filled(input.size(), 0.0);
-        spatial_gradient(&output, Some(&mut grad_x), Some(&mut grad_y))?;
+        spatial_gradient(output, Some(&mut grad_x), Some(&mut grad_y))?;
 
         let mut magnitude = vec![0.0f32; width * height];
         let mut direction = vec![0.0f32; width * height];

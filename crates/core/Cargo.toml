@@ -33,7 +33,6 @@ chrono = { workspace = true }
 sysinfo =  { workspace = true }
 postcard = { workspace = true }
 tempfile = { workspace = true }
-fast-uuid-v7 = { workspace = true }
 clru = { workspace = true }
 rhai = { workspace = true }
 
@@ -54,3 +53,6 @@ ignored = ["zune-core"]
 [lib]
 name = "evanalyzer_core"
 doctest = false
+
+[lints]
+workspace = true

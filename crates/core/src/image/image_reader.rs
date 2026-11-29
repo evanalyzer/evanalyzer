@@ -19,7 +19,7 @@ use log::debug;
 use rayon::prelude::*;
 use scopeio::{ChannelSelect, OutputSpec, OutputType, Region, RegionRequest};
 use std::ops::RangeInclusive;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -114,7 +114,7 @@ impl ImageReader {
     /// # Errors
     /// Returns an error if the path doesn't exist, scopeio doesn't recognize
     /// the file, or the format's own parsing fails.
-    pub fn new(path: &PathBuf, mode: ReadMode) -> Result<Self, InternalErrors> {
+    pub fn new(path: &Path, mode: ReadMode) -> Result<Self, InternalErrors> {
         if !path.exists() {
             return Err(InternalErrors::Io(format!(
                 "File '{}' does not exist",
@@ -149,12 +149,12 @@ impl ImageReader {
             inner,
             read_mode: mode,
             image_meta: Arc::new(image_meta),
-            current_path: path.clone(),
+            current_path: path.to_path_buf(),
         })
     }
 
     pub fn get_image_meta(&self) -> &ImageMeta {
-        return self.image_meta.as_ref();
+        self.image_meta.as_ref()
     }
 
     /// The file's own metadata of `series` that isn't mapped to
@@ -177,7 +177,7 @@ impl ImageReader {
     }
 
     pub fn get_current_image_path(&self) -> &PathBuf {
-        return &self.current_path;
+        &self.current_path
     }
 
     /// Reset pixel sizes to default
@@ -187,7 +187,7 @@ impl ImageReader {
         &self,
         series: &i32,
     ) -> Result<(f32, f32, f32), InternalErrors> {
-        if let Some(series_data) = self.image_meta.series.get(&series) {
+        if let Some(series_data) = self.image_meta.series.get(series) {
             return Ok((
                 series_data.pixel_sizes.px_size_x,
                 series_data.pixel_sizes.px_size_y,
@@ -632,14 +632,14 @@ impl ImageReader {
             });
         };
 
-        let last_z = series_info.nr_z_stacks.saturating_sub(1) as i32;
+        let last_z = series_info.nr_z_stacks.saturating_sub(1);
         let z_stack_range = match z_range {
             // Clamped like t and c: a plane kept from a deeper image (the
             // z setting is project wide) reads this image's last plane.
             Some(range) => (*range.start()).min(last_z)..=(*range.end()).min(last_z),
             None => {
                 // We convert this to an inclusive range so it matches the type above
-                0..=(series_info.nr_z_stacks.saturating_sub(1) as i32)
+                0..=series_info.nr_z_stacks.saturating_sub(1)
             }
         };
         // Only used by `ZProjection::TakeTheMiddle`, computed once up front.
@@ -647,7 +647,7 @@ impl ImageReader {
 
         let selected_channels: Vec<&i32> = c_stacks
             .iter()
-            .filter_map(|c_stack_to_read| {
+            .filter(|&c_stack_to_read| {
                 if c_stack_to_read >= &series_info.nr_c_stacks {
                     log::warn!(
                         "Channel {c_stack_to_read} was requested, but {} has only {} \
@@ -656,15 +656,15 @@ impl ImageReader {
                         series_info.nr_c_stacks,
                         series_info.nr_c_stacks - 1
                     );
-                    return None;
+                    return false;
                 }
                 if self.read_mode == ReadMode::Default
                     && pyramid_info.is_rgb
                     && c_stack_to_read > &0
                 {
-                    return None;
+                    return false;
                 }
-                Some(c_stack_to_read)
+                true
             })
             .collect();
 
@@ -680,7 +680,7 @@ impl ImageReader {
                 series,
                 resolution_idx,
                 &ImagePlane {
-                    z: z_stack_range.start().clone(),
+                    z: *z_stack_range.start(),
                     c: c_read,
                     t: t_read,
                 },
@@ -688,49 +688,50 @@ impl ImageReader {
             )?;
 
             // --- Z-PROJECTION LOGIC ---
-            if z_projection != ZProjection::None && !pyramid_info.is_rgb {
-                if let ImageContainer::F32Gray(mut gray_image) = image {
-                    for z in (z_stack_range.start() + 1)..=z_stack_range.end().clone() {
-                        let image_tmp = self.read_image_tile(
-                            series,
-                            resolution_idx,
-                            &ImagePlane {
-                                z,
-                                c: c_read,
-                                t: t_read,
-                            },
-                            image_tile,
-                        )?;
+            if z_projection != ZProjection::None
+                && !pyramid_info.is_rgb
+                && let ImageContainer::F32Gray(mut gray_image) = image
+            {
+                for z in (z_stack_range.start() + 1)..=*z_stack_range.end() {
+                    let image_tmp = self.read_image_tile(
+                        series,
+                        resolution_idx,
+                        &ImagePlane {
+                            z,
+                            c: c_read,
+                            t: t_read,
+                        },
+                        image_tile,
+                    )?;
 
-                        if let ImageContainer::F32Gray(image_tmp_gray) = image_tmp {
-                            let src = image_tmp_gray.as_slice();
-                            let dst = gray_image.as_slice_mut();
+                    if let ImageContainer::F32Gray(image_tmp_gray) = image_tmp {
+                        let src = image_tmp_gray.as_slice();
+                        let dst = gray_image.as_slice_mut();
 
-                            match z_projection {
-                                ZProjection::MaxIntensity => max_proj(dst, src),
-                                ZProjection::MinIntensity => min_proj(dst, src),
-                                ZProjection::AvgIntensity | ZProjection::SumIntensity => {
-                                    sum_proj(dst, src)
-                                }
-                                ZProjection::TakeTheMiddle => {
-                                    if z == z_stack_mid {
-                                        dst.copy_from_slice(src);
-                                    }
-                                }
-                                ZProjection::None => {}
+                        match z_projection {
+                            ZProjection::MaxIntensity => max_proj(dst, src),
+                            ZProjection::MinIntensity => min_proj(dst, src),
+                            ZProjection::AvgIntensity | ZProjection::SumIntensity => {
+                                sum_proj(dst, src)
                             }
+                            ZProjection::TakeTheMiddle => {
+                                if z == z_stack_mid {
+                                    dst.copy_from_slice(src);
+                                }
+                            }
+                            ZProjection::None => {}
                         }
                     }
-
-                    if z_projection == ZProjection::AvgIntensity {
-                        let n_inv = 1.0 / (series_info.nr_z_stacks) as f32;
-                        gray_image
-                            .as_slice_mut()
-                            .iter_mut()
-                            .for_each(|p| *p *= n_inv);
-                    }
-                    image = ImageContainer::F32Gray(gray_image);
                 }
+
+                if z_projection == ZProjection::AvgIntensity {
+                    let n_inv = 1.0 / (series_info.nr_z_stacks) as f32;
+                    gray_image
+                        .as_slice_mut()
+                        .iter_mut()
+                        .for_each(|p| *p *= n_inv);
+                }
+                image = ImageContainer::F32Gray(gray_image);
             }
 
             self.image_channel(series, *c_stack_to_read, pyramid_info.is_rgb, image)
@@ -818,15 +819,17 @@ mod tests {
                 .into_iter()
                 .map(|x| x as f32 / 255.0)
                 .collect();
-            return reference_data_f32;
+            reference_data_f32
         } else {
             if bits == 32 {
                 let read_raw_data_u32: Vec<i32> = reference_data_u8
-                    .chunks_exact(4) // Take 4 bytes at a time
+                    .as_chunks::<4>()
+                    .0
+                    .iter() // Take 4 bytes at a time
                     .map(|chunk| {
                         // Convert 4 bytes (u8) into a [u8; 4] array,
                         // then into an f32 using Native Endianness (usually Little Endian)
-                        i32::from_ne_bytes(chunk.try_into().unwrap())
+                        i32::from_ne_bytes(*chunk)
                     })
                     .collect();
 
@@ -834,14 +837,14 @@ mod tests {
                     .into_iter()
                     .map(|x| x as f32 / 1.0)
                     .collect();
-                return reference_data_f32;
+                reference_data_f32
             } else {
-                return vec![];
+                vec![]
             }
         }
     }
 
-    fn compare_data(wanted: &Vec<f32>, is_data: &[f32], epsilon: f32) {
+    fn compare_data(wanted: &[f32], is_data: &[f32], epsilon: f32) {
         for n in 0..wanted.len() {
             let actual = is_data.get(n).unwrap();
             let expected = wanted.get(n).unwrap();
@@ -865,11 +868,10 @@ mod tests {
         );
 
         let reader = ImageReader::new(
-            &concat!(
+            Path::new(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/tests/multi-channel-4D-series.ome.tif"
-            )
-            .into(),
+            )),
             ReadMode::Default,
         )
         .unwrap();
@@ -894,7 +896,7 @@ mod tests {
             match &*image_channel.image {
                 ImageContainer::F32Gray(image) => {
                     let slice = image.as_slice();
-                    compare_data(&reference_data_f32, &slice, 1e-6);
+                    compare_data(&reference_data_f32, slice, 1e-6);
                 }
                 ImageContainer::F32Rgb(_) => todo!(),
                 ImageContainer::U32(_) => todo!(),
@@ -910,11 +912,10 @@ mod tests {
         );
 
         let reader = ImageReader::new(
-            &concat!(
+            Path::new(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/tests/multi-channel-4D-series.ome.tif"
-            )
-            .into(),
+            )),
             ReadMode::Default,
         )
         .unwrap();
@@ -939,7 +940,7 @@ mod tests {
             match &*image_channel.image {
                 ImageContainer::F32Gray(image) => {
                     let slice = image.as_slice();
-                    compare_data(&reference_data_f32, &slice, 1e-6);
+                    compare_data(&reference_data_f32, slice, 1e-6);
                 }
                 ImageContainer::F32Rgb(_) => todo!(),
                 ImageContainer::U32(_) => todo!(),
@@ -950,11 +951,10 @@ mod tests {
     #[test]
     fn test_maximum_intensity_projection() {
         let reader = ImageReader::new(
-            &concat!(
+            Path::new(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/tests/multi-channel-4D-series.ome.tif"
-            )
-            .into(),
+            )),
             ReadMode::Default,
         )
         .unwrap();
@@ -987,7 +987,7 @@ mod tests {
             match &*image_channel.image {
                 ImageContainer::F32Gray(image) => {
                     let slice = image.as_slice();
-                    compare_data(&reference_data_f32, &slice, 1e-6);
+                    compare_data(&reference_data_f32, slice, 1e-6);
                 }
                 ImageContainer::F32Rgb(_) => todo!(),
                 ImageContainer::U32(_) => todo!(),
@@ -1009,7 +1009,7 @@ mod tests {
     #[test]
     fn a_plane_past_the_last_reads_the_last_plane() {
         let reader = ImageReader::new(&fixture_path(), ReadMode::SplitChannels).unwrap();
-        let last = reader.get_image_meta().series[&0].nr_z_stacks as i32 - 1;
+        let last = reader.get_image_meta().series[&0].nr_z_stacks - 1;
         let read = |z: i32| {
             reader
                 .read_image_tile_combined_parallel(
@@ -1180,7 +1180,7 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/multi-channel-4D-series.ome.tif"
         );
-        let reader = ImageReader::new(&path.into(), ReadMode::Default).unwrap();
+        let reader = ImageReader::new(std::path::Path::new(path), ReadMode::Default).unwrap();
         let tile = ImageTile::default();
         let channel = ImagePlane { z: 0, c: 1, t: 0 };
 
@@ -1220,7 +1220,7 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/multi-channel-4D-series.ome.tif"
         );
-        let reader = ImageReader::new(&path.into(), ReadMode::Default).unwrap();
+        let reader = ImageReader::new(std::path::Path::new(path), ReadMode::Default).unwrap();
         let planes = reader.get_image_meta().series[&0].nr_z_stacks;
         let read = |z| {
             reader.read_image_tile_volume(0, 0, &ImagePlane::default(), z, &ImageTile::default())
@@ -1236,7 +1236,7 @@ mod tests {
     #[ignore = "needs tests/3D/flybrain.tif (local only)"]
     fn the_fly_brain_sample_reads_as_an_rgb_volume() {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/3D/flybrain.tif");
-        let reader = ImageReader::new(&path.into(), ReadMode::Default).unwrap();
+        let reader = ImageReader::new(std::path::Path::new(path), ReadMode::Default).unwrap();
         let series = &reader.get_image_meta().series[&0];
         assert_eq!(series.nr_z_stacks, 57, "{series:?}");
         let started = std::time::Instant::now();
@@ -1269,7 +1269,7 @@ mod tests {
             height: 0,
         };
 
-        let reader = ImageReader::new(&path.into(), ReadMode::Default).unwrap();
+        let reader = ImageReader::new(std::path::Path::new(path), ReadMode::Default).unwrap();
 
         let nr_z_stacks = reader.get_image_meta().series[&0].nr_z_stacks;
         assert!(
@@ -1441,7 +1441,7 @@ mod tests {
         };
 
         // One reader, read sequentially and with every channel in parallel.
-        let reader = ImageReader::new(&path.into(), ReadMode::SplitChannels).unwrap();
+        let reader = ImageReader::new(std::path::Path::new(path), ReadMode::SplitChannels).unwrap();
         let mut sequential = reader
             .read_image_tile_combined(0, 0, ZProjection::MaxIntensity, &None, 0, None, &tile)
             .unwrap();
@@ -1490,11 +1490,10 @@ mod tests {
     #[test]
     fn test_minimum_intensity_projection() {
         let reader = ImageReader::new(
-            &concat!(
+            Path::new(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/tests/multi-channel-4D-series.ome.tif"
-            )
-            .into(),
+            )),
             ReadMode::Default,
         )
         .unwrap();
@@ -1527,7 +1526,7 @@ mod tests {
             match &*image_channel.image {
                 ImageContainer::F32Gray(image) => {
                     let slice = image.as_slice();
-                    compare_data(&reference_data_f32, &slice, 1e-6);
+                    compare_data(&reference_data_f32, slice, 1e-6);
                 }
                 ImageContainer::F32Rgb(_) => todo!(),
                 ImageContainer::U32(_) => todo!(),
@@ -1538,11 +1537,10 @@ mod tests {
     #[test]
     fn test_average_intensity_projection() {
         let reader = ImageReader::new(
-            &concat!(
+            Path::new(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/tests/multi-channel-4D-series.ome.tif"
-            )
-            .into(),
+            )),
             ReadMode::Default,
         )
         .unwrap();
@@ -1575,7 +1573,7 @@ mod tests {
             match &*image_channel.image {
                 ImageContainer::F32Gray(image) => {
                     let slice = image.as_slice();
-                    compare_data(&reference_data_f32, &slice, 1e-2);
+                    compare_data(&reference_data_f32, slice, 1e-2);
                 }
                 ImageContainer::F32Rgb(_) => todo!(),
                 ImageContainer::U32(_) => todo!(),
@@ -1766,7 +1764,8 @@ mod tests {
             .map(|_| {
                 let path = path.to_string();
                 thread::spawn(move || {
-                    let reader = ImageReader::new(&path.into(), ReadMode::Default).unwrap();
+                    let reader =
+                        ImageReader::new(std::path::Path::new(&path), ReadMode::Default).unwrap();
                     reader
                         .read_image_tile_combined(
                             0,

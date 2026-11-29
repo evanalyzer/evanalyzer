@@ -27,3 +27,6 @@ slint = { workspace = true, features = ["accessibility", "system-tray"] }
 
 [build-dependencies]
 slint-build = { workspace = true }
+
+[lints]
+workspace = true

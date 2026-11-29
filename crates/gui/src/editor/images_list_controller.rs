@@ -227,15 +227,15 @@ impl ImagesListController {
     pub(crate) fn open_new_image_from_rel_path(self: &Arc<Self>, rel_path: &PathBuf) {
         let absolute_path = {
             let project = self.app_state.get_project();
-            project.get_image_absolute_path_from_relative(&rel_path)
+            project.get_image_absolute_path_from_relative(rel_path)
         }; // read lock dropped before open_new_image acquires write lock
 
         if let Some(absolute_path) = absolute_path {
-            if let Some(act_image_path) = &self.app_state.get_project().tmp_settings.current_image {
-                if act_image_path == &absolute_path {
-                    debug!("Image still opened!");
-                    return;
-                }
+            if let Some(act_image_path) = &self.app_state.get_project().tmp_settings.current_image
+                && act_image_path == &absolute_path
+            {
+                debug!("Image still opened!");
+                return;
             }
             self.open_new_image(&absolute_path);
         } else {
@@ -307,7 +307,7 @@ impl ImagesListController {
         let image_root_dir_str = new_root.to_string_lossy().into_owned();
         self.app_state
             .get_project_write()
-            .change_images_root(&new_root);
+            .change_images_root(new_root);
         self.sync_image_list_to_slint(); // The list is now empty, we sync this to slint
 
         crate::helper::ui_thread::invoke_from_event_loop(move || {
@@ -362,7 +362,7 @@ impl ImagesListController {
         let result = self
             .app_state
             .get_project_write()
-            .select_new_images_root_with_check(self.app_state.backend().files(), &new_root);
+            .select_new_images_root_with_check(self.app_state.backend().files(), new_root);
 
         if result == SelectNewProjectRootAction::ImageNotFound {
             // Images not found, show the Missing image dialog
@@ -1009,8 +1009,7 @@ impl ImagesListController {
             let mut heads = slint_items.iter().filter(|row| row.folder).peekable();
             heads.peek().is_some() && heads.all(|row| row.collapsed)
         };
-        let any_marker =
-            marker_filter != 0 || images_guard.values().any(|entry| shows_filter_row(entry));
+        let any_marker = marker_filter != 0 || images_guard.values().any(shows_filter_row);
         let total_images = images_guard.0.len();
         let run_images = if by_groups {
             total_images
@@ -1604,7 +1603,7 @@ fn image_list_item(
             .into(),
         path: entry.rel_path.to_string_lossy().to_string().into(),
         image_dimension: dimension_text(entry).into(),
-        image_size: format!("{}", format_bytes(entry.file_size as f64)).into(),
+        image_size: format_bytes(entry.file_size as f64).to_string().into(),
         has_annotations: has_annotations(entry),
         state: image_state(&entry.rel_path, states, image_root),
         head: -1,

@@ -119,7 +119,7 @@ impl ImageAlgorithm for ImageMath {
             ImageAddress::Scratchpad => CacheAddress::Scratchpad,
             ImageAddress::Memory(memory_id) => CacheAddress::memory(memory_id, ctx.scope)?,
             ImageAddress::Channel(channel_idx) => {
-                CacheAddress::Channel((channel_idx, ctx.image_meta.image_tile_info.clone()))
+                CacheAddress::Channel((channel_idx, ctx.image_meta.image_tile_info))
             }
             ImageAddress::None => {
                 return Err(InternalErrors::InvalidArgument(
@@ -319,10 +319,9 @@ mod tests {
 
         // Mock secondary image in cache
         let second_image_address = CacheAddress::Memory(MemoryId::PipelineContext(1));
-        cache.image_cache.insert(
-            second_image_address.clone(),
-            Arc::new(create_test_gray(val2)),
-        );
+        cache
+            .image_cache
+            .insert(second_image_address, Arc::new(create_test_gray(val2)));
 
         let cmd = ImageMath {
             operand: op,
@@ -458,7 +457,7 @@ mod tests {
         let second_image_address = CacheAddress::Memory(MemoryId::PipelineContext(1));
         cache
             .image_cache
-            .insert(second_image_address.clone(), Arc::new(smaller_second));
+            .insert(second_image_address, Arc::new(smaller_second));
 
         let cmd = ImageMath {
             operand: Operand::Add,
@@ -576,7 +575,7 @@ mod tests {
         let second = rgb_ctx(0.5);
         let mut cache = GlobalPipelineCache::default();
         cache.image_cache.insert(
-            CacheAddress::Channel((2, ctx.image_meta.image_tile_info.clone())),
+            CacheAddress::Channel((2, ctx.image_meta.image_tile_info)),
             Arc::clone(&second.image),
         );
         ImageMath {

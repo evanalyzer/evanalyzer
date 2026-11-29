@@ -608,7 +608,7 @@ pub(crate) fn object_from_pixels(
     Object::new(ObjectInit {
         id: ObjectId::next(),
         segmentation_class: source.segmentation_class,
-        plane: source.plane.clone(),
+        plane: source.plane,
         dimensionality: source.dimensionality,
         bbox: [x0, y0, x1, y1],
         area: pixels.len(),

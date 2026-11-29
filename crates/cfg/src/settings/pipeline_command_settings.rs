@@ -253,6 +253,7 @@ pub enum MathLoadChannelChannelZProjectionSettings {
 
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Default)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+#[allow(clippy::enum_variant_names)]
 pub enum ObjectClassifyObjectsClassifyMatchHandlingSettings {
     #[default]
     #[serde(
@@ -3036,7 +3037,7 @@ fn _serde_default_pixelclassifier_min_certainty() -> f32 {
 ///
 /// Use a pixel classifier in place of a threshold step.
 /// Like a threshold, it is usually followed by a Connected Components step and then an Extract Objects step.
-#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone)]
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Default)]
 #[serde(default)]
 #[serde(rename_all = "camelCase")]
 pub struct PixelClassifierSettings {
@@ -3049,16 +3050,6 @@ pub struct PixelClassifierSettings {
     #[schemars(range(min = 0, max = 1))]
     #[serde(default = "_serde_default_pixelclassifier_min_certainty")]
     pub min_certainty: f32,
-}
-
-impl Default for PixelClassifierSettings {
-    fn default() -> Self {
-        Self {
-            model_path: PathBuf::default(),
-            segmentation_mapping: vec![],
-            min_certainty: 0.0f32,
-        }
-    }
 }
 
 /// Maps one class the model was trained to predict to a class ID meaningful
@@ -3370,7 +3361,7 @@ fn _serde_default_connectedcomponents_min_size() -> i32 {
 /// Identifies and labels discrete objects within a binary or multi-class image.
 ///
 /// [Preprocessing] -> [Segment/Threshold] -> [Fill Holes] -> [Connected Components] -> [Watershed] -> [Extract Objects]
-#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone)]
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Default)]
 #[serde(default)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectedComponentsSettings {
@@ -3386,12 +3377,6 @@ pub struct ConnectedComponentsSettings {
     #[schemars(description = "unit: px²")]
     #[serde(default = "_serde_default_connectedcomponents_min_size")]
     pub min_size: i32,
-}
-
-impl Default for ConnectedComponentsSettings {
-    fn default() -> Self {
-        Self { min_size: 0i32 }
-    }
 }
 
 /// Fills enclosed background holes in the segmentation map.

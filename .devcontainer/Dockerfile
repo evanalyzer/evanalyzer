@@ -25,7 +25,7 @@ RUN apt-get update && apt-get install -y \
 # with these tools in the image) get exactly what was reviewed, not the
 # newest upload of a crate.
 
-RUN rustup component add rustfmt llvm-tools-preview
+RUN rustup component add rustfmt clippy llvm-tools-preview
 RUN cargo install --locked cargo-llvm-cov --version 0.9.1
 RUN cargo install --locked cargo-audit --version 0.22.2
 RUN cargo install --locked cargo-auditable --version 0.7.7

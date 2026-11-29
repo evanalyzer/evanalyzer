@@ -314,7 +314,7 @@ fn stop_early(patience: Option<usize>, epoch: usize, best: Option<(usize, f32)>)
 fn check_params(params: &SpotNetTrainParams) -> Result<(), NnError> {
     params.common.check()?;
     params.normalization.check()?;
-    if !(params.sigma > 0.0) {
+    if params.sigma.is_nan() || params.sigma <= 0.0 {
         return Err(NnError::InvalidInput(
             "SpotNet training: sigma must be above 0".into(),
         ));
@@ -1195,7 +1195,7 @@ mod tests {
         labels.validation[0] = true;
         labels.validation[3 * 4 + 3] = true;
         assert_eq!(spots_inside(&labels, &labels.validation), 2);
-        assert_eq!(spots_inside(&labels, &vec![false; 16]), 0);
+        assert_eq!(spots_inside(&labels, &[false; 16]), 0);
     }
 
     #[test]

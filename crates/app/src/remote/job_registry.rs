@@ -413,9 +413,15 @@ fn done_reply(result: &Result<(), WireError>) -> Result<JobOutput, WireError> {
 }
 
 fn encode_reply(id: u64, reply: Reply, blobs: &[Vec<u8>]) -> Option<Vec<u8>> {
-    frame::encode(&ServerMsg::Reply { id, reply }, blobs)
-        .inspect_err(|e| log::error!("Could not encode job event: {e}"))
-        .ok()
+    frame::encode(
+        &ServerMsg::Reply {
+            id,
+            reply: Box::new(reply),
+        },
+        blobs,
+    )
+    .inspect_err(|e| log::error!("Could not encode job event: {e}"))
+    .ok()
 }
 
 /// A random id, short enough to type (`evanalyzer cli jobs attach --job <id>`).
@@ -508,7 +514,7 @@ mod tests {
             panic!("not a reply");
         };
         assert_eq!(id, request_id);
-        match reply {
+        match *reply {
             Reply::JobStarted { job_id, .. } => Got::Started(job_id),
             Reply::JobEvent(event) => Got::Event(describe(&event)),
             Reply::JobDone(result) => Got::Done(result.map(|_| ()).map_err(|e| e.text().into())),

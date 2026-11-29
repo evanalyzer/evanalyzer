@@ -470,8 +470,10 @@ mod tests {
             object(1, inner, MODULE),
             object(2, ObjectClass::Local(1), MODULE),
         ]);
-        let mut cache = GlobalPipelineCache::default();
-        cache.object_cache = objects;
+        let mut cache = GlobalPipelineCache {
+            object_cache: objects,
+            ..Default::default()
+        };
         let mut ctx = crate::pipeline::pipeline_context::PipelineContext::new_from_image_test(
             crate::image::Image::new(
                 crate::image::ImageSize {

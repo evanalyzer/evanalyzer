@@ -259,7 +259,7 @@ struct Source {
 
 impl Source {
     fn open(path: &Path, settings: &DrawnImages) -> Result<Self, InternalErrors> {
-        let reader = ImageReader::new(&path.to_path_buf(), ReadMode::Default)?;
+        let reader = ImageReader::new(path, ReadMode::Default)?;
         let meta = reader.get_image_meta();
         let (series, info) = meta
             .series

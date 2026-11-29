@@ -295,7 +295,7 @@ pub fn run(args: ViewArgs, backend: &dyn Backend) -> Result<(), InternalErrors> 
             limit: limit as i32,
             after: None,
         },
-        transpond_table: args.filter.transpond.unwrap_or_else(|| false),
+        transpond_table: args.filter.transpond.unwrap_or(false),
         sort: None,
     };
 
@@ -389,7 +389,7 @@ pub fn run_columns(args: ColumnsArgs, backend: &dyn Backend) -> Result<(), Inter
         return Ok(());
     }
 
-    println!("{:<28} {:<32} {}", "ID", "LABEL", "GROUP");
+    println!("{:<28} {:<32} GROUP", "ID", "LABEL");
     for entry in &columns {
         println!(
             "{:<28} {:<32} {}",

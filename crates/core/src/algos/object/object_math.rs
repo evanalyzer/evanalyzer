@@ -191,8 +191,7 @@ impl ImageAlgorithm for ObjectMath {
                 }
                 continue;
             }
-            let (segmentation_class, plane) =
-                (input_object.segmentation_class, input_object.plane.clone());
+            let (segmentation_class, plane) = (input_object.segmentation_class, input_object.plane);
 
             // Build the result as its own (not-yet-inserted) object so intensities can be
             // sampled against the *new* mask before mutating the cache - `cache` can't

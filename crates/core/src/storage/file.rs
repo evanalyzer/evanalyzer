@@ -425,8 +425,10 @@ mod tests {
         let exporter =
             CsvExporter::new(output_path.clone(), HashMap::new()).expect("exporter init failed");
 
-        let mut cache = GlobalPipelineCache::default();
-        cache.image_rel_path = PathBuf::from("test_image.tif");
+        let cache = GlobalPipelineCache {
+            image_rel_path: PathBuf::from("test_image.tif"),
+            ..Default::default()
+        };
 
         let result = exporter.export(&cache);
         assert!(result.is_ok(), "Export should succeed");
@@ -469,8 +471,10 @@ mod tests {
         let exporter =
             CsvExporter::new(output_path.clone(), HashMap::new()).expect("exporter init failed");
 
-        let mut cache_a = GlobalPipelineCache::default();
-        cache_a.image_rel_path = PathBuf::from("image_a.tif");
+        let mut cache_a = GlobalPipelineCache {
+            image_rel_path: PathBuf::from("image_a.tif"),
+            ..Default::default()
+        };
         let mut object_a = crate::object::Object::new(crate::object::ObjectInit {
             id: evanalyzer_cfg::core_types::ObjectId::next(),
             area: 10,
@@ -480,8 +484,10 @@ mod tests {
         object_a.plane.t = 0;
         cache_a.object_cache.insert(object_a.id.clone(), object_a);
 
-        let mut cache_b = GlobalPipelineCache::default();
-        cache_b.image_rel_path = PathBuf::from("image_b.tif");
+        let mut cache_b = GlobalPipelineCache {
+            image_rel_path: PathBuf::from("image_b.tif"),
+            ..Default::default()
+        };
         let mut object_b = crate::object::Object::new(crate::object::ObjectInit {
             id: evanalyzer_cfg::core_types::ObjectId::next(),
             area: 20,
@@ -532,8 +538,10 @@ mod tests {
 
         // First call: an object with intensities on channels 0 AND 1 -
         // establishes the header with both channels' columns.
-        let mut cache_a = GlobalPipelineCache::default();
-        cache_a.image_rel_path = PathBuf::from("image_a.tif");
+        let mut cache_a = GlobalPipelineCache {
+            image_rel_path: PathBuf::from("image_a.tif"),
+            ..Default::default()
+        };
         let mut object_a = crate::object::Object::new(crate::object::ObjectInit {
             id: evanalyzer_cfg::core_types::ObjectId::next(),
             area: 10,
@@ -548,8 +556,10 @@ mod tests {
         // this were (incorrectly) used to size the row instead of the
         // header's established channel set, this row would be 8 columns
         // short.
-        let mut cache_b = GlobalPipelineCache::default();
-        cache_b.image_rel_path = PathBuf::from("image_b.tif");
+        let mut cache_b = GlobalPipelineCache {
+            image_rel_path: PathBuf::from("image_b.tif"),
+            ..Default::default()
+        };
         let mut object_b = crate::object::Object::new(crate::object::ObjectInit {
             id: evanalyzer_cfg::core_types::ObjectId::next(),
             area: 20,
@@ -595,8 +605,10 @@ mod tests {
         let exporter =
             CsvExporter::new(output_path.clone(), class_names).expect("exporter init failed");
 
-        let mut cache = GlobalPipelineCache::default();
-        cache.image_rel_path = PathBuf::from("classes.tif");
+        let mut cache = GlobalPipelineCache {
+            image_rel_path: PathBuf::from("classes.tif"),
+            ..Default::default()
+        };
 
         let named_id = ObjectId::next();
         let named = crate::object::Object::new(crate::object::ObjectInit {
@@ -674,8 +686,10 @@ mod tests {
         let exporter =
             CsvExporter::new(output_path.clone(), class_names).expect("exporter init failed");
 
-        let mut cache = GlobalPipelineCache::default();
-        cache.image_rel_path = PathBuf::from("coloc.tif");
+        let mut cache = GlobalPipelineCache {
+            image_rel_path: PathBuf::from("coloc.tif"),
+            ..Default::default()
+        };
 
         let partner_a = ObjectId::next();
         let partner_b = ObjectId::next();
@@ -746,8 +760,10 @@ mod tests {
         let exporter =
             CsvExporter::new(output_path.clone(), HashMap::new()).expect("exporter init failed");
 
-        let mut cache = GlobalPipelineCache::default();
-        cache.image_rel_path = PathBuf::from("intensities.tif");
+        let mut cache = GlobalPipelineCache {
+            image_rel_path: PathBuf::from("intensities.tif"),
+            ..Default::default()
+        };
         // PipelineCache::default() sets nr_of_bits = 16 (see PipelineImageMeta's test Default impl).
         let bit_max = ((1u64 << 16) - 1) as f64;
 
@@ -785,8 +801,8 @@ mod tests {
 
         for (ch, intensity) in [(0, &ch0), (3, &ch3)] {
             let mean_normalized = intensity.sum_intensity / (area as f64).max(1.0);
-            let min_normalized = intensity.min_intensity as f64;
-            let max_normalized = intensity.max_intensity as f64;
+            let min_normalized = intensity.min_intensity;
+            let max_normalized = intensity.max_intensity;
 
             assert_eq!(
                 column(&headers, row, &format!("ch{ch}_integrated_density_gray")),
@@ -815,8 +831,10 @@ mod tests {
         // First, independent exporter instance creates the file and writes header + one row.
         let exporter_1 =
             CsvExporter::new(output_path.clone(), HashMap::new()).expect("exporter init failed");
-        let mut cache_a = GlobalPipelineCache::default();
-        cache_a.image_rel_path = PathBuf::from("image_a.tif");
+        let mut cache_a = GlobalPipelineCache {
+            image_rel_path: PathBuf::from("image_a.tif"),
+            ..Default::default()
+        };
         let object_a = crate::object::Object::new(crate::object::ObjectInit {
             id: ObjectId::next(),
             area: 10,
@@ -833,8 +851,10 @@ mod tests {
         // header as already written (header_written = output_path.exists()) and only append.
         let exporter_2 =
             CsvExporter::new(output_path.clone(), HashMap::new()).expect("exporter init failed");
-        let mut cache_b = GlobalPipelineCache::default();
-        cache_b.image_rel_path = PathBuf::from("image_b.tif");
+        let mut cache_b = GlobalPipelineCache {
+            image_rel_path: PathBuf::from("image_b.tif"),
+            ..Default::default()
+        };
         let object_b = crate::object::Object::new(crate::object::ObjectInit {
             id: ObjectId::next(),
             area: 20,
@@ -871,8 +891,10 @@ mod tests {
         let exporter =
             CsvExporter::new(output_path.clone(), HashMap::new()).expect("exporter init failed");
 
-        let mut cache = GlobalPipelineCache::default();
-        cache.image_rel_path = PathBuf::from("lineage.tif");
+        let mut cache = GlobalPipelineCache {
+            image_rel_path: PathBuf::from("lineage.tif"),
+            ..Default::default()
+        };
 
         let cell = ObjectId::next();
         let region = ObjectId::next();

@@ -458,7 +458,8 @@ fn otsu_cutoff(qualities: &[f32]) -> Option<f32> {
         .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &q| {
             (lo.min(q), hi.max(q))
         });
-    if !(hi > lo) {
+    // Also a NaN bound.
+    if hi.partial_cmp(&lo) != Some(std::cmp::Ordering::Greater) {
         return None;
     }
     const BINS: usize = 256;

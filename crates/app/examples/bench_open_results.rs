@@ -26,7 +26,7 @@ use evanalyzer_app::results::{
 };
 use evanalyzer_app::results::{Grouping, PlateSize};
 use evanalyzer_cfg::core_types::ObjectClass;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -83,7 +83,7 @@ fn plane() -> PlaneFilter {
     }
 }
 
-fn open_sequence(backend: &LocalBackend, path: &PathBuf) -> (Arc<dyn ResultsSource>, Steps) {
+fn open_sequence(backend: &LocalBackend, path: &Path) -> (Arc<dyn ResultsSource>, Steps) {
     let mut s = Steps(Vec::new());
     let db = s.time("open_results", || backend.open_results(path).expect("open"));
     s.time("run_status", || db.run_status().ok());

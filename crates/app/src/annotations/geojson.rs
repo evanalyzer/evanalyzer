@@ -261,7 +261,7 @@ pub fn rings_to_mask(
             }
         }
         crossings.sort_by(f64::total_cmp);
-        for pair in crossings.chunks_exact(2) {
+        for pair in crossings.as_chunks::<2>().0 {
             // Pixels whose centre x + 0.5 lies in [a, b).
             let from = (pair[0] - 0.5).ceil().max(x_lo as f64) as i64;
             let to = ((pair[1] - 0.5).ceil() as i64).min(x_hi);

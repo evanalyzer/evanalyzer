@@ -30,3 +30,6 @@ tempfile = { workspace = true }
 
 [[example]]
 name = "bench_unet"
+
+[lints]
+workspace = true

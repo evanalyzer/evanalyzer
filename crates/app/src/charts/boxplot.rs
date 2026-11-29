@@ -547,7 +547,7 @@ mod tests {
         b.points = vec![9.0, 11.0, 12.0, 13.0, 17.0, 30.0];
         let drawing = draw(&[b], &look(), &Theme::light(), 400.0, 300.0);
         assert_eq!(drawing.svg.matches("<circle").count(), 6);
-        let dark = format!("<circle cx=\"");
+        let dark = "<circle cx=\"".to_string();
         assert!(drawing.svg.contains(&dark));
         assert!(drawing.svg.contains(&format!(
             "fill=\"{}\" fill-opacity=\"0.85\"",

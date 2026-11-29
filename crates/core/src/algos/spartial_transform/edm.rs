@@ -62,7 +62,7 @@ impl ImageAlgorithm for DistanceTransform {
         _cache: &mut GlobalPipelineCache,
     ) -> Result<(), InternalErrors> {
         // Access the f32 image from context
-        let (input, mut scratch) = ctx.get_gray_img_gray_buf()?;
+        let (input, scratch) = ctx.get_gray_img_gray_buf()?;
         let width = input.width();
         let height = input.height();
         let input_slice = input.as_slice();
@@ -95,14 +95,7 @@ impl ImageAlgorithm for DistanceTransform {
             } else {
                 i32::MAX
             };
-            Self::edm_line(
-                input,
-                &mut scratch,
-                &mut point_bufs,
-                y,
-                self.threshold,
-                y_dist,
-            );
+            Self::edm_line(input, scratch, &mut point_bufs, y, self.threshold, y_dist);
         }
 
         // Reset buffers for reverse pass
@@ -116,14 +109,7 @@ impl ImageAlgorithm for DistanceTransform {
             } else {
                 i32::MAX
             };
-            Self::edm_line(
-                input,
-                &mut scratch,
-                &mut point_bufs,
-                y,
-                self.threshold,
-                y_dist,
-            );
+            Self::edm_line(input, scratch, &mut point_bufs, y, self.threshold, y_dist);
         }
 
         // Transform Squared Distances to Euclidean Distances

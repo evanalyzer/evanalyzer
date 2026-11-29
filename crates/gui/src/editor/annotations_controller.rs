@@ -240,7 +240,7 @@ impl AnnotationController {
                 return;
             };
             let mut classes: Vec<(ObjectClass, usize)> =
-                object.object_class.iter().map(|c| (c.clone(), 1)).collect();
+                object.object_class.iter().map(|c| (*c, 1)).collect();
             classes.sort_by_key(|(c, _)| c.to_i32());
             class_rows(&project, &classes)
         };

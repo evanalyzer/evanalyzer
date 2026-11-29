@@ -237,8 +237,8 @@ impl ImageContainer {
                 let new_img = crate::image::Image::filled(img.size(), 0.0);
                 ImageContainer::F32Gray(ManagedImage {
                     data: new_img,
-                    tile_offset: img.tile_offset.clone(),
-                    plane: img.plane.clone(),
+                    tile_offset: img.tile_offset,
+                    plane: img.plane,
                     dimensionality: img.dimensionality,
                 })
             }
@@ -246,8 +246,8 @@ impl ImageContainer {
                 let new_img = crate::image::Image::filled(img.size(), 0.0);
                 ImageContainer::F32Rgb(ManagedImage {
                     data: new_img,
-                    tile_offset: img.tile_offset.clone(),
-                    plane: img.plane.clone(),
+                    tile_offset: img.tile_offset,
+                    plane: img.plane,
                     dimensionality: img.dimensionality,
                 })
             }
@@ -255,8 +255,8 @@ impl ImageContainer {
                 let new_img = crate::image::Image::filled(img.size(), 0u32);
                 ImageContainer::U32(ManagedImage {
                     data: new_img,
-                    tile_offset: img.tile_offset.clone(),
-                    plane: img.plane.clone(),
+                    tile_offset: img.tile_offset,
+                    plane: img.plane,
                     dimensionality: img.dimensionality,
                 })
             }

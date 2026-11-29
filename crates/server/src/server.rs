@@ -239,7 +239,7 @@ pub fn serve(config: ServerConfig) -> std::io::Result<()> {
     let mut session_management = SessionManagement::new(session_store, config.log_level.clone())?;
     session_management.worker_idle_timeout_minutes = Some(config.workers.idle_timeout_minutes);
     session_management.worker_ai_devices = config.workers.ai_devices.clone();
-    session_management.worker_gpu_slots = config.workers.gpu_slots.clone();
+    session_management.worker_gpu_slots = config.workers.gpu_slots;
     session_management.worker_max_threads = config.workers.max_threads;
     session_management.worker_max_ram_mb = config.workers.max_ram_mb;
     session_management.worker_max_job_minutes = config.workers.max_job_minutes;
@@ -651,8 +651,8 @@ fn log_connect_addresses(scheme: &str, local: SocketAddr) {
     // Without them (an unsupported system) only what is known is listed.
     let ips = match sysinfo::Networks::new_with_refreshed_list() {
         Ok(networks) => networks
-            .iter()
-            .flat_map(|(_, network)| network.ip_networks().iter().map(|net| net.addr))
+            .values()
+            .flat_map(|network| network.ip_networks().iter().map(|net| net.addr))
             .collect(),
         Err(e) => {
             warn!("This machine's IP addresses are unknown: {e}");
@@ -1635,9 +1635,11 @@ mod tests {
         fn config_in(dir: &std::path::Path, port: u16) -> ServerConfig {
             let home = dir.join("home");
             std::fs::create_dir_all(&home).unwrap();
-            let mut config = ServerConfig::default();
-            config.listen = format!("127.0.0.1:{port}");
-            config.data_dir = Some(dir.to_path_buf());
+            let mut config = ServerConfig {
+                listen: format!("127.0.0.1:{port}"),
+                data_dir: Some(dir.to_path_buf()),
+                ..Default::default()
+            };
             config.users.single.password = Some("plain:1234".into());
             config.users.single.home = Some(home);
             config

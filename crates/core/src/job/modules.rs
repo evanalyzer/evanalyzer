@@ -302,18 +302,18 @@ fn expand_instance(
     for step in steps.iter().filter(|s| s.enabled) {
         match &step.content {
             StepContent::Command(command) => {
-                if matches!(command.category(), CommandCategory::Dataset) {
-                    if let Some(class) = command.local_classes().first() {
-                        return Err(module_error(
-                            &definition.key,
-                            format!(
-                                "step {} is a dataset step using the module class {} - dataset \
+                if matches!(command.category(), CommandCategory::Dataset)
+                    && let Some(class) = command.local_classes().first()
+                {
+                    return Err(module_error(
+                        &definition.key,
+                        format!(
+                            "step {} is a dataset step using the module class {} - dataset \
                                  steps run on stored objects, which only have project classes",
-                                step.id,
-                                class.to_text()
-                            ),
-                        ));
-                    }
+                            step.id,
+                            class.to_text()
+                        ),
+                    ));
                 }
                 if let Some(why) = mixed_classes(command) {
                     return Err(module_error(

@@ -426,12 +426,11 @@ impl ImageCache {
         }
     }
 
-    /// Matches `HashMap::iter`: an iterator of `(&K, &V)` pairs in
-    /// unspecified order.
+    // /// Matches `HashMap::iter`: an iterator of `(&K, &V)` pairs in
+    // /// unspecified order.
     // pub fn iter(&self) -> impl Iterator<Item = (&CacheAddress, &Arc<ImageContainer>)> {
     //     self.image_index.iter()
     // }
-
     /// Bytes [`Self::write_image`] writes for `image`.
     fn encoded_len(image: &ImageContainer) -> u64 {
         let pixels = match image {
@@ -1084,7 +1083,7 @@ mod tests {
             )
             .unwrap(),
             tile_offset: Point2d { x: 640, y: 1280 },
-            plane: plane.clone(),
+            plane,
             dimensionality: ImageDimensionality::Planar,
         });
         match round_trip(&original) {

@@ -179,7 +179,7 @@ impl Session {
             let target = self.pending.lock().unwrap().get(&id).cloned();
             if let Some(target) = target {
                 let _ = target.send(Frame {
-                    msg: reply,
+                    msg: *reply,
                     blobs: frame.blobs,
                 });
             }
@@ -217,7 +217,13 @@ impl Session {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel();
         self.pending.lock().unwrap().insert(id, tx);
-        if let Err(e) = self.send_with_blobs(&ClientMsg::Request { id, request }, &blobs) {
+        if let Err(e) = self.send_with_blobs(
+            &ClientMsg::Request {
+                id,
+                request: Box::new(request),
+            },
+            &blobs,
+        ) {
             self.finish(id);
             return Err(e);
         }
@@ -578,7 +584,13 @@ mod tests {
     }
 
     fn reply(ws: &mut ServerSocket, id: u64, reply: Reply) {
-        send(ws, &ServerMsg::Reply { id, reply });
+        send(
+            ws,
+            &ServerMsg::Reply {
+                id,
+                reply: Box::new(reply),
+            },
+        );
     }
 
     /// A session with the server running `script` after its welcome.

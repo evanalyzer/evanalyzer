@@ -19,7 +19,7 @@ use std::path::Path;
 /// once. [`AppHandle`](crate::project::AppHandle) caches it and serves both
 /// metadata and tile reads from it, the channels of a tile read in parallel.
 pub fn open_image_source(path: &Path) -> Result<ImageReader, InternalErrors> {
-    ImageReader::new(&path.to_path_buf(), ReadMode::SplitChannels)
+    ImageReader::new(path, ReadMode::SplitChannels)
 }
 
 impl ImageSource for ImageReader {
@@ -33,7 +33,7 @@ impl ImageSource for ImageReader {
         self.read_image_tile_combined_parallel(
             req.series,
             req.resolution_idx,
-            req.z_projection.clone(),
+            req.z_projection,
             &req.z_range,
             req.t_stack,
             None,

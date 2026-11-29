@@ -259,7 +259,7 @@ pub fn resize_nearest<const C: usize>(
         .zip(ys.par_iter())
         .for_each(|(out, &y)| {
             let row = &data[y * src_w * C..(y + 1) * src_w * C];
-            for (o, &x) in out.chunks_exact_mut(C).zip(&xs) {
+            for (o, &x) in out.as_chunks_mut::<C>().0.iter_mut().zip(&xs) {
                 o.copy_from_slice(&row[x * C..(x + 1) * C]);
             }
         });

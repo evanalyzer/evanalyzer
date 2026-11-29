@@ -50,7 +50,6 @@ pub(crate) struct ChannelCtx<'a> {
 const NUM_BINS: usize = 512;
 
 /// The breakpoint image, ready to render, and where it lies.
-
 impl ViewportWorker {
     pub fn new(
         app_state: Arc<UiState>,
@@ -210,7 +209,7 @@ impl ViewportWorker {
             series,
             to_z_projection(z_stack.z_projection.clone()),
             z_stack.z_range.clone(),
-            t_stack.t_stack.clone(),
+            t_stack.t_stack,
             task.fit_to_screen,
             task.is_new_image,
             is_low_res,
@@ -233,10 +232,9 @@ impl ViewportWorker {
         let mut render_info = None;
 
         if let Ok((render_src, prepared)) = read_result {
-            if !is_low_res {
-                if let Ok(mut active) = self.viewport_cache.active_high_res_data.write() {
-                    *active = Some((render_src.clone(), prepared.clone()));
-                }
+            if !is_low_res && let Ok(mut active) = self.viewport_cache.active_high_res_data.write()
+            {
+                *active = Some((render_src.clone(), prepared.clone()));
             }
 
             let tile_history_on = !is_low_res
@@ -268,35 +266,34 @@ impl ViewportWorker {
                     let common = (auto && clicked && linked).then(|| linked_rgb_range(&render_src));
                     for channel in render_src.iter().filter(|_| auto) {
                         let idx = channel.c_stack;
-                        if let Some(ch) = hist_settings.get(&idx) {
-                            if (!ch.is_some() && task.auto_adjust_if_not_set)
+                        if let Some(ch) = hist_settings.get(&idx)
+                            && ((!ch.is_some() && task.auto_adjust_if_not_set)
                                 || (task.auto_adjust_selected
                                     && (idx == selected_channel || common.is_some()))
-                                || task.auto_adjust_all
+                                || task.auto_adjust_all)
+                        {
+                            // Auto-scale off: a channel without any
+                            // scaling shows its full value range (the
+                            // values are normalized to 0..1).
+                            let (min, max, min_range, max_range) = if auto_scale_off
+                                && !task.auto_adjust_selected
+                                && !task.auto_adjust_all
                             {
-                                // Auto-scale off: a channel without any
-                                // scaling shows its full value range (the
-                                // values are normalized to 0..1).
-                                let (min, max, min_range, max_range) = if auto_scale_off
-                                    && !task.auto_adjust_selected
-                                    && !task.auto_adjust_all
-                                {
-                                    (0.0, 1.0, 0.0, 1.0)
-                                } else if let Some(common) = common {
-                                    common
-                                } else {
-                                    auto_adjust_range(channel.slice(), channel.is_rgb && !clicked)
-                                };
-                                debug!(
-                                    "Auto-adjusting channel {} min={} max={} range=({},{})",
-                                    idx, min, max, min_range, max_range
+                                (0.0, 1.0, 0.0, 1.0)
+                            } else if let Some(common) = common {
+                                common
+                            } else {
+                                auto_adjust_range(channel.slice(), channel.is_rgb && !clicked)
+                            };
+                            debug!(
+                                "Auto-adjusting channel {} min={} max={} range=({},{})",
+                                idx, min, max, min_range, max_range
+                            );
+                            self.app_state
+                                .get_project_write()
+                                .set_image_histogram_settings_for_channel(
+                                    idx, min, max, min_range, max_range,
                                 );
-                                self.app_state
-                                    .get_project_write()
-                                    .set_image_histogram_settings_for_channel(
-                                        idx, min, max, min_range, max_range,
-                                    );
-                            }
                         }
                     }
                     if task.fit_axis_selected {
@@ -522,7 +519,7 @@ impl ViewportWorker {
                         .zip(channel_contexts.iter())
                         .filter(|(_, c)| all_curves || c.channel_idx == selected_channel)
                         .map(|(h, c)| (h, c.color))
-                        .collect(),
+                        .collect::<Vec<_>>(),
                     NUM_BINS,
                     self.viewport_controller.histogram_log(),
                 );
@@ -799,7 +796,7 @@ impl ViewportWorker {
                     slice,
                     NUM_BINS,
                     true,
-                    &vec![channel.c_stack],
+                    &[channel.c_stack],
                     channel.is_rgb,
                 );
                 for h in hists {
@@ -826,7 +823,7 @@ impl ViewportWorker {
             Vec::new()
         } else {
             histogram_to_svg_fast(
-                &vec![(bins, color)],
+                &[(bins, color)],
                 NUM_BINS,
                 self.viewport_controller.histogram_log(),
             )
@@ -1323,26 +1320,26 @@ pub(crate) fn auto_adjust_range(
     let mut lowest = 0.0f32;
     let mut highest = 1.0f32;
 
-    if let Some(pixels) = samples {
-        if pixels.len() > 0 {
-            let mut sample: Vec<f32> = (0..pixels.len())
-                .step_by(10)
-                .map(|i| pixels.get(i))
-                .collect();
-            let len = sample.len();
+    if let Some(pixels) = samples
+        && pixels.len() > 0
+    {
+        let mut sample: Vec<f32> = (0..pixels.len())
+            .step_by(10)
+            .map(|i| pixels.get(i))
+            .collect();
+        let len = sample.len();
 
-            let low_idx = (len as f32 * 0.005) as usize;
-            let high_idx = ((len as f32 * 0.995) as usize).min(len - 1);
+        let low_idx = (len as f32 * 0.005) as usize;
+        let high_idx = ((len as f32 * 0.995) as usize).min(len - 1);
 
-            sample.select_nth_unstable_by(low_idx, |a, b| a.total_cmp(b));
-            min = sample[low_idx];
+        sample.select_nth_unstable_by(low_idx, |a, b| a.total_cmp(b));
+        min = sample[low_idx];
 
-            sample.select_nth_unstable_by(high_idx, |a, b| a.total_cmp(b));
-            max = sample[high_idx];
+        sample.select_nth_unstable_by(high_idx, |a, b| a.total_cmp(b));
+        max = sample[high_idx];
 
-            lowest = sample.iter().copied().fold(f32::INFINITY, f32::min);
-            highest = sample.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-        }
+        lowest = sample.iter().copied().fold(f32::INFINITY, f32::min);
+        highest = sample.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     }
 
     let span = max - min;
@@ -1416,7 +1413,7 @@ pub(crate) fn prepare_image_channels_for_slint(
     dest_pixels: &mut [Rgb8Pixel],
     num_bins: usize,
     create_histogram: bool,
-    visible_channels: &Vec<i32>,
+    visible_channels: &[i32],
     _is_rgb: bool,
 ) -> Vec<Vec<f32>> {
     let expected_len = dest_pixels.len();
@@ -1524,7 +1521,7 @@ pub(crate) fn prepare_image_channels_for_slint(
 /// `log`: the counts on a logarithmic scale (three decades below the
 /// fullest bin) - the background's peak no longer flattens the rest.
 pub(crate) fn histogram_to_svg_fast(
-    histos: &Vec<(Vec<f32>, [f32; 3])>,
+    histos: &[(Vec<f32>, [f32; 3])],
     bins: usize,
     log: bool,
 ) -> Vec<HistogramData> {
@@ -1807,7 +1804,7 @@ mod tests {
         let ctx = ctx_for(&data);
         let mut dest = vec![Rgb8Pixel { r: 9, g: 9, b: 9 }; 2];
 
-        prepare_image_channels_for_slint(&[ctx], &mut dest, 4, false, &vec![0], false);
+        prepare_image_channels_for_slint(&[ctx], &mut dest, 4, false, &[0], false);
 
         assert_eq!(dest[0], Rgb8Pixel { r: 0, g: 0, b: 0 });
         // (0.9 + offset(0.0)) * r_factor(255.0) = 229.5 -> truncated to 229
@@ -1822,8 +1819,7 @@ mod tests {
 
         let render = |ctx: ChannelCtx| {
             let mut dest = vec![Rgb8Pixel { r: 0, g: 0, b: 0 }; raw.len()];
-            let hists =
-                prepare_image_channels_for_slint(&[ctx], &mut dest, 16, true, &vec![0], false);
+            let hists = prepare_image_channels_for_slint(&[ctx], &mut dest, 16, true, &[0], false);
             (dest, hists)
         };
         let mut compact = ctx_for(&floats);
@@ -1840,8 +1836,7 @@ mod tests {
 
         let render = |ctx: ChannelCtx| {
             let mut dest = vec![Rgb8Pixel { r: 0, g: 0, b: 0 }; raw.len()];
-            let hists =
-                prepare_image_channels_for_slint(&[ctx], &mut dest, 16, true, &vec![0], false);
+            let hists = prepare_image_channels_for_slint(&[ctx], &mut dest, 16, true, &[0], false);
             (dest, hists)
         };
         let mut compact = ctx_for(&floats);
@@ -1860,7 +1855,7 @@ mod tests {
     fn a_channel_not_matching_the_frame_size_is_a_loud_error() {
         let data = [0.0f32, 0.5, 1.0];
         let mut dest = vec![Rgb8Pixel { r: 0, g: 0, b: 0 }; 2];
-        prepare_image_channels_for_slint(&[ctx_for(&data)], &mut dest, 4, false, &vec![0], false);
+        prepare_image_channels_for_slint(&[ctx_for(&data)], &mut dest, 4, false, &[0], false);
     }
 
     #[test]
@@ -1868,7 +1863,7 @@ mod tests {
         let data = [0.0f32, 0.5, 1.0];
         let mut dest = vec![Rgb8Pixel { r: 0, g: 0, b: 0 }; 2];
         let hists =
-            prepare_image_channels_for_slint(&[ctx_for(&data)], &mut dest, 4, true, &vec![], false);
+            prepare_image_channels_for_slint(&[ctx_for(&data)], &mut dest, 4, true, &[], false);
         assert_eq!(hists, vec![vec![0.0; 4]], "an empty curve for it");
     }
 
@@ -1878,7 +1873,7 @@ mod tests {
         let ctx = ctx_for(&data);
         let mut dest = vec![Rgb8Pixel { r: 0, g: 0, b: 0 }; 2];
 
-        let hists = prepare_image_channels_for_slint(&[ctx], &mut dest, 4, false, &vec![0], false);
+        let hists = prepare_image_channels_for_slint(&[ctx], &mut dest, 4, false, &[0], false);
 
         assert!(hists.is_empty());
     }
@@ -1889,7 +1884,7 @@ mod tests {
         let ctx = ctx_for(&data);
         let mut dest = vec![Rgb8Pixel { r: 0, g: 0, b: 0 }; 2];
 
-        let hists = prepare_image_channels_for_slint(&[ctx], &mut dest, 4, true, &vec![0], false);
+        let hists = prepare_image_channels_for_slint(&[ctx], &mut dest, 4, true, &[0], false);
 
         assert_eq!(hists.len(), 1);
         // p=0.0 -> bin 0; p=0.9 -> bin (0.9*4)=3 (truncated); bins 1,2 empty.
@@ -1904,7 +1899,7 @@ mod tests {
         let mut dest = vec![Rgb8Pixel { r: 9, g: 9, b: 9 }; 1];
 
         // visible_channels doesn't include channel_idx 0, so it must be skipped entirely.
-        prepare_image_channels_for_slint(&[ctx], &mut dest, 4, false, &vec![], false);
+        prepare_image_channels_for_slint(&[ctx], &mut dest, 4, false, &[], false);
 
         assert_eq!(dest[0], Rgb8Pixel { r: 0, g: 0, b: 0 });
     }
@@ -2185,7 +2180,7 @@ mod tests {
                         .collect::<Vec<_>>()
                         .join(", ")
                 );
-                (series.nr_c_stacks as i32, series.nr_z_stacks as i32)
+                (series.nr_c_stacks, series.nr_z_stacks)
             };
             let mut sim = Sim {
                 r,

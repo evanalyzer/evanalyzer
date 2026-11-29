@@ -521,18 +521,17 @@ impl AiLearningController {
         let project_series = project.images.settings.selected_series;
         if let Some(entry) = project.images.list.get_mut(&image_path) {
             let series_idx = entry.series_for(project_series);
-            if let Some(series) = entry.series.get_mut(&series_idx) {
-                if let Some(obj) = series
+            if let Some(series) = entry.series.get_mut(&series_idx)
+                && let Some(obj) = series
                     .objects
                     .iter_mut()
                     .find(|o| o.id.0 as i32 == object_id)
-                {
-                    // Adds to the object's class set rather than replacing it,
-                    // matching how the rest of the app treats `object_class`
-                    // (see the Object List panel's add/remove-class UI) - a
-                    // wrong label is removed the same way, not overwritten here.
-                    obj.object_class.insert(class_id);
-                }
+            {
+                // Adds to the object's class set rather than replacing it,
+                // matching how the rest of the app treats `object_class`
+                // (see the Object List panel's add/remove-class UI) - a
+                // wrong label is removed the same way, not overwritten here.
+                obj.object_class.insert(class_id);
             }
         }
         drop(project);
@@ -1188,10 +1187,10 @@ impl AiLearningController {
             let current_path = project.get_current_rel_image_path_cloned();
 
             let mut rows = Vec::new();
-            if let Some(path) = &current_path {
-                if let Some(objects) = project.get_objects() {
-                    push_object_rows(&mut rows, path, objects, &classes);
-                }
+            if let Some(path) = &current_path
+                && let Some(objects) = project.get_objects()
+            {
+                push_object_rows(&mut rows, path, objects, &classes);
             }
             // Then those of the other images it learns from.
             if !only_this_image {
@@ -1379,9 +1378,11 @@ fn build_ai_learning_settings(
             // A cleared/invalid (<= 0) field falls back to burn's own
             // AdamConfig default rather than reintroducing the division by
             // zero `MlpSettings::default()`'s own doc comment warns about.
-            epsilon: (settings.mlp_epsilon > 0.0)
-                .then_some(settings.mlp_epsilon as f64)
-                .unwrap_or(1e-5),
+            epsilon: if settings.mlp_epsilon > 0.0 {
+                settings.mlp_epsilon as f64
+            } else {
+                1e-5
+            },
         }),
     };
 

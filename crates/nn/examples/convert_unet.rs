@@ -93,7 +93,9 @@ fn read_npy_f32(path: &Path) -> (Vec<usize>, Vec<f32>) {
     assert!(header.contains("False"), "{header}");
     let data = &bytes[10 + header_len..];
     let values: Vec<f32> = if header.contains("'<f4'") {
-        data.chunks_exact(4)
+        data.as_chunks::<4>()
+            .0
+            .iter()
             .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
             .collect()
     } else if header.contains("'|u1'") {

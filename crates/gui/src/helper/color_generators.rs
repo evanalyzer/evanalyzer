@@ -30,17 +30,15 @@ pub fn get_colors_from_class(
         a += col.alpha() as u32;
     }
 
-    let count = classes.len() as u32;
-    if count == 0 {
-        Color::from_rgb_u8(0xFF, 0, 0)
-    } else {
-        Color::from_argb_u8(
-            (a / count) as u8,
-            (r / count) as u8,
-            (g / count) as u8,
-            (b / count) as u8,
-        )
-    }
+    let Some(count) = std::num::NonZeroU32::new(classes.len() as u32) else {
+        return Color::from_rgb_u8(0xFF, 0, 0);
+    };
+    Color::from_argb_u8(
+        (a / count) as u8,
+        (r / count) as u8,
+        (g / count) as u8,
+        (b / count) as u8,
+    )
 }
 
 fn color_from_class(
@@ -62,9 +60,9 @@ pub fn color_from_hex(rgb: u32) -> Color {
 
 pub fn color_from_rgb(rgb: [f32; 3]) -> Color {
     Color::from_rgb_u8(
-        ((rgb[0] * 255.0) as u8) as u8,
-        ((rgb[1] * 255.0) as u8) as u8,
-        ((rgb[2] * 255.0) as u8) as u8,
+        (rgb[0] * 255.0) as u8,
+        (rgb[1] * 255.0) as u8,
+        (rgb[2] * 255.0) as u8,
     )
 }
 

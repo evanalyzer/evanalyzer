@@ -57,7 +57,7 @@ impl ImageAlgorithm for Blur {
         ctx: &mut PipelineContext,
         _cache: &mut GlobalPipelineCache,
     ) -> Result<(), InternalErrors> {
-        if self.kernel_size % 2 == 0 {
+        if self.kernel_size.is_multiple_of(2) {
             return Err(InternalErrors::Internal("kernel_size must be odd".into()));
         }
 

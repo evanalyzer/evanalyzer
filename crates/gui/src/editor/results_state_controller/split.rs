@@ -843,7 +843,7 @@ impl ResultsStateController {
         );
         let classes_of = |object: &ResultObject| -> std::collections::BTreeSet<ObjectClass> {
             (object.class_id >= 0)
-                .then(|| ObjectClass::Global(object.class_id as u32))
+                .then_some(ObjectClass::Global(object.class_id as u32))
                 .into_iter()
                 .collect()
         };

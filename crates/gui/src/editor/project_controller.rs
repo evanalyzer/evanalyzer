@@ -194,7 +194,7 @@ impl ProjectController {
     /// This method typically triggers a chain of synchronous state resets followed
     /// by an asynchronous filesystem scan to populate the new image list.
     pub fn open_new_project(self: Arc<Self>, project_path: &PathBuf) {
-        if let Err(e) = self.app_state.load_project(&project_path) {
+        if let Err(e) = self.app_state.load_project(project_path) {
             warn!("Could not open project {:?}: {}", project_path, e);
             self.show_warning(
                 "Cannot open project",
@@ -453,12 +453,11 @@ impl ProjectController {
             ui.global::<UnsavedChangesState>().on_save(move || {
                 let manager = Arc::clone(&manager);
                 manager.clone().save_project_then(move |saved| {
-                    if saved {
-                        if let Some(action) =
+                    if saved
+                        && let Some(action) =
                             manager.pending_action.lock().expect("Poisoned").take()
-                        {
-                            manager.run_pending_action(action);
-                        }
+                    {
+                        manager.run_pending_action(action);
                     }
                 });
             });
@@ -1290,6 +1289,7 @@ pub(crate) mod tests {
     use evanalyzer_cfg::settings::pipeline_settings::PipelineSettings;
     use evanalyzer_cfg::settings::plate_settings::PlateSettings;
     use slint::Model;
+    use std::path::Path;
 
     fn template_with_meta(meta: MetaData, pipeline_count: usize) -> ProjectTemplate {
         ProjectTemplate {
@@ -2170,11 +2170,11 @@ pub(crate) mod tests {
         )
     }
 
-    fn remember_as_last(w: &Window, path: &PathBuf) {
+    fn remember_as_last(w: &Window, path: &Path) {
         w.ui_state.update_app_settings(|s| {
             s.open_last_project = true;
             s.remember_project(evanalyzer_app::user::RecentProject {
-                path: path.clone(),
+                path: path.to_path_buf(),
                 name: "x".into(),
                 images: 0,
                 pipelines: 0,
