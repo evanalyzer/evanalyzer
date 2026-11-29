@@ -461,6 +461,13 @@ impl From<MorphologyMorphologicalTransformationMorphOpsSettings> for MorphOps {
             MorphologyMorphologicalTransformationMorphOpsSettings::Erode => MorphOps::Erode,
             MorphologyMorphologicalTransformationMorphOpsSettings::Open => MorphOps::Open,
             MorphologyMorphologicalTransformationMorphOpsSettings::Close => MorphOps::Close,
+            MorphologyMorphologicalTransformationMorphOpsSettings::Gradient => MorphOps::Gradient,
+            MorphologyMorphologicalTransformationMorphOpsSettings::WhiteTopHat => {
+                MorphOps::WhiteTopHat
+            }
+            MorphologyMorphologicalTransformationMorphOpsSettings::BlackTopHat => {
+                MorphOps::BlackTopHat
+            }
         }
     }
 }

@@ -3281,7 +3281,7 @@
       ]
     },
     "MorphologicalCommandSettings": {
-      "description": "A filter that applies mathematical morphology to an image.\n\nMorphological operations use a structuring element (kernel) to probe\nand modify the shapes within an image.\n\nIts place in the pipeline decides what it works on: before a\nsegmentation on the image, after one (e.g. a Threshold) on the\nsegmentation mask - every class transformed as its own mask: classes grow\ninto background only (Dilate) and touching classes shrink away from each\nother equally (Erode), whatever their class numbers.",
+      "description": "A filter that applies mathematical morphology to an image.\n\nMorphological operations use a structuring element (kernel) to probe\nand modify the shapes within an image.\n\nIts place in the pipeline decides what it works on: before a\nsegmentation on the image, after one (e.g. a Threshold) on the\nsegmentation mask - every class transformed as its own mask: classes grow\ninto background only (Dilate) and touching classes shrink away from each\nother equally (Erode), whatever their class numbers.\n\nPixels outside the image are ignored: nothing darkens or shrinks from\nthe image border. Close (and Black top-hat) therefore also fills a gap\nbetween an object and the border that is narrower than half the kernel.",
       "type": "object",
       "properties": {
         "kernelShape": {
@@ -3346,6 +3346,21 @@
           "description": "A dilation followed by an erosion. Fills small dark gaps or cracks\nwithin bright objects.",
           "type": "string",
           "const": "CLOSE"
+        },
+        {
+          "description": "The dilation minus the erosion: the edges of bright regions. On a\nsegmentation mask the outline of every object, inside and outside\nits border.",
+          "type": "string",
+          "const": "GRADIENT"
+        },
+        {
+          "description": "The image minus its opening: small bright structures (spots, thin\nlines) without the background they sit on. On a segmentation mask\nthe parts Open removes.",
+          "type": "string",
+          "const": "WHITE_TOP_HAT"
+        },
+        {
+          "description": "The closing minus the image: small dark structures (gaps, holes),\nshown bright. On a segmentation mask the gaps Close fills.",
+          "type": "string",
+          "const": "BLACK_TOP_HAT"
         }
       ]
     },

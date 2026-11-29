@@ -876,6 +876,28 @@ pub enum MorphologyMorphologicalTransformationMorphOpsSettings {
     /// within bright objects.
     #[serde(alias = "close")]
     Close,
+    /// The dilation minus the erosion: the edges of bright regions. On a
+    /// segmentation mask the outline of every object, inside and outside
+    /// its border.
+    #[serde(alias = "gradient")]
+    Gradient,
+    /// The image minus its opening: small bright structures (spots, thin
+    /// lines) without the background they sit on. On a segmentation mask
+    /// the parts Open removes.
+    #[serde(
+        alias = "white-top-hat",
+        alias = "whiteTopHat",
+        alias = "white_top_hat"
+    )]
+    WhiteTopHat,
+    /// The closing minus the image: small dark structures (gaps, holes),
+    /// shown bright. On a segmentation mask the gaps Close fills.
+    #[serde(
+        alias = "black-top-hat",
+        alias = "blackTopHat",
+        alias = "black_top_hat"
+    )]
+    BlackTopHat,
 }
 
 /// Which objects count as neighbours (how the neighbourhood of an object
@@ -2389,6 +2411,10 @@ pub struct MedianSubtractSettings {
 /// segmentation mask - every class transformed as its own mask: classes grow
 /// into background only (Dilate) and touching classes shrink away from each
 /// other equally (Erode), whatever their class numbers.
+///
+/// Pixels outside the image are ignored: nothing darkens or shrinks from
+/// the image border. Close (and Black top-hat) therefore also fills a gap
+/// between an object and the border that is narrower than half the kernel.
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone)]
 #[serde(default)]
 #[serde(rename_all = "camelCase")]

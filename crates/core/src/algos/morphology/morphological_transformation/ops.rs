@@ -1,486 +1,237 @@
 //! # ops
 //!
-//! Dilation, erosion, opening and closing of Morphological Transformation.
-//!
-//! Derived from kornia-rs (`crates/kornia-imgproc/src/morphology/ops.rs`,
-//! <https://github.com/kornia/kornia-rs>), Copyright kornia.org, licensed
-//! under the Apache License 2.0 (<https://www.apache.org/licenses/LICENSE-2.0>).
-//! Modified by Joachim Danmayr, 2026 (moved into this command and adapted).
-//! The modifications are licensed under the **PolyForm Noncommercial
-//! License 1.0.0** like the rest of this crate.
+//! The operations of Morphological Transformation on images and on label
+//! maps, built from the window folds of [`fold`](super::fold).
 //!
 //! **Author:** Joachim Danmayr
-//! **Date:** 2026-06-05
+//! **Date:** 2026-11-29
 //!
 //! ## License
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
-use super::kernels::{Kernel, Separable};
-use crate::image::{Image, ImageSize};
+use super::MorphOps;
+use super::fold::{Agree, GrowIntoBackground, Max, Min, check_sizes, fold_image};
+use super::kernel::Kernel;
+use crate::image::Image;
 use evanalyzer_cfg::core_types::InternalErrors;
 use rayon::prelude::*;
 
-/// How the pixels outside the image are filled (`a b c d` the first image
-/// pixels of a row, `|` the image border).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PaddingMode {
-    /// One constant value: `0 0 | a b c d`.
-    Constant,
-    /// The edge pixel repeated: `a a | a b c d`.
-    Replicate,
-    /// Mirrored without repeating the edge pixel: `c b | a b c d`.
-    Reflect101,
-    /// Mirrored with the edge pixel: `b a | a b c d`.
-    Reflect,
-    /// The image repeated: `... | a b c d | a b ...`.
-    Wrap,
-}
+/// Values one task of a pixel-by-pixel pass works off.
+const VALUES_PER_TASK: usize = 1 << 15;
 
-impl PaddingMode {
-    /// The image index position `i` (outside `0..len` too) takes its pixel
-    /// from. [`PaddingMode::Constant`] has none and gives 0.
-    fn map_index(self, i: isize, len: usize) -> usize {
-        let n = len as isize;
-        match self {
-            PaddingMode::Constant => 0,
-            PaddingMode::Replicate => i.clamp(0, n - 1) as usize,
-            PaddingMode::Wrap => i.rem_euclid(n) as usize,
-            PaddingMode::Reflect | PaddingMode::Reflect101 if len == 1 => 0,
-            PaddingMode::Reflect | PaddingMode::Reflect101 => {
-                // Repeated until inside: a pad wider than the image mirrors
-                // back and forth.
-                let edge = if self == PaddingMode::Reflect { 1 } else { 0 };
-                let mut i = i;
-                while i < 0 || i >= n {
-                    i = if i < 0 {
-                        -i - edge
-                    } else {
-                        2 * n - i - 2 + edge
-                    };
-                }
-                i as usize
-            }
+// --- Images ---------------------------------------------------------------
+
+/// Runs `op` on an intensity image, channel by channel.
+///
+/// Pixels outside the image are ignored, so nothing darkens or brightens
+/// towards the border. With that the opening never exceeds the image and
+/// the closing never falls below it: the gradient and both top-hats are
+/// never negative.
+pub fn transform_image<const C: usize>(
+    op: MorphOps,
+    src: &Image<f32, C>,
+    dst: &mut Image<f32, C>,
+    kernel: &Kernel,
+) -> Result<(), InternalErrors> {
+    match op {
+        MorphOps::Dilate => fold_image(src, dst, kernel, Max),
+        MorphOps::Erode => fold_image(src, dst, kernel, Min),
+        MorphOps::Open => open(src, dst, kernel),
+        MorphOps::Close => close(src, dst, kernel),
+        MorphOps::Gradient => {
+            let mut eroded = Image::filled(src.size(), 0.0);
+            fold_image(src, &mut eroded, kernel, Min)?;
+            fold_image(src, dst, kernel, Max)?;
+            each_pair(dst.as_slice_mut(), eroded.as_slice(), |d, e| *d -= e);
+            Ok(())
+        }
+        MorphOps::WhiteTopHat => {
+            open(src, dst, kernel)?;
+            each_pair(dst.as_slice_mut(), src.as_slice(), |d, s| *d = s - *d);
+            Ok(())
+        }
+        MorphOps::BlackTopHat => {
+            close(src, dst, kernel)?;
+            each_pair(dst.as_slice_mut(), src.as_slice(), |d, s| *d -= s);
+            Ok(())
         }
     }
 }
 
-/// How the values inside a structuring element's window are combined into
-/// one output value.
-///
-/// `combine` must be associative and commutative (the fast paths fold rows
-/// first and columns second, or the two lines of a cross separately), so
-/// the result doesn't depend on the order the window is visited in.
-pub(super) trait Fold<T>: Copy + Send + Sync {
-    /// Folds `candidate` into the window's value so far.
-    fn combine(self, candidate: T, acc: T) -> T;
-
-    /// Whether [`finish`](Self::finish) reads the window's centre pixel - a
-    /// constant, so the folds that don't need it never load it.
-    const USES_CENTER: bool = false;
-
-    /// Turns the folded window value into the output pixel.
-    fn finish(self, _center: T, acc: T) -> T {
-        acc
-    }
-}
-
-/// Grayscale dilation: the window's maximum.
-#[derive(Clone, Copy)]
-pub(super) struct Max;
-impl<T: PartialOrd + Copy> Fold<T> for Max {
-    #[inline(always)]
-    fn combine(self, candidate: T, acc: T) -> T {
-        if candidate > acc { candidate } else { acc }
-    }
-}
-
-/// Grayscale erosion: the window's minimum (NaN never replaces a value
-/// already found, as before).
-#[derive(Clone, Copy)]
-pub(super) struct Min;
-impl<T: PartialOrd + Copy> Fold<T> for Min {
-    #[inline(always)]
-    fn combine(self, candidate: T, acc: T) -> T {
-        if candidate < acc { candidate } else { acc }
-    }
-}
-
-/// Label erosion: a pixel keeps its class only if every pixel of the window
-/// has that same class, otherwise it becomes background (`T::default()`).
-///
-/// That is each class's mask eroded on its own: where two classes touch,
-/// both shrink away from each other by the same amount, independent of the
-/// class numbers (the window minimum let the lower id eat into the higher).
-/// With only one class it equals the minimum exactly. Background absorbs:
-/// `agree(0, x) == 0`, so the fold is associative and commutative.
-#[derive(Clone, Copy)]
-pub(super) struct Agree;
-impl<T: PartialEq + Default + Copy> Fold<T> for Agree {
-    #[inline(always)]
-    fn combine(self, candidate: T, acc: T) -> T {
-        if candidate == acc { acc } else { T::default() }
-    }
-}
-
-/// Label dilation: classes grow into background only - a labelled pixel
-/// keeps its class, a background pixel takes the highest class in its
-/// window.
-///
-/// That is each class's mask dilated on its own, merged so that a pixel
-/// that already has a class keeps it (the window maximum let the higher id
-/// overwrite the lower). Where several classes reach the same background
-/// pixel the highest id wins - arbitrary but deterministic. With only one
-/// class it equals the maximum exactly.
-#[derive(Clone, Copy)]
-pub(super) struct GrowIntoBackground;
-impl<T: PartialOrd + Default + Copy> Fold<T> for GrowIntoBackground {
-    #[inline(always)]
-    fn combine(self, candidate: T, acc: T) -> T {
-        if candidate > acc { candidate } else { acc }
-    }
-
-    const USES_CENTER: bool = true;
-
-    #[inline(always)]
-    fn finish(self, center: T, acc: T) -> T {
-        if center != T::default() { center } else { acc }
-    }
-}
-
-/// Dilate an image using a [`Kernel`].
-///
-/// Dilation expands white regions in the image. Each pixel is replaced
-/// by the maximum value in the neighborhood defined by the kernel.
-///
-/// # Arguments
-///
-/// * `src` - The source image.
-/// * `dst` - The destination image (will be overwritten).
-/// * `kernel` - The morphological structuring element ([`Kernel`]).
-/// * `padding_mode` - The border handling mode ([`PaddingMode`]).
-/// * `constant_value` - The fill value for constant padding.
-///
-/// # Returns
-///
-/// Ok(()) on success, or [`InternalErrors::ImageSize`] if shapes don't match.
-pub fn dilate<T: Copy + Default + Send + Sync + PartialOrd, const C: usize>(
+/// Opening: the erosion, dilated.
+fn open<T, const C: usize>(
     src: &Image<T, C>,
     dst: &mut Image<T, C>,
     kernel: &Kernel,
-    padding_mode: PaddingMode,
-    constant_value: [T; C],
-) -> Result<(), InternalErrors> {
-    morph(src, dst, kernel, padding_mode, constant_value, Max)
+) -> Result<(), InternalErrors>
+where
+    T: Copy + Default + Send + Sync + PartialOrd,
+{
+    check_sizes(src, dst)?;
+    let mut eroded = Image::filled(src.size(), T::default());
+    fold_image(src, &mut eroded, kernel, Min)?;
+    fold_image(&eroded, dst, kernel, Max)
 }
 
-/// Erode an image using a [`Kernel`].
-///
-/// Erosion shrinks white regions in the image. Each pixel is replaced
-/// by the minimum value in the neighborhood defined by the kernel.
-///
-/// # Arguments
-///
-/// * `src` - The source image.
-/// * `dst` - The destination image (will be overwritten).
-/// * `kernel` - The morphological structuring element ([`Kernel`]).
-/// * `padding_mode` - The border handling mode ([`PaddingMode`]).
-/// * `constant_value` - The fill value for constant padding.
-///
-/// # Returns
-///
-/// Ok(()) on success, or [`InternalErrors::ImageSize`] if shapes don't match.
-pub fn erode<T: Copy + Default + Send + Sync + PartialOrd, const C: usize>(
+/// Closing: the dilation, eroded.
+fn close<T, const C: usize>(
     src: &Image<T, C>,
     dst: &mut Image<T, C>,
     kernel: &Kernel,
-    padding_mode: PaddingMode,
-    constant_value: [T; C],
-) -> Result<(), InternalErrors> {
-    morph(src, dst, kernel, padding_mode, constant_value, Min)
+) -> Result<(), InternalErrors>
+where
+    T: Copy + Default + Send + Sync + PartialOrd,
+{
+    check_sizes(src, dst)?;
+    let mut dilated = Image::filled(src.size(), T::default());
+    fold_image(src, &mut dilated, kernel, Max)?;
+    fold_image(&dilated, dst, kernel, Min)
 }
 
-/// Opening: erosion followed by dilation.
-///
-/// Removes small objects and smooths object boundaries.
-///
-/// # Arguments
-///
-/// * `src` - The source image.
-/// * `dst` - The destination image (will be overwritten).
-/// * `kernel` - The morphological structuring element ([`Kernel`]).
-/// * `padding_mode` - The border handling mode ([`PaddingMode`]).
-/// * `constant_value` - The fill value for constant padding.
-///
-/// # Returns
-///
-/// Ok(()) on success, or [`InternalErrors::ImageSize`] if shapes don't match.
-pub fn open<T: Copy + Default + Send + Sync + PartialOrd, const C: usize>(
-    src: &Image<T, C>,
-    dst: &mut Image<T, C>,
-    kernel: &Kernel,
-    padding_mode: PaddingMode,
-    constant_value: [T; C],
-) -> Result<(), InternalErrors> {
-    let mut temp_img = src.clone();
-    erode(src, &mut temp_img, kernel, padding_mode, constant_value)?;
-    dilate(&temp_img, dst, kernel, padding_mode, constant_value)?;
-    Ok(())
-}
+// --- Label maps (class ids, 0 = background) -------------------------------
 
-/// Closing: dilation followed by erosion.
+/// Runs `op` on a label map, every class as its own binary mask - the
+/// result never depends on how the classes are numbered, and with one class
+/// it is the operation on that mask. Pixels outside the image are ignored:
+/// an object at the image border isn't eroded from the border.
 ///
-/// Fills small holes and smooths object boundaries.
-///
-/// # Arguments
-///
-/// * `src` - The source image.
-/// * `dst` - The destination image (will be overwritten).
-/// * `kernel` - The morphological structuring element ([`Kernel`]).
-/// * `padding_mode` - The border handling mode ([`PaddingMode`]).
-/// * `constant_value` - The fill value for constant padding.
-///
-/// # Returns
-///
-/// Ok(()) on success, or [`InternalErrors::ImageSize`] if shapes don't match.
-pub fn close<T: Copy + Default + Send + Sync + PartialOrd, const C: usize>(
-    src: &Image<T, C>,
-    dst: &mut Image<T, C>,
-    kernel: &Kernel,
-    padding_mode: PaddingMode,
-    constant_value: [T; C],
-) -> Result<(), InternalErrors> {
-    let mut temp_img = src.clone();
-    dilate(src, &mut temp_img, kernel, padding_mode, constant_value)?;
-    erode(&temp_img, dst, kernel, padding_mode, constant_value)?;
-    Ok(())
-}
-
-// --- Label maps (class ids, 0 = background) -----------------------------
-//
-// Every class is treated as its own binary mask, so the result never depends
-// on how the classes are numbered. With one class (plus background) each of
-// these equals the grayscale operation above exactly. The kernels must be
-// symmetric (odd sizes - the command rejects even ones).
-
-/// Label dilation: every class grows into the background, a labelled pixel
-/// keeps its class. Where several classes reach the same background pixel,
-/// the highest class id wins.
-pub fn dilate_labels(
+/// - Dilate: every class grows into the background, a labelled pixel keeps
+///   its class. Where several classes reach the same background pixel, the
+///   highest class id wins.
+/// - Erode: a pixel keeps its class only where its whole window has that
+///   class; touching classes shrink away from each other equally.
+/// - Open, Close: each class opened / closed on its own (see
+///   [`close_labels`] for where closings overlap).
+/// - Gradient: each class's outline - its dilation without its erosion. A
+///   labelled pixel there keeps its class, a background pixel takes the
+///   highest class reaching it.
+/// - White top-hat: what the opening removes of each class.
+/// - Black top-hat: the background pixels the closing fills, with the class
+///   that fills them.
+pub fn transform_labels(
+    op: MorphOps,
     src: &Image<u32, 1>,
     dst: &mut Image<u32, 1>,
     kernel: &Kernel,
-    padding_mode: PaddingMode,
-    constant_value: [u32; 1],
 ) -> Result<(), InternalErrors> {
-    morph(
-        src,
-        dst,
-        kernel,
-        padding_mode,
-        constant_value,
-        GrowIntoBackground,
-    )
-}
-
-/// Label erosion: a pixel keeps its class only where the whole window has
-/// that class; touching classes shrink away from each other equally.
-pub fn erode_labels(
-    src: &Image<u32, 1>,
-    dst: &mut Image<u32, 1>,
-    kernel: &Kernel,
-    padding_mode: PaddingMode,
-    constant_value: [u32; 1],
-) -> Result<(), InternalErrors> {
-    morph(src, dst, kernel, padding_mode, constant_value, Agree)
+    match op {
+        MorphOps::Dilate => fold_image(src, dst, kernel, GrowIntoBackground),
+        MorphOps::Erode => fold_image(src, dst, kernel, Agree),
+        MorphOps::Open => open_labels(src, dst, kernel),
+        MorphOps::Close => close_labels(src, dst, kernel),
+        MorphOps::Gradient => {
+            let mut eroded = Image::filled(src.size(), 0);
+            fold_image(src, &mut eroded, kernel, Agree)?;
+            fold_image(src, dst, kernel, GrowIntoBackground)?;
+            // A pixel inside its class's erosion is reached by no other
+            // class (its whole window is its own class).
+            each_pair(dst.as_slice_mut(), eroded.as_slice(), |d, e| {
+                if e != 0 {
+                    *d = 0;
+                }
+            });
+            Ok(())
+        }
+        MorphOps::WhiteTopHat => {
+            open_labels(src, dst, kernel)?;
+            // The opening of a pixel is its own class or background.
+            each_pair(dst.as_slice_mut(), src.as_slice(), |d, s| {
+                *d = if *d != 0 { 0 } else { s };
+            });
+            Ok(())
+        }
+        MorphOps::BlackTopHat => {
+            close_labels(src, dst, kernel)?;
+            each_pair(dst.as_slice_mut(), src.as_slice(), |d, s| {
+                if s != 0 {
+                    *d = 0;
+                }
+            });
+            Ok(())
+        }
+    }
 }
 
 /// Label opening: each class opened on its own.
 ///
-/// The label erosion followed by a plain maximum dilation is exact: a pixel
-/// `q` survives the erosion with class `d` only if `q`'s whole window is `d`,
+/// The label erosion followed by a plain maximum is exact: a pixel `q`
+/// survives the erosion with class `d` only if `q`'s whole window is `d`,
 /// so (the kernel being symmetric) every pixel whose window contains `q` is
-/// itself `d` in the input. The dilation's window of any pixel therefore
+/// itself `d` in the input. The maximum's window of any pixel therefore
 /// holds only that pixel's own class or background - no class can spread
-/// into another, and the maximum picks exactly the per-class opening.
-pub fn open_labels(
+/// into another.
+fn open_labels(
     src: &Image<u32, 1>,
     dst: &mut Image<u32, 1>,
     kernel: &Kernel,
-    padding_mode: PaddingMode,
-    constant_value: [u32; 1],
 ) -> Result<(), InternalErrors> {
-    let mut temp_img = src.clone();
-    erode_labels(src, &mut temp_img, kernel, padding_mode, constant_value)?;
-    dilate(&temp_img, dst, kernel, padding_mode, constant_value)?;
-    Ok(())
+    check_sizes(src, dst)?;
+    let mut eroded = Image::filled(src.size(), 0);
+    fold_image(src, &mut eroded, kernel, Agree)?;
+    fold_image(&eroded, dst, kernel, Max)
 }
 
 /// Label closing: each class closed on its own; a pixel keeps its class
 /// where that class's closing still covers it, any other pixel takes the
 /// highest class whose closing covers it.
 ///
-/// Like the plain closing (and with one class exactly it), objects touching
-/// the image border lose their border pixels: the border is padded with
-/// background before the erosion.
-///
-/// Unlike opening, the per-class closings can overlap (a class may bridge
+/// Unlike openings, the classes' closings can overlap (a class may bridge
 /// over a thin line of another), so with two or more classes each class is
-/// closed as its own `u8` mask (less RAM than one `u32` closing). With one
-/// class it is the plain closing (the command checks that once with
-/// [`has_several_classes`] and calls [`close`] directly then).
-pub fn close_labels(
+/// closed as its own one-byte mask. With one class (the usual case after a
+/// Threshold) the map is closed directly.
+fn close_labels(
     src: &Image<u32, 1>,
     dst: &mut Image<u32, 1>,
     kernel: &Kernel,
-    padding_mode: PaddingMode,
-    constant_value: [u32; 1],
 ) -> Result<(), InternalErrors> {
-    let classes = distinct_classes(src.as_slice());
-    if classes.len() < 2 {
-        return close(src, dst, kernel, padding_mode, constant_value);
-    }
-    if src.size() != dst.size() {
-        return Err(InternalErrors::ImageSize {
-            width: dst.width(),
-            height: dst.height(),
-            channels: 1,
-            expected: src.as_slice().len(),
-            found: dst.as_slice().len(),
-        });
+    check_sizes(src, dst)?;
+    let labels = src.as_slice();
+    if !has_several_classes(labels) {
+        let mut dilated = Image::filled(src.size(), 0);
+        fold_image(src, &mut dilated, kernel, Max)?;
+        // One class: "all the same" is the minimum.
+        return fold_image(&dilated, dst, kernel, Agree);
     }
 
-    let size = src.size();
-    let src_slice = src.as_slice();
     dst.as_slice_mut().fill(0);
-    let mut mask = Image::<u8, 1>::filled(size, 0);
-    let mut closed = Image::<u8, 1>::filled(size, 0);
+    let mut mask = Image::<u8, 1>::filled(src.size(), 0);
+    let mut dilated = Image::<u8, 1>::filled(src.size(), 0);
+    let mut closed = Image::<u8, 1>::filled(src.size(), 0);
     // Ascending, so a later (higher) class wins a pixel - unless the pixel's
     // own class already covers it.
-    for &class in &classes {
-        mask.as_slice_mut()
-            .par_iter_mut()
-            .zip(src_slice.par_iter())
-            .for_each(|(m, &s)| *m = (s == class) as u8);
-        let pad = [(constant_value[0] == class) as u8];
-        close(&mask, &mut closed, kernel, padding_mode, pad)?;
+    for class in distinct_classes(labels) {
+        each_pair(mask.as_slice_mut(), labels, |m, s| *m = (s == class) as u8);
+        fold_image(&mask, &mut dilated, kernel, Max)?;
+        fold_image(&dilated, &mut closed, kernel, Min)?;
         dst.as_slice_mut()
-            .par_iter_mut()
-            .zip(src_slice.par_iter())
-            .zip(closed.as_slice().par_iter())
-            .for_each(|((d, &s), &c)| {
-                if c != 0 && (s == 0 || *d != s) {
-                    *d = class;
+            .par_chunks_mut(VALUES_PER_TASK)
+            .zip(labels.par_chunks(VALUES_PER_TASK))
+            .zip(closed.as_slice().par_chunks(VALUES_PER_TASK))
+            .for_each(|((dst, labels), closed)| {
+                for ((d, &s), &c) in dst.iter_mut().zip(labels).zip(closed) {
+                    if c != 0 && (s == 0 || *d != s) {
+                        *d = class;
+                    }
                 }
             });
     }
     Ok(())
 }
 
-/// Whether a label map holds two or more classes (besides background) - a
-/// separate pass; [`transform_labels`] gets the same answer from its padded
-/// copy instead (constant padding).
-pub fn has_several_classes(labels: &[u32]) -> bool {
+/// Whether a label map holds two or more classes (besides background).
+fn has_several_classes(labels: &[u32]) -> bool {
     let Some(&first) = labels.iter().find(|&&v| v != 0) else {
         return false;
     };
-    labels.par_chunks(1 << 16).any(|chunk| {
+    labels.par_chunks(VALUES_PER_TASK).any(|chunk| {
         !chunk
             .iter()
-            .fold(true, |ok, &v| ok & ((v == 0) | (v == first)))
+            .fold(true, |one, &v| one & ((v == 0) | (v == first)))
     })
 }
 
-/// What one or more rows of a label map hold: the first class seen (0: none)
-/// and whether a second one turned up.
-#[derive(Default, Clone, Copy)]
-struct ClassScan {
-    first: u32,
-    several: bool,
-}
-
-impl ClassScan {
-    /// A branch-free, vectorizable compare per pixel.
-    fn of_row(row: &[u32]) -> Self {
-        let first = row.iter().copied().find(|&v| v != 0).unwrap_or(0);
-        let several = first != 0
-            && !row
-                .iter()
-                .fold(true, |ok, &v| ok & ((v == 0) | (v == first)));
-        Self { first, several }
-    }
-
-    fn combine(a: Self, b: Self) -> Self {
-        Self {
-            first: if a.first != 0 { a.first } else { b.first },
-            several: a.several || b.several || (a.first != 0 && b.first != 0 && a.first != b.first),
-        }
-    }
-}
-
-/// The label map transformation the command runs: with two or more classes
-/// the label operations above, with one class (the usual case after a
-/// Threshold) the plain minimum/maximum, which equal them then.
-///
-/// Which case it is comes from the padded copy the first pass needs anyway
-/// (with constant padding): each row is checked right after it is copied,
-/// so the one-class path costs no extra pass over the map.
-pub fn transform_labels(
-    op: super::MorphOps,
-    src: &Image<u32, 1>,
-    dst: &mut Image<u32, 1>,
-    kernel: &Kernel,
-    padding_mode: PaddingMode,
-    constant_value: [u32; 1],
-) -> Result<(), InternalErrors> {
-    use super::MorphOps;
-    check_sizes(src, dst)?;
-    let (padded, several) = if let PaddingMode::Constant = padding_mode {
-        let (padded, scan) = padded_constant(
-            src,
-            kernel,
-            constant_value,
-            ClassScan::of_row,
-            ClassScan::combine,
-        )?;
-        (padded, scan.several)
-    } else {
-        let padded = padded_copy(src, kernel, padding_mode, constant_value)?;
-        (padded, has_several_classes(src.as_slice()))
-    };
-
-    if several {
-        // Rare: the label operations pad again themselves.
-        drop(padded);
-        return match op {
-            MorphOps::Dilate => dilate_labels(src, dst, kernel, padding_mode, constant_value),
-            MorphOps::Erode => erode_labels(src, dst, kernel, padding_mode, constant_value),
-            MorphOps::Open => open_labels(src, dst, kernel, padding_mode, constant_value),
-            MorphOps::Close => close_labels(src, dst, kernel, padding_mode, constant_value),
-        };
-    }
-
-    match op {
-        MorphOps::Dilate => morph_padded(src, &padded, dst, kernel, Max),
-        MorphOps::Erode => morph_padded(src, &padded, dst, kernel, Min),
-        MorphOps::Open => {
-            let mut temp_img = src.clone();
-            morph_padded(src, &padded, &mut temp_img, kernel, Min)?;
-            drop(padded);
-            dilate(&temp_img, dst, kernel, padding_mode, constant_value)
-        }
-        MorphOps::Close => {
-            let mut temp_img = src.clone();
-            morph_padded(src, &padded, &mut temp_img, kernel, Max)?;
-            drop(padded);
-            erode(&temp_img, dst, kernel, padding_mode, constant_value)
-        }
-    }
-}
-
-/// The distinct non-background values of a label map, ascending. The last
-/// value seen is cached, so a map with one class costs one compare per
-/// pixel.
+/// The distinct non-background values of a label map, ascending.
 fn distinct_classes(labels: &[u32]) -> Vec<u32> {
     let mut classes: Vec<u32> = Vec::new();
     let mut last = 0u32;
@@ -496,885 +247,372 @@ fn distinct_classes(labels: &[u32]) -> Vec<u32> {
     classes
 }
 
-// --- Shared implementation ----------------------------------------------
-
-/// Runs `fold` over every pixel's window: the O(k) fast paths for box and
-/// cross kernels, a scan of the kernel's set pixels otherwise.
-fn morph<T: Copy + Default + Send + Sync + PartialEq, F: Fold<T>, const C: usize>(
-    src: &Image<T, C>,
-    dst: &mut Image<T, C>,
-    kernel: &Kernel,
-    padding_mode: PaddingMode,
-    constant_value: [T; C],
-    fold: F,
-) -> Result<(), InternalErrors> {
-    check_sizes(src, dst)?;
-    let padded = padded_copy(src, kernel, padding_mode, constant_value)?;
-    morph_padded(src, &padded, dst, kernel, fold)
-}
-
-/// [`morph`] on an already padded copy of `src` (see [`padded_copy`]).
-fn morph_padded<T: Copy + Default + Send + Sync, F: Fold<T>, const C: usize>(
-    src: &Image<T, C>,
-    padded: &Image<T, C>,
-    dst: &mut Image<T, C>,
-    kernel: &Kernel,
-    fold: F,
-) -> Result<(), InternalErrors> {
-    check_sizes(src, dst)?;
-    match kernel.separable() {
-        Separable::Box => box_separable(src, padded, dst, kernel, fold),
-        Separable::Cross => cross_separable(src, padded, dst, kernel, fold),
-        Separable::None => naive(src, padded, dst, kernel, fold),
-    }
-}
-
-fn check_sizes<T, const C: usize>(
-    src: &Image<T, C>,
-    dst: &Image<T, C>,
-) -> Result<(), InternalErrors> {
-    if src.size() != dst.size() {
-        return Err(InternalErrors::ImageSize {
-            width: dst.width(),
-            height: dst.height(),
-            channels: C,
-            expected: src.as_slice().len(),
-            found: dst.as_slice().len(),
-        });
-    }
-    Ok(())
-}
-
-/// Copies `src` into a buffer padded by the kernel's radius on every side.
-fn padded_copy<T: Copy + Default + Send + Sync + PartialEq, const C: usize>(
-    src: &Image<T, C>,
-    kernel: &Kernel,
-    padding_mode: PaddingMode,
-    constant_value: [T; C],
-) -> Result<Image<T, C>, InternalErrors> {
-    if let PaddingMode::Constant = padding_mode {
-        return Ok(padded_constant(src, kernel, constant_value, |_| (), |_, _| ())?.0);
-    }
-    let (pad_h, pad_w) = kernel.pad();
-    let (width, height) = (src.width(), src.height());
-    let padded_size = ImageSize {
-        width: width + 2 * pad_w,
-        height: height + 2 * pad_h,
-    };
-    let mut buffer = Vec::with_capacity(padded_size.width * padded_size.height * C);
-    let data = src.as_slice();
-    // Each padded pixel from its mapped row and column.
-    let columns: Vec<usize> = (0..padded_size.width)
-        .map(|x| padding_mode.map_index(x as isize - pad_w as isize, width))
-        .collect();
-    for y in 0..padded_size.height {
-        let sy = padding_mode.map_index(y as isize - pad_h as isize, height);
-        let row = &data[sy * width * C..(sy + 1) * width * C];
-        for &sx in &columns {
-            buffer.extend_from_slice(&row[sx * C..(sx + 1) * C]);
-        }
-    }
-    Image::new(padded_size, buffer)
-}
-
-/// Constant padding: the same buffer as kornia's `spatial_padding`, built
-/// with less work - a constant equal to `T::default()` comes with the zeroed
-/// allocation (kornia writes it into every pixel first). The rows are copied
-/// on one thread like kornia's: in parallel the first touches of the fresh
-/// pages contend in the kernel - faster wall time, but measurably more CPU
-/// time, which batch runs (every core busy with tiles) pay for. `on_row` sees every source row right after its copy
-/// (while it is in the cache), its results combined with `combine` - how the
-/// label path checks the classes without an extra pass over the map.
-fn padded_constant<T, S, const C: usize>(
-    src: &Image<T, C>,
-    kernel: &Kernel,
-    constant_value: [T; C],
-    on_row: impl Fn(&[T]) -> S,
-    combine: impl Fn(S, S) -> S,
-) -> Result<(Image<T, C>, S), InternalErrors>
-where
-    T: Copy + Default + Send + Sync + PartialEq,
-    S: Send + Default,
-{
-    let (pad_h, pad_w) = kernel.pad();
-    let (width, height) = (src.width(), src.height());
-    let padded_size = ImageSize {
-        width: width + 2 * pad_w,
-        height: height + 2 * pad_h,
-    };
-    let pixels = padded_size.width * padded_size.height;
-    let buffer = if constant_value.iter().all(|&v| v == T::default()) {
-        vec![T::default(); pixels * C]
-    } else {
-        let mut buffer = Vec::with_capacity(pixels * C);
-        for _ in 0..pixels {
-            buffer.extend_from_slice(&constant_value);
-        }
-        buffer
-    };
-    let mut padded = Image::new(padded_size, buffer)?;
-
-    let (src_stride, padded_stride) = (width * C, padded_size.width * C);
-    let summary = if src_stride == 0 {
-        S::default()
-    } else {
-        padded
-            .as_slice_mut()
-            .chunks_exact_mut(padded_stride)
-            .skip(pad_h)
-            .take(height)
-            .zip(src.as_slice().chunks_exact(src_stride))
-            .map(|(dst_row, src_row)| {
-                dst_row[pad_w * C..pad_w * C + src_stride].copy_from_slice(src_row);
-                on_row(src_row)
-            })
-            .fold(S::default(), &combine)
-    };
-    Ok((padded, summary))
-}
-
-/// Scan of every set pixel of an arbitrary kernel (ellipse) - O(k^2) per
-/// pixel. The set pixels' offsets are listed once, so the inner loop is a
-/// plain slice read per offset.
-fn naive<T: Copy + Default + Send + Sync, F: Fold<T>, const C: usize>(
-    src: &Image<T, C>,
-    padded: &Image<T, C>,
-    dst: &mut Image<T, C>,
-    kernel: &Kernel,
-    fold: F,
-) -> Result<(), InternalErrors> {
-    let width = src.width();
-    let k_width = kernel.width();
-    let padded_slice = padded.as_slice();
-    let padded_stride = padded.width() * C;
-    let src_slice = src.as_slice();
-
-    // Offset of every set kernel pixel from the window's top-left corner.
-    let offsets: Vec<usize> = kernel
-        .data()
-        .iter()
-        .enumerate()
-        .filter(|&(_, &v)| v == 1)
-        .map(|(i, _)| (i / k_width) * padded_stride + (i % k_width) * C)
-        .collect();
-    let Some((&first, rest)) = offsets.split_first() else {
-        // An empty kernel has no window to fold: the image stays as it is.
-        dst.as_slice_mut().copy_from_slice(src_slice);
-        return Ok(());
-    };
-
-    dst.as_slice_mut()
-        .par_chunks_mut(width * C)
-        .enumerate()
-        .for_each(|(h, row_out)| {
-            let row_base = h * padded_stride;
-            for w in 0..width {
-                for c in 0..C {
-                    let corner = row_base + w * C + c;
-                    let mut val = padded_slice[corner + first];
-                    for &offset in rest {
-                        val = fold.combine(padded_slice[corner + offset], val);
-                    }
-                    let idx = w * C + c;
-                    if F::USES_CENTER {
-                        val = fold.finish(src_slice[h * width * C + idx], val);
-                    }
-                    row_out[idx] = val;
-                }
+/// `f(&mut a[i], b[i])` for every `i`.
+fn each_pair<T: Send, U: Copy + Sync>(a: &mut [T], b: &[U], f: impl Fn(&mut T, U) + Sync) {
+    a.par_chunks_mut(VALUES_PER_TASK)
+        .zip(b.par_chunks(VALUES_PER_TASK))
+        .for_each(|(a, b)| {
+            for (a, &b) in a.iter_mut().zip(b) {
+                f(a, b);
             }
         });
-
-    Ok(())
 }
 
-/// O(k) fast path for a full k*k box structuring element (`Separable::Box`).
-///
-/// A box is the Minkowski sum of a 1*k row segment and a k*1 column segment,
-/// and dilation/erosion distribute over Minkowski sums:
-/// `op(f, A ⊕ B) == op(op(f, A), B)`. So instead of scanning a k*k window per
-/// pixel (O(k^2) per pixel), this runs a k-wide horizontal pass into a scratch
-/// buffer, then a k-tall vertical pass over that buffer (O(k) per pixel,
-/// O(2k) total). This holds for every [`Fold`], as each is an associative,
-/// commutative combine over the window (the label erosion: "every value of
-/// every row segment agrees" == "every value of the box agrees").
-fn box_separable<T: Copy + Default + Send + Sync, F: Fold<T>, const C: usize>(
-    src: &Image<T, C>,
-    padded: &Image<T, C>,
-    dst: &mut Image<T, C>,
-    kernel: &Kernel,
-    fold: F,
-) -> Result<(), InternalErrors> {
-    let width = src.width();
-    let k_height = kernel.height();
-    let k_width = kernel.width();
-
-    let padded_height = padded.height();
-    let padded_slice = padded.as_slice();
-    let padded_stride = padded.width() * C;
-    let src_slice = src.as_slice();
-
-    // Pass 1: horizontal window over every padded row (still full padded
-    // height - pass 2 needs to slide a vertical window over these rows).
-    let mut horiz = vec![T::default(); width * padded_height * C];
-    horiz
-        .par_chunks_mut(width * C)
-        .enumerate()
-        .for_each(|(py, row_out)| {
-            let row_in = &padded_slice[py * padded_stride..(py + 1) * padded_stride];
-            for c in 0..C {
-                for w in 0..width {
-                    let mut val = row_in[w * C + c];
-                    for kw in 1..k_width {
-                        val = fold.combine(row_in[(w + kw) * C + c], val);
-                    }
-                    row_out[w * C + c] = val;
-                }
-            }
-        });
-
-    // Pass 2: vertical window over pass 1's output.
-    dst.as_slice_mut()
-        .par_chunks_mut(width * C)
-        .enumerate()
-        .for_each(|(h, row_out)| {
-            for c in 0..C {
-                for w in 0..width {
-                    let mut val = horiz[h * width * C + w * C + c];
-                    for kh in 1..k_height {
-                        val = fold.combine(horiz[(h + kh) * width * C + w * C + c], val);
-                    }
-                    let idx = w * C + c;
-                    if F::USES_CENTER {
-                        val = fold.finish(src_slice[h * width * C + idx], val);
-                    }
-                    row_out[idx] = val;
-                }
-            }
-        });
-
-    Ok(())
-}
-
-/// O(k) fast path for a plus/cross structuring element (`Separable::Cross`).
-///
-/// A cross is the *union* of a 1*k row segment and a k*1 column segment
-/// through its center, and dilation/erosion distribute over unions:
-/// `op(f, A ∪ B) == combine(op(f, A), op(f, B))` - unlike a box, the two 1D
-/// passes are independent, not chained, and their results are combined
-/// with the same [`Fold`].
-fn cross_separable<T: Copy + Default + Send + Sync, F: Fold<T>, const C: usize>(
-    src: &Image<T, C>,
-    padded: &Image<T, C>,
-    dst: &mut Image<T, C>,
-    kernel: &Kernel,
-    fold: F,
-) -> Result<(), InternalErrors> {
-    let width = src.width();
-    let height = src.height();
-    let (pad_h, pad_w) = kernel.pad();
-    let k_height = kernel.height();
-    let k_width = kernel.width();
-
-    let padded_slice = padded.as_slice();
-    let padded_stride = padded.width() * C;
-
-    // Horizontal-line pass: k_width window centered on each output row.
-    let mut horiz = vec![T::default(); width * height * C];
-    horiz
-        .par_chunks_mut(width * C)
-        .enumerate()
-        .for_each(|(h, row_out)| {
-            let row_in =
-                &padded_slice[(h + pad_h) * padded_stride..(h + pad_h + 1) * padded_stride];
-            for c in 0..C {
-                for w in 0..width {
-                    let mut val = row_in[w * C + c];
-                    for kw in 1..k_width {
-                        val = fold.combine(row_in[(w + kw) * C + c], val);
-                    }
-                    row_out[w * C + c] = val;
-                }
-            }
-        });
-
-    // Vertical-line pass: k_height window centered on each output column.
-    let mut vert = vec![T::default(); width * height * C];
-    vert.par_chunks_mut(width * C)
-        .enumerate()
-        .for_each(|(h, row_out)| {
-            for c in 0..C {
-                for w in 0..width {
-                    let col = w + pad_w;
-                    let mut val = padded_slice[h * padded_stride + col * C + c];
-                    for kh in 1..k_height {
-                        val =
-                            fold.combine(padded_slice[(h + kh) * padded_stride + col * C + c], val);
-                    }
-                    row_out[w * C + c] = val;
-                }
-            }
-        });
-
-    // Combine: cross = union of the two lines.
-    let combined = dst
-        .as_slice_mut()
-        .par_iter_mut()
-        .zip(horiz.par_iter())
-        .zip(vert.par_iter());
-    if F::USES_CENTER {
-        let src_slice = src.as_slice();
-        combined
-            .enumerate()
-            .for_each(|(i, ((d, &h), &v))| *d = fold.finish(src_slice[i], fold.combine(h, v)));
-    } else {
-        combined.for_each(|((d, &h), &v)| *d = fold.combine(h, v));
-    }
-
-    Ok(())
-}
+// --- Test ------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
-
-    use super::super::kernels::KernelShape;
-
+    use super::super::KernelShapes;
+    use super::super::fold::Fold;
     use super::*;
+    use crate::image::ImageSize;
 
-    #[test]
-    fn test_box_kernel() {
-        let kernel = Kernel::new(KernelShape::Box { size: 3 });
-        assert_eq!(kernel.width(), 3);
-        assert_eq!(kernel.height(), 3);
-        assert!(kernel.data().iter().all(|&x| x == 1));
+    const SHAPES: [KernelShapes; 3] = [
+        KernelShapes::Box,
+        KernelShapes::Cross,
+        KernelShapes::Ellipse,
+    ];
+    const OPS: [MorphOps; 7] = [
+        MorphOps::Dilate,
+        MorphOps::Erode,
+        MorphOps::Open,
+        MorphOps::Close,
+        MorphOps::Gradient,
+        MorphOps::WhiteTopHat,
+        MorphOps::BlackTopHat,
+    ];
+    /// Wider and higher than the largest kernel below, and smaller than the
+    /// smallest; more rows than one task's.
+    const SIZES: [(usize, usize); 6] = [(1, 1), (1, 9), (9, 1), (5, 4), (37, 29), (45, 83)];
+    const KERNEL_SIZES: [usize; 9] = [1, 3, 5, 7, 9, 11, 15, 21, 33];
+
+    fn size(width: usize, height: usize) -> ImageSize {
+        ImageSize { width, height }
     }
 
-    #[test]
-    fn test_cross_kernel() {
-        let kernel = Kernel::new(KernelShape::Cross { size: 3 });
-        let data = kernel.data();
-        // center row
-        assert_eq!(data[3], 1);
-        assert_eq!(data[4], 1);
-        assert_eq!(data[5], 1);
-        // center column
-        assert_eq!(data[1], 1);
-        assert_eq!(data[7], 1);
-        // corners
-        assert_eq!(data[0], 0);
-    }
-
-    #[test]
-    fn test_ellipse_kernel() {
-        let kernel = Kernel::new(KernelShape::Ellipse {
-            width: 5,
-            height: 5,
-        });
-        assert_eq!(kernel.width(), 5);
-        assert_eq!(kernel.height(), 5);
-        // center
-        assert_eq!(kernel.data()[12], 1);
-    }
-
-    #[test]
-    fn test_kernel_padding() {
-        let kernel = Kernel::new(KernelShape::Box { size: 5 });
-        let (pad_h, pad_w) = kernel.pad();
-        assert_eq!(pad_h, 2);
-        assert_eq!(pad_w, 2);
-    }
-
-    #[test]
-    fn test_dilate_3x3() -> Result<(), InternalErrors> {
-        let size = ImageSize {
-            width: 3,
-            height: 3,
-        };
-        let data = vec![0u8, 0, 0, 0, 255, 0, 0, 0, 0];
-        let src = Image::new(size, data)?;
-        let mut dst = Image::new(size, vec![0u8; 9])?;
-
-        let kernel = Kernel::new(KernelShape::Box { size: 3 });
-        dilate(&src, &mut dst, &kernel, PaddingMode::Constant, [0])?;
-        let result = dst.as_slice();
-
-        assert!(
-            result.iter().all(|&x| x == 255),
-            "All pixels should be 255 after dilation"
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn test_erode_3x3() -> Result<(), InternalErrors> {
-        let size = ImageSize {
-            width: 3,
-            height: 3,
-        };
-        let src = Image::new(size, vec![255u8; 9])?;
-        let mut dst = Image::new(size, vec![0u8; 9])?;
-
-        let kernel = Kernel::new(KernelShape::Box { size: 3 });
-        erode(&src, &mut dst, &kernel, PaddingMode::Constant, [0])?;
-        let result = dst.as_slice();
-
-        assert_eq!(result[4], 255, "Center pixel should survive erosion");
-        assert_eq!(
-            result[0], 0,
-            "Corner pixel should be eroded due to zero padding"
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn test_open_remove_noise() -> Result<(), InternalErrors> {
-        let size = ImageSize {
-            width: 5,
-            height: 5,
-        };
-        let mut data = vec![0u8; 25];
-        data[6] = 255;
-
-        let src = Image::new(size, data)?;
-        let mut dst = Image::new(size, vec![0u8; 25])?;
-
-        let kernel = Kernel::new(KernelShape::Box { size: 3 });
-        open(&src, &mut dst, &kernel, PaddingMode::Constant, [0])?;
-        let result = dst.as_slice();
-
-        assert!(
-            result.iter().all(|&x| x == 0),
-            "Opening should remove the isolated noise pixel"
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn test_close_fill_hole() -> Result<(), InternalErrors> {
-        let size = ImageSize {
-            width: 5,
-            height: 5,
-        };
-        let mut data = vec![0u8; 25];
-        for y in 1..=3 {
-            for x in 1..=3 {
-                data[y * 5 + x] = 255;
-            }
+    /// Reproducible pseudo-random numbers.
+    fn noise(seed: u64) -> impl FnMut() -> u64 {
+        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state >> 16
         }
-        data[12] = 0;
-
-        let src = Image::new(size, data)?;
-        let mut dst = Image::new(size, vec![0u8; 25])?;
-
-        let kernel = Kernel::new(KernelShape::Box { size: 3 });
-        close(&src, &mut dst, &kernel, PaddingMode::Constant, [0])?;
-        let result = dst.as_slice();
-
-        assert_eq!(
-            result[12], 255,
-            "Closing should fill the hole in the center"
-        );
-        assert_eq!(result[6], 255);
-        assert_eq!(result[18], 255);
-        Ok(())
     }
 
-    /// Same mask as `kernel`, but tagged `Separable::None` so `dilate`/`erode`
-    /// fall through to the O(k^2) naive scan instead of the fast path -
-    /// giving a reference to cross-validate the fast path against.
-    fn force_naive(kernel: &Kernel) -> Kernel {
-        Kernel::new_test_with_separable(
-            kernel.data().to_vec(),
-            kernel.width(),
-            kernel.height(),
-            Separable::None,
-        )
-    }
-
-    /// Deterministic (not random, for reproducibility) pseudo-noisy u8 pattern.
-    fn pattern_u8(width: usize, height: usize) -> Vec<u8> {
-        (0..width * height)
-            .map(|i| ((i * 37 + 11) % 256) as u8)
-            .collect()
-    }
-
-    #[test]
-    fn padding_modes_fill_a_row_as_documented() {
-        // a b c d = 0 1 2 3, two pixels padded on each side.
-        let row =
-            |mode: PaddingMode| -> Vec<usize> { (-2..6).map(|i| mode.map_index(i, 4)).collect() };
-        assert_eq!(row(PaddingMode::Replicate), [0, 0, 0, 1, 2, 3, 3, 3]);
-        assert_eq!(row(PaddingMode::Reflect101), [2, 1, 0, 1, 2, 3, 2, 1]);
-        assert_eq!(row(PaddingMode::Reflect), [1, 0, 0, 1, 2, 3, 3, 2]);
-        assert_eq!(row(PaddingMode::Wrap), [2, 3, 0, 1, 2, 3, 0, 1]);
-        // Wider than the image: mirrored back and forth.
-        let far: Vec<usize> = (-5..0)
-            .map(|i| PaddingMode::Reflect101.map_index(i, 3))
+    fn gray<const C: usize>(width: usize, height: usize, seed: u64) -> Image<f32, C> {
+        let mut next = noise(seed);
+        // Negative values too: a border treated as 0 would show.
+        let data = (0..width * height * C)
+            .map(|_| (next() % 1000) as f32 / 10.0 - 30.0)
             .collect();
-        assert_eq!(far, [1, 0, 1, 2, 1]);
-        let far: Vec<usize> = (3..9)
-            .map(|i| PaddingMode::Reflect.map_index(i, 3))
-            .collect();
-        assert_eq!(far, [2, 1, 0, 0, 1, 2]);
-        // A single pixel is its own mirror.
-        assert_eq!(PaddingMode::Reflect101.map_index(-3, 1), 0);
-        assert_eq!(PaddingMode::Reflect.map_index(4, 1), 0);
+        Image::new(size(width, height), data).unwrap()
     }
 
-    #[test]
-    fn box_and_cross_fast_paths_match_the_naive_scan_across_sizes_and_padding_modes() {
-        let sizes = [(7usize, 7usize), (10, 6), (13, 13), (1, 1), (4, 9)];
-        let kernel_sizes = [1usize, 3, 5, 7];
-        let padding_modes = [
-            PaddingMode::Constant,
-            PaddingMode::Replicate,
-            PaddingMode::Reflect101,
-            PaddingMode::Reflect,
-            PaddingMode::Wrap,
-        ];
-
-        for &(width, height) in &sizes {
-            let size = ImageSize { width, height };
-            let data = pattern_u8(width, height);
-            let src = Image::<u8, 1>::new(size, data).unwrap();
-
-            for &k in &kernel_sizes {
-                // Kernel must fit inside the (padded) image; skip combinations
-                // spatial_padding can't service.
-                if k > width.max(height) * 2 + 1 {
-                    continue;
-                }
-                for shape in [KernelShape::Box { size: k }, KernelShape::Cross { size: k }] {
-                    let kernel = Kernel::new(shape.clone());
-                    let naive_kernel = force_naive(&kernel);
-                    let shape_name = format!("{shape:?}");
-
-                    for &padding_mode in &padding_modes {
-                        let blank =
-                            || Image::<u8, 1>::new(size, vec![0u8; width * height]).unwrap();
-                        let ctx = format!(
-                            "{shape_name} k={k} size={width}x{height} padding={padding_mode:?}"
-                        );
-
-                        let mut fast = blank();
-                        let mut naive = blank();
-                        dilate(&src, &mut fast, &kernel, padding_mode, [0]).unwrap();
-                        dilate(&src, &mut naive, &naive_kernel, padding_mode, [0]).unwrap();
-                        assert_eq!(
-                            fast.as_slice(),
-                            naive.as_slice(),
-                            "dilate mismatch for {ctx}"
-                        );
-
-                        let mut fast = blank();
-                        let mut naive = blank();
-                        erode(&src, &mut fast, &kernel, padding_mode, [0]).unwrap();
-                        erode(&src, &mut naive, &naive_kernel, padding_mode, [0]).unwrap();
-                        assert_eq!(
-                            fast.as_slice(),
-                            naive.as_slice(),
-                            "erode mismatch for {ctx}"
-                        );
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn box_and_cross_fast_paths_match_the_naive_scan_for_multichannel_rgb() {
-        let size = ImageSize {
-            width: 9,
-            height: 6,
-        };
-        let data: Vec<f32> = (0..size.width * size.height * 3)
-            .map(|i| ((i * 53 + 7) % 101) as f32 / 100.0)
-            .collect();
-        let src = Image::<f32, 3>::new(size, data).unwrap();
-
-        for shape in [KernelShape::Box { size: 5 }, KernelShape::Cross { size: 5 }] {
-            let kernel = Kernel::new(shape.clone());
-            let naive_kernel = force_naive(&kernel);
-            let blank =
-                || Image::<f32, 3>::new(size, vec![0.0; size.width * size.height * 3]).unwrap();
-
-            let mut fast = blank();
-            let mut naive = blank();
-            dilate(&src, &mut fast, &kernel, PaddingMode::Reflect101, [0.0; 3]).unwrap();
-            dilate(
-                &src,
-                &mut naive,
-                &naive_kernel,
-                PaddingMode::Reflect101,
-                [0.0; 3],
-            )
-            .unwrap();
-            assert_eq!(
-                fast.as_slice(),
-                naive.as_slice(),
-                "dilate mismatch for {shape:?} on RGB data"
-            );
-
-            let mut fast = blank();
-            let mut naive = blank();
-            erode(&src, &mut fast, &kernel, PaddingMode::Reflect101, [0.0; 3]).unwrap();
-            erode(
-                &src,
-                &mut naive,
-                &naive_kernel,
-                PaddingMode::Reflect101,
-                [0.0; 3],
-            )
-            .unwrap();
-            assert_eq!(
-                fast.as_slice(),
-                naive.as_slice(),
-                "erode mismatch for {shape:?} on RGB data"
-            );
-        }
-    }
-
-    #[test]
-    fn open_and_close_still_correct_through_the_fast_path_with_a_cross_kernel()
-    -> Result<(), InternalErrors> {
-        let size = ImageSize {
-            width: 7,
-            height: 7,
-        };
-        let mut data = vec![0u8; 49];
-        data[3 * 7 + 3] = 255; // isolated single-pixel noise at the center
-
-        let src = Image::new(size, data)?;
-        let mut dst = Image::new(size, vec![0u8; 49])?;
-        let kernel = Kernel::new(KernelShape::Cross { size: 3 });
-        open(&src, &mut dst, &kernel, PaddingMode::Constant, [0])?;
-        assert!(
-            dst.as_slice().iter().all(|&x| x == 0),
-            "Opening with a Cross kernel should remove the isolated noise pixel"
-        );
-
-        let mut data = vec![0u8; 49];
-        for y in 2..=4 {
-            for x in 2..=4 {
-                data[y * 7 + x] = 255;
-            }
-        }
-        data[3 * 7 + 3] = 0; // hole in the center of a filled square
-
-        let src = Image::new(size, data)?;
-        let mut dst = Image::new(size, vec![0u8; 49])?;
-        close(&src, &mut dst, &kernel, PaddingMode::Constant, [0])?;
-        assert_eq!(
-            dst.as_slice()[3 * 7 + 3],
-            255,
-            "Closing with a Cross kernel should fill the center hole"
-        );
-        Ok(())
-    }
-
-    // --- Kernel symmetry (ellipse centre was half a pixel off) -----------
-
-    fn kernel_rows(kernel: &Kernel) -> Vec<String> {
-        kernel
-            .data()
-            .chunks(kernel.width())
-            .map(|r| r.iter().map(|&v| if v == 1 { '#' } else { '.' }).collect())
-            .collect()
-    }
-
-    #[test]
-    fn every_kernel_shape_is_symmetric_and_contains_its_centre_for_odd_sizes() {
-        for n in (1..=21).step_by(2) {
-            for shape in [
-                KernelShape::Box { size: n },
-                KernelShape::Cross { size: n },
-                KernelShape::Ellipse {
-                    width: n,
-                    height: n,
-                },
-            ] {
-                let kernel = Kernel::new(shape.clone());
-                let d = kernel.data();
-                let at = |y: usize, x: usize| d[y * n + x];
-                assert_eq!(at(n / 2, n / 2), 1, "{shape:?}: centre not set");
-                for y in 0..n {
-                    for x in 0..n {
-                        assert_eq!(
-                            at(y, x),
-                            at(y, n - 1 - x),
-                            "{shape:?}: not mirror symmetric"
-                        );
-                        assert_eq!(at(y, x), at(n - 1 - y, x), "{shape:?}: not flip symmetric");
-                        assert_eq!(at(y, x), at(x, y), "{shape:?}: not transpose symmetric");
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn ellipse_kernels_are_centred_disks() {
-        let rows = |n| {
-            kernel_rows(&Kernel::new(KernelShape::Ellipse {
-                width: n,
-                height: n,
-            }))
-        };
-        assert_eq!(rows(3), ["###", "###", "###"]);
-        assert_eq!(rows(5), [".###.", "#####", "#####", "#####", ".###."]);
-        assert_eq!(
-            rows(7),
-            [
-                "..###..", ".#####.", "#######", "#######", "#######", ".#####.", "..###.."
-            ]
-        );
-    }
-
-    #[test]
-    fn ellipse_dilation_of_a_single_pixel_is_the_kernel_centred_on_it() -> Result<(), InternalErrors>
-    {
-        let size = ImageSize {
-            width: 9,
-            height: 9,
-        };
-        let mut src = Image::<u8, 1>::filled(size, 0);
-        src.pixel_mut(4, 4)[0] = 1;
-        let mut dst = Image::<u8, 1>::filled(size, 0);
-        let kernel = Kernel::new(KernelShape::Ellipse {
-            width: 5,
-            height: 5,
-        });
-        dilate(&src, &mut dst, &kernel, PaddingMode::Constant, [0])?;
-        let k = kernel.data();
-        for y in 0..9 {
-            for x in 0..9 {
-                let inside = (2..=6).contains(&x) && (2..=6).contains(&y);
-                let expected = if inside { k[(y - 2) * 5 + (x - 2)] } else { 0 };
-                assert_eq!(dst.pixel(x, y)[0], expected, "pixel ({x}, {y})");
-            }
-        }
-        Ok(())
-    }
-
-    // --- Label maps: every class as its own mask -------------------------
-
-    #[derive(Clone, Copy, Debug)]
-    enum Op {
-        Dilate,
-        Erode,
-        Open,
-        Close,
-    }
-    const OPS: [Op; 4] = [Op::Dilate, Op::Erode, Op::Open, Op::Close];
-
-    fn labels_op(op: Op, src: &Image<u32, 1>, kernel: &Kernel) -> Image<u32, 1> {
-        let mut dst = Image::<u32, 1>::filled(src.size(), 0);
-        let (m, p) = (PaddingMode::Constant, [0u32]);
-        match op {
-            Op::Dilate => dilate_labels(src, &mut dst, kernel, m, p),
-            Op::Erode => erode_labels(src, &mut dst, kernel, m, p),
-            Op::Open => open_labels(src, &mut dst, kernel, m, p),
-            Op::Close => close_labels(src, &mut dst, kernel, m, p),
-        }
-        .unwrap();
-        dst
-    }
-
-    fn gray_op<T: Copy + Default + Send + Sync + PartialOrd>(
-        op: Op,
-        src: &Image<T, 1>,
-        kernel: &Kernel,
-    ) -> Image<T, 1> {
-        let mut dst = Image::<T, 1>::filled(src.size(), T::default());
-        let (m, p) = (PaddingMode::Constant, [T::default()]);
-        match op {
-            Op::Dilate => dilate(src, &mut dst, kernel, m, p),
-            Op::Erode => erode(src, &mut dst, kernel, m, p),
-            Op::Open => open(src, &mut dst, kernel, m, p),
-            Op::Close => close(src, &mut dst, kernel, m, p),
-        }
-        .unwrap();
-        dst
-    }
-
-    /// The definition the label operations must meet: every class run as a
-    /// binary mask on its own; a pixel keeps its own class if that class's
-    /// result still covers it, otherwise it takes the highest class covering
-    /// it, otherwise background.
-    fn per_class_reference(op: Op, src: &Image<u32, 1>, kernel: &Kernel) -> Vec<u32> {
-        let s = src.as_slice();
-        let mut classes: Vec<u32> = s.iter().copied().filter(|&v| v != 0).collect();
-        classes.sort_unstable();
-        classes.dedup();
-        let results: Vec<(u32, Vec<u8>)> = classes
-            .iter()
-            .map(|&c| {
-                let mask: Vec<u8> = s.iter().map(|&v| (v == c) as u8).collect();
-                let mask = Image::<u8, 1>::new(src.size(), mask).unwrap();
-                (c, gray_op(op, &mask, kernel).as_slice().to_vec())
-            })
-            .collect();
-        (0..s.len())
-            .map(|i| {
-                let covering = results.iter().filter(|(_, r)| r[i] != 0).map(|(c, _)| *c);
-                if s[i] != 0 && results.iter().any(|(c, r)| *c == s[i] && r[i] != 0) {
-                    s[i]
-                } else {
-                    covering.max().unwrap_or(0)
-                }
-            })
-            .collect()
-    }
-
-    /// Deterministic blobs of up to `classes` classes (0 = background),
-    /// touching each other in places.
-    fn label_pattern(width: usize, height: usize, classes: u32, seed: u64) -> Image<u32, 1> {
-        let mut state = seed
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        let mut next = move || {
-            state = state
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            (state >> 33) as usize
-        };
+    /// Blobs of `classes` classes on background, touching each other.
+    fn labels(width: usize, height: usize, classes: u32, seed: u64) -> Image<u32, 1> {
+        let mut next = noise(seed);
         let mut data = vec![0u32; width * height];
-        for _ in 0..(width * height / 12).max(3) {
-            let (cx, cy) = (next() % width, next() % height);
-            let (rw, rh) = (1 + next() % 4, 1 + next() % 4);
-            let class = 1 + (next() % classes as usize) as u32;
-            for y in cy.saturating_sub(rh)..(cy + rh).min(height) {
-                for x in cx.saturating_sub(rw)..(cx + rw).min(width) {
+        for _ in 0..(width * height).div_ceil(12) {
+            let class = 1 + (next() % classes as u64) as u32 * 3;
+            let (cx, cy) = (next() as usize % width, next() as usize % height);
+            let (w, h) = (1 + next() as usize % 6, 1 + next() as usize % 6);
+            for y in cy..(cy + h).min(height) {
+                for x in cx..(cx + w).min(width) {
                     data[y * width + x] = class;
                 }
             }
         }
-        Image::new(ImageSize { width, height }, data).unwrap()
+        Image::new(size(width, height), data).unwrap()
     }
 
-    fn all_kernels() -> Vec<Kernel> {
-        let mut kernels = Vec::new();
-        for n in [1, 3, 5, 7] {
-            kernels.push(Kernel::new(KernelShape::Box { size: n }));
-            kernels.push(Kernel::new(KernelShape::Cross { size: n }));
-            kernels.push(Kernel::new(KernelShape::Ellipse {
-                width: n,
-                height: n,
-            }));
+    /// The definition: every pixel's fold over the kernel's pixels inside
+    /// the image, one by one.
+    fn reference<T, F, const C: usize>(src: &Image<T, C>, kernel: &Kernel, fold: F) -> Image<T, C>
+    where
+        T: Copy + Default,
+        F: Fold<T>,
+    {
+        let (width, height) = (src.width() as isize, src.height() as isize);
+        let r = kernel.radius() as isize;
+        Image::from_fn(src.size(), |x, y| {
+            let center = *src.pixel(x, y);
+            let mut acc = center;
+            for dy in -r..=r {
+                for dx in -r..=r {
+                    let (px, py) = (x as isize + dx, y as isize + dy);
+                    if kernel.contains(dx, dy) && px >= 0 && py >= 0 && px < width && py < height {
+                        let p = src.pixel(px as usize, py as usize);
+                        for c in 0..C {
+                            acc[c] = fold.combine(acc[c], p[c]);
+                        }
+                    }
+                }
+            }
+            std::array::from_fn(|c| fold.finish(center[c], acc[c]))
+        })
+    }
+
+    fn folded<T, F, const C: usize>(src: &Image<T, C>, kernel: &Kernel, fold: F) -> Image<T, C>
+    where
+        T: Copy + Default + Send + Sync,
+        F: Fold<T>,
+    {
+        let mut dst = Image::filled(src.size(), T::default());
+        fold_image(src, &mut dst, kernel, fold).unwrap();
+        dst
+    }
+
+    fn image_op<const C: usize>(op: MorphOps, src: &Image<f32, C>, kernel: &Kernel) -> Vec<f32> {
+        let mut dst = Image::filled(src.size(), f32::NAN);
+        transform_image(op, src, &mut dst, kernel).unwrap();
+        dst.into_vec()
+    }
+
+    fn labels_op(op: MorphOps, src: &Image<u32, 1>, kernel: &Kernel) -> Vec<u32> {
+        let mut dst = Image::filled(src.size(), u32::MAX);
+        transform_labels(op, src, &mut dst, kernel).unwrap();
+        dst.into_vec()
+    }
+
+    #[test]
+    fn every_fold_equals_its_definition_for_all_kernels_and_image_sizes() {
+        for (n, &(width, height)) in SIZES.iter().enumerate() {
+            let gray1 = gray::<1>(width, height, n as u64);
+            let gray3 = gray::<3>(width, height, 10 + n as u64);
+            let map = labels(width, height, 3, 20 + n as u64);
+            let bytes = map.map(|&v| (v % 5) as u8);
+            for shape in SHAPES {
+                for kernel_size in KERNEL_SIZES {
+                    let kernel = Kernel::new(shape, kernel_size);
+                    let case = format!("{width}x{height} {shape:?} {kernel_size}");
+                    for (got, expected) in [
+                        (
+                            folded(&gray1, &kernel, Max),
+                            reference(&gray1, &kernel, Max),
+                        ),
+                        (
+                            folded(&gray1, &kernel, Min),
+                            reference(&gray1, &kernel, Min),
+                        ),
+                    ] {
+                        assert_eq!(got.as_slice(), expected.as_slice(), "gray {case}");
+                    }
+                    for (got, expected) in [
+                        (
+                            folded(&gray3, &kernel, Max),
+                            reference(&gray3, &kernel, Max),
+                        ),
+                        (
+                            folded(&gray3, &kernel, Min),
+                            reference(&gray3, &kernel, Min),
+                        ),
+                    ] {
+                        assert_eq!(got.as_slice(), expected.as_slice(), "colour {case}");
+                    }
+                    for (got, expected) in [
+                        (
+                            folded(&bytes, &kernel, Max),
+                            reference(&bytes, &kernel, Max),
+                        ),
+                        (
+                            folded(&bytes, &kernel, Min),
+                            reference(&bytes, &kernel, Min),
+                        ),
+                    ] {
+                        assert_eq!(got.as_slice(), expected.as_slice(), "bytes {case}");
+                    }
+                    for (got, expected) in [
+                        (folded(&map, &kernel, Max), reference(&map, &kernel, Max)),
+                        (folded(&map, &kernel, Min), reference(&map, &kernel, Min)),
+                        (
+                            folded(&map, &kernel, Agree),
+                            reference(&map, &kernel, Agree),
+                        ),
+                        (
+                            folded(&map, &kernel, GrowIntoBackground),
+                            reference(&map, &kernel, GrowIntoBackground),
+                        ),
+                    ] {
+                        assert_eq!(got.as_slice(), expected.as_slice(), "labels {case}");
+                    }
+                }
+            }
         }
-        kernels
+    }
+
+    #[test]
+    fn the_largest_kernel_equals_its_definition() {
+        let src = gray::<1>(130, 117, 5);
+        for shape in SHAPES {
+            let kernel = Kernel::new(shape, 101);
+            for (got, expected) in [
+                (folded(&src, &kernel, Max), reference(&src, &kernel, Max)),
+                (folded(&src, &kernel, Min), reference(&src, &kernel, Min)),
+            ] {
+                assert_eq!(got.as_slice(), expected.as_slice(), "{shape:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn image_operations_are_built_from_minimum_and_maximum() {
+        for (n, &(width, height)) in SIZES.iter().enumerate() {
+            let src = gray::<3>(width, height, 30 + n as u64);
+            for shape in SHAPES {
+                for kernel_size in [1, 3, 5, 9] {
+                    let kernel = Kernel::new(shape, kernel_size);
+                    let max = reference(&src, &kernel, Max);
+                    let min = reference(&src, &kernel, Min);
+                    let opened = reference(&min, &kernel, Max);
+                    let closed = reference(&max, &kernel, Min);
+                    let minus = |a: &Image<f32, 3>, b: &Image<f32, 3>| -> Vec<f32> {
+                        a.as_slice()
+                            .iter()
+                            .zip(b.as_slice())
+                            .map(|(a, b)| a - b)
+                            .collect()
+                    };
+                    for (op, expected) in [
+                        (MorphOps::Dilate, max.as_slice().to_vec()),
+                        (MorphOps::Erode, min.as_slice().to_vec()),
+                        (MorphOps::Open, opened.as_slice().to_vec()),
+                        (MorphOps::Close, closed.as_slice().to_vec()),
+                        (MorphOps::Gradient, minus(&max, &min)),
+                        (MorphOps::WhiteTopHat, minus(&src, &opened)),
+                        (MorphOps::BlackTopHat, minus(&closed, &src)),
+                    ] {
+                        let got = image_op(op, &src, &kernel);
+                        assert_eq!(
+                            got, expected,
+                            "{op:?} {width}x{height} {shape:?} {kernel_size}"
+                        );
+                        if matches!(
+                            op,
+                            MorphOps::Gradient | MorphOps::WhiteTopHat | MorphOps::BlackTopHat
+                        ) {
+                            assert!(got.iter().all(|&v| v >= 0.0), "{op:?} negative");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn pixels_outside_the_image_are_ignored() {
+        // A flat image stays flat under every operation - nothing comes in
+        // from the border (a border of 0 would darken Erode and Close).
+        let src = Image::<f32, 1>::filled(size(12, 9), 5.0);
+        for shape in SHAPES {
+            let kernel = Kernel::new(shape, 5);
+            for op in [
+                MorphOps::Dilate,
+                MorphOps::Erode,
+                MorphOps::Open,
+                MorphOps::Close,
+            ] {
+                assert!(
+                    image_op(op, &src, &kernel).iter().all(|&v| v == 5.0),
+                    "{op:?} {shape:?}"
+                );
+            }
+            for op in [
+                MorphOps::Gradient,
+                MorphOps::WhiteTopHat,
+                MorphOps::BlackTopHat,
+            ] {
+                assert!(
+                    image_op(op, &src, &kernel).iter().all(|&v| v == 0.0),
+                    "{op:?} {shape:?}"
+                );
+            }
+        }
+        // An object filling the map's left half up to the border: eroded
+        // from its one inner side only, and kept whole by Close.
+        let map = Image::<u32, 1>::from_fn(size(10, 6), |x, _| [if x < 5 { 4 } else { 0 }]);
+        let kernel = Kernel::new(KernelShapes::Box, 3);
+        let eroded = labels_op(MorphOps::Erode, &map, &kernel);
+        for y in 0..6 {
+            assert_eq!(eroded[y * 10..(y + 1) * 10], [4, 4, 4, 4, 0, 0, 0, 0, 0, 0]);
+        }
+        assert_eq!(labels_op(MorphOps::Close, &map, &kernel), map.as_slice());
+        assert_eq!(labels_op(MorphOps::Open, &map, &kernel), map.as_slice());
+    }
+
+    /// Every class transformed as its own binary mask (by the definition),
+    /// merged as [`transform_labels`] documents.
+    fn per_class_reference(op: MorphOps, src: &Image<u32, 1>, kernel: &Kernel) -> Vec<u32> {
+        let labels = src.as_slice();
+        let mut out = vec![0u32; labels.len()];
+        for class in distinct_classes(labels) {
+            let mask = src.map(|&v| (v == class) as u8);
+            let dilated = reference(&mask, kernel, Max);
+            let eroded = reference(&mask, kernel, Min);
+            let opened = reference(&eroded, kernel, Max);
+            let closed = reference(&dilated, kernel, Min);
+            let mask = mask.as_slice();
+            let of_class: Vec<bool> = (0..labels.len())
+                .map(|i| match op {
+                    MorphOps::Dilate => dilated.as_slice()[i] != 0,
+                    MorphOps::Erode => eroded.as_slice()[i] != 0,
+                    MorphOps::Open => opened.as_slice()[i] != 0,
+                    MorphOps::Close => closed.as_slice()[i] != 0,
+                    MorphOps::Gradient => dilated.as_slice()[i] != 0 && eroded.as_slice()[i] == 0,
+                    MorphOps::WhiteTopHat => mask[i] != 0 && opened.as_slice()[i] == 0,
+                    // Only background is filled.
+                    MorphOps::BlackTopHat => closed.as_slice()[i] != 0 && labels[i] == 0,
+                })
+                .collect();
+            // Ascending classes: the highest wins, a pixel's own class
+            // before all others.
+            for (i, covered) in of_class.into_iter().enumerate() {
+                if covered && (labels[i] == 0 || out[i] != labels[i]) {
+                    out[i] = class;
+                }
+            }
+        }
+        out
     }
 
     #[test]
     fn label_operations_equal_every_class_transformed_as_its_own_mask() {
-        for (seed, classes) in [(1u64, 2u32), (2, 3), (3, 5), (4, 1)] {
-            let src = label_pattern(23, 17, classes, seed);
-            for kernel in all_kernels() {
+        for (n, &(width, height)) in SIZES.iter().enumerate() {
+            for classes in [1, 2, 4] {
+                let src = labels(width, height, classes, 40 + n as u64);
+                for shape in SHAPES {
+                    for kernel_size in [1, 3, 5, 9] {
+                        let kernel = Kernel::new(shape, kernel_size);
+                        for op in OPS {
+                            assert_eq!(
+                                labels_op(op, &src, &kernel),
+                                per_class_reference(op, &src, &kernel),
+                                "{op:?} {width}x{height} {classes} classes {shape:?} {kernel_size}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn label_operations_with_one_class_equal_the_image_operations() {
+        let src = labels(41, 33, 1, 7);
+        let as_image = src.map(|&v| v as f32);
+        for shape in SHAPES {
+            for kernel_size in [3, 7] {
+                let kernel = Kernel::new(shape, kernel_size);
                 for op in OPS {
+                    let expected: Vec<u32> = image_op(op, &as_image, &kernel)
+                        .iter()
+                        .map(|&v| v as u32)
+                        .collect();
                     assert_eq!(
-                        labels_op(op, &src, &kernel).as_slice(),
-                        per_class_reference(op, &src, &kernel).as_slice(),
-                        "{op:?}, kernel {:?}, seed {seed}",
-                        kernel_rows(&kernel)
+                        labels_op(op, &src, &kernel),
+                        expected,
+                        "{op:?} {shape:?} {kernel_size}"
                     );
                 }
             }
@@ -1382,207 +620,108 @@ mod tests {
     }
 
     #[test]
-    fn label_operations_with_one_class_equal_the_grayscale_operations() {
-        let src = label_pattern(23, 17, 1, 7);
-        for kernel in all_kernels() {
-            for op in OPS {
-                assert_eq!(
-                    labels_op(op, &src, &kernel).as_slice(),
-                    gray_op(op, &src, &kernel).as_slice(),
-                    "{op:?}, kernel {:?}",
-                    kernel_rows(&kernel)
-                );
-            }
+    fn label_operations_do_not_depend_on_the_class_numbers() {
+        let src = labels(40, 30, 2, 3);
+        // Classes 1 and 4 swapped.
+        let swapped = src.map(|&v| match v {
+            1 => 4,
+            4 => 1,
+            other => other,
+        });
+        let kernel = Kernel::new(KernelShapes::Ellipse, 5);
+        // Where both classes claim a pixel the higher id wins - that part
+        // depends on the numbers by definition, so compare what each class
+        // covers on its own: the operations without such ties.
+        for op in [MorphOps::Erode, MorphOps::Open, MorphOps::WhiteTopHat] {
+            let back: Vec<u32> = labels_op(op, &swapped, &kernel)
+                .into_iter()
+                .map(|v| match v {
+                    1 => 4,
+                    4 => 1,
+                    other => other,
+                })
+                .collect();
+            assert_eq!(labels_op(op, &src, &kernel), back, "{op:?}");
         }
-    }
-
-    #[test]
-    fn label_operations_do_not_depend_on_the_class_numbers_of_touching_classes() {
-        // Two touching blocks: class 1 left, class 2 right (and swapped).
-        let size = ImageSize {
-            width: 12,
-            height: 7,
-        };
-        let block = |left: u32, right: u32| {
-            let mut data = vec![0u32; 12 * 7];
-            for y in 1..6 {
-                for x in 1..11 {
-                    data[y * 12 + x] = if x < 6 { left } else { right };
-                }
-            }
-            Image::new(size, data).unwrap()
-        };
-        let kernel = Kernel::new(KernelShape::Box { size: 3 });
-        let swap = |v: u32| match v {
-            1 => 2,
-            2 => 1,
-            v => v,
-        };
-        for op in [Op::Erode, Op::Open, Op::Close] {
-            let a = labels_op(op, &block(1, 2), &kernel);
-            let b = labels_op(op, &block(2, 1), &kernel);
-            let b_swapped: Vec<u32> = b.as_slice().iter().map(|&v| swap(v)).collect();
-            assert_eq!(a.as_slice(), b_swapped.as_slice(), "{op:?}");
-        }
-        // Erode: both sides lose their column at the shared border.
-        let eroded = labels_op(Op::Erode, &block(1, 2), &kernel);
-        let row: Vec<u32> = eroded.as_slice()[3 * 12..4 * 12].to_vec();
-        assert_eq!(row, [0, 0, 1, 1, 1, 0, 0, 2, 2, 2, 0, 0]);
-        // Dilate never overwrites a class; the background grows.
-        let dilated = labels_op(Op::Dilate, &block(1, 2), &kernel);
-        let row: Vec<u32> = dilated.as_slice()[3 * 12..4 * 12].to_vec();
-        assert_eq!(row, [1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2]);
-        // Close keeps every labelled pixel (no gap opened between the classes).
-        let closed = labels_op(Op::Close, &block(1, 2), &kernel);
-        assert_eq!(closed.as_slice(), block(1, 2).as_slice());
     }
 
     #[test]
     fn label_dilation_gives_a_background_pixel_reached_by_two_classes_the_higher_one() {
-        let size = ImageSize {
-            width: 5,
-            height: 1,
-        };
-        // x = 1 is reached by both classes, x = 3 by class 3 only, x = 4 by none.
-        let src = Image::new(size, vec![1u32, 0, 3, 0, 0]).unwrap();
-        let kernel = Kernel::new(KernelShape::Box { size: 3 });
-        let out = labels_op(Op::Dilate, &src, &kernel);
-        assert_eq!(out.as_slice(), [1, 3, 3, 3, 0]);
+        let src = Image::new(size(5, 1), vec![1u32, 0, 3, 0, 0]).unwrap();
+        let kernel = Kernel::new(KernelShapes::Box, 3);
+        assert_eq!(labels_op(MorphOps::Dilate, &src, &kernel), [1, 3, 3, 3, 0]);
     }
 
     #[test]
-    fn label_fast_paths_match_the_naive_scan() {
-        let src = label_pattern(19, 13, 4, 11);
-        for n in [1, 3, 5, 7] {
-            for kernel in [
-                Kernel::new(KernelShape::Box { size: n }),
-                Kernel::new(KernelShape::Cross { size: n }),
-            ] {
-                let naive_kernel = force_naive(&kernel);
-                for op in OPS {
-                    assert_eq!(
-                        labels_op(op, &src, &kernel).as_slice(),
-                        labels_op(op, &src, &naive_kernel).as_slice(),
-                        "{op:?}, kernel {:?}",
-                        kernel_rows(&kernel)
-                    );
-                }
+    fn the_gradient_of_a_mask_is_its_outline_and_the_top_hats_its_small_parts_and_gaps() {
+        // A 6x5 block and a single pixel beside it, two pixels from the
+        // border.
+        let mut solid = Image::<u32, 1>::filled(size(14, 9), 0);
+        for y in 2..7 {
+            for x in 2..8 {
+                solid.pixel_mut(x, y)[0] = 2;
             }
+        }
+        solid.pixel_mut(11, 4)[0] = 2;
+        // The same with a one-pixel hole in the block.
+        let mut holed = solid.clone();
+        holed.pixel_mut(4, 4)[0] = 0;
+        let kernel = Kernel::new(KernelShapes::Box, 3);
+        let row = |v: &[u32], y: usize| v[y * 14..(y + 1) * 14].to_vec();
+
+        // White top-hat: the single pixel (the block is opened to itself).
+        let white = labels_op(MorphOps::WhiteTopHat, &solid, &kernel);
+        assert_eq!(white.iter().filter(|&&v| v != 0).count(), 1);
+        assert_eq!(white[4 * 14 + 11], 2);
+
+        // Black top-hat: the hole.
+        let black = labels_op(MorphOps::BlackTopHat, &holed, &kernel);
+        assert_eq!(black.iter().filter(|&&v| v != 0).count(), 1);
+        assert_eq!(black[4 * 14 + 4], 2);
+
+        // Gradient: above the block its outer outline, in the block's last
+        // row outer and inner outline, and nothing of its inside.
+        let gradient = labels_op(MorphOps::Gradient, &solid, &kernel);
+        let outline = [0, 2, 2, 2, 2, 2, 2, 2, 2, 0, 0, 0, 0, 0];
+        assert_eq!(row(&gradient, 1), outline);
+        assert_eq!(row(&gradient, 6), outline);
+        assert_eq!(
+            row(&gradient, 4),
+            [0, 2, 2, 0, 0, 0, 0, 2, 2, 0, 2, 2, 2, 0]
+        );
+        assert_eq!(row(&gradient, 0), [0; 14]);
+    }
+
+    #[test]
+    fn mismatched_sizes_are_an_error() {
+        let src = Image::<f32, 1>::filled(size(4, 4), 0.0);
+        let kernel = Kernel::new(KernelShapes::Box, 3);
+        for op in OPS {
+            let mut dst = Image::<f32, 1>::filled(size(4, 5), 0.0);
+            assert!(matches!(
+                transform_image(op, &src, &mut dst, &kernel),
+                Err(InternalErrors::ImageSize { .. })
+            ));
+            let labels = Image::<u32, 1>::filled(size(4, 4), 1);
+            let mut dst = Image::<u32, 1>::filled(size(5, 4), 0);
+            assert!(matches!(
+                transform_labels(op, &labels, &mut dst, &kernel),
+                Err(InternalErrors::ImageSize { .. })
+            ));
         }
     }
 
     #[test]
-    fn has_several_classes_finds_a_second_class_anywhere() {
+    fn several_classes_are_found_anywhere() {
         assert!(!has_several_classes(&[]));
         assert!(!has_several_classes(&[0, 0, 0]));
-        assert!(!has_several_classes(&[0, 4, 0, 4, 4]));
-        assert!(has_several_classes(&[0, 4, 0, 5]));
-        // A second class only far past the first chunk.
+        assert!(!has_several_classes(&[0, 5, 5, 0]));
+        assert!(has_several_classes(&[0, 5, 6, 0]));
         let mut big = vec![0u32; 300_000];
-        big[10] = 1;
-        big[100_000] = 1;
+        big[10] = 3;
         assert!(!has_several_classes(&big));
-        big[299_999] = 2;
+        big[299_999] = 4;
         assert!(has_several_classes(&big));
-    }
-
-    #[test]
-    fn transform_labels_equals_every_class_transformed_as_its_own_mask() {
-        use super::super::MorphOps;
-        let ops = [
-            (MorphOps::Dilate, Op::Dilate),
-            (MorphOps::Erode, Op::Erode),
-            (MorphOps::Open, Op::Open),
-            (MorphOps::Close, Op::Close),
-        ];
-        // One class, several classes, a second class only in the last row.
-        let mut late = label_pattern(23, 17, 1, 9);
-        late.as_slice_mut()[23 * 17 - 1] = 7;
-        let maps = [
-            label_pattern(23, 17, 1, 5),
-            label_pattern(23, 17, 3, 6),
-            late,
-            Image::new(
-                ImageSize {
-                    width: 4,
-                    height: 3,
-                },
-                vec![0u32; 12],
-            )
-            .unwrap(),
-        ];
-        for src in &maps {
-            for kernel in all_kernels() {
-                for (morph_op, op) in ops {
-                    let mut dst = Image::<u32, 1>::filled(src.size(), 0);
-                    transform_labels(morph_op, src, &mut dst, &kernel, PaddingMode::Constant, [0])
-                        .unwrap();
-                    assert_eq!(
-                        dst.as_slice(),
-                        per_class_reference(op, src, &kernel).as_slice(),
-                        "{op:?}, kernel {:?}",
-                        kernel_rows(&kernel)
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn constant_padding_builds_the_same_buffer_as_a_plain_copy() {
-        /// The constant everywhere, the image copied into the middle.
-        fn reference<T: Copy + Default + Send + Sync, const C: usize>(
-            src: &Image<T, C>,
-            kernel: &Kernel,
-            constant: [T; C],
-        ) -> Vec<T> {
-            let (pad_h, pad_w) = kernel.pad();
-            let width = src.width() + 2 * pad_w;
-            let mut padded: Vec<T> = (0..width * (src.height() + 2 * pad_h))
-                .flat_map(|_| constant)
-                .collect();
-            for (y, row) in src.as_slice().chunks_exact(src.width() * C).enumerate() {
-                let start = ((y + pad_h) * width + pad_w) * C;
-                padded[start..start + row.len()].copy_from_slice(row);
-            }
-            padded
-        }
-        for (w, h) in [(1usize, 1usize), (7, 5), (16, 3)] {
-            for n in [1, 3, 7] {
-                let kernel = Kernel::new(KernelShape::Box { size: n });
-                let gray = Image::<u8, 1>::new(
-                    ImageSize {
-                        width: w,
-                        height: h,
-                    },
-                    pattern_u8(w, h),
-                )
-                .unwrap();
-                for constant in [[0u8], [9u8]] {
-                    let ours =
-                        padded_copy(&gray, &kernel, PaddingMode::Constant, constant).unwrap();
-                    assert_eq!(
-                        ours.as_slice(),
-                        reference(&gray, &kernel, constant).as_slice()
-                    );
-                }
-                let rgb_data: Vec<f32> = pattern_u8(w * 3, h).iter().map(|&v| v as f32).collect();
-                let rgb = Image::<f32, 3>::new(
-                    ImageSize {
-                        width: w,
-                        height: h,
-                    },
-                    rgb_data,
-                )
-                .unwrap();
-                for constant in [[0.0f32; 3], [1.0, 2.0, 3.0]] {
-                    let ours = padded_copy(&rgb, &kernel, PaddingMode::Constant, constant).unwrap();
-                    assert_eq!(
-                        ours.as_slice(),
-                        reference(&rgb, &kernel, constant).as_slice()
-                    );
-                }
-            }
-        }
+        assert_eq!(distinct_classes(&big), [3, 4]);
     }
 }

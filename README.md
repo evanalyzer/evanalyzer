@@ -561,6 +561,5 @@ EVAnalyzer's license.
 ## Acknowledgements
 
 - [Slint](https://slint.dev/) - cross-platform UI toolkit
-- [kornia-rs](https://github.com/kornia/kornia-rs) - computer vision primitives in Rust
 - [DuckDB](https://duckdb.org/) - in-process analytical database
 - [ImageJ](https://imagej.net/) and [CellProfiler](https://cellprofiler.org/) - algorithms ported to EVAnalyzer and reference values for its tests

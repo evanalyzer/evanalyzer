@@ -2951,3 +2951,66 @@ cost grows with the pixel count), binary size per renderer (needs a build
 with only one). The compositor here has no dmabuf (headless backend), so
 GPU frames are copied through shared memory - on a real desktop the GPU
 renderers' CPU numbers are probably lower still.
+
+## Morphological Transform: own implementation, no kornia-derived code (2026-11-29)
+
+The kornia-rs derived files (`ops.rs`, `kernels.rs`) are replaced by an own
+implementation: the kernel as a union of centred rectangles (box 1, cross 2,
+disk one per chord length), per rectangle a pass along the columns (running
+minimum/maximum over blocks of rows from kernel size 7; the rows one by one
+below that and for the disk) and one along the rows (windows of doubled
+lengths). A few lines per task instead of a padded copy of the image plus one
+or two image-sized buffers. Pixels outside the image are ignored now (before:
+a border of 0) - away from the border (the kernel's radius; twice that for
+Open/Close) every result is bit-identical to the old one (checked for all
+shapes, sizes 1-41 (masks 1-21), gray, colour and masks with 1, 2 and 4 classes, before
+the old code was removed). New operations: Gradient, White top-hat, Black
+top-hat.
+
+Command alone, synthetic disks every 24 px (the 2026-11-11 pattern; gray:
+plus noise), release, 22 cores, old and new in the same binary (temporary
+harness, not in the repo), a fresh process per case, median of 3-15 runs, the
+order of old/new swapped between the two series. Other sessions were
+compiling (load 12-18), so single values scatter. Peak = process peak RSS
+including the test image and its output (15 MB at 1024², 38 MB at 2048²,
+~135 MB at 4096² for both).
+
+| Case | Wall, old → new | CPU, old → new | Peak RSS, old → new |
+|---|---|---|---|
+| 1024² mask Dilate Box 3, 1 thread | 6.13 → 0.67 ms | 6.0 → 0.7 ms | 23 → 15 MB |
+| 2048² mask Dilate Box 3, 1 thread | 27.5 → 2.92 ms | 28.7 → 4.0 ms | 71 → 39 MB |
+| 2048² mask Dilate Box 3, 22 threads | 11.0 → 0.35 ms | 52 → 8 ms | 70 → 38 MB |
+| 2048² gray Erode Box 3, 1 thread | 23.7 → 2.06 ms | 24.0 → 3.3 ms | 71 → 39 MB |
+| 2048² gray Erode Box 3, 22 threads | 9.5 → 0.35 ms | 43 → 7 ms | 70 → 40 MB |
+| 2048² mask Erode Cross 3, 22 threads | 8.7 → 0.30 ms | 75 → 7 ms | 87 → 39 MB |
+| 2048² mask Close Box 3, one class, 22 threads | 23.2 → 2.2 ms | 95 → 27 ms | 86 → 55 MB |
+| 2048² mask Close Box 3, two classes, 22 threads | 18.6 → 5.2 ms | 189 → 44 ms | 59 → 51 MB |
+| 2048² mask Dilate Box 3, two classes, 22 threads | 14.2 → 0.40 ms | 57 → 10 ms | 71 → 39 MB |
+| 2048² colour Open Box 3, 22 threads | 81.0 → 9.8 ms | 320 → 96 ms | 246 → 152 MB |
+| 2048² gray Dilate Ellipse 3, 1 thread | 23.0 → 1.94 ms | 24.4 → 3.3 ms | 71 → 39 MB |
+| 2048² gray Dilate Box 5, 1 thread | 26.0 → 3.4 ms | 26.7 → 4.4 ms | 71 → 39 MB |
+| 2048² gray Dilate Box 7, 1 thread | 31.3 → 3.1 ms | 32.2 → 4.4 ms | 71 → 39 MB |
+| 2048² gray Dilate Box 21, 1 thread | 80.1 → 3.8 ms | 82 → 8 ms | 71 → 39 MB |
+| 2048² gray Dilate Ellipse 21, 22 threads | 83.9 → 3.9 ms | 1640 → 43 ms | 54 → 39 MB |
+| 1024² gray Dilate Ellipse 101, 22 threads (1 run) | 515 → 3.3 ms | 10010 → 50 ms | 18 → 15 MB |
+| 4096² mask Close Cross 3, 22 threads (a slide tile) | 135 → 12.9 ms | 641 → 147 ms | 391 → 199 MB |
+| 4096² mask Open Ellipse 7, 22 threads (a slide tile) | 155 → 15.9 ms | 1357 → 203 ms | 262 → 199 MB |
+
+The CPU times of the short cases are coarse (10 ms clock ticks over the
+runs). Kernel size 5 was measured with both column passes (3.4-3.7 vs
+3.7-4.0 ms, within the scatter): the rows one by one are used, they need no
+block of rows.
+
+New operations, 2048², 22 threads: Gradient Box 3 2.9 ms (mask 2.5 ms), White
+top-hat Box 3 2.9 ms, Black top-hat Box 3 2.3 ms, White top-hat Ellipse 15
+5.2 ms; peak 54-55 MB (the image, its output and one intermediate plane).
+
+RAM per tile pixel (`ram_per_tile_pixel`, was 8 for every setting): Dilate /
+Erode 0, the other operations 4 (one intermediate plane), plus ~2.5 for a box
+or cross from size 7 (blocks of rows: at most 62 % of a plane with all tasks
+at work on a small tile; 2048² Dilate Box 101 on 22 threads: +16 MB, measured
+with one window of rows per task - a task has at least two since).
+`tests::tile_ram` passes with the default (Dilate Box 3) declared as 0.
+
+Not measured: a whole analysis (the command's share of a pipeline is small)
+and a quiet machine.
