@@ -11,8 +11,8 @@
 use std::sync::Arc;
 
 use crate::algos::{ExecutionScope, GlobalPipelineCache, ImageAlgorithm, PipelineContext};
-use crate::image::ImageContainer;
 use crate::image::Image;
+use crate::image::ImageContainer;
 use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors};
 use macros::CommandsMeta;
 
@@ -215,7 +215,11 @@ impl Blur {
         // neighbours.
         let margin = radius * C;
         let mut line = vec![0.0f32; stride + 2 * margin];
-        let mut runs: Vec<Vec<f32>> = pieces.lengths.iter().map(|_| vec![0.0f32; line.len()]).collect();
+        let mut runs: Vec<Vec<f32>> = pieces
+            .lengths
+            .iter()
+            .map(|_| vec![0.0f32; line.len()])
+            .collect();
 
         let out = dst.as_slice_mut();
         for newest in 0..height + 2 * radius {
@@ -652,7 +656,10 @@ mod tests {
             for kernel_size in (1..=35).step_by(2) {
                 let case = format!("{width}x{height}, kernel {kernel_size}");
                 let got = blurred(&gray, kernel_size);
-                for (&got, expected) in got.as_slice().iter().zip(mean_of_window(&gray, kernel_size))
+                for (&got, expected) in got
+                    .as_slice()
+                    .iter()
+                    .zip(mean_of_window(&gray, kernel_size))
                 {
                     assert!((got as f64 - expected).abs() < 1e-6, "gray {case}");
                 }
@@ -682,8 +689,7 @@ mod tests {
             let mut zeros = 0;
             for y in 0..size.height {
                 for x in 0..size.width {
-                    let reaches_object =
-                        x + r >= 20 && x < 30 + r && y + r >= 15 && y < 28 + r;
+                    let reaches_object = x + r >= 20 && x < 30 + r && y + r >= 15 && y < 28 + r;
                     if !reaches_object {
                         assert_eq!(
                             got.pixel(x, y)[0].to_bits(),
