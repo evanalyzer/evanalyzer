@@ -18,8 +18,11 @@
 //!   overlapping: `log2(width) + 1` steps.
 //!
 //! Every step runs over a whole line (the compiler turns it into SIMD), and
-//! only a few lines per worker are held - no padded copy of the image and no
-//! intermediate image.
+//! only a few lines are held (for a running fold a window of rows) - no
+//! padded copy of the image and no intermediate image.
+//!
+//! One thread: an analysis runs one image per thread, so nothing is split
+//! into tasks here.
 //!
 //! Pixels outside the image are ignored: a window at the border is folded
 //! over its part inside the image. All folds here give the same value for a
@@ -37,7 +40,6 @@
 use super::kernel::{Kernel, Rect};
 use crate::image::Image;
 use evanalyzer_cfg::core_types::InternalErrors;
-use rayon::prelude::*;
 
 /// How the values inside a structuring element's window are combined into
 /// one output value.
@@ -45,7 +47,7 @@ use rayon::prelude::*;
 /// `combine` must be associative, commutative and idempotent
 /// (`combine(a, a) == a`): the passes fold a window in pieces that may
 /// overlap, in any order.
-pub(super) trait Fold<T>: Copy + Send + Sync {
+pub(super) trait Fold<T>: Copy {
     /// Folds two (partial) window values into one.
     fn combine(self, a: T, b: T) -> T;
 
@@ -127,23 +129,6 @@ impl<T: PartialOrd + Default + Copy> Fold<T> for GrowIntoBackground {
 /// fast at size 5, which then needs no block of rows.
 const RUNNING_FROM_HALF_HEIGHT: usize = 3;
 
-/// Rows one task works off with its set of line buffers. Fixed numbers, not
-/// derived from the thread count: the work is split the same way on every
-/// computer.
-const ROWS_PER_TASK: usize = 16;
-const RUNNING_ROWS_PER_TASK: usize = 32;
-/// A running fold's task holds one window of rows: at least this many
-/// windows of output rows per task, so all tasks together hold a fraction of
-/// the image ([`RUNNING_LINES_PER_ROW`]) even with a huge kernel on a small
-/// image.
-const RUNNING_WINDOWS_PER_TASK: usize = 2;
-
-/// The most lines the tasks of a running fold hold per image row, all of
-/// them at work at once: a window of rows, the next block's line and the
-/// three of the row pass per task (worst at kernel size 17: 21 lines per 34
-/// rows).
-pub(super) const RUNNING_LINES_PER_ROW: f64 = 0.62;
-
 /// The column window a running fold works on (and a cross's row before
 /// it), if `kernel` has exactly one and it is high enough.
 fn running_window(kernel: &Kernel) -> Option<(Option<Rect>, Rect)> {
@@ -155,12 +140,6 @@ fn running_window(kernel: &Kernel) -> Option<(Option<Rect>, Rect)> {
     .filter(|(_, tall)| tall.half_height >= RUNNING_FROM_HALF_HEIGHT)
 }
 
-/// Whether [`fold_image`] holds blocks of rows for `kernel` (up to
-/// [`RUNNING_LINES_PER_ROW`] of the image) instead of three lines per task.
-pub(super) fn holds_blocks_of_rows(kernel: &Kernel) -> bool {
-    running_window(kernel).is_some()
-}
-
 /// Writes `fold` over every pixel's `kernel` window of `src` into `dst`
 /// (per channel). Pixels outside the image are ignored.
 pub(super) fn fold_image<T, F, const C: usize>(
@@ -170,7 +149,7 @@ pub(super) fn fold_image<T, F, const C: usize>(
     fold: F,
 ) -> Result<(), InternalErrors>
 where
-    T: Copy + Default + Send + Sync,
+    T: Copy + Default,
     F: Fold<T>,
 {
     check_sizes(src, dst)?;
@@ -189,31 +168,12 @@ where
         return Ok(());
     }
 
-    let rects = kernel.rects();
-    let running = running_window(kernel);
-    let rows_per_task = match running {
-        Some((_, tall)) => {
-            let window = 2 * tall.half_height + 1;
-            window
-                * RUNNING_ROWS_PER_TASK
-                    .div_ceil(window)
-                    .max(RUNNING_WINDOWS_PER_TASK)
-        }
-        None => ROWS_PER_TASK,
-    };
-    dst.as_slice_mut()
-        .par_chunks_mut(rows.stride * rows_per_task)
-        .enumerate()
-        .for_each(|(task, out)| {
-            let first_row = task * rows_per_task;
-            let mut lines = Lines::new(rows.stride, radius * C);
-            match running {
-                Some((flat, tall)) => {
-                    rows_running::<T, F, C>(rows, first_row, out, flat, tall, &mut lines, fold)
-                }
-                None => rows_one_by_one::<T, F, C>(rows, first_row, out, rects, &mut lines, fold),
-            }
-        });
+    let out = dst.as_slice_mut();
+    let mut lines = Lines::new(rows.stride, radius * C);
+    match running_window(kernel) {
+        Some((flat, tall)) => rows_running::<T, F, C>(rows, out, flat, tall, &mut lines, fold),
+        None => rows_one_by_one::<T, F, C>(rows, out, kernel.rects(), &mut lines, fold),
+    }
     Ok(())
 }
 
@@ -250,7 +210,7 @@ impl<'a, T> Rows<'a, T> {
     }
 }
 
-/// One task's line buffers.
+/// The line buffers of the row pass.
 struct Lines<T> {
     /// The line the row pass reads - the result of the column pass - with
     /// room for the kernel's radius of edge pixels on both sides.
@@ -383,7 +343,6 @@ fn finish_row<T: Copy, F: Fold<T>>(out: &mut [T], center: &[T], fold: F) {
 /// row pass is combined into the output row.
 fn rows_one_by_one<T, F, const C: usize>(
     rows: Rows<T>,
-    first_row: usize,
     out: &mut [T],
     rects: &[Rect],
     lines: &mut Lines<T>,
@@ -393,7 +352,7 @@ fn rows_one_by_one<T, F, const C: usize>(
     F: Fold<T>,
 {
     for (i, out) in out.chunks_exact_mut(rows.stride).enumerate() {
-        let y = (first_row + i) as isize;
+        let y = i as isize;
         lines.column().copy_from_slice(rows.at(y));
         let mut reach = 0;
         for (n, rect) in rects.iter().enumerate() {
@@ -417,7 +376,6 @@ fn rows_one_by_one<T, F, const C: usize>(
 /// starts at row `j` is `combine(suffix[j], prefix of j rows)`.
 fn rows_running<T, F, const C: usize>(
     rows: Rows<T>,
-    first_row: usize,
     out: &mut [T],
     flat: Option<Rect>,
     tall: Rect,
@@ -435,7 +393,7 @@ fn rows_running<T, F, const C: usize>(
     for (block, out) in out.chunks_mut(window * stride).enumerate() {
         // The first row of the block of source rows: the top of the window
         // of this block's first output row.
-        let block_row = first_row + block * window;
+        let block_row = block * window;
         let top = block_row as isize - tall.half_height as isize;
 
         suffix[(window - 1) * stride..].copy_from_slice(rows.at(top + window as isize - 1));

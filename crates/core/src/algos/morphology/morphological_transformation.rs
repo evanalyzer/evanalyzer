@@ -158,28 +158,19 @@ impl ImageAlgorithm for MorphologicalCommand {
         "Morphological Transform"
     }
 
-    /// Per pixel of a gray image or a mask (4 bytes each): Dilate and Erode
-    /// hold a few lines per task only, the other operations one intermediate
-    /// plane. A box or cross from size 7 on adds blocks of rows - at most
-    /// that share of a plane, and only on a small tile with all cores at
-    /// work. Measured by `tests::tile_ram` (see the trait method).
+    /// Dilate and Erode hold a few lines only (a box or cross from size 7
+    /// on a kernel's height of rows); the other operations one intermediate
+    /// plane (4 bytes per pixel of a gray image or a mask). Measured by
+    /// `tests::tile_ram` (see the trait method).
     fn ram_per_tile_pixel(&self) -> f64 {
-        const PLANE: f64 = 4.0;
-        let intermediate = match self.op {
+        match self.op {
             MorphOps::Dilate | MorphOps::Erode => 0.0,
             MorphOps::Open
             | MorphOps::Close
             | MorphOps::Gradient
             | MorphOps::WhiteTopHat
-            | MorphOps::BlackTopHat => PLANE,
-        };
-        let kernel = Kernel::new(self.kernel_shape, self.kernel_size);
-        let rows = if fold::holds_blocks_of_rows(&kernel) {
-            fold::RUNNING_LINES_PER_ROW * PLANE
-        } else {
-            0.0
-        };
-        intermediate + rows
+            | MorphOps::BlackTopHat => 4.0,
+        }
     }
 
     fn cite(&self) -> Vec<&'static CitationMetadata> {
@@ -575,7 +566,7 @@ mod tests {
     }
 
     #[test]
-    fn the_declared_ram_follows_the_operation_and_the_kernel() {
+    fn the_declared_ram_follows_the_operation() {
         let ram = |op, kernel_size, kernel_shape| {
             MorphologicalCommand {
                 op,
@@ -586,12 +577,9 @@ mod tests {
         };
         assert_eq!(ram(MorphOps::Dilate, 3, KernelShapes::Box), 0.0);
         assert_eq!(ram(MorphOps::Erode, 101, KernelShapes::Ellipse), 0.0);
+        assert_eq!(ram(MorphOps::Dilate, 101, KernelShapes::Box), 0.0);
         assert_eq!(ram(MorphOps::Open, 5, KernelShapes::Cross), 4.0);
         assert_eq!(ram(MorphOps::WhiteTopHat, 3, KernelShapes::Box), 4.0);
-        // Blocks of rows from size 7 on; never above the 8 bytes planned
-        // before.
-        assert!(ram(MorphOps::Dilate, 7, KernelShapes::Box) > 0.0);
-        assert!(ram(MorphOps::Close, 101, KernelShapes::Cross) <= 8.0);
     }
 
     // --- Kernel size, and Threshold followed by Morphological -------------

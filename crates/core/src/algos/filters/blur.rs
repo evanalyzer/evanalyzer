@@ -65,13 +65,13 @@ impl ImageAlgorithm for Blur {
         match (ctx.image.as_ref(), Arc::make_mut(&mut ctx.scratch_pad)) {
             // Handle Grayscale (1 Channel)
             (ImageContainer::F32Gray(input), ImageContainer::F32Gray(output)) => {
-                output.data = Self::box_blur_edge_replicate(input, self.kernel_size)?;
+                Self::box_blur_edge_replicate(input, &mut output.data, self.kernel_size);
                 ctx.swap()?;
                 Ok(())
             }
             // Handle RGB (3 Channel)
             (ImageContainer::F32Rgb(input), ImageContainer::F32Rgb(output)) => {
-                output.data = Self::box_blur_edge_replicate(input, self.kernel_size)?;
+                Self::box_blur_edge_replicate(input, &mut output.data, self.kernel_size);
                 ctx.swap()?;
 
                 Ok(())
@@ -87,9 +87,10 @@ impl ImageAlgorithm for Blur {
         "Blur"
     }
 
-    /// Measured by `tests::tile_ram` (see the trait method).
+    /// A few rows only (see `box_blur_edge_replicate`). Measured by
+    /// `tests::tile_ram` (see the trait method).
     fn ram_per_tile_pixel(&self) -> f64 {
-        8.0
+        0.0
     }
 
     fn cite(&self) -> Vec<&'static CitationMetadata> {
@@ -101,36 +102,144 @@ impl ImageAlgorithm for Blur {
     }
 }
 
+/// Rows the pass along the rows works off together. Each row's running sum
+/// is a chain of additions, every pixel waiting for the one before; several
+/// rows at once keep the processor busy with independent chains.
+const ROWS_AT_ONCE: usize = 8;
+
 impl Blur {
-    /// Box-blurs `src` with edge-replicated borders.
+    /// Box-blurs `src` into `dst` (made `src`'s size if it isn't), the pixels
+    /// outside the image taken from the nearest edge pixel - as ImageJ's
+    /// `Process > Smooth` does (`filter3x3`, `BLUR_MORE`).
     ///
-    /// Uses a sliding-window running sum (add the pixel entering the
-    /// window, subtract the one leaving it) instead of
-    /// `kornia_imgproc::filter::box_blur`'s direct convolution - the direct
-    /// approach re-sums all `kernel_size` taps at every single pixel
-    /// (`O(kernel_size)` per pixel), while a box filter's uniform weights
-    /// let the running sum carry forward in `O(1)` per pixel regardless of
-    /// `kernel_size`. This previously also padded the whole image by
-    /// `kernel_size / 2` on every side into a temporary buffer before
-    /// calling `box_blur` and cropping back - the clamped window indices
-    /// below give the same edge-replicate result without ever allocating
-    /// that padded copy.
+    /// A box filter's weights are all the same, so a window's sum follows
+    /// from its neighbour's: add the pixel entering the window, subtract the
+    /// one leaving it - one step per pixel whatever the kernel size. Two
+    /// passes, each dividing by the kernel size:
     ///
-    /// The horizontal pass writes into a transposed buffer, so the same
-    /// pass function run twice (once per axis) produces the full 2D blur
-    /// without a separate vertical-pass implementation - the same trick
-    /// `kornia_imgproc`'s own `box_blur_fast` uses internally, just not
-    /// exposed for an exact `kernel_size` (only for a `sigma`-based
-    /// approximation).
+    /// 1. along the rows, into a ring of the few rows the second pass needs
+    ///    (the kernel's height, plus the rows worked off together);
+    /// 2. along the columns: one line of column sums, moved down row by row
+    ///    by the first pass's row entering and the one leaving - a loop
+    ///    across the row (SIMD), written straight into `dst`.
     ///
-    /// `kornia_imgproc::filter::box_blur` always zero-pads at the image
-    /// border instead ("NOTE: This function uses a constant border type",
-    /// confirmed empirically: a single bright corner pixel blurs to `1/9`,
-    /// not the `4/9` edge-replicate gives). ImageJ's `Process > Smooth`
-    /// (`filter3x3`, `BLUR_MORE` - what a bare `{"type": "blur"}` step runs)
-    /// replicates edge pixels instead, which is what the clamped window below
-    /// matches.
+    /// No image-sized buffer besides `dst`.
     fn box_blur_edge_replicate<const C: usize>(
+        src: &Image<f32, C>,
+        dst: &mut Image<f32, C>,
+        kernel_size: usize,
+    ) {
+        let (width, height) = (src.width(), src.height());
+        if dst.size() != src.size() {
+            dst.reset_to(src.size(), 0.0);
+        }
+        let stride = width * C;
+        if stride == 0 || height == 0 {
+            return;
+        }
+        let radius = kernel_size / 2;
+        let inv_window = 1.0 / (2 * radius + 1) as f32;
+        let src = src.as_slice();
+
+        // Output row `y` needs the first pass's rows `y - radius - 1` to
+        // `y + radius`; rows are added `ROWS_AT_ONCE` at a time. A row's
+        // place is its number modulo the ring's rows - a multiple of
+        // `ROWS_AT_ONCE`, so the rows added together lie side by side.
+        let ring_rows = (2 * radius + 1 + ROWS_AT_ONCE).next_multiple_of(ROWS_AT_ONCE);
+        let mut ring = vec![0.0f32; ring_rows * stride];
+        let mut rows_done = 0;
+        let mut sums = vec![0.0f32; stride];
+
+        for (y, out) in dst.as_slice_mut().chunks_exact_mut(stride).enumerate() {
+            let enter = (y + radius).min(height - 1);
+            while rows_done <= enter {
+                let rows = ROWS_AT_ONCE.min(height - rows_done);
+                let at = rows_done % ring_rows * stride;
+                Self::blur_along_rows::<C>(
+                    &src[rows_done * stride..(rows_done + rows) * stride],
+                    &mut ring[at..at + rows * stride],
+                    width,
+                    radius,
+                );
+                rows_done += rows;
+            }
+            let row = |y: usize| {
+                let at = y % ring_rows * stride;
+                &ring[at..at + stride]
+            };
+
+            if y == 0 {
+                // `radius + 1` copies of the top row (the rows above the
+                // image and the row itself) plus the rows below.
+                for (sum, &v) in sums.iter_mut().zip(row(0)) {
+                    *sum = v * (radius + 1) as f32;
+                }
+                for k in 1..=radius {
+                    for (sum, &v) in sums.iter_mut().zip(row(k.min(height - 1))) {
+                        *sum += v;
+                    }
+                }
+                for (o, &sum) in out.iter_mut().zip(&sums) {
+                    *o = sum * inv_window;
+                }
+            } else {
+                let leave = (y - 1).saturating_sub(radius);
+                let moved = row(enter).iter().zip(row(leave));
+                for ((o, sum), (&enter, &leave)) in out.iter_mut().zip(sums.iter_mut()).zip(moved) {
+                    *sum += enter - leave;
+                    *o = *sum * inv_window;
+                }
+            }
+        }
+    }
+
+    /// The pass along the rows for a few rows (`src` and `dst`: the same
+    /// number of rows of `width` pixels), their running sums side by side.
+    ///
+    /// A window reaching over the row's end takes the edge pixel instead:
+    /// the sum starts as `radius + 1` copies of the first pixel plus the
+    /// `radius` pixels after it, and the pixel entering or leaving is the
+    /// edge pixel while the window hangs over.
+    fn blur_along_rows<const C: usize>(src: &[f32], dst: &mut [f32], width: usize, radius: usize) {
+        let stride = width * C;
+        let rows = src.len() / stride;
+        let inv_window = 1.0 / (2 * radius + 1) as f32;
+        let mut sums = [0.0f32; ROWS_AT_ONCE * 4];
+        let sums = &mut sums[..rows * C];
+
+        for (i, sum) in sums.iter_mut().enumerate() {
+            let (row, ch) = (i / C * stride, i % C);
+            *sum = src[row + ch] * (radius + 1) as f32;
+            for k in 1..=radius {
+                *sum += src[row + k.min(width - 1) * C + ch];
+            }
+            dst[row + ch] = *sum * inv_window;
+        }
+        for x in 1..width {
+            let leave = (x - 1).saturating_sub(radius) * C;
+            let enter = (x + radius).min(width - 1) * C;
+            let rows = src.chunks_exact(stride).zip(dst.chunks_exact_mut(stride));
+            for ((src, dst), sums) in rows.zip(sums.chunks_exact_mut(C)) {
+                let (enter, leave) = (&src[enter..enter + C], &src[leave..leave + C]);
+                let out = &mut dst[x * C..(x + 1) * C];
+                for (((sum, o), &enter), &leave) in sums.iter_mut().zip(out).zip(enter).zip(leave) {
+                    *sum += enter - leave;
+                    *o = *sum * inv_window;
+                }
+            }
+        }
+    }
+}
+
+/// The previous implementation (two passes over the whole image, the
+/// second on the transposed first): the reference the results must equal
+/// bit for bit.
+#[cfg(test)]
+mod reference {
+    use super::*;
+
+    /// Both passes; edge pixels repeated at the border.
+    pub fn box_blur_edge_replicate<const C: usize>(
         src: &Image<f32, C>,
         kernel_size: usize,
     ) -> Result<Image<f32, C>, InternalErrors> {
@@ -138,10 +247,10 @@ impl Blur {
         let radius = kernel_size / 2;
 
         let mut transposed = vec![0.0f32; w * h * C];
-        Self::box_blur_pass_transposed::<C>(src.as_slice(), &mut transposed, w, h, radius);
+        box_blur_pass_transposed::<C>(src.as_slice(), &mut transposed, w, h, radius);
 
         let mut out = vec![0.0f32; w * h * C];
-        Self::box_blur_pass_transposed::<C>(&transposed, &mut out, h, w, radius);
+        box_blur_pass_transposed::<C>(&transposed, &mut out, h, w, radius);
 
         Image::<f32, C>::new(
             ImageSize {
@@ -152,30 +261,8 @@ impl Blur {
         )
     }
 
-    /// One box-blur pass along `src`'s row axis (length `width`, `height`
-    /// rows of it), writing into `dst` transposed - `dst[x][y]` holds the
-    /// blurred `src[y][x]` - so calling this twice (swapping `width`/
-    /// `height` the second time around the first call's output) blurs both
-    /// axes and lands back in the original orientation.
-    ///
-    /// Out-of-bounds window taps clamp to the nearest edge pixel
-    /// (`0` or `width - 1`), matching edge-replicate padding exactly: the
-    /// running sum tracks the same `2 * radius + 1` logical taps a direct
-    /// convolution would (each clamped tap counted with the same
-    /// multiplicity), just updated incrementally instead of re-summed.
-    ///
-    /// Processes `BLOCK_ROWS` rows together rather than one at a time: for a
-    /// fixed `x`, that means writing `BLOCK_ROWS` *consecutive* `dst`
-    /// addresses before moving to the next `x`, instead of one address
-    /// `height * C` floats away from the next (every single write a fresh
-    /// cache line, with no reuse before the next full sweep through `x`).
-    /// `BLOCK_ROWS` is picked so a block's working set (`BLOCK_ROWS * width
-    /// * C` floats, read from `src` and written to `dst`) stays within a
-    /// few hundred KB regardless of image size - measured ~2.5x faster than
-    /// one-row-at-a-time on a 2048x2048 image (37ms -> 14ms/pass pair),
-    /// and bit-identical to it (same operations, just reordered) since a
-    /// block boundary only changes *when* a row's independent running sum
-    /// is computed, never what it sums.
+    /// One pass along `src`'s rows, written transposed (`dst[x][y]`), in
+    /// blocks of rows.
     fn box_blur_pass_transposed<const C: usize>(
         src: &[f32],
         dst: &mut [f32],
@@ -183,14 +270,6 @@ impl Blur {
         height: usize,
         radius: usize,
     ) {
-        // Target ~256 KiB of working set per block (read from `src` and
-        // written to `dst`, so effectively half that per side) - comfortably
-        // inside L2 on essentially any x86/ARM core this ships on, without
-        // needing runtime cache-size detection. Clamped to
-        // `[8, 256]` rows: the lower bound keeps very wide images from
-        // degenerating to ~one row per block (which measured no better than
-        // the unblocked baseline), the upper bound keeps narrow images from
-        // picking a block so tall it no longer fits cache either.
         const TARGET_BLOCK_BYTES: usize = 256 * 1024;
         let block_rows = (TARGET_BLOCK_BYTES / (width.max(1) * C * size_of::<f32>()))
             .clamp(8, 256)
@@ -205,9 +284,6 @@ impl Blur {
             for yl in 0..bh {
                 let row = (y0 + yl) * width * C;
                 for ch in 0..C {
-                    // x = 0: `radius + 1` clamped copies of the left edge
-                    // pixel (positions -radius..=0) plus the unclamped taps
-                    // 1..=radius.
                     let mut sum = src[row + ch] * (radius + 1) as f32;
                     for k in 1..=radius {
                         sum += src[row + k.min(width - 1) * C + ch];
@@ -495,6 +571,54 @@ mod tests {
         }
     }
 
+    /// The results equal the previous implementation's bit for bit: every
+    /// kernel size, gray and colour, images smaller than the kernel, as high
+    /// as the ring of rows and higher, and a scratch pad holding old values.
+    #[test]
+    fn the_blur_equals_the_reference_bit_for_bit() {
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 40) as f32 / 16_777_216.0
+        };
+        let sizes = [
+            (1, 1),
+            (1, 9),
+            (9, 1),
+            (2, 3),
+            (7, 5),
+            (16, 16),
+            (33, 40),
+            (61, 97),
+        ];
+        for (width, height) in sizes {
+            let size = ImageSize { width, height };
+            let gray = Image::<f32, 1>::from_fn(size, |_, _| [next()]);
+            let rgb = Image::<f32, 3>::from_fn(size, |_, _| [next(), 100.0 * next(), next() - 0.5]);
+            for kernel_size in (1..=27).step_by(2) {
+                let expected = reference::box_blur_edge_replicate(&gray, kernel_size).unwrap();
+                let mut got = Image::<f32, 1>::filled(size, f32::NAN);
+                Blur::box_blur_edge_replicate(&gray, &mut got, kernel_size);
+                let bits = |v: &[f32]| v.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+                assert_eq!(
+                    bits(got.as_slice()),
+                    bits(expected.as_slice()),
+                    "gray {width}x{height}, kernel {kernel_size}"
+                );
+                let expected = reference::box_blur_edge_replicate(&rgb, kernel_size).unwrap();
+                let mut got = Image::<f32, 3>::filled(size, f32::NAN);
+                Blur::box_blur_edge_replicate(&rgb, &mut got, kernel_size);
+                assert_eq!(
+                    bits(got.as_slice()),
+                    bits(expected.as_slice()),
+                    "colour {width}x{height}, kernel {kernel_size}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn test_blur_metadata() {
         let blur = Blur { kernel_size: 5 };
@@ -602,10 +726,9 @@ mod tests {
         let blur_cmd = Blur { kernel_size: 3 };
         let mut cache = GlobalPipelineCache::default();
 
-        // 4. Execute. `box_blur_edge_replicate` fully reconstructs its output
-        // at the input's size (via pad-then-crop) rather than writing into
-        // the scratch pad's pre-existing buffer, so a stale/mismatched
-        // scratch pad size no longer matters.
+        // 4. Execute. `box_blur_edge_replicate` makes its output the
+        // input's size first, so a stale/mismatched scratch pad size doesn't
+        // matter.
         let result = blur_cmd.execute(&mut ctx, &mut cache);
 
         assert!(

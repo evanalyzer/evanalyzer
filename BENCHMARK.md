@@ -3006,11 +3006,63 @@ top-hat Box 3 2.9 ms, Black top-hat Box 3 2.3 ms, White top-hat Ellipse 15
 5.2 ms; peak 54-55 MB (the image, its output and one intermediate plane).
 
 RAM per tile pixel (`ram_per_tile_pixel`, was 8 for every setting): Dilate /
-Erode 0, the other operations 4 (one intermediate plane), plus ~2.5 for a box
-or cross from size 7 (blocks of rows: at most 62 % of a plane with all tasks
-at work on a small tile; 2048² Dilate Box 101 on 22 threads: +16 MB, measured
-with one window of rows per task - a task has at least two since).
-`tests::tile_ram` passes with the default (Dilate Box 3) declared as 0.
+Erode 0, the other operations 4 (one intermediate plane). `tests::tile_ram`
+passes with the default (Dilate Box 3) declared as 0. (The rayon version
+measured here also held blocks of rows per task for a box or cross from size
+7; gone with rayon, see the next section.)
 
 Not measured: a whole analysis (the command's share of a pipeline is small)
 and a quiet machine.
+
+## One thread per image: Morphological Transform without rayon, Blur rewritten (2026-11-29)
+
+An analysis runs one image per thread on every core, so parallelism inside a
+command only adds overhead (CLAUDE.local.md). Both commands run on the
+calling thread now. Command alone, release, one thread, a fresh process per
+case, the synthetic disks of the section above (gray: plus noise), old/new
+alternated (new, old, new); load 5-12 from other sessions, single values
+scatter. Peak = process peak RSS with the test image and its output.
+
+**Blur.** Same running sums, bit-identical results (test
+`the_blur_equals_the_reference_bit_for_bit`: all kernel sizes, gray and
+colour, against the previous code kept as the test's reference; the same
+checksums here). Before: two image-sized buffers per run (the first pass
+transposed, the second into a new image that replaced the scratch pad). Now:
+the first pass eight rows at a time into a ring of rows (kernel size + 8), the
+second pass one line of column sums moved down row by row (a loop across the
+row, SIMD), written straight into the scratch pad.
+
+| Case | Wall, old → new | CPU, old → new | Peak RSS, old → new |
+|---|---|---|---|
+| 1024² gray, kernel 3 | 4.8 → 1.3-1.6 ms | 4.3 → 1.4 ms | 26 → 15 MB |
+| 2048² gray, kernel 3 | 14.3 → 5.0-7.6 ms | 16.0 → 5.3-8.0 ms | 87 → 39 MB |
+| 2048² gray, kernel 27 | 16.7 → 5.2-5.9 ms | 18.0 → 5.3-6.7 ms | 86 → 39 MB |
+| 2048² colour, kernel 3 | 67.1 → 13.9-17.1 ms | 66.7 → 15.6-18.9 ms | 198 → 103 MB |
+| 4096² gray, kernel 3 (a slide tile) | 94.6 → 20.6-23.7 ms | 97 → 26-30 ms | 262 → 135 MB |
+| 4096² gray, kernel 27 (a slide tile) | 93.6 → 23.0-23.1 ms | 94 → 26 ms | 262 → 135 MB |
+
+`ram_per_tile_pixel` 8 → 0 (`tests::tile_ram` passes). An earlier series the
+same day gave the old code 3.3-3.8 / 15.6-16.8 / 62.5-70.1 / 81.6-95.1 ms for
+the kernel 3 rows.
+
+**Morphological Transform without rayon** (same results, same checksums as
+with it). One thread, with rayon (pool of 1, section above) → without:
+
+| Case | Wall | CPU |
+|---|---|---|
+| 1024² mask Dilate Box 3 | 0.67 → 0.79 ms | 0.7 → 0.7 ms |
+| 2048² mask Dilate Box 3 | 2.92 → 3.06 ms | 4.0 → 3.3 ms |
+| 2048² gray Erode Box 3 | 2.06 → 2.27 ms | 3.3 → 2.7 ms |
+| 2048² gray Dilate Ellipse 3 | 1.94 → 2.19 ms | 3.3 → 2.2 ms |
+| 2048² gray Dilate Box 5 | 3.4 → 3.3 ms | 4.4 → 3.3 ms |
+| 2048² gray Dilate Box 7 | 3.1 → 4.8 ms | 4.4 → 6.7 ms |
+| 2048² gray Dilate Box 21 | 3.8 → 4.6 ms | 8.0 → 8.0 ms |
+
+Measured at different times under different load, so these only show "about the
+same" (the code per row is unchanged); the size 7 row was not repeated. What
+rayon cost shows in the section above: 2048² mask Dilate Box 3 took 4.0 ms
+of CPU on one thread and 8 ms spread over 22. Further single-thread values
+without rayon: 2048² Dilate Box 101 5.3 ms (peak 40 MB, was 55 MB on 22
+threads), Dilate Ellipse 21 18.8 ms, mask Close Box 3 6.8 ms; 4096² mask Close
+Cross 3 48 ms, Open Ellipse 7 86 ms (old code on 22 threads: 135 / 155 ms
+wall, 641 / 1357 ms CPU).

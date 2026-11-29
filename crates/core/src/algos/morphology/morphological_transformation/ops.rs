@@ -15,10 +15,6 @@ use super::fold::{Agree, GrowIntoBackground, Max, Min, check_sizes, fold_image};
 use super::kernel::Kernel;
 use crate::image::Image;
 use evanalyzer_cfg::core_types::InternalErrors;
-use rayon::prelude::*;
-
-/// Values one task of a pixel-by-pixel pass works off.
-const VALUES_PER_TASK: usize = 1 << 15;
 
 // --- Images ---------------------------------------------------------------
 
@@ -66,7 +62,7 @@ fn open<T, const C: usize>(
     kernel: &Kernel,
 ) -> Result<(), InternalErrors>
 where
-    T: Copy + Default + Send + Sync + PartialOrd,
+    T: Copy + Default + PartialOrd,
 {
     check_sizes(src, dst)?;
     let mut eroded = Image::filled(src.size(), T::default());
@@ -81,7 +77,7 @@ fn close<T, const C: usize>(
     kernel: &Kernel,
 ) -> Result<(), InternalErrors>
 where
-    T: Copy + Default + Send + Sync + PartialOrd,
+    T: Copy + Default + PartialOrd,
 {
     check_sizes(src, dst)?;
     let mut dilated = Image::filled(src.size(), T::default());
@@ -204,17 +200,12 @@ fn close_labels(
         each_pair(mask.as_slice_mut(), labels, |m, s| *m = (s == class) as u8);
         fold_image(&mask, &mut dilated, kernel, Max)?;
         fold_image(&dilated, &mut closed, kernel, Min)?;
-        dst.as_slice_mut()
-            .par_chunks_mut(VALUES_PER_TASK)
-            .zip(labels.par_chunks(VALUES_PER_TASK))
-            .zip(closed.as_slice().par_chunks(VALUES_PER_TASK))
-            .for_each(|((dst, labels), closed)| {
-                for ((d, &s), &c) in dst.iter_mut().zip(labels).zip(closed) {
-                    if c != 0 && (s == 0 || *d != s) {
-                        *d = class;
-                    }
-                }
-            });
+        let covered = labels.iter().zip(closed.as_slice());
+        for (d, (&s, &c)) in dst.as_slice_mut().iter_mut().zip(covered) {
+            if c != 0 && (s == 0 || *d != s) {
+                *d = class;
+            }
+        }
     }
     Ok(())
 }
@@ -224,7 +215,9 @@ fn has_several_classes(labels: &[u32]) -> bool {
     let Some(&first) = labels.iter().find(|&&v| v != 0) else {
         return false;
     };
-    labels.par_chunks(VALUES_PER_TASK).any(|chunk| {
+    // In pieces: a second class ends the search early, and each piece is a
+    // plain compare per value (SIMD).
+    labels.chunks(1 << 15).any(|chunk| {
         !chunk
             .iter()
             .fold(true, |one, &v| one & ((v == 0) | (v == first)))
@@ -248,14 +241,11 @@ fn distinct_classes(labels: &[u32]) -> Vec<u32> {
 }
 
 /// `f(&mut a[i], b[i])` for every `i`.
-fn each_pair<T: Send, U: Copy + Sync>(a: &mut [T], b: &[U], f: impl Fn(&mut T, U) + Sync) {
-    a.par_chunks_mut(VALUES_PER_TASK)
-        .zip(b.par_chunks(VALUES_PER_TASK))
-        .for_each(|(a, b)| {
-            for (a, &b) in a.iter_mut().zip(b) {
-                f(a, b);
-            }
-        });
+#[inline(always)]
+fn each_pair<T, U: Copy>(a: &mut [T], b: &[U], f: impl Fn(&mut T, U)) {
+    for (a, &b) in a.iter_mut().zip(b) {
+        f(a, b);
+    }
 }
 
 // --- Test ------------------------------------------------------
@@ -282,7 +272,7 @@ mod tests {
         MorphOps::BlackTopHat,
     ];
     /// Wider and higher than the largest kernel below, and smaller than the
-    /// smallest; more rows than one task's.
+    /// smallest.
     const SIZES: [(usize, usize); 6] = [(1, 1), (1, 9), (9, 1), (5, 4), (37, 29), (45, 83)];
     const KERNEL_SIZES: [usize; 9] = [1, 3, 5, 7, 9, 11, 15, 21, 33];
 
@@ -356,7 +346,7 @@ mod tests {
 
     fn folded<T, F, const C: usize>(src: &Image<T, C>, kernel: &Kernel, fold: F) -> Image<T, C>
     where
-        T: Copy + Default + Send + Sync,
+        T: Copy + Default,
         F: Fold<T>,
     {
         let mut dst = Image::filled(src.size(), T::default());
