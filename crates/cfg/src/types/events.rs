@@ -149,4 +149,8 @@ pub enum NetworkCheck {
     Off,
     /// Too few images to hold one back and no validation area drawn.
     TooFewImages { images: usize },
+    /// Not checked: the `images` held back (validation images or areas, or
+    /// the ones chosen automatically) have no annotated object - "find
+    /// nothing" would have scored best there. The last model is kept.
+    NoAnnotations { images: usize },
 }

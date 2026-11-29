@@ -91,7 +91,9 @@ use std::sync::Arc;
 // 66: `ImageReview::training` (an image's training role) and
 // `TrainingRequest::images` / `NetworkTrainingRequest::images` (the marked
 // images or only one) replace `DeepLearningSettings::excluded_images`.
-pub const PROTOCOL_VERSION: u32 = 66;
+// 67: `NetworkCheck::NoAnnotations` (a network held back nothing annotated:
+// trained unchecked).
+pub const PROTOCOL_VERSION: u32 = 67;
 
 pub(crate) const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 

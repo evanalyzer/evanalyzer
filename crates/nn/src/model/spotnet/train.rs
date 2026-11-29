@@ -345,7 +345,11 @@ struct Plan {
 ///   training area (at least one, chosen from `seed`) from
 ///   [`MIN_IMAGES_FOR_AUTO_SPLIT`] images on - whole images, so nothing of
 ///   them leaks into the training through a patch's surroundings;
-/// - `Off` trains on every training area.
+/// - `Off` trains on every training area;
+/// - what would be checked on without a single annotated spot isn't: "find
+///   nothing" would score best there and keep an untrained model, so the
+///   training runs unchecked ([`HeldBack::NoAnnotations`]) and `Auto`'s
+///   held-back images train again.
 ///
 /// Loads each image once.
 fn plan(
@@ -357,6 +361,9 @@ fn plan(
     // Per image: has training pixels outside drawn validation areas, has
     // training pixels at all, has drawn validation areas.
     let mut images = Vec::new();
+    // Per image: its annotated spots in the training area and in the drawn
+    // validation areas.
+    let mut spots: Vec<(usize, usize)> = Vec::new();
     for index in 0..data.len() {
         let (image, labels) = data.get(index)?;
         let bad = |what: String| {
@@ -391,6 +398,10 @@ fn plan(
         let any_area = labels.area.iter().any(|&a| a);
         let drawn = labels.validation.iter().any(|&v| v);
         images.push((index, outside_validation, any_area, drawn));
+        spots.push((
+            spots_inside(&labels, &labels.area),
+            spots_inside(&labels, &labels.validation),
+        ));
     }
 
     let any_drawn = images.iter().any(|i| i.3);
@@ -413,11 +424,14 @@ fn plan(
         if train.is_empty() {
             return Err(no_training_area());
         }
+        let validate: Vec<usize> = images.iter().filter(|i| i.3).map(|i| i.0).collect();
+        let annotated: usize = validate.iter().map(|&i| spots[i].1).sum();
+        let (validate, outcome) = checked_on(validate, annotated);
         return Ok(Plan {
             train,
-            validate: images.iter().filter(|i| i.3).map(|i| i.0).collect(),
+            validate,
             drawn_areas: true,
-            outcome: HeldBack::Off,
+            outcome,
         });
     }
 
@@ -450,15 +464,49 @@ fn plan(
         train.swap(i, random.index(i + 1));
     }
     let held_back = ((train.len() as f32 * fraction).round() as usize).clamp(1, train.len() - 1);
-    let mut validate: Vec<usize> = train.drain(..held_back).collect();
+    let validate: Vec<usize> = train.drain(..held_back).collect();
+    let annotated: usize = validate.iter().map(|&i| spots[i].0).sum();
+    let (mut validate, outcome) = checked_on(validate, annotated);
+    if validate.is_empty() {
+        // Not checked on: the held-back images train again.
+        train = images.iter().filter(|i| i.2).map(|i| i.0).collect();
+    }
     validate.sort_unstable();
     train.sort_unstable();
     Ok(Plan {
         train,
         validate,
         drawn_areas: false,
-        outcome: HeldBack::Off,
+        outcome,
     })
+}
+
+/// What the training checks on of `validate` and how it ends up checked:
+/// nothing when its regions hold no annotated spot (`annotated`) - there
+/// "find nothing" would score best, so the training would keep an
+/// untrained model.
+fn checked_on(validate: Vec<usize>, annotated: usize) -> (Vec<usize>, HeldBack) {
+    if annotated == 0 && !validate.is_empty() {
+        let images = validate.len();
+        return (Vec::new(), HeldBack::NoAnnotations { images });
+    }
+    (validate, HeldBack::Off)
+}
+
+/// How many of `labels`' spots lie in `mask` (one value per pixel).
+fn spots_inside(labels: &SpotLabels, mask: &[bool]) -> usize {
+    labels
+        .spots
+        .iter()
+        .filter(|s| {
+            let (x, y) = (s.x.floor(), s.y.floor());
+            x >= 0.0
+                && y >= 0.0
+                && (x as usize) < labels.width
+                && (y as usize) < labels.height
+                && mask[y as usize * labels.width + x as usize]
+        })
+        .count()
 }
 
 /// Where a patch is cut and how it is changed.
@@ -630,7 +678,7 @@ mod tests {
 
     use super::{
         Patch, Plan, Sample, SpotLabels, SpotNetTrainParams, cut_patch, masked_loss, patch_origin,
-        plan, stop_early, train,
+        plan, spots_inside, stop_early, train,
     };
     use crate::NnError;
     use crate::augment::{AugmentParams, Augmentation};
@@ -1090,7 +1138,8 @@ mod tests {
     #[test]
     fn drawn_validation_areas_win_over_the_image_split() {
         let mut data = images(6);
-        data.0[2].1.validation[0] = true;
+        // On the image's spot (8.5, 8.5).
+        data.0[2].1.validation[8 * 16 + 8] = true;
         for validation in [Validation::default(), Validation::Areas] {
             let plan = split(&data, validation, 1).unwrap();
             assert!(plan.drawn_areas);
@@ -1101,6 +1150,52 @@ mod tests {
                 "the rest of image 2 is still trained on"
             );
         }
+    }
+
+    #[test]
+    fn auto_without_an_annotated_spot_held_back_checks_nothing_and_trains_on_all() {
+        // Images with a training area but no spot: "find nothing" would
+        // score best on the held-back ones and keep an untrained model.
+        let data = Images(vec![one_image(16, vec![]).0[0].clone(); 10]);
+        let plan = split(&data, Validation::default(), 3).unwrap();
+        assert!(plan.validate.is_empty());
+        assert_eq!(plan.train, (0..10).collect::<Vec<_>>());
+        assert_eq!(plan.outcome, HeldBack::NoAnnotations { images: 2 });
+    }
+
+    #[test]
+    fn drawn_validation_areas_without_a_spot_check_nothing() {
+        let mut data = images(6);
+        // Away from the spot at (8.5, 8.5).
+        data.0[2].1.validation[0] = true;
+        for validation in [Validation::default(), Validation::Areas] {
+            let plan = split(&data, validation, 1).unwrap();
+            assert!(plan.validate.is_empty());
+            assert_eq!(plan.outcome, HeldBack::NoAnnotations { images: 1 });
+            assert_eq!(plan.train.len(), 6);
+        }
+    }
+
+    #[test]
+    fn spots_inside_counts_the_spots_on_set_pixels_only() {
+        let (_, mut labels) = one_image(
+            4,
+            vec![
+                Spot { x: 0.5, y: 0.5 },
+                Spot { x: 3.9, y: 3.2 },
+                Spot { x: 2.5, y: 1.5 },
+                // Outside the image: never counted.
+                Spot { x: -0.5, y: 1.5 },
+                Spot { x: 4.5, y: 1.5 },
+            ],
+        )
+        .0
+        .remove(0);
+        labels.validation = vec![false; 16];
+        labels.validation[0] = true;
+        labels.validation[3 * 4 + 3] = true;
+        assert_eq!(spots_inside(&labels, &labels.validation), 2);
+        assert_eq!(spots_inside(&labels, &vec![false; 16]), 0);
     }
 
     #[test]

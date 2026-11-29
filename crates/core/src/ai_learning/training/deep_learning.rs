@@ -812,6 +812,7 @@ fn network_stats(stats: TrainStats, held_back: HeldBack) -> TrainingStats {
         },
         HeldBack::Off => NetworkCheck::Off,
         HeldBack::TooFewImages { images } => NetworkCheck::TooFewImages { images },
+        HeldBack::NoAnnotations { images } => NetworkCheck::NoAnnotations { images },
     };
     TrainingStats::Network {
         epochs_run,

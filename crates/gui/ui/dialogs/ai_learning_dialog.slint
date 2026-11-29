@@ -1755,7 +1755,7 @@ export component AiLearningDialog inherits InkDialog {
         if AiLearningState.training_status != "": Rectangle {
             background: Ink.ground;
             border-width: 1px;
-            border-color: AiLearningState.training_status_is_error ? Ink.err : AiLearningState.training_in_progress ? Ink.focus : Ink.ok;
+            border-color: AiLearningState.training_status_is_error ? Ink.err : AiLearningState.training_in_progress ? Ink.focus : AiLearningState.training_status_is_warning ? Ink.warn : Ink.ok;
 
             VerticalLayout {
                 padding: 10px;

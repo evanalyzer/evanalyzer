@@ -827,7 +827,15 @@ impl AiLearningController {
                     (format!("Training failed: {e}"), true)
                 }
             };
-            manager.set_training_status(&message, is_error);
+            // A network trained without a check: shown, but as a warning.
+            let unchecked = matches!(
+                stats,
+                Some(TrainingStats::Network {
+                    check: evanalyzer_cfg::core_types::NetworkCheck::NoAnnotations { .. },
+                    ..
+                })
+            );
+            manager.set_training_status_marked(&message, is_error, unchecked && !is_error);
             manager.set_training_in_progress(false);
         });
     }

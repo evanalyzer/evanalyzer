@@ -204,6 +204,10 @@ pub enum HeldBack {
     /// `Validation::Auto` without drawn validation areas and with fewer than
     /// [`MIN_IMAGES_FOR_AUTO_SPLIT`] images: nothing to hold back.
     TooFewImages { images: usize },
+    /// What would be held back (`images` of them) has no annotated object:
+    /// "find nothing" would score best there, so it isn't checked on - the
+    /// training runs unchecked and keeps its last model.
+    NoAnnotations { images: usize },
 }
 
 /// A finished network training: the kept model (the best epoch's when

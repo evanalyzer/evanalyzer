@@ -952,6 +952,16 @@ impl AiLearningController {
     }
 
     fn set_training_status(self: &Arc<Self>, message: &str, is_error: bool) {
+        self.set_training_status_marked(message, is_error, false);
+    }
+
+    /// [`Self::set_training_status`], `is_warning`: in the warning colour.
+    fn set_training_status_marked(
+        self: &Arc<Self>,
+        message: &str,
+        is_error: bool,
+        is_warning: bool,
+    ) {
         let message = message.to_owned();
         let ui_weak = self.ui.clone();
         if let Err(e) = crate::helper::ui_thread::invoke_from_event_loop(move || {
@@ -959,6 +969,7 @@ impl AiLearningController {
                 let state = ui.global::<AiLearningState>();
                 state.set_training_status(message.into());
                 state.set_training_status_is_error(is_error);
+                state.set_training_status_is_warning(is_warning);
             }
         }) {
             warn!("Failed to update training status: {e}");
@@ -1647,6 +1658,11 @@ fn format_training_stats(stats: &evanalyzer_cfg::core_types::TrainingStats) -> S
                 NetworkCheck::TooFewImages { images } => format!(
                     "{line}; not checked: {images} image(s) - draw a validation area to check it."
                 ),
+                NetworkCheck::NoAnnotations { images } => format!(
+                    "{line}; not checked: the {images} held-back image(s) have no annotated \
+                     object - mark an annotated image as Validation or draw validation areas \
+                     around annotated objects."
+                ),
             }
         }
     }
@@ -2104,6 +2120,24 @@ mod tests {
         let overfit = mlp(Some(0.5), Some(0.2), Some(10));
         assert!(overfit.contains("possible overfitting"), "{overfit}");
         assert!(overfit.contains("epoch 11"), "{overfit}");
+    }
+
+    #[test]
+    fn a_network_held_back_without_annotations_says_how_to_check_it() {
+        use evanalyzer_cfg::core_types::{NetworkCheck, TrainingStats};
+        let line = format_training_stats(&TrainingStats::Network {
+            epochs_run: 200,
+            total_epochs: 200,
+            final_train_loss: 0.02,
+            final_val_loss: None,
+            check: NetworkCheck::NoAnnotations { images: 3 },
+        });
+        assert!(line.starts_with("200/200 epoch(s)"), "{line}");
+        assert!(
+            line.contains("the 3 held-back image(s) have no annotated object"),
+            "{line}"
+        );
+        assert!(line.contains("Validation"), "{line}");
     }
 
     // -- dialog sync and training, with a window -----------------------------
