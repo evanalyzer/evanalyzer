@@ -45,8 +45,8 @@ use evanalyzer_nn::augment::AugmentParams;
 use evanalyzer_nn::model::spotnet::{Spot, SpotLabels, SpotNetModel, SpotNetTrainParams};
 use evanalyzer_nn::model::{Dataset, Model, OwnedImage, Trainable};
 use evanalyzer_nn::train::{
-    HeldBack, NetworkTrainParams, TrainControl, TrainDevice, TrainProgress, TrainStats, Trained,
-    Validation,
+    HeldBack, HeldBackScore, NetworkTrainParams, TrainControl, TrainDevice, TrainProgress,
+    TrainStats, Trained, Validation,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -61,12 +61,22 @@ pub enum DeepLearningModel {
     SpotNet(SpotNetTrainParams),
 }
 
-/// The annotation classes a training reads.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DeepLearningClasses {
+/// One set: a class marked on the channels the network reads it from.
+/// All sets of a job train one model together.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeepLearningSet {
     /// What the network learns to find (SpotNet: every annotation is a
     /// spot, a drawn shape one at its centre).
     pub objects: ObjectClass,
+    /// The image channels the network gets, in its input order (SpotNet:
+    /// the spot channel, then the reference channel if the model has one) -
+    /// the same count in every set.
+    pub channels: Vec<i32>,
+}
+
+/// The area classes a training reads - shared by every set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DeepLearningClasses {
     /// The training areas: inside every object must be annotated; outside
     /// nothing is learned. An image plane without one counts as fully
     /// annotated; `None`: every plane does.
@@ -88,10 +98,10 @@ pub struct DeepLearningTrainingJob {
     /// The images only checked on, never learned from: each whole as a
     /// validation area (its annotations of the objects class the truth).
     pub validation_images: Vec<TrainingImage>,
+    /// What it learns from: every set the same share of the training, each
+    /// checked on its own.
+    pub sets: Vec<DeepLearningSet>,
     pub classes: DeepLearningClasses,
-    /// The image channels the network gets, in its input order (SpotNet:
-    /// the spot channel, then the reference channel if the model has one).
-    pub channels: Vec<i32>,
     /// How the analyses handle z-stacks: which plane each annotation is
     /// trained on (as the pixel classifier).
     pub z_stack_handling: ZStackHandling,
@@ -153,8 +163,8 @@ struct Region {
 
 impl DeepLearningTrainingJob {
     /// The job of the Deep-Learning tab's `settings` on `images` - or why
-    /// they can't train: classes unset or the same twice, channels the
-    /// network can't take.
+    /// they can't train: no set, classes unset or the same twice, a set
+    /// twice, channels the network can't take.
     pub fn from_settings(
         settings: &DeepLearningSettings,
         images: Vec<TrainingImage>,
@@ -162,34 +172,46 @@ impl DeepLearningTrainingJob {
     ) -> Result<Self, InternalErrors> {
         let bad = |what: String| Err(InternalErrors::InvalidArgument(what));
         let classes = settings.classes;
-        if classes.objects == ObjectClass::Unset {
+        let Some(first) = settings.sets.first() else {
+            return bad("Add a class to learn".into());
+        };
+        if settings
+            .sets
+            .iter()
+            .any(|s| s.objects == ObjectClass::Unset)
+        {
             return bad("Choose the class to learn".into());
         }
-        let mut used = vec![classes.objects];
-        used.extend(classes.area);
-        used.extend(classes.validation);
-        let mut distinct = used.clone();
-        distinct.sort_unstable();
-        distinct.dedup();
-        if distinct.len() != used.len() {
+        let areas: Vec<ObjectClass> = classes.area.into_iter().chain(classes.validation).collect();
+        if areas.len() == 2 && areas[0] == areas[1]
+            || settings.sets.iter().any(|s| areas.contains(&s.objects))
+        {
             return bad(
-                "The class to learn, the training areas and the validation areas need \
+                "The classes to learn, the training areas and the validation areas need \
                  different classes"
                     .into(),
             );
         }
+        for (i, set) in settings.sets.iter().enumerate() {
+            if settings.sets[..i].contains(set) {
+                return bad("The same class on the same channels is learned twice".into());
+            }
+        }
+        let inputs = first.channels.len();
+        if settings.sets.iter().any(|s| s.channels.len() != inputs) {
+            return bad("Every class to learn needs the same number of channels".into());
+        }
         let model = match settings.model {
             DeepLearningModelKind::SpotNet => {
-                if !(1..=2).contains(&settings.channels.len()) {
+                if !(1..=2).contains(&inputs) {
                     return bad(format!(
                         "SpotNet takes the spot channel and at most one reference channel, not \
-                         {} channels",
-                        settings.channels.len()
+                         {inputs} channels"
                     ));
                 }
                 DeepLearningModel::SpotNet(SpotNetTrainParams::new(
                     network_params(&settings.training),
-                    settings.channels.len(),
+                    inputs,
                 ))
             }
         };
@@ -198,12 +220,18 @@ impl DeepLearningTrainingJob {
             start: settings.start_from.clone(),
             images,
             validation_images: Vec::new(),
+            sets: settings
+                .sets
+                .iter()
+                .map(|s| DeepLearningSet {
+                    objects: s.objects,
+                    channels: s.channels.clone(),
+                })
+                .collect(),
             classes: DeepLearningClasses {
-                objects: classes.objects,
                 area: classes.area,
                 validation: classes.validation,
             },
-            channels: settings.channels.clone(),
             z_stack_handling,
             seed: settings.seed,
             device: match settings.device {
@@ -230,14 +258,7 @@ impl DeepLearningTrainingJob {
         match &self.model {
             DeepLearningModel::SpotNet(params) => {
                 let halo = self.spotnet_halo(params)?;
-                self.train::<SpotNetModel>(
-                    params,
-                    halo,
-                    spot_labels,
-                    progress,
-                    &cancel,
-                    &stop,
-                )
+                self.train::<SpotNetModel>(params, halo, spot_labels, progress, &cancel, &stop)
             }
         }
     }
@@ -283,26 +304,33 @@ impl DeepLearningTrainingJob {
         &self,
         params: &M::TrainParams,
         halo: usize,
-        labels: fn(&Region, &DeepLearningClasses) -> M::Target,
+        labels: Labels<M::Target>,
         progress: Sender<TrainingProgressEvent>,
         cancel: &AtomicBool,
         stop: &AtomicBool,
     ) -> Result<TrainedNetwork, InternalErrors> {
         // Images without objects teach "none here" - but only with some
-        // objects to learn from.
-        let objects = self
-            .images
-            .iter()
-            .flat_map(|image| &image.labeled_objects)
-            .any(|a| !a.exclude_from_training && a.object_class.contains(&self.classes.objects));
-        if !objects {
-            return Err(InternalErrors::InvalidArgument(
-                "No annotations of the class to learn on the training images".into(),
-            ));
+        // objects to learn from, in every set.
+        for (i, set) in self.sets.iter().enumerate() {
+            let objects = self
+                .images
+                .iter()
+                .flat_map(|image| &image.labeled_objects)
+                .any(|a| !a.exclude_from_training && a.object_class.contains(&set.objects));
+            if !objects {
+                let which = if self.sets.len() > 1 {
+                    format!(" of set {}", i + 1)
+                } else {
+                    String::new()
+                };
+                return Err(InternalErrors::InvalidArgument(format!(
+                    "No annotations of the class to learn{which} on the training images"
+                )));
+            }
         }
         let regions = self.regions(halo)?;
         let _ = progress.send(TrainingProgressEvent::Started {
-            total: regions.len(),
+            total: regions.len() * self.sets.len(),
         });
         let samples = Samples {
             job: self,
@@ -317,6 +345,7 @@ impl DeepLearningTrainingJob {
                 train_loss,
                 val_loss,
                 held_back,
+                held_back_sets,
             } = p
             {
                 let _ = progress.send(TrainingProgressEvent::Epoch {
@@ -324,11 +353,8 @@ impl DeepLearningTrainingJob {
                     total_epochs,
                     train_loss,
                     val_loss,
-                    held_back: held_back.map(|s| HeldBackCount {
-                        annotated: s.annotated,
-                        found: s.found,
-                        matched: s.matched,
-                    }),
+                    held_back: held_back.as_ref().map(count_of),
+                    held_back_sets: held_back_sets.iter().map(count_of).collect(),
                 });
             }
         };
@@ -433,7 +459,10 @@ impl DeepLearningTrainingJob {
         let classes = self.classes;
         let mut planes: BTreeMap<(Option<i32>, i32), Vec<ObjectMetricSettings>> = BTreeMap::new();
         for a in annotations.iter().filter(|a| !a.exclude_from_training) {
-            let ours = a.object_class.contains(&classes.objects)
+            let ours = self
+                .sets
+                .iter()
+                .any(|s| a.object_class.contains(&s.objects))
                 || classes.area.is_some_and(|c| a.object_class.contains(&c))
                 || classes
                     .validation
@@ -546,31 +575,51 @@ fn overlaps(bbox: [u32; 4], tile: &ImageTile) -> bool {
     crate::ai_learning::utils::bbox_overlaps_tile(bbox, tile)
 }
 
-/// The job's regions as nn's training samples - each read when asked for.
+/// A model's labels of a region for one set.
+type Labels<T> = fn(&Region, &DeepLearningSet, &DeepLearningClasses) -> T;
+
+/// The job's regions as nn's training samples - each read when asked for,
+/// once per set: sample `i` is region `i / sets` read for set `i % sets`
+/// (one set: sample `i` is region `i`).
 struct Samples<'a, T> {
     job: &'a DeepLearningTrainingJob,
     regions: &'a [Region],
-    labels: fn(&Region, &DeepLearningClasses) -> T,
+    labels: Labels<T>,
 }
 
 impl<T> Dataset<T> for Samples<'_, T> {
     fn len(&self) -> usize {
-        self.regions.len()
+        self.regions.len() * self.job.sets.len()
     }
 
-    /// The region's channels (in the job's order) and its labels.
+    /// The region's channels of the sample's set (in its order) and its
+    /// labels.
     fn get(&self, index: usize) -> Result<(OwnedImage, T), NnError> {
-        let region = &self.regions[index];
-        let image =
-            read_region(self.job, region).map_err(|e| NnError::InvalidInput(e.to_string()))?;
-        Ok((image, (self.labels)(region, &self.job.classes)))
+        let region = &self.regions[self.place(index)];
+        let set = &self.job.sets[self.set(index)];
+        let image = read_region(self.job, region, &set.channels)
+            .map_err(|e| NnError::InvalidInput(e.to_string()))?;
+        Ok((image, (self.labels)(region, set, &self.job.classes)))
+    }
+
+    fn sets(&self) -> usize {
+        self.job.sets.len()
+    }
+
+    fn set(&self, index: usize) -> usize {
+        index % self.job.sets.len()
+    }
+
+    fn place(&self, index: usize) -> usize {
+        index / self.job.sets.len()
     }
 }
 
-/// The job's channels of `region`, one plane after the other.
+/// `channels` of `region`, one plane after the other.
 fn read_region(
     job: &DeepLearningTrainingJob,
     region: &Region,
+    channels: &[i32],
 ) -> Result<OwnedImage, InternalErrors> {
     let training_image = job
         .images
@@ -585,11 +634,12 @@ fn read_region(
         region.z,
         region.t,
         &region.tile,
+        channels,
     )
 }
 
-/// The job's channels of `tile` of an image plane (`z` `None`: the
-/// z-projection), one plane after the other.
+/// `channels` of `tile` of an image plane (`z` `None`: the z-projection),
+/// one plane after the other.
 fn read_plane(
     job: &DeepLearningTrainingJob,
     image: &Path,
@@ -597,6 +647,7 @@ fn read_plane(
     z: Option<i32>,
     t: i32,
     tile: &ImageTile,
+    channels: &[i32],
 ) -> Result<OwnedImage, InternalErrors> {
     let path = image.display();
     let reader = ImageReader::new(image, ReadMode::Default).map_err(|_| {
@@ -608,12 +659,12 @@ fn read_plane(
         job.z_stack_handling.z_projection(),
         &z.map(|z| z..=z),
         t,
-        Some(&job.channels),
+        Some(&channels.to_vec()),
         tile,
     )?;
     let (width, height) = (tile.width, tile.height);
-    let mut data = Vec::with_capacity(job.channels.len() * width * height);
-    for &channel in &job.channels {
+    let mut data = Vec::with_capacity(channels.len() * width * height);
+    for &channel in channels {
         let Some(found) = loaded.iter().find(|l| l.c_stack == channel) else {
             return Err(InternalErrors::InvalidArgument(format!(
                 "The training image '{path}' has no channel {channel}"
@@ -639,7 +690,7 @@ fn read_plane(
     Ok(OwnedImage {
         width,
         height,
-        channels: job.channels.len(),
+        channels: channels.len(),
         data,
     })
 }
@@ -660,16 +711,20 @@ fn area_mask(region: &Region, class: ObjectClass) -> Vec<bool> {
     mask
 }
 
-/// SpotNet's labels of a region: every annotation of the objects class as a
-/// spot at its centre (a one-pixel one at its pixel's centre, a drawn shape
-/// at the centre of its pixels), the training and validation areas as
-/// masks.
-fn spot_labels(region: &Region, classes: &DeepLearningClasses) -> SpotLabels {
+/// SpotNet's labels of a region for `set`: every annotation of its objects
+/// class as a spot at its centre (a one-pixel one at its pixel's centre, a
+/// drawn shape at the centre of its pixels), the training and validation
+/// areas as masks.
+fn spot_labels(
+    region: &Region,
+    set: &DeepLearningSet,
+    classes: &DeepLearningClasses,
+) -> SpotLabels {
     let tile = &region.tile;
     let spots = region
         .annotations
         .iter()
-        .filter(|a| a.object_class.contains(&classes.objects))
+        .filter(|a| a.object_class.contains(&set.objects))
         .filter_map(|a| {
             let [x, y] = a.centre();
             let (x, y) = (x - tile.offset_x as f32, y - tile.offset_y as f32);
@@ -707,11 +762,12 @@ fn network_stats(stats: TrainStats, held_back: HeldBack) -> TrainingStats {
         _ => (0, 0, f32::NAN, None),
     };
     let check = match held_back {
-        HeldBack::Scored { epoch, score } => NetworkCheck::Scored {
+        HeldBack::Scored { epoch, score, sets } => NetworkCheck::Scored {
             epoch,
             annotated: score.annotated,
             found: score.found,
             matched: score.matched,
+            sets: sets.iter().map(count_of).collect(),
         },
         HeldBack::Off => NetworkCheck::Off,
         HeldBack::TooFewImages { images } => NetworkCheck::TooFewImages { images },
@@ -723,6 +779,15 @@ fn network_stats(stats: TrainStats, held_back: HeldBack) -> TrainingStats {
         final_train_loss,
         final_val_loss,
         check,
+    }
+}
+
+/// nn's check as the panel's counts.
+fn count_of(score: &HeldBackScore) -> HeldBackCount {
+    HeldBackCount {
+        annotated: score.annotated,
+        found: score.found,
+        matched: score.matched,
     }
 }
 

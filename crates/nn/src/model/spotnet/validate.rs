@@ -57,6 +57,15 @@ impl Tally {
         })
     }
 
+    /// Adds `other`'s sums - every set's check into one.
+    pub(crate) fn merge(&mut self, other: &Tally) {
+        self.loss_sum += other.loss_sum;
+        self.weight_sum += other.weight_sum;
+        self.annotated += other.annotated;
+        self.found += other.found;
+        self.matched += other.matched;
+    }
+
     /// Checks `model` on the pixels of `image` (already normalised) where
     /// `held_back` is true.
     pub(crate) fn add(

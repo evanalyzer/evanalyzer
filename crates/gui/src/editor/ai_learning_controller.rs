@@ -1553,6 +1553,7 @@ fn describe_training_progress(event: &TrainingProgressEvent) -> Option<String> {
             train_loss,
             val_loss,
             held_back,
+            ..
         } => {
             let mut line = match val_loss {
                 Some(v) => format!(
@@ -1974,6 +1975,7 @@ mod tests {
                 train_loss: 0.5,
                 val_loss: Some(0.25),
                 held_back: None,
+                held_back_sets: Vec::new(),
             })
             .unwrap(),
             "Epoch 1/10 - train loss 0.5000, validation loss 0.2500"
@@ -1985,6 +1987,7 @@ mod tests {
                 train_loss: 0.125,
                 val_loss: None,
                 held_back: None,
+                held_back_sets: Vec::new(),
             })
             .unwrap(),
             "Epoch 10/10 - train loss 0.1250"
@@ -2603,9 +2606,12 @@ mod tests {
         s.set_settings(settings);
         *d.controller.last_network.lock().unwrap() = Some(deep_learning::TrainedSpotNet {
             model: PathBuf::from("/study/models/spots.safetensors"),
-            spot_class: ObjectClass::Global(2),
-            spot_channel: 1,
-            reference_channel: Some(0),
+            sets: vec![deep_learning::TrainedSet {
+                spot_class: ObjectClass::Global(2),
+                spot_channel: 1,
+                reference_channel: Some(0),
+                label: "Spots · CY5".into(),
+            }],
         });
         let before = d.ui_state.get_project().settings.pipelines.len();
 
@@ -2631,6 +2637,94 @@ mod tests {
         );
     }
 
+    /// A network of two sets: one pipeline per set (a pipeline reads one
+    /// channel), each named after its set.
+    #[test]
+    fn add_to_pipeline_adds_one_pipeline_per_set() {
+        let d = opened(labeled_project());
+        let s = d.state();
+        let mut settings = s.get_settings();
+        settings.mode = 2;
+        s.set_settings(settings);
+        let set = |class, channel, label: &str| deep_learning::TrainedSet {
+            spot_class: ObjectClass::Global(class),
+            spot_channel: channel,
+            reference_channel: None,
+            label: label.into(),
+        };
+        *d.controller.last_network.lock().unwrap() = Some(deep_learning::TrainedSpotNet {
+            model: PathBuf::from("/study/models/spots.safetensors"),
+            sets: vec![set(2, 0, "Spots CY5 · CY5"), set(3, 1, "Spots FITC · FITC")],
+        });
+        let before = d.ui_state.get_project().settings.pipelines.len();
+
+        s.invoke_add_to_pipeline_clicked();
+        drain_ui_queue();
+        let project = d.ui_state.get_project();
+        let pipelines = &project.settings.pipelines;
+        assert_eq!(pipelines.len(), before + 2);
+        let added: Vec<(&str, evanalyzer_cfg::core_types::ImageAddress)> = pipelines[before..]
+            .iter()
+            .map(|p| (p.name.as_str(), p.image_source))
+            .collect();
+        use evanalyzer_cfg::core_types::ImageAddress;
+        assert_eq!(
+            added,
+            [
+                ("AI · spots · Spots CY5 · CY5", ImageAddress::Channel(0)),
+                ("AI · spots · Spots FITC · FITC", ImageAddress::Channel(1)),
+            ]
+        );
+    }
+
+    /// "Add set" adds a row on the next channel, the remove button takes
+    /// one away but never the last; each row counts its own class.
+    #[test]
+    fn sets_are_added_counted_and_removed() {
+        let d = opened(labeled_project());
+        let s = d.state();
+        let mut settings = s.get_settings();
+        settings.mode = 2;
+        s.set_settings(settings);
+        assert_eq!(s.get_dl_sets().row_count(), 1);
+        s.invoke_dl_add_set();
+        drain_ui_queue();
+        let sets = s.get_dl_sets();
+        assert_eq!(sets.row_count(), 2);
+        let mut nucleus = sets.row_data(0).unwrap();
+        nucleus.class = 2; // Nucleus: 3 spots
+        sets.set_row_data(0, nucleus);
+        let mut cell = sets.row_data(1).unwrap();
+        cell.class = 1; // Cell
+        sets.set_row_data(1, cell);
+        s.invoke_dl_changed();
+        drain_ui_queue();
+        let sets = s.get_dl_sets();
+        assert_eq!(sets.row_data(0).unwrap().count, "3");
+        assert!(
+            s.get_dl_sets_summary().starts_with("2 sets"),
+            "{}",
+            s.get_dl_sets_summary()
+        );
+        assert!(
+            s.get_dl_objects_text()
+                .contains("All sets train one model together"),
+            "{}",
+            s.get_dl_objects_text()
+        );
+        s.invoke_dl_remove_set(0);
+        drain_ui_queue();
+        assert_eq!(s.get_dl_sets().row_count(), 1);
+        assert_eq!(
+            s.get_dl_sets().row_data(0).unwrap().class,
+            1,
+            "the second stays"
+        );
+        s.invoke_dl_remove_set(0);
+        drain_ui_queue();
+        assert_eq!(s.get_dl_sets().row_count(), 1, "never the last");
+    }
+
     /// The Deep-Learning tab counts only the images marked for training,
     /// and warns about one without spots.
     #[test]
@@ -2641,9 +2735,12 @@ mod tests {
         settings.mode = 2;
         s.set_settings(settings);
         let mut dl = s.get_dl();
-        dl.objects_class = 2; // Nucleus (after Background, Cell)
         dl.area_class = -1;
         s.set_dl(dl);
+        let sets = s.get_dl_sets();
+        let mut row = sets.row_data(0).unwrap();
+        row.class = 2; // Nucleus (after Background, Cell)
+        sets.set_row_data(0, row);
         s.invoke_dl_changed();
         drain_ui_queue();
         assert!(
@@ -2651,6 +2748,8 @@ mod tests {
             "{}",
             s.get_dl_objects_text()
         );
+        assert_eq!(s.get_dl_sets().row_data(0).unwrap().count, "3");
+        assert_eq!(s.get_dl_sets_summary(), "1 set · 3 spots");
         assert_eq!(s.get_images_warning(), "");
 
         // The other image (one Cell, no Nucleus) marked too: no spots on it.

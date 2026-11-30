@@ -1,7 +1,7 @@
 // Copyright 2026 Joachim Danmayr.
 // Licensed under the PolyForm Noncommercial License 1.0.0.
 
-import { InkButton, InkButtonKind, InkCaption, InkChip, InkDialog, InkIcons, InkDialogPlacement, InkSegmented, InkHint, InkBanner, InkTone, InkDivider, InkSelect, InkNumberField, InkCaret, InkCaretDir } from "../ink/ink.slint";
+import { InkButton, InkIconButton, InkButtonKind, InkCaption, InkChip, InkDialog, InkIcons, InkDialogPlacement, InkSegmented, InkHint, InkBanner, InkTone, InkDivider, InkSelect, InkNumberField, InkCaret, InkCaretDir } from "../ink/ink.slint";
 import { DialogType, GlobalAppState } from "../api/state.slint";
 import { AiLearningState, ClassSelectionRowSlint, FeatureGridRowSlint, BrightnessRowSlint, TrainingObjectRowSlint } from "../api/ai_learning.slint";
 import { ImagesListState } from "../api/images_list.slint";
@@ -474,6 +474,104 @@ component DeepLearningBody inherits VerticalLayout {
                     }
                 }
             }
+            // Per set: found, wrongly found, F1 - and the mean that picks
+            // the best epoch.
+            if AiLearningState.dl_set_scores.length > 1: VerticalLayout {
+                spacing: 2px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: AiLearningState.dl_scores_final ? "Per set, kept model" : "Per set, this epoch";
+                        font-size: Ink.fs-secondary;
+                        color: Ink.text-mute;
+                    }
+                    Text {
+                        width: 72px;
+                        text: "Found";
+                        font-size: Ink.fs-secondary;
+                        color: Ink.text-mute;
+                        horizontal-alignment: right;
+                    }
+                    Text {
+                        width: 44px;
+                        text: "Wrong";
+                        font-size: Ink.fs-secondary;
+                        color: Ink.text-mute;
+                        horizontal-alignment: right;
+                    }
+                    Text {
+                        width: 40px;
+                        text: "F1";
+                        font-size: Ink.fs-secondary;
+                        color: Ink.text-mute;
+                        horizontal-alignment: right;
+                    }
+                }
+                for score in AiLearningState.dl_set_scores: HorizontalLayout {
+                    spacing: 6px;
+                    height: 22px;
+                    Rectangle {
+                        width: 8px;
+                        Rectangle {
+                            width: 8px;
+                            height: 8px;
+                            border-radius: 2px;
+                            background: score.color;
+                        }
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: score.name;
+                        font-size: Ink.fs-secondary;
+                        color: Ink.text;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Text {
+                        width: 72px;
+                        text: score.found;
+                        font-size: Ink.fs-secondary;
+                        color: Ink.text;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        width: 44px;
+                        text: score.wrong;
+                        font-size: Ink.fs-secondary;
+                        color: Ink.text-dim;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        width: 40px;
+                        text: score.score;
+                        font-size: Ink.fs-secondary;
+                        color: score.weak ? Ink.warn : Ink.text;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: "Mean – picks the best epoch";
+                        font-size: Ink.fs-secondary;
+                        font-weight: 600;
+                        color: Ink.text;
+                    }
+                    Text {
+                        width: 40px;
+                        text: AiLearningState.dl_mean_score;
+                        font-size: Ink.fs-secondary;
+                        font-weight: 600;
+                        color: Ink.text;
+                        horizontal-alignment: right;
+                    }
+                }
+            }
             if AiLearningState.training_in_progress: Text {
                 text: "Stops early when the held-back spots stop getting better. The best epoch so far is kept.";
                 font-size: Ink.fs-secondary;
@@ -519,6 +617,28 @@ component DeepLearningBody inherits VerticalLayout {
                 text: "Learns from clicked spot centres – also touching spots, which a threshold merges.";
                 font-size: Ink.fs-secondary;
                 color: Ink.text-dim;
+                wrap: word-wrap;
+            }
+            DlRow {
+                label: "Reference channel";
+                InkSegmented {
+                    label: "Reference channel";
+                    model: ["None", "With reference"];
+                    equal: true;
+                    selected: AiLearningState.dl.use_reference ? 1 : 0;
+                    enabled: !AiLearningState.training_in_progress;
+                    picked(i) => {
+                        AiLearningState.dl.use_reference = i == 1;
+                        AiLearningState.dl_changed();
+                    }
+                }
+            }
+            Text {
+                text: AiLearningState.dl.use_reference
+                    ? "Each set gets a channel showing only the structures spots must not be found on (e.g. serum) – SpotNet compares the two, a few pixels apart is fine."
+                    : "SpotNet sees the spot channel alone – the model works on any spot channel.";
+                font-size: Ink.fs-secondary;
+                color: Ink.text-mute;
                 wrap: word-wrap;
             }
         }
@@ -574,79 +694,135 @@ component DeepLearningBody inherits VerticalLayout {
         }
     }
 
-    // -- Input --
-    input-section := VerticalLayout {
+    // -- Learn from (board A): one row per set, all trained together --
+    learn-section := VerticalLayout {
         property <bool> open: true;
+        // Column widths shared by the head and the rows.
+        property <length> count-w: 44px;
+        property <length> remove-w: 24px;
         spacing: 6px;
         SectionHead {
-            title: "INPUT";
-            summary: "";
-            open <=> input-section.open;
+            title: "LEARN FROM";
+            summary: AiLearningState.dl_sets_summary;
+            open <=> learn-section.open;
         }
-        if input-section.open: VerticalLayout {
+        if learn-section.open: VerticalLayout {
             spacing: 6px;
-            DlRow {
-                label: "Spot channel";
-                InkSelect {
-                    label: "Spot channel";
-                    model: AiLearningState.channel_names;
-                    swatches: AiLearningState.channel_colors;
-                    selected: AiLearningState.dl.spot_channel;
-                    enabled: !AiLearningState.training_in_progress;
-                    picked(i) => {
-                        AiLearningState.dl.spot_channel = i;
-                        AiLearningState.dl_changed();
-                    }
+            HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    text: "Class (spots)";
+                    font-size: Ink.fs-secondary;
+                    color: Ink.text-dim;
+                    overflow: elide;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    text: "Spot channel";
+                    font-size: Ink.fs-secondary;
+                    color: Ink.text-dim;
+                    overflow: elide;
+                }
+                if AiLearningState.dl.use_reference: Text {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    text: "Reference";
+                    font-size: Ink.fs-secondary;
+                    color: Ink.text-dim;
+                    overflow: elide;
+                }
+                Text {
+                    width: learn-section.count-w;
+                    text: "Marked";
+                    font-size: Ink.fs-secondary;
+                    color: Ink.text-dim;
+                    horizontal-alignment: right;
+                }
+                Rectangle {
+                    width: learn-section.remove-w;
                 }
             }
-            DlRow {
-                label: "Reference channel";
+            for set[index] in AiLearningState.dl_sets: HorizontalLayout {
+                spacing: 6px;
                 InkSelect {
-                    label: "Reference channel";
-                    model: AiLearningState.dl_reference_choices;
-                    swatches: AiLearningState.dl_reference_choice_colors;
-                    selected: AiLearningState.dl.reference_channel + 1;
-                    enabled: !AiLearningState.training_in_progress;
-                    picked(i) => {
-                        AiLearningState.dl.reference_channel = i - 1;
-                        AiLearningState.dl_changed();
-                    }
-                }
-            }
-            Text {
-                text: AiLearningState.dl.reference_channel < 0
-                    ? "SpotNet sees the spot channel alone."
-                    : "A channel showing only the structures spots must not be found on (e.g. serum) – SpotNet compares the two, a few pixels apart is fine.";
-                font-size: Ink.fs-secondary;
-                color: Ink.text-mute;
-                wrap: word-wrap;
-            }
-        }
-    }
-
-    // -- What it learns --
-    learns-section := VerticalLayout {
-        property <bool> open: true;
-        spacing: 6px;
-        SectionHead {
-            title: "WHAT IT LEARNS";
-            summary: "";
-            open <=> learns-section.open;
-        }
-        if learns-section.open: VerticalLayout {
-            spacing: 6px;
-            DlRow {
-                label: "Spot class";
-                InkSelect {
-                    label: "Spot class";
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    label: "Class of set " + (index + 1);
                     model: AiLearningState.class_names;
                     swatches: AiLearningState.class_colors;
-                    selected: AiLearningState.dl.objects_class;
-                    placeholder: "Choose a class…";
+                    selected: set.class;
+                    placeholder: "Choose…";
                     enabled: !AiLearningState.training_in_progress;
                     picked(i) => {
-                        AiLearningState.dl.objects_class = i;
+                        AiLearningState.dl_sets[index].class = i;
                         AiLearningState.dl_changed();
+                    }
+                }
+                InkSelect {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    label: "Spot channel of set " + (index + 1);
+                    model: AiLearningState.channel_names;
+                    swatches: AiLearningState.channel_colors;
+                    selected: set.channel;
+                    enabled: !AiLearningState.training_in_progress;
+                    picked(i) => {
+                        AiLearningState.dl_sets[index].channel = i;
+                        AiLearningState.dl_changed();
+                    }
+                }
+                if AiLearningState.dl.use_reference: InkSelect {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    label: "Reference channel of set " + (index + 1);
+                    model: AiLearningState.channel_names;
+                    swatches: AiLearningState.channel_colors;
+                    selected: set.reference;
+                    placeholder: "Choose…";
+                    enabled: !AiLearningState.training_in_progress;
+                    picked(i) => {
+                        AiLearningState.dl_sets[index].reference = i;
+                        AiLearningState.dl_changed();
+                    }
+                }
+                Text {
+                    width: learn-section.count-w;
+                    text: set.count;
+                    font-size: Ink.fs-secondary;
+                    color: set.weak ? Ink.warn : Ink.text-dim;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    width: learn-section.remove-w;
+                    if AiLearningState.dl_sets.length > 1: InkIconButton {
+                        size: 24px;
+                        icon: InkIcons.close;
+                        label: "Remove set " + (index + 1);
+                        enabled: !AiLearningState.training_in_progress;
+                        clicked => {
+                            AiLearningState.dl_remove_set(index);
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                alignment: start;
+                InkButton {
+                    small: true;
+                    text: "+ Add set";
+                    enabled: !AiLearningState.training_in_progress;
+                    clicked => {
+                        AiLearningState.dl_add_set();
                     }
                 }
             }
@@ -655,6 +831,29 @@ component DeepLearningBody inherits VerticalLayout {
                 font-size: Ink.fs-secondary;
                 color: Ink.text-dim;
                 wrap: word-wrap;
+            }
+            // A warning of several lines (InkBanner is sized for one).
+            if AiLearningState.dl_sets_warning != "": Rectangle {
+                background: Ink.warn-tint;
+                border-radius: Ink.radius-md;
+                HorizontalLayout {
+                    padding: 8px;
+                    padding-left: 10px;
+                    spacing: 8px;
+                    Image {
+                        source: InkIcons.warning;
+                        width: 14px;
+                        height: 14px;
+                        colorize: Ink.warn;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: AiLearningState.dl_sets_warning;
+                        font-size: Ink.fs-secondary;
+                        color: Ink.text;
+                        wrap: word-wrap;
+                    }
+                }
             }
         }
     }
@@ -822,7 +1021,7 @@ component DeepLearningBody inherits VerticalLayout {
                     AiLearningState.dl_changed();
                 }
             }
-            if AiLearningState.dl.reference_channel >= 0: DlRow {
+            if AiLearningState.dl.use_reference: DlRow {
                 label: "Channel offset";
                 InkNumberField {
                     label: "Channel offset";

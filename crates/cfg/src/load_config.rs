@@ -137,7 +137,34 @@ pub fn load_ai_learning_settings(raw: Value) -> Result<AiLearningSettings, Inter
 /// (one per version, `CURRENT_DEEP_LEARNING_SETTINGS_SCHEMA_VERSION` long).
 const DEEP_LEARNING_SETTINGS_MIGRATIONS: &[MigrationStep] = &[
     |_raw| {}, // 0 -> 1: nothing to do (a file without a version)
+    deep_learning_settings_1_to_2,
 ];
+
+/// 1 -> 2: `classes.objects` and `channels` become the one set of
+/// `sets` (a training of several sets: one model from several channels).
+/// What a file left out takes the set's default - the same as the old one
+/// (no class, channel 0).
+fn deep_learning_settings_1_to_2(raw: &mut Value) {
+    let Some(doc) = raw.as_object_mut() else {
+        return;
+    };
+    let objects = doc
+        .get_mut("classes")
+        .and_then(Value::as_object_mut)
+        .and_then(|classes| classes.remove("objects"));
+    let channels = doc.remove("channels");
+    if objects.is_none() && channels.is_none() {
+        return;
+    }
+    let mut set = serde_json::Map::new();
+    if let Some(objects) = objects {
+        set.insert("objects".into(), objects);
+    }
+    if let Some(channels) = channels {
+        set.insert("channels".into(), channels);
+    }
+    doc.insert("sets".into(), Value::Array(vec![Value::Object(set)]));
+}
 
 /// Loads a [`DeepLearningSettings`] from its raw JSON (a `train network
 /// --settings` file), migrating it forward from its `schemaVersion`.
@@ -317,17 +344,48 @@ mod tests {
     #[test]
     fn a_minimal_deep_learning_settings_file_gets_the_defaults() {
         let raw = serde_json::json!({
-            "classes": { "objects": { "GLOBAL": 6 } },
-            "channels": [0, 3]
+            "schemaVersion": 2,
+            "sets": [{ "objects": { "GLOBAL": 6 } }]
         });
         let settings = load_deep_learning_settings(raw).unwrap();
-        assert_eq!(settings.channels, vec![0, 3]);
+        assert_eq!(settings.sets.len(), 1);
+        assert_eq!(settings.sets[0].channels, vec![0]);
         assert_eq!(
-            settings.classes.objects,
+            settings.sets[0].objects,
             crate::core_types::ObjectClass::Global(6)
         );
         assert_eq!(settings.training.epochs, 200);
         assert_eq!(settings.seed, 1);
+    }
+
+    #[test]
+    fn a_version_1_file_s_class_and_channels_become_its_one_set() {
+        let raw = serde_json::json!({
+            "schemaVersion": 1,
+            "classes": { "objects": { "GLOBAL": 6 }, "area": { "GLOBAL": 2 } },
+            "channels": [0, 3]
+        });
+        let settings = load_deep_learning_settings(raw).unwrap();
+        assert_eq!(settings.sets.len(), 1);
+        assert_eq!(settings.sets[0].channels, vec![0, 3]);
+        assert_eq!(
+            settings.sets[0].objects,
+            crate::core_types::ObjectClass::Global(6)
+        );
+        assert_eq!(
+            settings.classes.area,
+            Some(crate::core_types::ObjectClass::Global(2))
+        );
+        // Only the class: channel 0, the old default.
+        let raw = serde_json::json!({ "classes": { "objects": { "GLOBAL": 6 } } });
+        let settings = load_deep_learning_settings(raw).unwrap();
+        assert_eq!(settings.sets[0].channels, vec![0]);
+        // Neither: the default set.
+        let settings = load_deep_learning_settings(serde_json::json!({})).unwrap();
+        assert_eq!(
+            settings.sets,
+            vec![crate::settings::deep_learning_settings::TrainingSetSettings::default()]
+        );
     }
 
     #[test]

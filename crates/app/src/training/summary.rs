@@ -76,11 +76,28 @@ pub fn describe_training_stats(stats: &evanalyzer_cfg::core_types::TrainingStats
                     annotated,
                     found,
                     matched,
-                } => format!(
-                    "{line}; kept epoch {}: found {matched} of {annotated} held-back object(s), {} wrongly.",
-                    epoch + 1,
-                    found - matched
-                ),
+                    sets,
+                } => {
+                    let per_set = if sets.len() > 1 {
+                        let scores: Vec<String> = sets
+                            .iter()
+                            .enumerate()
+                            .map(|(i, s)| format!("set {} {:.2}", i + 1, s.f1()))
+                            .collect();
+                        format!(
+                            " F1 per set: {} (mean {:.2}).",
+                            scores.join(", "),
+                            evanalyzer_cfg::core_types::HeldBackCount::mean_f1(sets)
+                        )
+                    } else {
+                        String::new()
+                    };
+                    format!(
+                        "{line}; kept epoch {}: found {matched} of {annotated} held-back object(s), {} wrongly.{per_set}",
+                        epoch + 1,
+                        found - matched
+                    )
+                }
                 NetworkCheck::Off => format!("{line}; not checked on held-back areas."),
                 NetworkCheck::TooFewImages { images } => format!(
                     "{line}; not checked: {images} image(s) - draw a validation area to check it."

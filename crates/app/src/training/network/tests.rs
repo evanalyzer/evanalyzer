@@ -88,7 +88,7 @@ fn mark(mut project: ProjectSettings, name: &str, role: Option<TrainingRole>) ->
 
 fn settings(epochs: usize) -> DeepLearningSettings {
     let mut settings = DeepLearningSettings::default();
-    settings.classes.objects = SPOT;
+    settings.sets[0].objects = SPOT;
     settings.classes.area = Some(AREA);
     // The CPU: fast to start, and every machine has one.
     settings.device = evanalyzer_cfg::settings::deep_learning_settings::DeepLearningDevice::Cpu;
@@ -139,7 +139,7 @@ fn the_marked_images_are_gathered_with_their_annotations_of_the_classes() {
     let project = mark(project, "c.tif", Some(TrainingRole::Validation));
     let project = mark(project, "d.tif", None);
     let (training, validation) =
-        gather_images(&project, &settings(1).classes, &TrainingImages::Marked).unwrap();
+        gather_images(&project, &settings(1), &TrainingImages::Marked).unwrap();
     let paths = |images: &[TrainingImage]| -> Vec<PathBuf> {
         images.iter().map(|i| i.path.clone()).collect()
     };
@@ -157,7 +157,7 @@ fn the_marked_images_are_gathered_with_their_annotations_of_the_classes() {
 
     let (only, none) = gather_images(
         &project,
-        &settings(1).classes,
+        &settings(1),
         &TrainingImages::Only(PathBuf::from("d.tif")),
     )
     .unwrap();
@@ -183,7 +183,7 @@ fn annotations_without_an_image_folder_are_an_error() {
     project.images.list.insert(PathBuf::from("a.tif"), entry);
     let error = gather_images(
         &project,
-        &settings(1).classes,
+        &settings(1),
         &TrainingImages::Only(PathBuf::from("a.tif")),
     )
     .unwrap_err()

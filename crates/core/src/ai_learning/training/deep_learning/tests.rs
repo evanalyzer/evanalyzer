@@ -70,18 +70,24 @@ fn params(epochs: usize) -> SpotNetTrainParams {
     }
 }
 
+fn set(objects: ObjectClass, channels: &[i32]) -> DeepLearningSet {
+    DeepLearningSet {
+        objects,
+        channels: channels.to_vec(),
+    }
+}
+
 fn job(images: Vec<TrainingImage>, epochs: usize) -> DeepLearningTrainingJob {
     DeepLearningTrainingJob {
         model: DeepLearningModel::SpotNet(params(epochs)),
         start: None,
         images,
         validation_images: Vec::new(),
+        sets: vec![set(SPOT, &[0])],
         classes: DeepLearningClasses {
-            objects: SPOT,
             area: Some(AREA),
             validation: Some(VALIDATION),
         },
-        channels: vec![0],
         z_stack_handling: ZStackHandling::SingleStack,
         seed: 1,
         device: TrainDevice::Cpu,
@@ -143,7 +149,7 @@ fn an_image_without_a_training_area_is_one_fully_marked_region() {
         (tile.offset_x, tile.offset_y, tile.width, tile.height),
         (0, 0, 64, 48)
     );
-    let labels = spot_labels(&regions[0], &job.classes);
+    let labels = spot_labels(&regions[0], &job.sets[0], &job.classes);
     assert!(
         labels.area.iter().all(|&a| a),
         "every pixel counts as annotated"
@@ -162,7 +168,7 @@ fn an_image_marked_without_annotations_is_learned_as_having_no_spots() {
         (Some(0), 0),
         "its first plane"
     );
-    let labels = spot_labels(&regions[0], &job.classes);
+    let labels = spot_labels(&regions[0], &job.sets[0], &job.classes);
     assert!(labels.spots.is_empty());
     assert!(labels.area.iter().all(|&a| a), "fully marked");
     assert!(labels.validation.iter().all(|&v| !v));
@@ -183,11 +189,11 @@ fn a_validation_image_is_held_back_whole_with_its_spots() {
     let held = &regions[1];
     assert!(held.held_back && !regions[0].held_back);
     assert_eq!((held.tile.width, held.tile.height), (64, 48));
-    let labels = spot_labels(held, &job.classes);
+    let labels = spot_labels(held, &job.sets[0], &job.classes);
     assert!(labels.validation.iter().all(|&v| v));
     assert_eq!(labels.spots.len(), 1);
     // Read from the validation image's own file.
-    let read = read_region(&job, held).unwrap();
+    let read = read_region(&job, held, &[0]).unwrap();
     assert_eq!((read.width, read.height), (64, 48));
 }
 
@@ -237,7 +243,7 @@ fn a_regions_labels_are_its_spots_areas_and_validation_areas() {
     );
     let job = job(vec![image], 1);
     let region = &job.regions(2).unwrap()[0];
-    let labels = spot_labels(region, &job.classes);
+    let labels = spot_labels(region, &job.sets[0], &job.classes);
     let (x0, y0) = (region.tile.offset_x, region.tile.offset_y);
     assert_eq!((x0, y0), (2, 2));
     assert_eq!(
@@ -264,7 +270,7 @@ fn a_region_is_read_in_the_jobs_channels() {
     let image = one_image(&dir, vec![annotation(AREA, [8, 8, 12, 12])]);
     let job = job(vec![image], 1);
     let region = &job.regions(0).unwrap()[0];
-    let read = read_region(&job, region).unwrap();
+    let read = read_region(&job, region, &job.sets[0].channels).unwrap();
     assert_eq!((read.width, read.height, read.channels), (5, 5, 1));
     // The blob at (10, 10) is the region's brightest pixel, in its middle.
     let brightest = (0..25)
@@ -272,9 +278,7 @@ fn a_region_is_read_in_the_jobs_channels() {
         .unwrap();
     assert_eq!(brightest, 2 * 5 + 2);
 
-    let mut other = job.clone();
-    other.channels = vec![3];
-    let error = read_region(&other, region).unwrap_err().to_string();
+    let error = read_region(&job, region, &[3]).unwrap_err().to_string();
     assert!(error.contains("channel 3"), "{error}");
 }
 
@@ -345,6 +349,99 @@ fn a_job_without_annotations_of_its_classes_says_so() {
     );
 }
 
+const OTHER: ObjectClass = ObjectClass::Global(4);
+
+#[test]
+fn every_region_is_one_sample_per_set_with_that_set_s_spots() {
+    let dir = tempfile::tempdir().unwrap();
+    let image = one_image(
+        &dir,
+        vec![
+            annotation(AREA, [0, 0, 63, 47]),
+            spot(10, 10),
+            annotation(OTHER, [50, 30, 50, 30]),
+            annotation(OTHER, [20, 12, 20, 12]),
+        ],
+    );
+    let mut job = job(vec![image], 1);
+    job.sets = vec![set(SPOT, &[0]), set(OTHER, &[0])];
+    let regions = job.regions(0).unwrap();
+    assert_eq!(regions.len(), 1);
+    let samples = Samples {
+        job: &job,
+        regions: &regions,
+        labels: spot_labels,
+    };
+    assert_eq!((samples.len(), samples.sets()), (2, 2));
+    assert_eq!((samples.set(1), samples.place(1)), (1, 0));
+    let (_, spots) = samples.get(0).unwrap();
+    assert_eq!(spots.spots.len(), 1, "set 1: SPOT");
+    let (_, other) = samples.get(1).unwrap();
+    assert_eq!(other.spots.len(), 2, "set 2: OTHER");
+}
+
+#[test]
+fn a_job_of_two_sets_reports_each_set_s_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let image = one_image(
+        &dir,
+        vec![
+            annotation(AREA, [0, 0, 63, 47]),
+            annotation(VALIDATION, [32, 0, 63, 47]),
+            spot(10, 10),
+            spot(50, 30),
+            annotation(OTHER, [20, 12, 20, 12]),
+            annotation(OTHER, [50, 30, 50, 30]),
+        ],
+    );
+    let mut job = job(vec![image], 2);
+    job.sets = vec![set(SPOT, &[0]), set(OTHER, &[0])];
+    let DeepLearningModel::SpotNet(params) = &mut job.model;
+    params.common.validation = Validation::Areas;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let trained = job
+        .run(
+            tx,
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap();
+    let per_epoch: Vec<usize> = rx
+        .try_iter()
+        .filter_map(|e| match e {
+            TrainingProgressEvent::Epoch { held_back_sets, .. } => Some(held_back_sets.len()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(per_epoch, vec![2, 2]);
+    let TrainingStats::Network {
+        check: NetworkCheck::Scored { sets, .. },
+        ..
+    } = trained.stats
+    else {
+        panic!("not checked: {:?}", trained.stats)
+    };
+    // Each set's one spot in the validation half.
+    assert_eq!(sets.iter().map(|s| s.annotated).collect::<Vec<_>>(), [1, 1]);
+}
+
+#[test]
+fn a_set_without_annotations_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let mut job = job(vec![one_image(&dir, vec![spot(10, 10)])], 1);
+    job.sets.push(set(OTHER, &[0]));
+    let error = job
+        .run(
+            tx,
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("of set 2"), "{error}");
+}
+
 #[test]
 fn a_cancelled_job_stops() {
     let dir = tempfile::tempdir().unwrap();
@@ -361,17 +458,23 @@ fn a_cancelled_job_stops() {
 mod from_settings {
     use super::*;
     use evanalyzer_cfg::settings::deep_learning_settings::{
-        DeepLearningClassSettings, DeepLearningSettings,
+        DeepLearningClassSettings, DeepLearningSettings, TrainingSetSettings,
     };
+
+    fn set_of(objects: ObjectClass, channels: &[i32]) -> TrainingSetSettings {
+        TrainingSetSettings {
+            objects,
+            channels: channels.to_vec(),
+        }
+    }
 
     fn settings() -> DeepLearningSettings {
         DeepLearningSettings {
+            sets: vec![set_of(SPOT, &[0, 4])],
             classes: DeepLearningClassSettings {
-                objects: SPOT,
                 area: Some(AREA),
                 validation: Some(VALIDATION),
             },
-            channels: vec![0, 4],
             ..Default::default()
         }
     }
@@ -389,14 +492,14 @@ mod from_settings {
         assert_eq!(params.common.epochs, 200);
         assert_eq!(params.common.validation, Validation::Auto { fraction: 0.2 });
         assert_eq!(params.common.augment.max_channel_shift, 3);
-        assert_eq!(job.channels, vec![0, 4]);
+        assert_eq!(job.sets, vec![set(SPOT, &[0, 4])]);
         assert_eq!(job.classes.validation, Some(VALIDATION));
     }
 
     #[test]
     fn unset_or_repeated_classes_are_refused() {
         let mut unset = settings();
-        unset.classes.objects = ObjectClass::Unset;
+        unset.sets[0].objects = ObjectClass::Unset;
         assert!(
             job_of(&unset)
                 .unwrap_err()
@@ -411,12 +514,55 @@ mod from_settings {
                 .to_string()
                 .contains("different classes")
         );
+        let mut area_learned = settings();
+        area_learned.sets.push(set_of(AREA, &[1, 4]));
+        assert!(
+            job_of(&area_learned)
+                .unwrap_err()
+                .to_string()
+                .contains("different classes")
+        );
+    }
+
+    #[test]
+    fn several_sets_become_the_job_s_sets() {
+        let mut two = settings();
+        two.sets.push(set_of(OTHER, &[1, 4]));
+        let job = job_of(&two).unwrap();
+        assert_eq!(job.sets, vec![set(SPOT, &[0, 4]), set(OTHER, &[1, 4])]);
+        // The same class on other channels is another set.
+        let mut again = settings();
+        again.sets.push(set_of(SPOT, &[1, 4]));
+        assert!(job_of(&again).is_ok());
+    }
+
+    #[test]
+    fn no_set_a_set_twice_or_sets_of_other_channel_counts_are_refused() {
+        let mut none = settings();
+        none.sets.clear();
+        assert!(
+            job_of(&none)
+                .unwrap_err()
+                .to_string()
+                .contains("Add a class")
+        );
+        let mut twice = settings();
+        twice.sets.push(set_of(SPOT, &[0, 4]));
+        assert!(job_of(&twice).unwrap_err().to_string().contains("twice"));
+        let mut mixed = settings();
+        mixed.sets.push(set_of(OTHER, &[1]));
+        assert!(
+            job_of(&mixed)
+                .unwrap_err()
+                .to_string()
+                .contains("same number of channels")
+        );
     }
 
     #[test]
     fn spotnet_takes_one_or_two_channels() {
         let mut three = settings();
-        three.channels = vec![0, 1, 2];
+        three.sets[0].channels = vec![0, 1, 2];
         assert!(
             job_of(&three)
                 .unwrap_err()
@@ -424,7 +570,7 @@ mod from_settings {
                 .contains("3 channels")
         );
         let mut none = settings();
-        none.channels.clear();
+        none.sets[0].channels.clear();
         assert!(job_of(&none).is_err());
     }
 }

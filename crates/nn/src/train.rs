@@ -51,7 +51,7 @@ pub enum TrainDevice {
 }
 
 /// A step of a running training.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum TrainProgress {
     /// An epoch finished (the last one is always reported).
     Epoch {
@@ -64,6 +64,9 @@ pub enum TrainProgress {
         /// wrongly found) - `None` for the classifiers and without
         /// validation.
         held_back: Option<HeldBackScore>,
+        /// The same check per set (see `Dataset::sets`), in set order -
+        /// empty without a check.
+        held_back_sets: Vec<HeldBackScore>,
     },
     /// A batch of the current epoch finished - for trainings with long
     /// epochs (the networks).
@@ -189,11 +192,33 @@ impl HeldBackScore {
     }
 }
 
+/// The mean F1 of the sets' checks - what picks a network's best epoch, so
+/// a set with few objects counts as much as one with many. Sets without
+/// an annotated object held back are left out ("find nothing" would score
+/// best there), unless no set has one. 0 without sets.
+pub fn mean_f1(sets: &[HeldBackScore]) -> f32 {
+    let annotated: Vec<&HeldBackScore> = sets.iter().filter(|s| s.annotated > 0).collect();
+    let counted: Vec<&HeldBackScore> = if annotated.is_empty() {
+        sets.iter().collect()
+    } else {
+        annotated
+    };
+    if counted.is_empty() {
+        return 0.0;
+    }
+    counted.iter().map(|s| s.f1()).sum::<f32>() / counted.len() as f32
+}
+
 /// How a network's training was checked.
-#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum HeldBack {
-    /// The score of the kept model on the held-back areas.
-    Scored { epoch: usize, score: HeldBackScore },
+    /// The score of the kept model on the held-back areas: all sets
+    /// together, and per set (in set order, see `Dataset::sets`).
+    Scored {
+        epoch: usize,
+        score: HeldBackScore,
+        sets: Vec<HeldBackScore>,
+    },
     /// Switched off.
     Off,
     /// `Validation::Auto` without drawn validation areas and with fewer than
@@ -272,5 +297,37 @@ impl SeededUniform {
         self.state ^= self.state >> 7;
         self.state ^= self.state << 17;
         (self.state >> 40) as f32 / (1u64 << 24) as f32
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn score(annotated: usize, found: usize, matched: usize) -> HeldBackScore {
+        HeldBackScore {
+            loss: 0.0,
+            annotated,
+            found,
+            matched,
+        }
+    }
+
+    #[test]
+    fn the_mean_f1_weighs_every_set_the_same() {
+        // F1 1 on a set of 100 spots, 0 on one of 2: the mean is 0.5.
+        assert_eq!(mean_f1(&[score(100, 100, 100), score(2, 0, 0)]), 0.5);
+        assert_eq!(mean_f1(&[score(4, 2, 2)]), score(4, 2, 2).f1());
+        assert_eq!(mean_f1(&[]), 0.0);
+    }
+
+    #[test]
+    fn a_set_without_annotated_spots_held_back_is_left_out_of_the_mean() {
+        // "Find nothing" scores 1 there - it would lift the mean.
+        assert_eq!(
+            mean_f1(&[score(10, 5, 5), score(0, 0, 0)]),
+            score(10, 5, 5).f1()
+        );
+        assert_eq!(mean_f1(&[score(0, 0, 0), score(0, 3, 0)]), 0.5);
     }
 }

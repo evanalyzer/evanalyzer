@@ -161,6 +161,27 @@ pub trait Dataset<T>: Sync {
         self.len() == 0
     }
     fn get(&self, index: usize) -> Result<(OwnedImage, T), NnError>;
+
+    /// How many sets the samples come from - a set is one class marked on
+    /// its channels (e.g. spots on CY5, spots on FITC): one model learns
+    /// them all together, every set gets the same share of the patches and
+    /// is checked on its own. One by default.
+    fn sets(&self) -> usize {
+        1
+    }
+
+    /// The set (`0..sets()`) sample `index` belongs to.
+    fn set(&self, _index: usize) -> usize {
+        0
+    }
+
+    /// The place sample `index` was read from: a region of an image is one
+    /// sample per set, all with the same place - held back together, so no
+    /// set trains on a region another set is checked on. Each sample its
+    /// own place by default.
+    fn place(&self, index: usize) -> usize {
+        index
+    }
 }
 
 /// An image to run a model on: `channels` planes of `width * height`

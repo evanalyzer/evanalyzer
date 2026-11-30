@@ -125,16 +125,39 @@ export struct AiTrainingSettingsSlint {
 // its inputs, what it learns from, how it trains. Indexes into the
 // panel's `class_names` / `channel_names`; -1: none.
 
+// One set of the Deep-Learning tab's LEARN FROM list: a class marked on
+// its channel(s) - all sets train one model together.
+export struct DlSetSlint {
+    // index in class_names; -1: not chosen yet
+    class: int,
+    // index in channel_names: the spot channel
+    channel: int,
+    // index in channel_names; read only with `use_reference`
+    reference: int,
+    // its marked spots ("812"; Rust) and whether that's too few
+    count: string,
+    weak: bool,
+}
+
+// A set's check on its held-back areas (board B, Rust).
+export struct DlSetScoreSlint {
+    name: string,
+    color: color,
+    // "18 of 20" found, "1" wrongly, "0.92" F1
+    found: string,
+    wrong: string,
+    score: string,
+    weak: bool,
+}
+
 export struct DeepLearningSlint {
     // 0 = SpotNet
     model: int,
     // 0 = a new model, 1 = fine-tune `start_file`
     start: int,
     start_file: string,
-    spot_channel: int,
-    // -1: SpotNet sees the spot channel alone
-    reference_channel: int,
-    objects_class: int,
+    // every set has a reference channel (SpotNet compares the two)
+    use_reference: bool,
     // -1: every image counts as fully annotated
     area_class: int,
     validation_class: int,
@@ -218,9 +241,7 @@ export global AiLearningState {
         model: 0,
         start: 0,
         start_file: "",
-        spot_channel: 0,
-        reference_channel: -1,
-        objects_class: -1,
+        use_reference: false,
         area_class: -1,
         validation_class: -1,
         epochs: 200,
@@ -236,8 +257,13 @@ export global AiLearningState {
     // The GPU a network trains on ("" none - only the CPU); asked for once
     // the tab is shown.
     in property <string> dl_gpu_name: "";
-    // "184 spots on 6 images" (Rust, from the project's annotations).
+    // The LEARN FROM list (Rust keeps it; rows are edited here, then
+    // `dl_changed`), "3 sets · 2 976 spots", the text under it and a
+    // warning (e.g. one set has far fewer spots; "" none).
+    in-out property <[DlSetSlint]> dl_sets: [];
+    in property <string> dl_sets_summary: "";
     in property <string> dl_objects_text: "";
+    in property <string> dl_sets_warning: "";
     // "9 areas on 6 images · 12 spots outside are left out".
     in property <string> dl_area_text: "";
     in property <string> dl_validation_text: "";
@@ -265,6 +291,11 @@ export global AiLearningState {
     // "18 of 20" held-back spots found, "1" found wrongly; "" unchecked.
     in property <string> dl_found: "";
     in property <string> dl_wrong: "";
+    // Per set (only with more than one): this epoch's check while it
+    // trains, the kept model's after; the mean F1 that picks the best epoch.
+    in property <[DlSetScoreSlint]> dl_set_scores: [];
+    in property <string> dl_mean_score: "";
+    in property <bool> dl_scores_final: false;
     // "Stop and keep best" offered (a local training), and pressed.
     in property <bool> dl_can_stop: false;
     in property <bool> dl_stopping: false;
@@ -389,6 +420,9 @@ export global AiLearningState {
     callback train_clicked(AiTrainingSettingsSlint, [ClassSelectionRowSlint]);
     // A Deep-Learning choice changed: Rust recounts and says if it's ready.
     callback dl_changed();
+    // "Add set" / a set's remove button.
+    callback dl_add_set();
+    callback dl_remove_set(int);
     // "Fine-tune a model file": pick the `.safetensors`.
     callback dl_browse_start_clicked();
     // "Stop and keep best".

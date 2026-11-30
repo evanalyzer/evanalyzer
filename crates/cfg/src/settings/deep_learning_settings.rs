@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 /// The newest layout of [`DeepLearningSettings`].
-pub const CURRENT_DEEP_LEARNING_SETTINGS_SCHEMA_VERSION: u32 = 1;
+pub const CURRENT_DEEP_LEARNING_SETTINGS_SCHEMA_VERSION: u32 = 2;
 
 /// A deep-learning training. What a file leaves out is the default (the
 /// Deep-Learning tab's), so a settings file for `train network` names only
@@ -43,10 +43,13 @@ pub struct DeepLearningSettings {
     /// A model file to fine-tune; `None`: a new model.
     #[serde(default)]
     pub start_from: Option<PathBuf>,
+    /// What the network learns from: one set per class marked on its
+    /// channels - all sets train one model together (e.g. spots on CY5,
+    /// CY7 and FITC: one spot finder for every channel).
+    pub sets: Vec<TrainingSetSettings>,
+    /// The areas, shared by every set (an area marks a place in the image,
+    /// whatever channel).
     pub classes: DeepLearningClassSettings,
-    /// The image channels the network gets, in its input order (SpotNet:
-    /// the spot channel, then the reference channel if there is one).
-    pub channels: Vec<i32>,
     pub training: NetworkTrainingSettings,
     /// The same annotations, settings and seed give the same model.
     pub seed: u64,
@@ -72,8 +75,8 @@ impl Default for DeepLearningSettings {
             meta: MetaData::default(),
             model: DeepLearningModelKind::SpotNet,
             start_from: None,
+            sets: vec![TrainingSetSettings::default()],
             classes: DeepLearningClassSettings::default(),
-            channels: vec![0],
             training: NetworkTrainingSettings::default(),
             seed: 1,
             device: DeepLearningDevice::Gpu,
@@ -91,13 +94,32 @@ pub enum DeepLearningModelKind {
     SpotNet,
 }
 
-/// The annotation classes a training reads.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct DeepLearningClassSettings {
+/// One set: a class marked on the channels the network reads it from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TrainingSetSettings {
     /// What the network learns to find (SpotNet: every annotation is a spot,
     /// a drawn shape one at its centre).
     pub objects: ObjectClass,
+    /// The image channels the network gets, in its input order (SpotNet:
+    /// the spot channel, then the reference channel if there is one) - the
+    /// same count in every set.
+    pub channels: Vec<i32>,
+}
+
+impl Default for TrainingSetSettings {
+    fn default() -> Self {
+        Self {
+            objects: ObjectClass::Unset,
+            channels: vec![0],
+        }
+    }
+}
+
+/// The area classes a training reads - shared by every set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeepLearningClassSettings {
     /// The training areas: inside every object must be annotated, outside
     /// nothing is learned. An image without one counts as fully annotated;
     /// `None`: every image does.
@@ -107,16 +129,6 @@ pub struct DeepLearningClassSettings {
     /// there; `None` without them.
     #[serde(default)]
     pub validation: Option<ObjectClass>,
-}
-
-impl Default for DeepLearningClassSettings {
-    fn default() -> Self {
-        Self {
-            objects: ObjectClass::Unset,
-            area: None,
-            validation: None,
-        }
-    }
 }
 
 /// How every network is trained.
@@ -207,19 +219,27 @@ mod tests {
     #[test]
     fn settings_written_and_read_back_are_the_same() {
         let mut settings = DeepLearningSettings {
+            sets: vec![
+                TrainingSetSettings {
+                    objects: ObjectClass::Global(1),
+                    channels: vec![0, 4],
+                },
+                TrainingSetSettings {
+                    objects: ObjectClass::Global(4),
+                    channels: vec![1, 4],
+                },
+            ],
             classes: DeepLearningClassSettings {
-                objects: ObjectClass::Global(1),
                 area: Some(ObjectClass::Global(2)),
                 validation: Some(ObjectClass::Global(3)),
             },
-            channels: vec![0, 4],
             ..Default::default()
         };
         settings.training.validation = ValidationSettings::Areas;
         let json = serde_json::to_string(&settings).unwrap();
         let back: DeepLearningSettings = serde_json::from_str(&json).unwrap();
         assert_eq!(back.classes, settings.classes);
-        assert_eq!(back.channels, vec![0, 4]);
+        assert_eq!(back.sets, settings.sets);
         assert_eq!(back.training, settings.training);
         assert_eq!(back.model, settings.model);
     }

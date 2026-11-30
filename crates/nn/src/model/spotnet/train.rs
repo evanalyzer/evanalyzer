@@ -127,7 +127,15 @@ pub fn train(
         .map_err(|e| NnError::InvalidInput(e.to_string()))?;
     let common = &params.common;
     let plan = plan(data, config, common.validation, control.seed)?;
-    let patches_per_image = common.patches_per_epoch.div_ceil(plan.train.len());
+    // Every set gets the same share of the patches, spread over its
+    // samples: a set with few marked regions isn't drowned by one with many.
+    let sets = data.sets().max(1);
+    let mut per_set = vec![0usize; sets];
+    for &index in &plan.train {
+        per_set[data.set(index)] += 1;
+    }
+    let patches_of =
+        |index: usize| patches_per_sample(common.patches_per_epoch, &per_set, data.set(index));
     let margin = config.receptive_field() / 2;
 
     // The CPU or a GPU; the network's weights and every batch on it, with
@@ -148,7 +156,7 @@ pub fn train(
     let mut final_val_loss = None;
     // Validation pieces: a training patch plus its halo on every side.
     let pieces = Pieces::fixed(common.patch_size + 2 * margin);
-    let mut best: Option<(usize, HeldBackScore, SpotNetModel)> = None;
+    let mut best: Option<(usize, Checked, SpotNetModel)> = None;
     let mut epochs_run = 0;
     for epoch in 0..common.epochs {
         let (mut loss_sum, mut batches) = (0.0f32, 0usize);
@@ -160,7 +168,7 @@ pub fn train(
             settings.normalization.apply(&mut image);
             let sample = Sample::new(&image, &labels, settings.sigma, plan.drawn_areas);
             let size = common.patch_size.min(image.width).min(image.height);
-            let patches: Vec<Patch> = (0..patches_per_image)
+            let patches: Vec<Patch> = (0..patches_of(index))
                 .map(|_| Patch {
                     origin: patch_origin(
                         &sample.area_pixels,
@@ -196,7 +204,7 @@ pub fn train(
                 info: BTreeMap::new(),
                 device: base.clone(),
             };
-            let mut tally = Tally::default();
+            let mut tallies: Vec<Tally> = (0..sets).map(|_| Tally::default()).collect();
             for &index in &plan.validate {
                 if control.is_cancelled() {
                     return Err(NnError::Cancelled);
@@ -208,13 +216,13 @@ pub fn train(
                 } else {
                     &labels.area
                 };
-                tally.add(&checked, &image, &labels.spots, held_back, pieces)?;
+                tallies[data.set(index)].add(&checked, &image, &labels.spots, held_back, pieces)?;
             }
-            if let Some(score) = tally.score() {
-                final_val_loss = Some(score.loss);
-                epoch_score = Some(score);
-                if best.as_ref().is_none_or(|(_, b, _)| better(&score, b)) {
-                    best = Some((epoch, score, checked));
+            if let Some(check) = Checked::of(&tallies) {
+                final_val_loss = Some(check.total.loss);
+                epoch_score = Some(check.clone());
+                if best.as_ref().is_none_or(|(_, b, _)| better(&check, b)) {
+                    best = Some((epoch, check, checked));
                 }
             }
         }
@@ -223,9 +231,10 @@ pub fn train(
             total_epochs: common.epochs,
             train_loss: final_train_loss,
             val_loss: final_val_loss,
-            held_back: epoch_score,
+            held_back: epoch_score.as_ref().map(|c| c.total),
+            held_back_sets: epoch_score.map(|c| c.sets).unwrap_or_default(),
         });
-        let best_so_far = best.as_ref().map(|(e, score, _)| (*e, score.f1()));
+        let best_so_far = best.as_ref().map(|(e, check, _)| (*e, check.mean_f1()));
         // Early stop, or the user's "Stop and keep best": the best model so
         // far is kept below either way.
         if stop_early(common.patience, epoch, best_so_far) || control.is_stopped() {
@@ -238,11 +247,18 @@ pub fn train(
         total_epochs: common.epochs,
         final_train_loss,
         final_val_loss,
-        best_val_loss: best.as_ref().map(|(_, score, _)| score.loss),
+        best_val_loss: best.as_ref().map(|(_, check, _)| check.total.loss),
         best_val_epoch: best.as_ref().map(|(epoch, _, _)| *epoch),
     };
     let (mut model, validation) = match best {
-        Some((epoch, score, model)) => (model, HeldBack::Scored { epoch, score }),
+        Some((epoch, check, model)) => (
+            model,
+            HeldBack::Scored {
+                epoch,
+                score: check.total,
+                sets: check.sets,
+            },
+        ),
         None => (
             SpotNetModel {
                 network: model.valid(),
@@ -268,13 +284,58 @@ pub fn train(
     })
 }
 
-/// Whether `score` beats `best`: more spots found right (F1), on a tie the
-/// lower loss. Not the loss alone - a model still unsure everywhere has a
-/// lower loss than one that is sure and slightly off, while it finds
-/// nothing yet.
-fn better(score: &HeldBackScore, best: &HeldBackScore) -> bool {
-    let (f1, best_f1) = (score.f1(), best.f1());
-    f1 > best_f1 || (f1 == best_f1 && score.loss < best.loss)
+/// Patches per epoch of each training sample of `set`: every set the same
+/// share of `patches_per_epoch`, spread over its samples (`per_set`: the
+/// training samples of each set). One set: spread over all samples.
+fn patches_per_sample(patches_per_epoch: usize, per_set: &[usize], set: usize) -> usize {
+    let share = patches_per_epoch.div_ceil(per_set.len().max(1));
+    share.div_ceil(per_set[set].max(1))
+}
+
+/// One epoch's check: all sets together and each set on its own.
+#[derive(Debug, Clone)]
+struct Checked {
+    total: HeldBackScore,
+    /// In set order; a set without held-back pixels scores as nothing
+    /// annotated, nothing found.
+    sets: Vec<HeldBackScore>,
+}
+
+impl Checked {
+    /// `None` without any held-back pixel.
+    fn of(tallies: &[Tally]) -> Option<Self> {
+        let mut all = Tally::default();
+        for tally in tallies {
+            all.merge(tally);
+        }
+        let total = all.score()?;
+        let sets = tallies
+            .iter()
+            .map(|t| {
+                t.score().unwrap_or(HeldBackScore {
+                    loss: 0.0,
+                    annotated: 0,
+                    found: 0,
+                    matched: 0,
+                })
+            })
+            .collect();
+        Some(Self { total, sets })
+    }
+
+    /// The sets' mean F1 (one set: its F1).
+    fn mean_f1(&self) -> f32 {
+        crate::train::mean_f1(&self.sets)
+    }
+}
+
+/// Whether `check` beats `best`: more spots found right (the sets' mean
+/// F1 - a weak set can't hide behind a strong one), on a tie the lower
+/// loss. Not the loss alone - a model still unsure everywhere has a lower
+/// loss than one that is sure and slightly off, while it finds nothing yet.
+fn better(check: &Checked, best: &Checked) -> bool {
+    let (f1, best_f1) = (check.mean_f1(), best.mean_f1());
+    f1 > best_f1 || (f1 == best_f1 && check.total.loss < best.total.loss)
 }
 
 /// Whether to stop after `epoch`: `patience` epochs have passed since the
@@ -428,24 +489,36 @@ fn plan(
             outcome: HeldBack::Off,
         });
     };
-    if train.len() < MIN_IMAGES_FOR_AUTO_SPLIT {
+    // A seeded shuffle of the places (its own stream, seed + 2); the first
+    // ones are held back with every set's sample of them. One set: a place
+    // per sample.
+    let mut places: Vec<usize> = Vec::new();
+    for &index in &train {
+        let place = data.place(index);
+        if !places.contains(&place) {
+            places.push(place);
+        }
+    }
+    if places.len() < MIN_IMAGES_FOR_AUTO_SPLIT {
         return Ok(Plan {
             outcome: HeldBack::TooFewImages {
-                images: train.len(),
+                images: places.len(),
             },
             train,
             validate: Vec::new(),
             drawn_areas: false,
         });
     }
-    // A seeded shuffle (its own stream, seed + 2); the first ones are held
-    // back, kept in their order.
     let mut random = SeededUniform::new(seed.wrapping_add(2));
-    for i in (1..train.len()).rev() {
-        train.swap(i, random.index(i + 1));
+    for i in (1..places.len()).rev() {
+        places.swap(i, random.index(i + 1));
     }
-    let held_back = ((train.len() as f32 * fraction).round() as usize).clamp(1, train.len() - 1);
-    let validate: Vec<usize> = train.drain(..held_back).collect();
+    let held_back = ((places.len() as f32 * fraction).round() as usize).clamp(1, places.len() - 1);
+    let held: Vec<usize> = places.drain(..held_back).collect();
+    let (validate, rest): (Vec<usize>, Vec<usize>) = train
+        .iter()
+        .partition(|&&index| held.contains(&data.place(index)));
+    train = rest;
     let annotated: usize = validate.iter().map(|&i| spots[i].0).sum();
     let (mut validate, outcome) = checked_on(validate, annotated);
     if validate.is_empty() {
@@ -659,7 +732,7 @@ mod tests {
 
     use super::{
         Patch, Plan, Sample, SpotLabels, SpotNetTrainParams, cut_patch, masked_loss, patch_origin,
-        plan, spots_inside, stop_early, train,
+        patches_per_sample, plan, spots_inside, stop_early, train,
     };
     use crate::NnError;
     use crate::augment::{AugmentParams, Augmentation};
@@ -1067,6 +1140,105 @@ mod tests {
         );
     }
 
+    /// `inner`'s samples, each read once per set: sample `i` is place
+    /// `i / sets`, set `i % sets` (as core lays them out).
+    struct InSets {
+        inner: Images,
+        sets: usize,
+    }
+
+    impl Dataset<SpotLabels> for InSets {
+        fn len(&self) -> usize {
+            self.inner.0.len() * self.sets
+        }
+        fn get(&self, index: usize) -> Result<(OwnedImage, SpotLabels), NnError> {
+            self.inner.get(index / self.sets)
+        }
+        fn sets(&self) -> usize {
+            self.sets
+        }
+        fn set(&self, index: usize) -> usize {
+            index % self.sets
+        }
+        fn place(&self, index: usize) -> usize {
+            index / self.sets
+        }
+    }
+
+    #[test]
+    fn auto_holds_back_every_set_of_a_place_together() {
+        let data = InSets {
+            inner: images(10),
+            sets: 3,
+        };
+        let plan = plan(&data, &small_config(), Validation::default(), 3).unwrap();
+        // A fifth of the 10 places, with all 3 sets of each.
+        assert_eq!(plan.validate.len(), 2 * 3, "{plan:?}");
+        assert_eq!(plan.train.len(), 8 * 3);
+        for &i in &plan.validate {
+            let place = i / 3;
+            assert!(
+                (0..3).all(|set| plan.validate.contains(&(place * 3 + set))),
+                "{plan:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn auto_counts_places_not_samples_for_too_few_images() {
+        // 4 places in 2 sets are 8 samples, still too few places to split.
+        let data = InSets {
+            inner: images(4),
+            sets: 2,
+        };
+        let plan = plan(&data, &small_config(), Validation::default(), 1).unwrap();
+        assert_eq!(plan.outcome, HeldBack::TooFewImages { images: 4 });
+        assert_eq!(plan.train.len(), 8);
+    }
+
+    #[test]
+    fn every_set_gets_the_same_share_of_the_patches() {
+        // One set: the patches spread over its samples, as before sets.
+        assert_eq!(patches_per_sample(64, &[8], 0), 8);
+        assert_eq!(patches_per_sample(64, &[3], 0), 22);
+        // A set of 8 samples and one of 1: 32 patches each.
+        assert_eq!(patches_per_sample(64, &[8, 1], 0), 4);
+        assert_eq!(patches_per_sample(64, &[8, 1], 1), 32);
+    }
+
+    #[test]
+    fn a_training_of_several_sets_is_checked_per_set() {
+        let mut inner = one_image(16, vec![Spot { x: 8.5, y: 8.5 }]);
+        for i in 0..16 * 16 {
+            inner.0[0].1.validation[i] = i % 16 >= 8;
+        }
+        let data = InSets { inner, sets: 2 };
+        let mut training = params(2);
+        training.common.validation = Validation::Areas;
+        let per_epoch = std::sync::Mutex::new(Vec::new());
+        let progress = |p| {
+            if let crate::train::TrainProgress::Epoch { held_back_sets, .. } = p {
+                per_epoch.lock().unwrap().push(held_back_sets.len());
+            }
+        };
+        let cancel = AtomicBool::new(false);
+        let control = TrainControl {
+            progress: &progress,
+            cancel: &cancel,
+            stop: None,
+            seed: 1,
+            device: TrainDevice::Cpu,
+            cores: 1,
+        };
+        let result = train(None, &data, &training, &control).unwrap();
+        assert_eq!(*per_epoch.lock().unwrap(), vec![2, 2]);
+        let HeldBack::Scored { score, sets, .. } = result.held_back else {
+            panic!("not checked: {:?}", result.held_back)
+        };
+        assert_eq!(sets.len(), 2);
+        assert_eq!(score.annotated, sets[0].annotated + sets[1].annotated);
+    }
+
     #[test]
     fn auto_holds_back_at_least_one_image_and_never_all() {
         let tiny = split(&images(5), Validation::Auto { fraction: 0.01 }, 1).unwrap();
@@ -1207,7 +1379,7 @@ mod tests {
         // The model never sees the bottom spots' labels - finding them shows
         // it learned spots, not places.
         let result = train_on_half_with_validation(None);
-        let HeldBack::Scored { epoch, score } = result.held_back else {
+        let HeldBack::Scored { epoch, score, .. } = result.held_back else {
             panic!("not validated: {:?}", result.held_back)
         };
         println!("best epoch {epoch}: {score:?}, f1 {}", score.f1());
@@ -1281,7 +1453,7 @@ mod tests {
     #[test]
     fn a_training_stops_after_patience_epochs_without_a_better_check() {
         let result = train_on_half_with_validation(Some(10));
-        let HeldBack::Scored { epoch, score } = result.held_back else {
+        let HeldBack::Scored { epoch, score, .. } = result.held_back else {
             panic!("not validated: {:?}", result.held_back)
         };
         let crate::TrainStats::Epochs { epochs_run, .. } = result.stats else {

@@ -282,4 +282,3 @@ pub struct NetworkTrainingRequest {
     pub z_stack_handling: ZStackHandling,
     pub save_to: Option<ModelDestination>,
 }
-

@@ -71,6 +71,10 @@ pub enum TrainingProgressEvent {
         /// the classifiers and a network without validation.
         #[serde(default)]
         held_back: Option<HeldBackCount>,
+        /// The same check per set (`DeepLearningSettings::sets`), in set
+        /// order - empty without a check.
+        #[serde(default)]
+        held_back_sets: Vec<HeldBackCount>,
     },
     Finished {
         stats: TrainingStats,
@@ -128,16 +132,58 @@ pub struct HeldBackCount {
     pub matched: usize,
 }
 
+impl HeldBackCount {
+    /// Found and wrongly found in one number, 1 = perfect: the harmonic
+    /// mean of precision (1 when nothing was found) and recall (1 when
+    /// nothing is annotated) - as nn scores the check.
+    pub fn f1(&self) -> f32 {
+        let precision = if self.found == 0 {
+            1.0
+        } else {
+            self.matched as f32 / self.found as f32
+        };
+        let recall = if self.annotated == 0 {
+            1.0
+        } else {
+            self.matched as f32 / self.annotated as f32
+        };
+        if precision + recall == 0.0 {
+            0.0
+        } else {
+            2.0 * precision * recall / (precision + recall)
+        }
+    }
+
+    /// The sets' mean F1, the number that picks the best epoch: sets
+    /// without an annotated object held back left out unless all are. 0
+    /// without sets.
+    pub fn mean_f1(sets: &[HeldBackCount]) -> f32 {
+        let annotated: Vec<&HeldBackCount> = sets.iter().filter(|s| s.annotated > 0).collect();
+        let counted: Vec<&HeldBackCount> = if annotated.is_empty() {
+            sets.iter().collect()
+        } else {
+            annotated
+        };
+        if counted.is_empty() {
+            return 0.0;
+        }
+        counted.iter().map(|s| s.f1()).sum::<f32>() / counted.len() as f32
+    }
+}
+
 /// How a network's training was checked on held-back areas.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum NetworkCheck {
     /// The kept model (of `epoch`) found `matched` of the `annotated`
-    /// objects there, and `found - matched` wrongly.
+    /// objects there, and `found - matched` wrongly - all sets together,
+    /// and per set in `sets` (in set order).
     Scored {
         epoch: usize,
         annotated: usize,
         found: usize,
         matched: usize,
+        #[serde(default)]
+        sets: Vec<HeldBackCount>,
     },
     /// Switched off.
     Off,
@@ -147,4 +193,37 @@ pub enum NetworkCheck {
     /// the ones chosen automatically) have no annotated object - "find
     /// nothing" would have scored best there. The last model is kept.
     NoAnnotations { images: usize },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::HeldBackCount;
+
+    fn count(annotated: usize, found: usize, matched: usize) -> HeldBackCount {
+        HeldBackCount {
+            annotated,
+            found,
+            matched,
+        }
+    }
+
+    #[test]
+    fn f1_is_one_for_a_perfect_check_and_zero_for_nothing_right() {
+        assert_eq!(count(10, 10, 10).f1(), 1.0);
+        assert_eq!(count(10, 5, 0).f1(), 0.0);
+        assert_eq!(count(0, 0, 0).f1(), 1.0);
+    }
+
+    #[test]
+    fn the_mean_f1_weighs_every_set_the_same_and_skips_sets_without_spots() {
+        assert_eq!(
+            HeldBackCount::mean_f1(&[count(100, 100, 100), count(2, 0, 0)]),
+            0.5
+        );
+        assert_eq!(
+            HeldBackCount::mean_f1(&[count(4, 4, 4), count(0, 0, 0)]),
+            1.0
+        );
+        assert_eq!(HeldBackCount::mean_f1(&[]), 0.0);
+    }
 }

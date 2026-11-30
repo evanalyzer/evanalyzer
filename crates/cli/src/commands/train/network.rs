@@ -38,9 +38,14 @@ pub fn run(args: TrainNetworkArgs, backend: &dyn Backend) -> Result<(), Internal
 
     println!("Project:   {}", common.project.display());
     println!("Settings:  {}", args.settings.display());
+    let channels: Vec<&Vec<i32>> = settings.sets.iter().map(|s| &s.channels).collect();
     println!(
-        "Training:  {:?} on channel(s) {:?}, {} epoch(s), {:?}",
-        settings.model, settings.channels, settings.training.epochs, settings.device
+        "Training:  {:?} on {} set(s), channel(s) {:?}, {} epoch(s), {:?}",
+        settings.model,
+        settings.sets.len(),
+        channels,
+        settings.training.epochs,
+        settings.device
     );
 
     let training = backend
@@ -95,10 +100,18 @@ pub fn run(args: TrainNetworkArgs, backend: &dyn Backend) -> Result<(), Internal
                 train_loss,
                 val_loss,
                 held_back,
+                held_back_sets,
             } => {
                 println!(
                     "{}",
-                    epoch_line(epoch, total_epochs, train_loss, val_loss, held_back)
+                    epoch_line(
+                        epoch,
+                        total_epochs,
+                        train_loss,
+                        val_loss,
+                        held_back,
+                        &held_back_sets
+                    )
                 );
                 if let Some(log) = log.as_mut() {
                     log.write(epoch, train_loss, val_loss, held_back)?;
@@ -167,6 +180,7 @@ fn epoch_line(
     train_loss: f32,
     val_loss: Option<f32>,
     held_back: Option<HeldBackCount>,
+    sets: &[HeldBackCount],
 ) -> String {
     let mut line = format!("Epoch {}/{total_epochs}  train {train_loss:.4}", epoch + 1);
     if let Some(v) = val_loss {
@@ -178,6 +192,14 @@ fn epoch_line(
             h.matched,
             h.annotated,
             h.found.saturating_sub(h.matched)
+        ));
+    }
+    if sets.len() > 1 {
+        let scores: Vec<String> = sets.iter().map(|s| format!("{:.2}", s.f1())).collect();
+        line.push_str(&format!(
+            "  F1 per set {} (mean {:.2})",
+            scores.join(" "),
+            HeldBackCount::mean_f1(sets)
         ));
     }
     line
@@ -263,8 +285,10 @@ mod tests {
         assert_eq!(s.training.epochs, 2);
         assert_eq!(s.device, DeepLearningDevice::Cpu);
         assert_eq!(s.start_from, Some(PathBuf::from("old.safetensors")));
-        assert_eq!(s.channels, vec![0, 3]);
-        assert_eq!(s.classes.objects, ObjectClass::Global(6));
+        // A file of before sets: its class and channels are the one set.
+        assert_eq!(s.sets.len(), 1);
+        assert_eq!(s.sets[0].channels, vec![0, 3]);
+        assert_eq!(s.sets[0].objects, ObjectClass::Global(6));
         // Not overridden: the file's, or the default.
         a.epochs = None;
         assert_eq!(settings(&a).unwrap().training.epochs, 50);
@@ -279,10 +303,27 @@ mod tests {
             matched: 1051,
         };
         assert_eq!(
-            epoch_line(11, 200, 0.02134, Some(0.03556), Some(held)),
+            epoch_line(11, 200, 0.02134, Some(0.03556), Some(held), &[held]),
             "Epoch 12/200  train 0.0213  held back 0.0356  found 1051 of 1228, 370 wrongly"
         );
-        assert_eq!(epoch_line(0, 3, 0.5, None, None), "Epoch 1/3  train 0.5000");
+        assert_eq!(
+            epoch_line(0, 3, 0.5, None, None, &[]),
+            "Epoch 1/3  train 0.5000"
+        );
+        let perfect = HeldBackCount {
+            annotated: 4,
+            found: 4,
+            matched: 4,
+        };
+        let none = HeldBackCount {
+            annotated: 4,
+            found: 0,
+            matched: 0,
+        };
+        assert!(
+            epoch_line(0, 3, 0.5, None, Some(held), &[perfect, none])
+                .ends_with("  F1 per set 1.00 0.00 (mean 0.50)")
+        );
     }
 
     #[test]

@@ -20,25 +20,28 @@ use crate::training::{
     TrainingImages, TrainingItems,
 };
 use evanalyzer_cfg::core_types::{InternalErrors, ObjectClass};
-use evanalyzer_cfg::settings::deep_learning_settings::DeepLearningClassSettings;
+use evanalyzer_cfg::settings::deep_learning_settings::DeepLearningSettings;
 use evanalyzer_cfg::settings::images_settings::TrainingRole;
 use evanalyzer_cfg::settings::object_settings::ObjectMetricSettings;
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
 use evanalyzer_core::{DeepLearningTrainingJob, TrainingImage};
 
 /// The `chosen` images, each with its annotations of the training's
-/// classes (objects, training areas, validation areas; the ones excluded
+/// classes (every set's objects, training areas, validation areas; the ones excluded
 /// from training left out): those learned from (also without annotations:
 /// learned as having no objects), then those only checked on. An image of
 /// the project is opened by its path joined to the project's image folder.
 fn gather_images(
     project: &ProjectSettings,
-    classes: &DeepLearningClassSettings,
+    settings: &DeepLearningSettings,
     chosen: &TrainingImages,
 ) -> Result<(Vec<TrainingImage>, Vec<TrainingImage>), InternalErrors> {
+    let classes = &settings.classes;
     let ours = |object: &ObjectMetricSettings| {
         let has = |class: ObjectClass| object.object_class.contains(&class);
-        has(classes.objects) || classes.area.is_some_and(has) || classes.validation.is_some_and(has)
+        settings.sets.iter().any(|set| has(set.objects))
+            || classes.area.is_some_and(has)
+            || classes.validation.is_some_and(has)
     };
     let (mut training, mut validation) = (Vec::new(), Vec::new());
     for (rel_path, entry) in project.images.list.iter() {
@@ -80,9 +83,8 @@ fn gather_images(
 pub(crate) fn start_network_training(
     req: NetworkTrainingRequest,
 ) -> Result<RunningTraining<TrainedNetworkModel>, StartTrainingError> {
-    let (images, validation_images) =
-        gather_images(&req.project, &req.settings.classes, &req.images)
-            .map_err(StartTrainingError::Failed)?;
+    let (images, validation_images) = gather_images(&req.project, &req.settings, &req.images)
+        .map_err(StartTrainingError::Failed)?;
     if images.is_empty() {
         return Err(StartTrainingError::NoTrainingData);
     }

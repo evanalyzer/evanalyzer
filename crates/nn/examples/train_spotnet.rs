@@ -175,7 +175,7 @@ fn main() {
         start.elapsed().as_secs_f64(),
         trained.stats
     );
-    if let HeldBack::Scored { epoch, score } = trained.held_back {
+    if let HeldBack::Scored { epoch, score, .. } = trained.held_back {
         println!(
             "kept epoch {epoch}: found {} of {} held-back spots, {} wrongly (F1 {:.3})",
             score.matched,

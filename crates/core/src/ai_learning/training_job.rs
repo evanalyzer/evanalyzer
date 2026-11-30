@@ -89,6 +89,7 @@ pub fn fit_classifier(
                 train_loss,
                 val_loss,
                 held_back: None,
+                held_back_sets: Vec::new(),
             });
         }
     };

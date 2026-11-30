@@ -468,7 +468,7 @@ fn spotnet_request(project: ProjectSettings) -> NetworkTrainingRequest {
         DeepLearningSettings, NetworkTrainingSettings, ValidationSettings,
     };
     let mut settings = DeepLearningSettings::default();
-    settings.classes.objects = ObjectClass::Global(1);
+    settings.sets[0].objects = ObjectClass::Global(1);
     settings.classes.area = Some(ObjectClass::Global(2));
     // The CPU: fast to start, and every machine has one.
     settings.device = evanalyzer_cfg::settings::deep_learning_settings::DeepLearningDevice::Cpu;

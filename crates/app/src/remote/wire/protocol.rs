@@ -95,7 +95,11 @@ use std::sync::Arc;
 // trained unchecked).
 // 68: the training's live preview removed: `TrainingProgressEvent::BestSpots`,
 // `NetworkTrainingRequest::preview` and `NetworkPreview` are gone.
-pub const PROTOCOL_VERSION: u32 = 68;
+// 69: `DeepLearningSettings::sets` (one model from several classes and
+// channels) replaces `classes.objects` + `channels`; per-set checks in
+// `TrainingProgressEvent::Epoch::held_back_sets` and
+// `NetworkCheck::Scored::sets`.
+pub const PROTOCOL_VERSION: u32 = 69;
 
 pub(crate) const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 

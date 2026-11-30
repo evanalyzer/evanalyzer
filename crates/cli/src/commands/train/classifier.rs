@@ -375,6 +375,7 @@ mod tests {
             train_loss: 0.1,
             val_loss: Some(0.2),
             held_back: None,
+            held_back_sets: Vec::new(),
         });
         print_training_progress(TrainingProgressEvent::Training);
         print_training_progress(TrainingProgressEvent::Finished {

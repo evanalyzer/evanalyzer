@@ -21,12 +21,12 @@ use evanalyzer_app::training::{
     ModelDestination, NetworkTrainingRequest, TrainedArtifact, TrainingImages,
 };
 use evanalyzer_cfg::core_types::{
-    InternalErrors, ObjectClass, TrainingProgressEvent, TrainingStats,
+    HeldBackCount, InternalErrors, ObjectClass, TrainingProgressEvent, TrainingStats,
 };
 use evanalyzer_cfg::settings::deep_learning_settings::{
     AugmentationSettings, CURRENT_DEEP_LEARNING_SETTINGS_SCHEMA_VERSION, DeepLearningClassSettings,
     DeepLearningDevice, DeepLearningModelKind, DeepLearningSettings, NetworkTrainingSettings,
-    ValidationSettings,
+    TrainingSetSettings, ValidationSettings,
 };
 use evanalyzer_cfg::settings::images_settings::TrainingRole;
 use evanalyzer_cfg::settings::meta_data::MetaData;
@@ -40,14 +40,43 @@ use std::sync::Arc;
 /// Below this many spots a network learns little (the panel warns).
 const FEW_SPOTS: usize = 20;
 
-/// A network trained and saved: its file, what it finds, what it reads -
-/// for "Add to pipeline".
+/// A set of the LEARN FROM list: indexes into the project's classes and
+/// the image channels (-1: none chosen).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct DlSet {
+    pub(super) class: i32,
+    pub(super) channel: i32,
+    /// Read only when the tab uses a reference channel.
+    pub(super) reference: i32,
+}
+
+impl From<&crate::DlSetSlint> for DlSet {
+    fn from(row: &crate::DlSetSlint) -> Self {
+        Self {
+            class: row.class,
+            channel: row.channel,
+            reference: row.reference,
+        }
+    }
+}
+
+/// A set of a trained network: the class it finds and the channels it
+/// reads.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct TrainedSpotNet {
-    pub(super) model: PathBuf,
+pub(super) struct TrainedSet {
     pub(super) spot_class: ObjectClass,
     pub(super) spot_channel: i32,
     pub(super) reference_channel: Option<i32>,
+    /// "Spots CY5 · CY5" - names its pipeline when there are several.
+    pub(super) label: String,
+}
+
+/// A network trained and saved: its file and its sets - for "Add to
+/// pipeline".
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct TrainedSpotNet {
+    pub(super) model: PathBuf,
+    pub(super) sets: Vec<TrainedSet>,
 }
 
 /// One epoch's losses for the curve.
@@ -76,24 +105,44 @@ pub(super) fn curve(values: impl Iterator<Item = f32>, total: usize, max: f32) -
         .join(" ")
 }
 
-/// What the project's annotations give for the tab's classes.
+/// What the project's annotations give for one set's class.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(super) struct DlCounts {
-    /// Annotations of the class to learn: its spots.
+pub(super) struct SetCounts {
+    /// Annotations of the class: its spots.
     pub(super) spots: usize,
     /// Those of them drawn as a shape (not with the Spot tool): a spot at
     /// their centre.
     pub(super) shapes: usize,
     /// Images with at least one of them.
     pub(super) spot_images: usize,
+    /// Spots on an image with training areas but in none of them.
+    pub(super) spots_outside: usize,
+}
+
+impl SetCounts {
+    /// The spots the training uses: those not outside every area.
+    pub(super) fn used(&self) -> usize {
+        self.spots - self.spots_outside
+    }
+}
+
+/// What the project's annotations give for the tab's classes.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(super) struct DlCounts {
+    /// All sets together (see [`SetCounts`]); `spot_images`: images with a
+    /// spot of any set.
+    pub(super) spots: usize,
+    pub(super) shapes: usize,
+    pub(super) spot_images: usize,
+    pub(super) spots_outside: usize,
+    /// Each set's, in list order.
+    pub(super) sets: Vec<SetCounts>,
     /// Training areas, and the images with one.
     pub(super) areas: usize,
     pub(super) area_images: usize,
-    /// Spots on an image with training areas but in none of them.
-    pub(super) spots_outside: usize,
     pub(super) validation_areas: usize,
-    /// The images learned from, those of them without a spot (learned as
-    /// having none) and the images only checked on.
+    /// The images learned from, those of them without a spot of any set
+    /// (learned as having none) and the images only checked on.
     pub(super) training_images: usize,
     pub(super) empty_images: usize,
     pub(super) validation_images: usize,
@@ -110,18 +159,22 @@ fn inside(spot: &ObjectMetricSettings, area: &ObjectMetricSettings) -> bool {
     area.mask_data.get(index).is_some_and(|bit| *bit)
 }
 
-/// The counts the tab shows for `objects` / `area` / `validation` over the
-/// `chosen` images, each in the series it is trained in (annotations
-/// excluded from training left out). A validation image's spots are only
-/// checked on: not counted.
+/// The counts the tab shows for each set's class (`objects`, in list
+/// order; `None`: not chosen) / `area` / `validation` over the `chosen`
+/// images, each in the series it is trained in (annotations excluded from
+/// training left out). A validation image's spots are only checked on: not
+/// counted.
 pub(super) fn count(
     project: &ProjectSettings,
-    objects: Option<ObjectClass>,
+    objects: &[Option<ObjectClass>],
     area: Option<ObjectClass>,
     validation: Option<ObjectClass>,
     chosen: Option<&TrainingImages>,
 ) -> DlCounts {
-    let mut counts = DlCounts::default();
+    let mut counts = DlCounts {
+        sets: vec![SetCounts::default(); objects.len()],
+        ..DlCounts::default()
+    };
     let Some(chosen) = chosen else {
         return counts;
     };
@@ -151,26 +204,34 @@ pub(super) fn count(
                 .copied()
                 .filter(move |o| class.is_some_and(|c| o.object_class.contains(&c)))
         };
-        let spots: Vec<&ObjectMetricSettings> = of(objects).collect();
         let areas: Vec<&ObjectMetricSettings> = of(area).collect();
-        counts.spots += spots.len();
-        counts.shapes += spots.iter().filter(|s| !s.is_point()).count();
         counts.areas += areas.len();
         counts.validation_areas += of(validation).count();
-        if !areas.is_empty() {
-            counts.spots_outside += spots
-                .iter()
-                .filter(|s| {
-                    !areas
-                        .iter()
-                        .any(|a| a.z_stack == s.z_stack && a.t_stack == s.t_stack && inside(s, a))
-                })
-                .count();
-        }
-        counts.spot_images += usize::from(!spots.is_empty());
-        counts.empty_images += usize::from(spots.is_empty());
         counts.area_images += usize::from(!areas.is_empty());
+        let mut any_spot = false;
+        for (set, &class) in counts.sets.iter_mut().zip(objects) {
+            let spots: Vec<&ObjectMetricSettings> = of(class).collect();
+            set.spots += spots.len();
+            set.shapes += spots.iter().filter(|s| !s.is_point()).count();
+            if !areas.is_empty() {
+                set.spots_outside += spots
+                    .iter()
+                    .filter(|s| {
+                        !areas.iter().any(|a| {
+                            a.z_stack == s.z_stack && a.t_stack == s.t_stack && inside(s, a)
+                        })
+                    })
+                    .count();
+            }
+            set.spot_images += usize::from(!spots.is_empty());
+            any_spot |= !spots.is_empty();
+        }
+        counts.spot_images += usize::from(any_spot);
+        counts.empty_images += usize::from(!any_spot);
     }
+    counts.spots = counts.sets.iter().map(|s| s.spots).sum();
+    counts.shapes = counts.sets.iter().map(|s| s.shapes).sum();
+    counts.spots_outside = counts.sets.iter().map(|s| s.spots_outside).sum();
     counts
 }
 
@@ -191,22 +252,35 @@ fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
-/// The tab's texts: under the spot class, under the area class, under the
-/// validation choice.
-pub(super) fn texts(counts: &DlCounts, dl: &DeepLearningSlint) -> (String, String, String) {
-    let objects = if dl.objects_class < 0 {
+/// The tab's texts: under the LEARN FROM list, under the area class,
+/// under the validation choice.
+pub(super) fn texts(
+    counts: &DlCounts,
+    dl: &DeepLearningSlint,
+    sets: &[DlSet],
+) -> (String, String, String) {
+    let shapes = match counts.shapes {
+        0 => String::new(),
+        n => format!(
+            " ({} as a spot at {} centre)",
+            plural(n, "drawn shape", "drawn shapes"),
+            if n == 1 { "its" } else { "their" }
+        ),
+    };
+    let objects = if sets.len() > 1 {
+        if sets.iter().any(|s| s.class < 0) {
+            "Choose the class of every set.".to_string()
+        } else {
+            format!(
+                "Each set is one class marked on its channel{shapes}. All sets train one model \
+                 together – it learns what a spot looks like on every channel."
+            )
+        }
+    } else if sets.iter().all(|s| s.class < 0) {
         "Choose the class whose spots it learns.".to_string()
     } else if counts.spots == 0 {
         "No spots of this class yet – mark them with the Spot tool (X).".to_string()
     } else {
-        let shapes = match counts.shapes {
-            0 => String::new(),
-            n => format!(
-                " ({} as a spot at {} centre)",
-                plural(n, "drawn shape", "drawn shapes"),
-                if n == 1 { "its" } else { "their" }
-            ),
-        };
         format!(
             "{} on {}{shapes} – mark more with the Spot tool (X).",
             plural(counts.spots, "spot", "spots"),
@@ -264,11 +338,61 @@ pub(super) fn texts(counts: &DlCounts, dl: &DeepLearningSlint) -> (String, Strin
     (objects, area, validation)
 }
 
+/// The set whose few spots weigh most against the others: `(small, big)`
+/// list indexes when the set with the fewest used spots has at least 4x
+/// fewer than the one with the most (sets with a class and spots only).
+pub(super) fn imbalance(counts: &DlCounts, sets: &[DlSet]) -> Option<(usize, usize)> {
+    let used: Vec<(usize, usize)> = counts
+        .sets
+        .iter()
+        .enumerate()
+        .filter(|&(i, c)| sets.get(i).is_some_and(|s| s.class >= 0) && c.used() > 0)
+        .map(|(i, c)| (i, c.used()))
+        .collect();
+    let small = used.iter().min_by_key(|&&(_, n)| n)?;
+    let big = used.iter().max_by_key(|&&(_, n)| n)?;
+    (big.1 >= 4 * small.1).then_some((small.0, big.0))
+}
+
+/// The warning under the LEARN FROM list (`labels`: each set's name): a
+/// set with far fewer spots than another; "" none.
+pub(super) fn sets_warning(counts: &DlCounts, sets: &[DlSet], labels: &[String]) -> String {
+    let Some((small, big)) = imbalance(counts, sets) else {
+        return String::new();
+    };
+    let ratio = counts.sets[big].used() / counts.sets[small].used();
+    format!(
+        "{} has {ratio}× fewer spots than {}. Every set gets the same share of crops, so it \
+         still counts – but its few spots are seen again and again. More of them give a better \
+         model.",
+        labels[small], labels[big]
+    )
+}
+
+/// The LEARN FROM head: "3 sets · 2 976 spots".
+pub(super) fn sets_summary(counts: &DlCounts) -> String {
+    format!(
+        "{} · {}",
+        plural(counts.sets.len(), "set", "sets"),
+        plural(counts.spots, "spot", "spots")
+    )
+}
+
 /// The footer's hint: the text and 0 can't train, 1 trains but weak, 2
 /// ready.
-pub(super) fn readiness(counts: &DlCounts, dl: &DeepLearningSlint) -> (String, i32) {
-    if dl.objects_class < 0 {
-        return ("Choose the spot class to learn.".into(), 0);
+pub(super) fn readiness(
+    counts: &DlCounts,
+    dl: &DeepLearningSlint,
+    sets: &[DlSet],
+) -> (String, i32) {
+    let several = sets.len() > 1;
+    if sets.is_empty() || sets.iter().any(|s| s.class < 0) {
+        let text = if several {
+            "Choose the class of every set."
+        } else {
+            "Choose the spot class to learn."
+        };
+        return (text.into(), 0);
     }
     if counts.training_images == 0 {
         return (
@@ -279,38 +403,76 @@ pub(super) fn readiness(counts: &DlCounts, dl: &DeepLearningSlint) -> (String, i
     if counts.spots == 0 {
         return ("No spots to learn from yet.".into(), 0);
     }
+    if let Some(i) = counts.sets.iter().position(|c| c.spots == 0) {
+        return (format!("Set {} has no spots yet.", i + 1), 0);
+    }
     if dl.start == 1 && dl.start_file.is_empty() {
         return ("Choose the model file to fine-tune.".into(), 0);
     }
-    if dl.reference_channel >= 0 && dl.reference_channel == dl.spot_channel {
-        return ("The reference channel must be another channel.".into(), 0);
+    if dl.use_reference {
+        if sets.iter().any(|s| s.reference < 0) {
+            return ("Choose the reference channel of every set.".into(), 0);
+        }
+        if sets.iter().any(|s| s.reference == s.channel) {
+            return ("The reference channel must be another channel.".into(), 0);
+        }
+    }
+    let key = |s: &DlSet| {
+        (
+            s.class,
+            s.channel,
+            if dl.use_reference { s.reference } else { -1 },
+        )
+    };
+    for (i, set) in sets.iter().enumerate() {
+        if let Some(j) = sets[..i].iter().position(|other| key(other) == key(set)) {
+            return (format!("Set {} is the same as set {}.", i + 1, j + 1), 0);
+        }
     }
     if dl.validation == 1 && counts.validation_areas == 0 && counts.validation_images == 0 {
         return ("No validation areas or images to check on.".into(), 0);
     }
-    let classes = [dl.objects_class, dl.area_class, dl.validation_class];
-    let set: Vec<i32> = classes.into_iter().filter(|&c| c >= 0).collect();
-    let mut distinct = set.clone();
-    distinct.sort_unstable();
-    distinct.dedup();
-    if distinct.len() != set.len() {
+    let areas: Vec<i32> = [dl.area_class, dl.validation_class]
+        .into_iter()
+        .filter(|&c| c >= 0)
+        .collect();
+    if (areas.len() == 2 && areas[0] == areas[1]) || sets.iter().any(|s| areas.contains(&s.class)) {
         return (
             "Spots, training areas and validation areas need different classes.".into(),
             0,
         );
     }
-    let used = counts.spots - counts.spots_outside;
-    if used < FEW_SPOTS {
+    if let Some((i, few)) = counts
+        .sets
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (i, c.used()))
+        .find(|&(_, used)| used < FEW_SPOTS)
+    {
+        let which = if several {
+            format!(" in set {}", i + 1)
+        } else {
+            String::new()
+        };
         return (
-            format!("Few spots ({used}) – the network may learn little; 100 or more are better."),
+            format!(
+                "Few spots{which} ({few}) – the network may learn little; 100 or more are better."
+            ),
             1,
         );
     }
+    let used = counts.spots - counts.spots_outside;
     let where_ = if dl.area_class >= 0 && counts.areas > 0 {
         format!("in {}", plural(counts.areas, "area", "areas"))
     } else {
         format!("on {}", plural(counts.spot_images, "image", "images"))
     };
+    if several {
+        return (
+            format!("Ready – {used} spots of {} sets {where_}.", sets.len()),
+            2,
+        );
+    }
     (format!("Ready – {used} spots {where_}."), 2)
 }
 
@@ -318,6 +480,7 @@ pub(super) fn readiness(counts: &DlCounts, dl: &DeepLearningSlint) -> (String, i
 /// classes (indexes of `dl`'s choices).
 pub(super) fn settings_of(
     dl: &DeepLearningSlint,
+    sets: &[DlSet],
     model_name: &str,
     classes: &[ObjectClass],
 ) -> DeepLearningSettings {
@@ -327,10 +490,19 @@ pub(super) fn settings_of(
             .and_then(|i| classes.get(i))
             .copied()
     };
-    let mut channels = vec![dl.spot_channel.max(0)];
-    if dl.reference_channel >= 0 {
-        channels.push(dl.reference_channel);
-    }
+    let sets = sets
+        .iter()
+        .map(|set| {
+            let mut channels = vec![set.channel.max(0)];
+            if dl.use_reference {
+                channels.push(set.reference.max(0));
+            }
+            TrainingSetSettings {
+                objects: class(set.class).unwrap_or(ObjectClass::Unset),
+                channels,
+            }
+        })
+        .collect();
     DeepLearningSettings {
         schema_version: CURRENT_DEEP_LEARNING_SETTINGS_SCHEMA_VERSION,
         meta: MetaData {
@@ -340,8 +512,8 @@ pub(super) fn settings_of(
         model: DeepLearningModelKind::SpotNet,
         start_from: (dl.start == 1 && !dl.start_file.is_empty())
             .then(|| PathBuf::from(dl.start_file.as_str())),
+        sets,
         classes: DeepLearningClassSettings {
-            objects: class(dl.objects_class).unwrap_or(ObjectClass::Unset),
             area: class(dl.area_class),
             validation: if dl.validation == 2 {
                 None
@@ -349,7 +521,6 @@ pub(super) fn settings_of(
                 class(dl.validation_class)
             },
         },
-        channels,
         training: NetworkTrainingSettings {
             epochs: dl.epochs.max(1) as usize,
             patch_size: dl.patch_size.max(32) as usize,
@@ -393,6 +564,63 @@ pub(super) fn result_line(stats: Option<&TrainingStats>) -> String {
         .unwrap_or_default()
 }
 
+/// A new LEARN FROM row: no class yet, on `channel`.
+fn new_set_row(channel: i32) -> crate::DlSetSlint {
+    crate::DlSetSlint {
+        class: -1,
+        channel,
+        reference: -1,
+        count: "".into(),
+        weak: false,
+    }
+}
+
+/// Each set's name for texts: its class's ("Set 2" without one).
+fn set_labels(sets: &[DlSet], state: &AiLearningState<'_>) -> Vec<String> {
+    let names = state.get_class_names();
+    sets.iter()
+        .enumerate()
+        .map(|(i, set)| {
+            usize::try_from(set.class)
+                .ok()
+                .and_then(|c| names.row_data(c))
+                .map(|n| n.to_string())
+                .unwrap_or_else(|| format!("Set {}", i + 1))
+        })
+        .collect()
+}
+
+/// Board B's per-set rows and their mean F1 - none with one set. A set
+/// below the mean by more than 0.1 is marked weak.
+pub(super) fn set_scores(
+    sets: &[HeldBackCount],
+    labels: &[(String, slint::Color)],
+) -> (Vec<crate::DlSetScoreSlint>, String) {
+    if sets.len() < 2 {
+        return (Vec::new(), String::new());
+    }
+    let mean = HeldBackCount::mean_f1(sets);
+    let rows = sets
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let (name, color) = labels
+                .get(i)
+                .cloned()
+                .unwrap_or_else(|| (format!("Set {}", i + 1), slint::Color::default()));
+            crate::DlSetScoreSlint {
+                name: name.into(),
+                color,
+                found: format!("{} of {}", s.matched, s.annotated).into(),
+                wrong: (s.found - s.matched).to_string().into(),
+                score: format!("{:.2}", s.f1()).into(),
+                weak: s.annotated > 0 && s.f1() < mean - 0.1,
+            }
+        })
+        .collect();
+    (rows, format!("{mean:.2}"))
+}
+
 impl AiLearningController {
     /// Adds a pipeline running the network last trained (see
     /// `pipeline_for_network`) - one undo step; the pipelines panel shows
@@ -402,26 +630,45 @@ impl AiLearningController {
             return;
         };
         self.app_state.begin_undo_step();
-        let (id, name) = {
+        // One pipeline per set: a pipeline reads one channel.
+        let added: Vec<(u32, String)> = {
             let mut project = self.app_state.get_project_write();
-            let id = project.pipelines.iter().map(|p| p.id.0).max().unwrap_or(0) + 1;
-            let pipeline = evanalyzer_app::ai::learning::pipeline_for_network(
-                &trained.model,
-                trained.spot_class,
-                trained.spot_channel,
-                trained.reference_channel,
-                evanalyzer_cfg::core_types::PipelineId(id),
-            );
-            let name = pipeline.name.clone();
-            project.add_pipeline(pipeline);
-            (id, name)
+            let several = trained.sets.len() > 1;
+            let mut added = Vec::new();
+            for set in &trained.sets {
+                let id = project.pipelines.iter().map(|p| p.id.0).max().unwrap_or(0) + 1;
+                let mut pipeline = evanalyzer_app::ai::learning::pipeline_for_network(
+                    &trained.model,
+                    set.spot_class,
+                    set.spot_channel,
+                    set.reference_channel,
+                    evanalyzer_cfg::core_types::PipelineId(id),
+                );
+                if several {
+                    pipeline.name = format!("{} · {}", pipeline.name, set.label);
+                }
+                added.push((id, pipeline.name.clone()));
+                project.add_pipeline(pipeline);
+            }
+            added
+        };
+        let Some((first, _)) = added.first() else {
+            return;
         };
         self.app_state.mark_dirty();
-        self.app_state.pipeline_added(id);
+        self.app_state.pipeline_added(*first);
         self.set_can_add_to_pipeline(false);
+        let names: Vec<String> = added.iter().map(|(_, n)| format!("'{n}'")).collect();
         self.set_training_status(
             &format!(
-                "Added the pipeline '{name}' - the preview shows its spots with auto preview on."
+                "Added the {} {} - the preview shows {} spots with auto preview on.",
+                if names.len() == 1 {
+                    "pipeline"
+                } else {
+                    "pipelines"
+                },
+                names.join(", "),
+                if names.len() == 1 { "its" } else { "their" }
             ),
             false,
         );
@@ -440,11 +687,36 @@ impl AiLearningController {
                 state.set_dl_held_curve("".into());
                 state.set_dl_found("".into());
                 state.set_dl_wrong("".into());
+                state.set_dl_set_scores(ModelRc::new(VecModel::default()));
+                state.set_dl_mean_score("".into());
+                state.set_dl_scores_final(false);
                 state.set_dl_can_stop(can_stop);
                 state.set_dl_stopping(false);
             }
         }) {
             warn!("Failed to reset the training progress: {e}");
+        }
+    }
+
+    /// Board B's per-set check (`labels`: each set's name and color) -
+    /// nothing with one set; `final_`: the kept model's.
+    fn push_set_scores(
+        self: &Arc<Self>,
+        sets: &[HeldBackCount],
+        labels: &[(String, slint::Color)],
+        final_: bool,
+    ) {
+        let (rows, mean) = set_scores(sets, labels);
+        let ui_weak = self.ui.clone();
+        if let Err(e) = crate::helper::ui_thread::invoke_from_event_loop(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let state = ui.global::<AiLearningState>();
+                state.set_dl_set_scores(ModelRc::new(VecModel::from(rows)));
+                state.set_dl_mean_score(mean.into());
+                state.set_dl_scores_final(final_);
+            }
+        }) {
+            warn!("Failed to show the sets' checks: {e}");
         }
     }
 
@@ -454,7 +726,7 @@ impl AiLearningController {
         epoch: usize,
         total: usize,
         points: &[EpochPoint],
-        held_back: Option<evanalyzer_cfg::core_types::HeldBackCount>,
+        held_back: Option<HeldBackCount>,
     ) {
         let max = points
             .iter()
@@ -509,6 +781,39 @@ impl AiLearningController {
         let manager = self.clone();
         ui.global::<AiLearningState>()
             .on_dl_stop_clicked(move || manager.stop_training());
+        // The list Rust keeps (rows edited in place): one set to start.
+        ui.global::<AiLearningState>()
+            .set_dl_sets(ModelRc::new(VecModel::from(vec![new_set_row(0)])));
+        let manager = self.clone();
+        ui.global::<AiLearningState>().on_dl_add_set(move || {
+            if let Some(ui) = manager.ui.upgrade() {
+                let sets = ui.global::<AiLearningState>().get_dl_sets();
+                if let Some(rows) = sets.as_any().downcast_ref::<VecModel<crate::DlSetSlint>>() {
+                    // The next channel: a new set is usually another one.
+                    let channels = ui
+                        .global::<AiLearningState>()
+                        .get_channel_names()
+                        .row_count();
+                    let channel = rows.row_count().min(channels.saturating_sub(1)) as i32;
+                    rows.push(new_set_row(channel));
+                }
+            }
+            manager.sync_deep_learning_to_slint();
+        });
+        let manager = self.clone();
+        ui.global::<AiLearningState>()
+            .on_dl_remove_set(move |index| {
+                if let Some(ui) = manager.ui.upgrade() {
+                    let sets = ui.global::<AiLearningState>().get_dl_sets();
+                    if let Some(rows) = sets.as_any().downcast_ref::<VecModel<crate::DlSetSlint>>()
+                        && rows.row_count() > 1
+                        && (index as usize) < rows.row_count()
+                    {
+                        rows.remove(index as usize);
+                    }
+                }
+                manager.sync_deep_learning_to_slint();
+            });
     }
 
     /// The backend's GPU for the DEVICE row - asked once, when the tab is
@@ -603,16 +908,36 @@ impl AiLearningController {
             };
             drop(project);
             let chosen = manager.chosen_images();
+            let rows = state.get_dl_sets();
+            let sets: Vec<DlSet> = rows.iter().map(|r| DlSet::from(&r)).collect();
+            let objects: Vec<Option<ObjectClass>> = sets.iter().map(|s| class(s.class)).collect();
             let counts = count(
                 &app_state.get_project().settings,
-                class(dl.objects_class),
+                &objects,
                 class(dl.area_class),
                 class(dl.validation_class),
                 chosen.as_ref(),
             );
+            let labels = set_labels(&sets, &state);
+            let small = imbalance(&counts, &sets).map(|(small, _)| small);
+            for (i, (mut row, c)) in rows.iter().zip(&counts.sets).enumerate() {
+                let text: slint::SharedString = if row.class < 0 {
+                    "".into()
+                } else {
+                    c.spots.to_string().into()
+                };
+                let weak = row.class >= 0 && (c.used() < FEW_SPOTS || small == Some(i));
+                if row.count != text || row.weak != weak {
+                    row.count = text;
+                    row.weak = weak;
+                    rows.set_row_data(i, row);
+                }
+            }
             state.set_images_warning(empty_warning(&counts).into());
-            let (objects, area, validation) = texts(&counts, &dl);
-            let (ready, tone) = readiness(&counts, &dl);
+            let (objects, area, validation) = texts(&counts, &dl, &sets);
+            let (ready, tone) = readiness(&counts, &dl, &sets);
+            state.set_dl_sets_summary(sets_summary(&counts).into());
+            state.set_dl_sets_warning(sets_warning(&counts, &sets, &labels).into());
             state.set_dl_objects_text(objects.into());
             state.set_dl_area_text(area.into());
             state.set_dl_validation_text(validation.into());
@@ -629,7 +954,32 @@ impl AiLearningController {
         let Some(ui) = self.ui.upgrade() else {
             return;
         };
-        let dl = ui.global::<AiLearningState>().get_dl();
+        let state = ui.global::<AiLearningState>();
+        let dl = state.get_dl();
+        let sets: Vec<DlSet> = state
+            .get_dl_sets()
+            .iter()
+            .map(|r| DlSet::from(&r))
+            .collect();
+        // Each set's name ("Spots CY5 · CY5") and its class's color, for the
+        // per-set check and the pipelines.
+        let set_names = set_labels(&sets, &state);
+        let class_colors = state.get_class_colors();
+        let named: Vec<(String, slint::Color)> = sets
+            .iter()
+            .zip(&set_names)
+            .map(|(set, name)| {
+                let color = usize::try_from(set.class)
+                    .ok()
+                    .and_then(|i| class_colors.row_data(i))
+                    .unwrap_or_default();
+                let channel = state
+                    .get_channel_names()
+                    .row_data(set.channel.max(0) as usize)
+                    .unwrap_or_default();
+                (format!("{name} · {channel}"), color)
+            })
+            .collect();
         if model_name.is_empty() {
             self.set_training_status("Enter a model name before training.", true);
             return;
@@ -666,7 +1016,7 @@ impl AiLearningController {
         let request = NetworkTrainingRequest {
             project: project_settings,
             images,
-            settings: settings_of(&dl, &model_name, &classes),
+            settings: settings_of(&dl, &sets, &model_name, &classes),
             z_stack_handling,
             save_to: Some(ModelDestination {
                 project_dir: project_dir.clone(),
@@ -690,12 +1040,19 @@ impl AiLearningController {
         self.reset_progress(training.stop_handle().is_some());
         let trained = TrainedSpotNet {
             model: PathBuf::new(),
-            spot_class: classes
-                .get(dl.objects_class.max(0) as usize)
-                .copied()
-                .unwrap_or(ObjectClass::Unset),
-            spot_channel: dl.spot_channel.max(0),
-            reference_channel: (dl.reference_channel >= 0).then_some(dl.reference_channel),
+            sets: sets
+                .iter()
+                .zip(&named)
+                .map(|(set, (label, _))| TrainedSet {
+                    spot_class: classes
+                        .get(set.class.max(0) as usize)
+                        .copied()
+                        .unwrap_or(ObjectClass::Unset),
+                    spot_channel: set.channel.max(0),
+                    reference_channel: dl.use_reference.then_some(set.reference.max(0)),
+                    label: label.clone(),
+                })
+                .collect(),
         };
         let manager = self.clone();
         crate::helper::ui_thread::spawn(move || {
@@ -703,6 +1060,13 @@ impl AiLearningController {
             let mut points: Vec<EpochPoint> = Vec::new();
             for event in training.events() {
                 if let TrainingProgressEvent::Finished { stats: s } = event {
+                    if let TrainingStats::Network {
+                        check: evanalyzer_cfg::core_types::NetworkCheck::Scored { sets, .. },
+                        ..
+                    } = &s
+                    {
+                        manager.push_set_scores(sets, &named, true);
+                    }
                     stats = Some(s);
                     continue;
                 }
@@ -712,6 +1076,7 @@ impl AiLearningController {
                     train_loss,
                     val_loss,
                     held_back,
+                    held_back_sets,
                 } = &event
                 {
                     points.push(EpochPoint {
@@ -719,6 +1084,7 @@ impl AiLearningController {
                         held_back: *val_loss,
                     });
                     manager.push_progress(*epoch, *total_epochs, &points, *held_back);
+                    manager.push_set_scores(held_back_sets, &named, false);
                 }
                 if let Some(line) = super::describe_training_progress(&event) {
                     manager.set_training_status(&line, false);
@@ -753,7 +1119,7 @@ impl AiLearningController {
                                         " The preview shows it with auto preview on."
                                     } else {
                                         " No pipeline uses it yet - \"Add to pipeline\" adds one \
-                                         with the step \"AI SpotNet Spot Detection\"."
+                                         per set with the step \"AI SpotNet Spot Detection\"."
                                     }
                                 ),
                                 false,
@@ -842,9 +1208,7 @@ mod tests {
             model: 0,
             start: 0,
             start_file: "".into(),
-            spot_channel: 0,
-            reference_channel: -1,
-            objects_class: 0,
+            use_reference: false,
             area_class: 1,
             validation_class: -1,
             epochs: 200,
@@ -856,6 +1220,36 @@ mod tests {
             augment: true,
             max_shift: 3,
             gpu: true,
+        }
+    }
+
+    /// One set: class 0 (SPOT) on channel 0.
+    fn one() -> Vec<DlSet> {
+        vec![DlSet {
+            class: 0,
+            channel: 0,
+            reference: -1,
+        }]
+    }
+
+    fn counted(sets: &[SetCounts]) -> DlCounts {
+        DlCounts {
+            spots: sets.iter().map(|s| s.spots).sum(),
+            spots_outside: sets.iter().map(|s| s.spots_outside).sum(),
+            spot_images: 3,
+            areas: 4,
+            area_images: 3,
+            training_images: 3,
+            sets: sets.to_vec(),
+            ..Default::default()
+        }
+    }
+
+    fn spots(n: usize) -> SetCounts {
+        SetCounts {
+            spots: n,
+            spot_images: 3,
+            ..Default::default()
         }
     }
 
@@ -871,16 +1265,29 @@ mod tests {
             vec![spot(1, 1)], // no area: fully marked, not "outside"
             vec![annotation(VALIDATION, [0, 0, 3, 3])],
         ]);
-        let counts = count(&project, Some(SPOT), Some(AREA), Some(VALIDATION), MARKED);
+        let counts = count(
+            &project,
+            &[Some(SPOT)],
+            Some(AREA),
+            Some(VALIDATION),
+            MARKED,
+        );
+        let set = SetCounts {
+            spots: 4,
+            shapes: 1,
+            spot_images: 2,
+            spots_outside: 1,
+        };
         assert_eq!(
             counts,
             DlCounts {
                 spots: 4,
                 shapes: 1,
                 spot_images: 2,
+                spots_outside: 1,
+                sets: vec![set],
                 areas: 1,
                 area_images: 1,
-                spots_outside: 1,
                 validation_areas: 1,
                 training_images: 3,
                 empty_images: 1,
@@ -890,12 +1297,37 @@ mod tests {
     }
 
     #[test]
+    fn every_set_is_counted_and_an_image_is_empty_without_a_spot_of_any() {
+        let project = project(vec![
+            vec![spot(1, 1), spot(2, 2), annotation(OTHER, [5, 5, 5, 5])],
+            vec![annotation(OTHER, [3, 3, 3, 3])],
+            vec![annotation(AREA, [0, 0, 1, 1])],
+        ]);
+        let counts = count(
+            &project,
+            &[Some(SPOT), Some(OTHER), None],
+            None,
+            None,
+            MARKED,
+        );
+        assert_eq!(
+            counts.sets.iter().map(|s| s.spots).collect::<Vec<_>>(),
+            [2, 2, 0]
+        );
+        assert_eq!(counts.sets[1].spot_images, 2);
+        assert_eq!(
+            (counts.spots, counts.spot_images, counts.empty_images),
+            (4, 2, 1)
+        );
+    }
+
+    #[test]
     fn a_spot_in_an_area_s_bounding_box_but_not_its_mask_is_outside() {
         let mut ring = annotation(AREA, [0, 0, 2, 2]);
         ring.mask_data.set(4, false); // the middle pixel (1, 1)
         let project = project(vec![vec![ring, spot(1, 1)]]);
         assert_eq!(
-            count(&project, Some(SPOT), Some(AREA), None, MARKED).spots_outside,
+            count(&project, &[Some(SPOT)], Some(AREA), None, MARKED).spots_outside,
             1
         );
     }
@@ -917,7 +1349,7 @@ mod tests {
                 .review
                 .training = role;
         }
-        let counts = count(&project, Some(SPOT), Some(AREA), None, MARKED);
+        let counts = count(&project, &[Some(SPOT)], Some(AREA), None, MARKED);
         assert_eq!(
             (
                 counts.spots,
@@ -933,38 +1365,47 @@ mod tests {
         );
         let only = TrainingImages::Only(PathBuf::from("1.tif"));
         assert_eq!(
-            count(&project, Some(SPOT), Some(AREA), None, Some(&only)).spots,
+            count(&project, &[Some(SPOT)], Some(AREA), None, Some(&only)).spots,
             2,
             "only this image, whatever is marked"
         );
         let mut checked = dl();
         checked.validation = 1; // only drawn areas / validation images
         assert_ne!(
-            readiness(&counts, &checked).0,
+            readiness(&counts, &checked, &one()).0,
             "No validation areas or images to check on.",
             "a validation image is one"
         );
         assert_eq!(
-            readiness(&count(&project, Some(SPOT), Some(AREA), None, None), &dl()).0,
+            readiness(
+                &count(&project, &[Some(SPOT)], Some(AREA), None, None),
+                &dl(),
+                &one()
+            )
+            .0,
             "No image to learn from – mark images for training."
         );
     }
 
     #[test]
     fn the_texts_say_what_the_annotations_give() {
-        let counts = DlCounts {
+        let set = SetCounts {
             spots: 184,
             shapes: 0,
             spot_images: 6,
+            spots_outside: 12,
+        };
+        let counts = DlCounts {
+            spots: 184,
+            spot_images: 6,
+            spots_outside: 12,
+            sets: vec![set],
             areas: 9,
             area_images: 6,
-            spots_outside: 12,
-            validation_areas: 0,
             training_images: 6,
-            empty_images: 0,
-            validation_images: 0,
+            ..Default::default()
         };
-        let (objects, area, validation) = texts(&counts, &dl());
+        let (objects, area, validation) = texts(&counts, &dl(), &one());
         assert_eq!(
             objects,
             "184 spots on 6 images – mark more with the Spot tool (X)."
@@ -979,63 +1420,195 @@ mod tests {
         );
         let drawn = DlCounts {
             shapes: 3,
-            ..counts
+            ..counts.clone()
         };
         assert_eq!(
-            texts(&drawn, &dl()).0,
+            texts(&drawn, &dl(), &one()).0,
             "184 spots on 6 images (3 drawn shapes as a spot at their centre) – mark more with the Spot tool (X)."
         );
         let mut none = dl();
         none.area_class = -1;
         assert!(
-            texts(&counts, &none)
+            texts(&counts, &none, &one())
                 .1
                 .contains("every image counts as fully marked")
+        );
+        let two = [
+            one()[0],
+            DlSet {
+                class: 3,
+                channel: 1,
+                reference: -1,
+            },
+        ];
+        assert!(
+            texts(&counts, &dl(), &two)
+                .0
+                .contains("All sets train one model together")
+        );
+        let unset = [
+            one()[0],
+            DlSet {
+                class: -1,
+                channel: 1,
+                reference: -1,
+            },
+        ];
+        assert_eq!(
+            texts(&counts, &dl(), &unset).0,
+            "Choose the class of every set."
         );
     }
 
     #[test]
     fn the_footer_says_when_it_can_train() {
-        let ready = DlCounts {
-            spots: 150,
-            spot_images: 3,
-            areas: 4,
-            area_images: 3,
-            training_images: 3,
-            ..Default::default()
-        };
+        let ready = counted(&[spots(150)]);
         assert_eq!(
-            readiness(&ready, &dl()),
+            readiness(&ready, &dl(), &one()),
             ("Ready – 150 spots in 4 areas.".into(), 2)
         );
-        let few = DlCounts { spots: 8, ..ready };
-        assert_eq!(readiness(&few, &dl()).1, 1);
-        let mut unset = dl();
-        unset.objects_class = -1;
-        assert_eq!(readiness(&ready, &unset).1, 0);
+        let few = counted(&[spots(8)]);
+        assert_eq!(readiness(&few, &dl(), &one()).1, 1);
+        let unset = [DlSet {
+            class: -1,
+            ..one()[0]
+        }];
+        assert_eq!(readiness(&ready, &dl(), &unset).1, 0);
         let mut fine_tune = dl();
         fine_tune.start = 1;
-        assert_eq!(readiness(&ready, &fine_tune).1, 0, "no file chosen");
+        assert_eq!(readiness(&ready, &fine_tune, &one()).1, 0, "no file chosen");
         let mut same = dl();
         same.area_class = 0;
         assert_eq!(
-            readiness(&ready, &same).1,
+            readiness(&ready, &same, &one()).1,
             0,
             "the spot class as area class"
         );
         let mut reference = dl();
-        reference.reference_channel = 0;
+        reference.use_reference = true;
+        let on_itself = [DlSet {
+            reference: 0,
+            ..one()[0]
+        }];
         assert_eq!(
-            readiness(&ready, &reference).1,
+            readiness(&ready, &reference, &on_itself).1,
             0,
             "the spot channel as reference"
         );
-        assert_eq!(readiness(&DlCounts::default(), &dl()).1, 0, "no image");
+        assert_eq!(
+            readiness(&ready, &reference, &one()).0,
+            "Choose the reference channel of every set."
+        );
+        assert_eq!(
+            readiness(&DlCounts::default(), &dl(), &one()).1,
+            0,
+            "no image"
+        );
         let no_spots = DlCounts {
             training_images: 2,
+            sets: vec![SetCounts::default()],
             ..Default::default()
         };
-        assert_eq!(readiness(&no_spots, &dl()).0, "No spots to learn from yet.");
+        assert_eq!(
+            readiness(&no_spots, &dl(), &one()).0,
+            "No spots to learn from yet."
+        );
+    }
+
+    #[test]
+    fn the_footer_checks_every_set() {
+        let a = DlSet {
+            class: 0,
+            channel: 0,
+            reference: -1,
+        };
+        let b = DlSet {
+            class: 3,
+            channel: 1,
+            reference: -1,
+        };
+        let ready = counted(&[spots(150), spots(60)]);
+        assert_eq!(
+            readiness(&ready, &dl(), &[a, b]),
+            ("Ready – 210 spots of 2 sets in 4 areas.".into(), 2)
+        );
+        let empty = counted(&[spots(150), spots(0)]);
+        assert_eq!(
+            readiness(&empty, &dl(), &[a, b]).0,
+            "Set 2 has no spots yet."
+        );
+        let few = counted(&[spots(150), spots(8)]);
+        assert!(
+            readiness(&few, &dl(), &[a, b])
+                .0
+                .starts_with("Few spots in set 2 (8)"),
+            "{:?}",
+            readiness(&few, &dl(), &[a, b])
+        );
+        assert_eq!(
+            readiness(&ready, &dl(), &[a, a]).0,
+            "Set 2 is the same as set 1."
+        );
+        // The same class on another channel is another set.
+        let a_on_1 = DlSet { channel: 1, ..a };
+        assert_eq!(readiness(&ready, &dl(), &[a, a_on_1]).1, 2);
+    }
+
+    #[test]
+    fn a_set_with_far_fewer_spots_is_warned_of() {
+        let a = DlSet {
+            class: 0,
+            channel: 0,
+            reference: -1,
+        };
+        let b = DlSet {
+            class: 3,
+            channel: 1,
+            reference: -1,
+        };
+        let labels = ["Spots FITC".to_string(), "Spots CY7".to_string()];
+        let even = counted(&[spots(150), spots(60)]);
+        assert_eq!(imbalance(&even, &[a, b]), None);
+        assert_eq!(sets_warning(&even, &[a, b], &labels), "");
+        let uneven = counted(&[spots(1960), spots(204)]);
+        assert_eq!(imbalance(&uneven, &[a, b]), Some((1, 0)));
+        assert!(
+            sets_warning(&uneven, &[a, b], &labels)
+                .starts_with("Spots CY7 has 9× fewer spots than Spots FITC."),
+            "{}",
+            sets_warning(&uneven, &[a, b], &labels)
+        );
+        assert_eq!(sets_summary(&uneven), "2 sets · 2164 spots");
+    }
+
+    #[test]
+    fn every_set_s_check_is_a_row_with_the_mean() {
+        let count = |annotated, found, matched| HeldBackCount {
+            annotated,
+            found,
+            matched,
+        };
+        let labels = [
+            ("Spots CY5 · CY5".to_string(), slint::Color::default()),
+            ("Spots CY7 · CY7".to_string(), slint::Color::default()),
+        ];
+        assert_eq!(
+            set_scores(&[count(4, 4, 4)], &labels).0.len(),
+            0,
+            "one set: none"
+        );
+        let (rows, mean) = set_scores(&[count(10, 10, 10), count(10, 4, 2)], &labels);
+        assert_eq!(mean, "0.64");
+        assert_eq!(rows[1].name, "Spots CY7 · CY7");
+        assert_eq!(
+            (
+                rows[1].found.as_str(),
+                rows[1].wrong.as_str(),
+                rows[1].score.as_str()
+            ),
+            ("2 of 10", "2", "0.29")
+        );
+        assert!(rows[1].weak && !rows[0].weak);
     }
 
     #[test]
@@ -1051,15 +1624,38 @@ mod tests {
 
     #[test]
     fn the_choices_become_the_trainings_settings() {
-        let classes = [SPOT, AREA, VALIDATION];
+        let classes = [SPOT, AREA, VALIDATION, OTHER];
         let mut choice = dl();
-        choice.reference_channel = 2;
+        choice.use_reference = true;
         choice.validation_class = 2;
         choice.held_back_percent = 30;
-        let settings = settings_of(&choice, "spots", &classes);
+        let sets = [
+            DlSet {
+                class: 0,
+                channel: 0,
+                reference: 2,
+            },
+            DlSet {
+                class: 3,
+                channel: 1,
+                reference: 2,
+            },
+        ];
+        let settings = settings_of(&choice, &sets, "spots", &classes);
         assert_eq!(settings.meta.name, "spots");
-        assert_eq!(settings.channels, vec![0, 2]);
-        assert_eq!(settings.classes.objects, SPOT);
+        assert_eq!(
+            settings.sets,
+            vec![
+                TrainingSetSettings {
+                    objects: SPOT,
+                    channels: vec![0, 2]
+                },
+                TrainingSetSettings {
+                    objects: OTHER,
+                    channels: vec![1, 2]
+                },
+            ]
+        );
         assert_eq!(settings.classes.area, Some(AREA));
         assert_eq!(settings.classes.validation, Some(VALIDATION));
         assert_eq!(
@@ -1073,7 +1669,8 @@ mod tests {
         plain.augment = false;
         plain.validation = 2;
         plain.area_class = -1;
-        let settings = settings_of(&plain, "plain", &classes);
+        let settings = settings_of(&plain, &sets, "plain", &classes);
+        assert_eq!(settings.sets[0].channels, vec![0], "no reference channel");
         assert_eq!(settings.classes.area, None);
         assert_eq!(settings.training.validation, ValidationSettings::Off);
         assert_eq!(settings.training.patience, None, "nothing to stop on");
