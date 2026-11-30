@@ -38,7 +38,9 @@ use evanalyzer_cfg::{
         modules::ModuleDefinition,
         object_settings::ObjectMetricSettings,
         pipeline_command::{CommandCategory, PipelineCommand},
-        pipeline_command_settings::MathImageCacheImageCacheModeSettings,
+        pipeline_command_settings::{
+            AiSegmentationSpotnetSpotReferenceSettings, MathImageCacheImageCacheModeSettings,
+        },
         pipeline_settings::{PipelineSettings, PipelineStepSettings},
         project_settings::ProjectSettings,
     },
@@ -385,7 +387,7 @@ pub fn check_pipeline_channels(config: &ProjectSettings) -> Result<(), InternalE
 
 /// The image channels `pipeline` reads: its image source's and those its
 /// steps load (Load Image Channel, Image Cache Load, Image Math's second
-/// image) - also inside modules, with the instances' values. A module
+/// image, AI SpotNet's reference channel) - also inside modules, with the instances' values. A module
 /// that can't be expanded is skipped here; building the job reports it.
 pub fn pipeline_channels(
     pipeline: &PipelineSettings,
@@ -438,6 +440,12 @@ fn loaded_channel(command: &PipelineCommand) -> Option<i32> {
         PipelineCommand::ImageMath(s) => match s.second_image_address {
             ImageAddress::Channel(channel) => Some(channel),
             _ => None,
+        },
+        PipelineCommand::Spotnet(s) => match s.reference {
+            AiSegmentationSpotnetSpotReferenceSettings::Channel { channel } => {
+                Some(channel.0 as i32)
+            }
+            AiSegmentationSpotnetSpotReferenceSettings::None => None,
         },
         _ => None,
     }
@@ -1206,6 +1214,31 @@ mod tests {
             pipeline_channels(&pipeline, &modules),
             BTreeSet::from([0, 3, 5])
         );
+    }
+
+    #[test]
+    fn the_channels_a_pipeline_reads_include_spotnets_reference_channel() {
+        use evanalyzer_cfg::settings::pipeline_command_settings::{
+            AiSegmentationSpotnetSpotReferenceSettings as Reference, SpotnetSettings,
+        };
+        let spotnet = |reference| PipelineStepSettings {
+            id: evanalyzer_cfg::core_types::StepId::UNASSIGNED,
+            enabled: true,
+            content: evanalyzer_cfg::settings::pipeline_settings::StepContent::Command(
+                PipelineCommand::Spotnet(SpotnetSettings {
+                    reference,
+                    ..Default::default()
+                }),
+            ),
+        };
+        let mut pipeline = named(1, "Spots", ImageAddress::Channel(0), true);
+        pipeline.steps = vec![
+            spotnet(Reference::None),
+            spotnet(Reference::Channel {
+                channel: evanalyzer_cfg::core_types::ImageChannelIdx(3),
+            }),
+        ];
+        assert_eq!(pipeline_channels(&pipeline, &[]), BTreeSet::from([0, 3]));
     }
 
     #[test]

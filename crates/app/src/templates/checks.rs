@@ -337,6 +337,9 @@ fn ai_command(settings: &ProjectSettings) -> Option<&'static str> {
         .find_map(|resolved| match resolved.command {
             PipelineCommand::AiObjectClassifier(_)
             | PipelineCommand::Cellpose(_)
+            | PipelineCommand::Stardist(_)
+            | PipelineCommand::UNet(_)
+            | PipelineCommand::Spotnet(_)
             | PipelineCommand::PixelClassifier(_) => Some(resolved.command.key()),
             _ => None,
         })
