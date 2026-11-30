@@ -371,6 +371,9 @@ component DeepLearningBody inherits VerticalLayout {
                 height: parent.height - 12px;
                 viewbox-width: 100;
                 viewbox-height: 100;
+                // Stretched to the box: the default (contain) keeps the
+                // 100 x 100 view square, a small curve in the middle.
+                fit: fill;
                 commands: AiLearningState.dl_train_curve;
                 stroke: Ink.focus;
                 stroke-width: 1.5px;
@@ -383,6 +386,9 @@ component DeepLearningBody inherits VerticalLayout {
                 height: parent.height - 12px;
                 viewbox-width: 100;
                 viewbox-height: 100;
+                // Stretched to the box: the default (contain) keeps the
+                // 100 x 100 view square, a small curve in the middle.
+                fit: fill;
                 commands: AiLearningState.dl_held_curve;
                 stroke: Ink.ok;
                 stroke-width: 1.5px;
@@ -432,8 +438,11 @@ component DeepLearningBody inherits VerticalLayout {
             spacing: 12px;
             VerticalLayout {
                 horizontal-stretch: 1;
-                FormLabel {
+                Text {
                     text: "Found in held-back areas";
+                    font-size: Ink.fs-secondary;
+                    color: Ink.text-dim;
+                    overflow: elide;
                 }
                 Text {
                     text: AiLearningState.dl_found;
@@ -443,8 +452,11 @@ component DeepLearningBody inherits VerticalLayout {
             }
             VerticalLayout {
                 horizontal-stretch: 1;
-                FormLabel {
+                Text {
                     text: "Wrongly found";
+                    font-size: Ink.fs-secondary;
+                    color: Ink.text-dim;
+                    overflow: elide;
                 }
                 Text {
                     text: AiLearningState.dl_wrong;
