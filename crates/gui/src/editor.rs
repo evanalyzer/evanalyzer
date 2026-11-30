@@ -159,6 +159,8 @@ impl Editor {
             classification_controller.clone(),
         ));
 
+        ai_learning_controller.set_images_list(image_list_controller.clone());
+
         let results_state_controller = Arc::new(ResultsStateController::new(
             ui.clone(),
             app_state.clone(),

@@ -68,6 +68,9 @@ export global GlobalAppState {
     // Global internal state
 
         in-out property <DialogType> active_dialog: DialogType.none;
+        // The dialog shown again when the active one closes (the training
+        // dialog's "+ New class", "Copy pipeline objects…"); none: none.
+        in-out property <DialogType> return-dialog: DialogType.none;
 
         // Incremented by the viewport's TouchArea on pointer-up (see
         // viewport.slint) - a mouse-drag gesture (panning, drawing) can

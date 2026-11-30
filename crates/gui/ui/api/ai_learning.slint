@@ -46,6 +46,8 @@ export struct FeatureChipRowSlint {
 export struct ToggleRowSlint {
     label: string,
     selected: bool,
+    // Differs from the preset (blue).
+    changed: bool,
 }
 
 // A row of the brightness table: a statistic × the channels.
@@ -53,6 +55,8 @@ export struct BrightnessRowSlint {
     label: string,
     hint: string,
     cells: [bool],
+    // Per cell: differs from the preset (blue).
+    changed: [bool],
 }
 
 // One manually-annotated (painted) object available as a training sample.
@@ -70,6 +74,9 @@ export struct TrainingObjectRowSlint {
     // only its use as a training sample is skipped. Persists on the
     // project's `ObjectMetricSettings::exclude_from_training`.
     excluded: bool,
+    // Its area (px²), and whether that is far from the class' others.
+    area: int,
+    unusual: bool,
 }
 
 // One of the project's classification classes, offered as a checkbox for
@@ -332,6 +339,13 @@ export global AiLearningState {
     in property <[BrightnessRowSlint]> brightness_rows: [];
     // 0 Shape only, 1 Recommended, 2 All, -1 none.
     in property <int> object_preset: 1;
+    // As `pixel_base_preset` / `pixel_changes` / `pixel_chips`.
+    in property <int> object_base_preset: 1;
+    in property <int> object_changes: 0;
+    in property <[FeatureChipRowSlint]> object_chips: [];
+    // The channels the object classifier measures (a statistic ticked on
+    // it); a click ticks or unticks its column.
+    in property <[ChannelChipSlint]> object_channels: [];
     // A ring feature is ticked: the ring width setting shows.
     in property <bool> ring_in_use: false;
     // "10 × 2 ch = 20", "16" - the features the model gets.
@@ -348,6 +362,9 @@ export global AiLearningState {
     in property <string> learn_note: "";
     // No examples at all: the list shows how to start.
     in property <bool> learn_empty: false;
+    // Objects on the images a training learns from, with a class or not
+    // (none: the object classifier has nothing to sort).
+    in property <int> objects_on_images: 0;
     // The footer's hint: 0 not yet (Train off), 1 trains but weak, 2 ready.
     in property <string> readiness_text: "";
     in property <int> readiness_tone: 0;
@@ -419,6 +436,8 @@ export global AiLearningState {
     callback class_selection_changed();
     callback assign_object_class(int, int); // (training_objects index, class_names index)
     callback toggle_object_excluded(int); // training_objects index
+    // "Show": opens the example's image, pointing at it.
+    callback show_training_object(int); // training_objects index
     // The features come from the tables above (Rust has them).
     callback train_clicked(AiTrainingSettingsSlint, [ClassSelectionRowSlint]);
     // A Deep-Learning choice changed: Rust recounts and says if it's ready.

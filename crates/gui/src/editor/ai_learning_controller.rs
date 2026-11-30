@@ -68,6 +68,9 @@ struct Features {
     /// what the panel shows as chosen - without channels "Recommended"
     /// and "Shape only" are the same table.
     object_preset: Option<Preset>,
+    /// The preset the object table was started from: its changes count
+    /// against it, Reset goes back to it.
+    object_base: Preset,
 }
 
 pub struct AiLearningController {
@@ -88,6 +91,10 @@ pub struct AiLearningController {
     training_stop: std::sync::Mutex<Option<CancelHandle>>,
     /// The backend was asked for its GPU (once, for the Deep-Learning tab).
     gpu_looked_up: std::sync::atomic::AtomicBool,
+    /// Opens an image and points at an object ("Show" of an example); set
+    /// once the images list exists (`set_images_list`).
+    images_list:
+        std::sync::OnceLock<Arc<crate::editor::images_list_controller::ImagesListController>>,
 }
 
 impl AiLearningController {
@@ -100,12 +107,14 @@ impl AiLearningController {
             last_network: std::sync::Mutex::new(None),
             training_stop: std::sync::Mutex::new(None),
             gpu_looked_up: std::sync::atomic::AtomicBool::new(false),
+            images_list: std::sync::OnceLock::new(),
             features: std::sync::Mutex::new(Features {
                 pixel: PixelFeatureTable::preset(Preset::Recommended),
                 pixel_base: Preset::Recommended,
                 channels: Vec::new(),
                 object: ObjectFeatureTable::preset(Preset::Recommended, 0),
                 object_preset: Some(Preset::Recommended),
+                object_base: Preset::Recommended,
             }),
         }
     }
@@ -270,6 +279,7 @@ impl AiLearningController {
                         let channels = f.channels.len();
                         f.object = ObjectFeatureTable::preset(preset, channels);
                         f.object_preset = Some(preset);
+                        f.object_base = preset;
                     });
                 }
             });
@@ -291,6 +301,11 @@ impl AiLearningController {
         ui.global::<AiLearningState>()
             .on_toggle_object_excluded(move |row_index| {
                 manager.toggle_object_excluded(row_index);
+            });
+        let manager = self.clone();
+        ui.global::<AiLearningState>()
+            .on_show_training_object(move |row_index| {
+                manager.show_training_object(row_index);
             });
 
         let manager = self.clone();
@@ -339,7 +354,7 @@ impl AiLearningController {
     /// the feature count.
     fn push_features_to_slint(self: &Arc<Self>) {
         // Plain copies over to the UI thread (Slint models aren't `Send`).
-        let (pixel, pixel_base, channels, object, object_preset) = {
+        let (pixel, pixel_base, channels, object, object_preset, object_base) = {
             let f = self.features.lock().expect("Poisoned");
             let object_preset = f
                 .object_preset
@@ -350,8 +365,13 @@ impl AiLearningController {
                 f.channels.clone(),
                 f.object.clone(),
                 object_preset,
+                f.object_base,
             )
         };
+        let (shape_changed, brightness_changed, object_changes) =
+            object.changes_from(&ObjectFeatureTable::preset(object_base, channels.len()));
+        let channel_names: Vec<String> = channels.iter().map(|c| c.0.clone()).collect();
+        let object_chips = object.chips(&channel_names);
         let (pixel_changed, pixel_changes) =
             pixel.changes_from(&PixelFeatureTable::preset(pixel_base));
         let pixel_chips = pixel.chips();
@@ -408,38 +428,38 @@ impl AiLearningController {
                     },
                 )
                 .collect();
-            let rows = chip_rows(&pixel_chips);
-            let mut feature_chips: Vec<Vec<FeatureChipSlint>> =
-                vec![Vec::new(); rows.last().map_or(0, |r| r + 1)];
-            for ((name, detail), row) in pixel_chips.iter().zip(&rows) {
-                feature_chips[*row].push(FeatureChipSlint {
-                    name: name.clone().into(),
-                    detail: detail.clone().into(),
-                });
-            }
-            let feature_chips: Vec<FeatureChipRowSlint> = feature_chips
-                .into_iter()
-                .map(|chips| FeatureChipRowSlint {
-                    chips: ModelRc::new(VecModel::from(chips)),
-                })
-                .collect();
+            let feature_chips = chip_row_models(&pixel_chips);
             let sizes: Vec<slint::SharedString> =
                 pixel.sizes.iter().map(|s| size_label(*s).into()).collect();
             let shape: Vec<ToggleRowSlint> = SHAPE_METRICS
                 .iter()
                 .zip(&object.shape)
-                .map(|((label, _), on)| ToggleRowSlint {
+                .zip(&shape_changed)
+                .map(|(((label, _), on), changed)| ToggleRowSlint {
                     label: (*label).into(),
                     selected: *on,
+                    changed: *changed,
                 })
                 .collect();
             let brightness: Vec<BrightnessRowSlint> = BRIGHTNESS_STATS
                 .iter()
                 .zip(&object.brightness)
-                .map(|((label, hint, _), cells)| BrightnessRowSlint {
+                .zip(&brightness_changed)
+                .map(|(((label, hint, _), cells), changed)| BrightnessRowSlint {
                     label: (*label).into(),
                     hint: (*hint).into(),
                     cells: ModelRc::new(VecModel::from(cells.clone())),
+                    changed: ModelRc::new(VecModel::from(changed.clone())),
+                })
+                .collect();
+            // The object classifier's channels: those with a statistic.
+            let object_channels: Vec<ChannelChipSlint> = channels
+                .iter()
+                .enumerate()
+                .map(|(i, (name, _))| ChannelChipSlint {
+                    name: name.clone().into(),
+                    color: colors.get(i).copied().unwrap_or_default(),
+                    selected: object.channel_used(i),
                 })
                 .collect();
             let selected = channels.iter().filter(|c| c.1).count();
@@ -461,6 +481,10 @@ impl AiLearningController {
             state.set_shape_metrics(ModelRc::new(VecModel::from(shape)));
             state.set_brightness_rows(ModelRc::new(VecModel::from(brightness)));
             state.set_object_preset(preset_index(object_preset));
+            state.set_object_base_preset(preset_index(Some(object_base)));
+            state.set_object_changes(object_changes as i32);
+            state.set_object_chips(ModelRc::new(VecModel::from(chip_row_models(&object_chips))));
+            state.set_object_channels(ModelRc::new(VecModel::from(object_channels)));
             state.set_ring_in_use(object.to_metrics().iter().any(ObjectMetric::uses_ring));
             state.set_feature_count(count.into());
             let legend: Vec<String> = channels
@@ -713,6 +737,7 @@ impl AiLearningController {
                     let channels = f.channels.len();
                     f.object = ObjectFeatureTable::from_metrics(&feature_spec.metrics, channels);
                     f.object_preset = None;
+                    f.object_base = f.object.matches(channels).unwrap_or(Preset::Recommended);
                 }
                 settings.ring_width = feature_spec.ring_width as i32;
                 self.tick_classes(
@@ -747,6 +772,46 @@ impl AiLearningController {
             row.selected = class_id.is_some_and(|id| classes.contains(&id));
         }
         state.set_class_selection(ModelRc::new(VecModel::from(class_rows)));
+    }
+
+    /// What "Show" of an example opens: its image, pointing at it.
+    pub fn set_images_list(
+        &self,
+        images_list: Arc<crate::editor::images_list_controller::ImagesListController>,
+    ) {
+        let _ = self.images_list.set(images_list);
+    }
+
+    /// "Show" of example `row_index`: opens its image (if it isn't open)
+    /// and points at it - its class is changed there.
+    fn show_training_object(&self, row_index: i32) {
+        let Some(ui) = self.ui.upgrade() else {
+            return;
+        };
+        let Some(row) = ui
+            .global::<AiLearningState>()
+            .get_training_objects()
+            .row_data(row_index.max(0) as usize)
+        else {
+            return;
+        };
+        let path = PathBuf::from(row.image_path.as_str());
+        let bbox = {
+            let project = self.app_state.get_project();
+            project.images.list.get(&path).and_then(|entry| {
+                let active = entry.active_series(&project.images.settings);
+                entry
+                    .series
+                    .get(&active)?
+                    .objects
+                    .iter()
+                    .find(|o| o.id.0 as i32 == row.object_id)
+                    .map(|o| o.bbox)
+            })
+        };
+        if let (Some(bbox), Some(images_list)) = (bbox, self.images_list.get()) {
+            images_list.open_image_and_highlight_object(&path, bbox, false);
+        }
     }
 
     // -- Training entry point ------------------------------------------------
@@ -1139,6 +1204,8 @@ impl AiLearningController {
             // a training learns from - the ones it uses (not left out).
             let mut counts: std::collections::HashMap<_, (i32, i32)> =
                 std::collections::HashMap::new();
+            // Every object there, with a class or not.
+            let mut objects_on_images = 0;
             let current = project.get_current_rel_image_path_cloned();
             let chosen = training_images::chosen_images(
                 ui.global::<AiLearningState>().get_only_this_image(),
@@ -1151,6 +1218,7 @@ impl AiLearningController {
                     continue;
                 }
                 for series in image.series.values() {
+                    objects_on_images += series.objects.len() as i32;
                     for object in series.objects.iter().filter(|o| !o.exclude_from_training) {
                         for class in &object.object_class {
                             let (objects, pixels) = counts.entry(*class).or_default();
@@ -1190,6 +1258,7 @@ impl AiLearningController {
             drop(project);
             let state = ui.global::<AiLearningState>();
             state.set_class_selection(ModelRc::new(VecModel::from(rows)));
+            state.set_objects_on_images(objects_on_images);
             show_readiness(&state);
         }) {
             warn!(
@@ -1260,26 +1329,30 @@ impl AiLearningController {
             // clicking either control appeared to do nothing.
             let current_path = project.get_current_rel_image_path_cloned();
 
+            // The examples of the images a training learns from (the open
+            // one first), each with a class.
+            let chosen = training_images::chosen_images(only_this_image, current_path.clone());
+            let mut images: Vec<(
+                &PathBuf,
+                &evanalyzer_cfg::settings::images_settings::ImageEntry,
+            )> = project
+                .images
+                .list
+                .iter()
+                .filter(|(path, entry)| {
+                    chosen.as_ref().and_then(|c| c.role(path, entry))
+                        == Some(TrainingRole::Training)
+                })
+                .collect();
+            images.sort_by_key(|(path, _)| Some(*path) != current_path.as_ref());
             let mut rows = Vec::new();
-            if let Some(path) = &current_path
-                && let Some(objects) = project.get_objects()
-            {
-                push_object_rows(&mut rows, path, objects, &classes);
-            }
-            // Then those of the other images it learns from.
-            if !only_this_image {
-                for (path, entry) in project.images.list.iter() {
-                    if Some(path) == current_path.as_ref()
-                        || entry.review.training != Some(TrainingRole::Training)
-                    {
-                        continue;
-                    }
-                    let active = entry.active_series(&project.images.settings);
-                    if let Some(series) = entry.series.get(&active) {
-                        push_object_rows(&mut rows, path, &series.objects, &classes);
-                    }
+            for (path, entry) in images {
+                let active = entry.active_series(&project.images.settings);
+                if let Some(series) = entry.series.get(&active) {
+                    push_object_rows(&mut rows, path, &series.objects, &classes);
                 }
             }
+            mark_unusual_areas(&mut rows);
             drop(project);
 
             state.set_training_objects(ModelRc::new(VecModel::from(rows)));
@@ -1347,12 +1420,40 @@ fn chip_rows(chips: &[(String, String)]) -> Vec<usize> {
         .collect()
 }
 
+/// The chips as rows of Slint chips (see [`chip_rows`]).
+fn chip_row_models(chips: &[(String, String)]) -> Vec<FeatureChipRowSlint> {
+    let rows = chip_rows(chips);
+    let mut models: Vec<Vec<FeatureChipSlint>> = vec![Vec::new(); rows.last().map_or(0, |r| r + 1)];
+    for ((name, detail), row) in chips.iter().zip(&rows) {
+        models[*row].push(FeatureChipSlint {
+            name: name.clone().into(),
+            detail: detail.clone().into(),
+        });
+    }
+    models
+        .into_iter()
+        .map(|chips| FeatureChipRowSlint {
+            chips: ModelRc::new(VecModel::from(chips)),
+        })
+        .collect()
+}
+
 /// The classifier tabs' readiness, from the class list and the model, into
 /// the footer and LEARN FROM.
 fn show_readiness(state: &AiLearningState<'_>) {
     let rows: Vec<ClassSelectionRowSlint> = state.get_class_selection().iter().collect();
     let settings = state.get_settings();
-    let ready = readiness(&rows, settings.mode == 0, settings.algorithm);
+    let ready = if settings.mode == 1 && state.get_objects_on_images() == 0 {
+        // An object classifier learns from objects - there are none.
+        Readiness {
+            text: "Not ready – no objects on the marked images.".into(),
+            count: "no objects yet".into(),
+            empty: true,
+            ..Default::default()
+        }
+    } else {
+        readiness(&rows, settings.mode == 0, settings.algorithm)
+    };
     state.set_readiness_text(ready.text.into());
     state.set_readiness_tone(ready.tone);
     state.set_learn_count(ready.count.into());
@@ -1501,26 +1602,73 @@ fn readiness(rows: &[ClassSelectionRowSlint], pixels: bool, algorithm: i32) -> R
     ready
 }
 
+/// The examples among `objects` (those with a class) as rows of the
+/// examples list: "well_1.tif · object 3", its class and area.
 fn push_object_rows(
     rows: &mut Vec<TrainingObjectRowSlint>,
     path: &Path,
     objects: &[ObjectMetricSettings],
     classes: &[Class],
 ) {
-    for obj in objects {
-        let assigned_class_index = obj
+    let file = path
+        .file_name()
+        .map(|f| f.to_string_lossy().to_string())
+        .unwrap_or_default();
+    for (k, obj) in objects.iter().enumerate() {
+        let Some(assigned_class_index) = obj
             .object_class
             .iter()
             .find_map(|oc| classes.iter().position(|c| &c.global() == oc))
-            .map(|i| i as i32)
-            .unwrap_or(-1);
+        else {
+            continue;
+        };
         rows.push(TrainingObjectRowSlint {
             object_id: obj.id.0 as i32,
-            label: format!("Object #{} (area {} px)", obj.id.0, obj.area).into(),
-            assigned_class_index,
+            label: format!("{file} · object {}", k + 1).into(),
+            assigned_class_index: assigned_class_index as i32,
             image_path: path.to_string_lossy().to_string().into(),
             excluded: obj.exclude_from_training,
+            area: obj.area.min(i32::MAX as usize) as i32,
+            unusual: false,
         });
+    }
+}
+
+/// Marks the areas far from the others of their class (more than 3.5
+/// robust deviations - median absolute deviation - from the median), for
+/// classes with at least 5 examples: likely a slip of the brush or a
+/// wrong class.
+fn mark_unusual_areas(rows: &mut [TrainingObjectRowSlint]) {
+    let mut by_class: std::collections::HashMap<i32, Vec<f64>> = std::collections::HashMap::new();
+    for row in rows.iter() {
+        by_class
+            .entry(row.assigned_class_index)
+            .or_default()
+            .push(row.area as f64);
+    }
+    let median = |v: &mut Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        let n = v.len();
+        if n % 2 == 1 {
+            v[n / 2]
+        } else {
+            (v[n / 2 - 1] + v[n / 2]) / 2.0
+        }
+    };
+    let limits: std::collections::HashMap<i32, (f64, f64)> = by_class
+        .into_iter()
+        .filter(|(_, areas)| areas.len() >= 5)
+        .map(|(class, mut areas)| {
+            let med = median(&mut areas);
+            let mut deviations: Vec<f64> = areas.iter().map(|a| (a - med).abs()).collect();
+            let mad = median(&mut deviations) * 1.4826;
+            (class, (med, mad))
+        })
+        .collect();
+    for row in rows.iter_mut() {
+        if let Some((med, mad)) = limits.get(&row.assigned_class_index) {
+            row.unusual = *mad > 0.0 && (row.area as f64 - med).abs() > 3.5 * mad;
+        }
     }
 }
 
@@ -2069,6 +2217,7 @@ mod tests {
             assigned_class_index: -1,
             image_path: "img.tif".into(),
             excluded: false,
+            ..Default::default()
         }])));
 
         // classes()[0] is the auto-prepended Background class - "Cell" is at index 1.
@@ -2111,6 +2260,7 @@ mod tests {
             assigned_class_index: -1,
             image_path: "img.tif".into(),
             excluded: false,
+            ..Default::default()
         }])));
 
         state.invoke_toggle_object_excluded(0);
@@ -2688,6 +2838,24 @@ mod tests {
         let chips: Vec<ChannelChipSlint> = s.get_pixel_channels().iter().collect();
         assert_eq!(chips.iter().filter(|c| c.selected).count(), 1, "{chips:?}");
         assert_eq!(s.get_feature_count(), "10 per pixel");
+    }
+
+    #[test]
+    fn areas_far_from_their_class_are_unusual() {
+        let row = |class: i32, area: i32| TrainingObjectRowSlint {
+            assigned_class_index: class,
+            area,
+            ..Default::default()
+        };
+        let mut rows: Vec<TrainingObjectRowSlint> = [400, 410, 390, 420, 405, 1904]
+            .iter()
+            .map(|a| row(1, *a))
+            .collect();
+        // Too few of class 2 to judge.
+        rows.extend([row(2, 10), row(2, 5000)]);
+        mark_unusual_areas(&mut rows);
+        let unusual: Vec<i32> = rows.iter().filter(|r| r.unusual).map(|r| r.area).collect();
+        assert_eq!(unusual, [1904]);
     }
 
     #[test]

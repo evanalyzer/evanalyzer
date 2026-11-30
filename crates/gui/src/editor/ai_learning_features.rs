@@ -563,6 +563,78 @@ impl ObjectFeatureTable {
             .find(|p| Self::preset(*p, channels) == *self)
     }
 
+    /// What differs from `base` (the preset it was started from): per
+    /// shape metric, per brightness cell, and how many in all.
+    pub fn changes_from(&self, base: &Self) -> (Vec<bool>, Vec<Vec<bool>>, usize) {
+        let shape: Vec<bool> = self
+            .shape
+            .iter()
+            .zip(&base.shape)
+            .map(|(a, b)| a != b)
+            .collect();
+        let brightness: Vec<Vec<bool>> = self
+            .brightness
+            .iter()
+            .enumerate()
+            .map(|(r, row)| {
+                row.iter()
+                    .enumerate()
+                    .map(|(c, on)| {
+                        *on != base
+                            .brightness
+                            .get(r)
+                            .and_then(|b| b.get(c))
+                            .copied()
+                            .unwrap_or(false)
+                    })
+                    .collect()
+            })
+            .collect();
+        let count = shape.iter().filter(|c| **c).count()
+            + brightness.iter().flatten().filter(|c| **c).count();
+        (shape, brightness, count)
+    }
+
+    /// The ticked features in short, as the chips above the table show
+    /// them: each shape metric, each statistic with the channels it is on
+    /// ("Ring mean", "DAPI") - none named when it is on every channel.
+    pub fn chips(&self, channel_names: &[String]) -> Vec<(String, String)> {
+        let mut chips: Vec<(String, String)> = SHAPE_METRICS
+            .iter()
+            .zip(&self.shape)
+            .filter(|(_, on)| **on)
+            .map(|((name, _), _)| (name.to_string(), String::new()))
+            .collect();
+        for ((name, _, _), row) in BRIGHTNESS_STATS.iter().zip(&self.brightness) {
+            let on: Vec<usize> = (0..row.len()).filter(|c| row[*c]).collect();
+            if on.is_empty() {
+                continue;
+            }
+            let detail = if on.len() == row.len() {
+                String::new()
+            } else {
+                on.iter()
+                    .map(|c| {
+                        channel_names
+                            .get(*c)
+                            .cloned()
+                            .unwrap_or_else(|| c.to_string())
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            };
+            chips.push((name.to_string(), detail));
+        }
+        chips
+    }
+
+    /// Whether channel `c` has any statistic ticked.
+    pub fn channel_used(&self, c: usize) -> bool {
+        self.brightness
+            .iter()
+            .any(|row| row.get(c).copied().unwrap_or(false))
+    }
+
     /// The same ticks for `channels` channels (new ones as the first
     /// channel, if any, else unticked).
     pub fn with_channels(&self, channels: usize) -> Self {
@@ -794,5 +866,28 @@ mod tests {
                 ("Median", "4")
             ]
         );
+    }
+
+    #[test]
+    fn object_changes_and_chips_follow_the_ticks() {
+        let base = ObjectFeatureTable::preset(Preset::Recommended, 2);
+        let mut table = base.clone();
+        assert_eq!(table.changes_from(&base).2, 0);
+        table.shape[5] = true; // roundness
+        table.brightness[7][0] = true; // ring mean on the first channel
+        let (shape, brightness, count) = table.changes_from(&base);
+        assert_eq!(count, 2);
+        assert!(shape[5] && brightness[7][0] && !brightness[7][1]);
+        let names = ["DAPI".to_string(), "FITC".to_string()];
+        let chips = table.chips(&names);
+        assert!(chips.contains(&("Roundness".into(), String::new())));
+        assert!(
+            chips.contains(&("Mean".into(), String::new())),
+            "on every channel"
+        );
+        assert!(chips.contains(&("Ring mean".into(), "DAPI".into())));
+        assert!(table.channel_used(0) && table.channel_used(1));
+        let shape_only = ObjectFeatureTable::preset(Preset::Simple, 2);
+        assert!(!shape_only.channel_used(0));
     }
 }

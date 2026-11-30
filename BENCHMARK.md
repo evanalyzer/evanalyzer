@@ -2828,6 +2828,7 @@ graphics driver).
 | Whole slide `tests/haut` with Measure Object Colocalization, cells covering the slide, 21 threads | 8.0-8.2 GB (was 11.0 GB) | 2026-10-28 | Measure Object Colocalization: one object at a time |
 | Results window, switching between 4M-object results files | ~50 MB after closing each (was +250 MB per file opened) | 2026-10-28 | Results files closed when unused |
 | Whole slide `tests/haut` + coloc, automatic threads, ~4 GB free | 2.97-3.22 GB (was 4.31-4.41 GB, and 3.6-3.9 × slower) | 2026-10-28 | RAM rework step 2 |
+| Classifier fit, 300,000 samples × 31 features, 1 thread: forest / k-NN | 254 MB / 193 MB (was 306 / 230 MB) | 2026-11-30 | Classifier training: the held-back check |
 | Three 4M-object results files open at once, 8 GB computer (simulated) | 2.43-2.45 GB (was 2.68-2.71 GB); DuckDB at most 2 GB in all | 2026-10-28 | RAM rework step 3 |
 | Whole slide `tests/haut` + coloc with `--max-ram 8192` / `--max-ram 4096` (real CLI) | 5.30 GB / 3.47 GB | 2026-10-29 | --max-threads, --max-ram |
 | A deep-learning model after an analysis | released: +1 MB (was +764 MB for ~400 MB of weights on two devices, until the app ended) | 2026-10-28 | RAM rework step 5a |
@@ -3133,3 +3134,32 @@ cores, warm page cache.
 
 Same within noise: the new scan walks once and opens microscopy files as
 found; plain images wait for the walk's end only under the default rule.
+
+## Classifier training: the held-back check (2026-11-30)
+
+A classifier training now holds back 20 % of each class's examples (whole
+drawn objects / objects), trains on the rest and classifies the held-back
+samples - at most 1000 per class, picked evenly - for the accuracy per
+class. Only the fit changed (reading the features is the same), so this
+measures the fit on made-up samples: `cargo build-linux -p evanalyzer_core
+--example bench_classifier_fit`, then `RAYON_NUM_THREADS=1 bench_classifier_fit
+--model rf|knn|mlp --rows N --features F [--held-back 0.2]`. Without
+`--held-back` it is the fit as before (every row, no group per row). One
+case per process (peak RSS its own), old and new alternated, 10 s pauses,
+1 thread, 22 cores. Forest: 50 trees, depth 20; k-NN: k 5, cover tree,
+distance-weighted; MLP: 64, 32, 50 epochs.
+
+| Case | old: wall / peak RSS | new: wall / peak RSS |
+|---|---|---|
+| Forest, 50,000 samples × 10 (a few small images) | 3.78-4.43 s / 46-47 MB | 3.09-3.14 s / 41-42 MB |
+| k-NN, 50,000 × 10 | 0.18-0.28 s / 35-36 MB | 1.99-2.41 s / 32 MB (7.6-7.9 s without the 1000 cap) |
+| MLP, 50,000 × 10 | 6.04-6.49 s / 28-29 MB | 4.72-5.20 s / 30 MB |
+| Forest, 300,000 × 31 (many annotations / a whole slide) | 56.7-62.3 s / 306 MB | 43.8-45.0 s / 254-255 MB |
+| k-NN, 300,000 × 31 | 199 s / 230 MB | 257 s / 193 MB |
+
+The forest and the MLP get faster and lighter (they train on 80 %); the
+extra 4 bytes per sample (which example it is) are less than the 20 % saved.
+A k-NN only stores the samples, so classifying the held-back ones is the
+new cost: +1.8-2.2 s on small sets, +29 % on large ones (its cover tree
+in 31 dimensions is slow to build and to search alike).
+

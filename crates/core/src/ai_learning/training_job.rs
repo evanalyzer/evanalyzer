@@ -244,6 +244,12 @@ fn partition_held_back(
     front
 }
 
+/// At most this many held-back samples of a class are classified for the
+/// check, picked evenly: enough for two decimals (the share right is then
+/// within about ±0.02), and a k-NN - slow to classify - doesn't take longer
+/// to check itself than to train on large pixel sets.
+const MAX_SCORED_PER_CLASS: usize = 1000;
+
 /// Fits like [`fit_classifier`] after holding back `held_back` of each
 /// class's examples (`groups`: the example each row belongs to), then
 /// classifies the held-back rows: the check per class. Without anything to
@@ -288,13 +294,32 @@ pub fn fit_and_check(
         progress,
         cancel,
     )?;
+    // The held-back rows scored: at most `MAX_SCORED_PER_CLASS` of each
+    // class, evenly over its rows (a compact copy - only these few).
+    let mut of_class: Vec<Vec<usize>> = vec![Vec::new(); n_classes];
+    for i in train..labels.len() {
+        if let Some(rows_of) = of_class.get_mut(labels[i] as usize) {
+            rows_of.push(i);
+        }
+    }
+    let scored: Vec<usize> = of_class
+        .iter()
+        .flat_map(|rows_of| {
+            let step = rows_of.len().div_ceil(MAX_SCORED_PER_CLASS).max(1);
+            rows_of.iter().step_by(step).copied()
+        })
+        .collect();
+    let mut scored_rows = Vec::with_capacity(scored.len() * n_features);
+    for &i in &scored {
+        scored_rows.extend_from_slice(&rows[i * n_features..(i + 1) * n_features]);
+    }
     let predicted = classifier
-        .predict_classes(&rows[train * n_features..], n_features)
+        .predict_classes(&scored_rows, n_features)
         .map_err(model::nn_error)?;
-    // Per class: held back, right, and what it was taken for instead.
+    // Per class: scored, right, and what it was taken for instead.
     let mut classes = vec![ClassCheck::default(); n_classes];
     let mut confused = vec![0usize; n_classes * n_classes];
-    for (&truth, &guess) in labels[train..].iter().zip(&predicted) {
+    for (&truth, &guess) in scored.iter().map(|&i| &labels[i]).zip(&predicted) {
         let (truth, guess) = (truth as usize, guess as usize);
         let Some(class) = classes.get_mut(truth) else {
             continue;
@@ -574,7 +599,7 @@ mod tests {
         let check = check.expect("held back 2 of 10 per class");
         assert_eq!(check.classes.len(), 2);
         for class in &check.classes {
-            assert_eq!(class.held_back, 6, "2 examples of 3 rows");
+            assert_eq!(class.held_back, 6, "2 examples of 3 rows, all scored");
             assert_eq!(class.right, 6, "an easy split");
             assert_eq!(class.mistaken_for, None);
         }
@@ -583,6 +608,46 @@ mod tests {
             matches!(stats, TrainingStats::RandomForest { n_samples: 48, .. }),
             "trained without the held back: {stats:?}"
         );
+    }
+
+    #[test]
+    fn at_most_a_thousand_held_back_samples_of_a_class_are_scored() {
+        // 2 classes of 10 examples, 1000 rows each: 2 examples held back
+        // per class = 2000 rows, 1000 of them scored.
+        let (mut rows, mut labels, mut groups) = (Vec::new(), Vec::new(), Vec::new());
+        for g in 0..20u32 {
+            for r in 0..1000 {
+                let v = (g % 2) as f32 * 10.0 + r as f32 * 0.0001;
+                rows.extend([v, v]);
+                labels.push(g % 2);
+                groups.push(g);
+            }
+        }
+        let (progress, cancel) = no_op_progress();
+        let (_, _, check) = fit_and_check(
+            &AiLearningBackendSettings::Knn(KnnSettings {
+                k: 3,
+                ..Default::default()
+            }),
+            &mut rows,
+            2,
+            &mut labels,
+            &mut groups,
+            2,
+            HeldBack {
+                fraction: 0.2,
+                seed: 1,
+            },
+            &progress,
+            &cancel,
+        )
+        .unwrap();
+        let check = check.unwrap();
+        assert!(
+            check.classes.iter().all(|c| c.held_back == 1000),
+            "{check:?}"
+        );
+        assert_eq!(check.accuracy(), Some(1.0));
     }
 
     #[test]

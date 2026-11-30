@@ -11,13 +11,6 @@ import { AiLearningState, ClassSelectionRowSlint, FeatureGridRowSlint, Brightnes
 import { ListView } from "std-widgets.slint";
 import { LineEdit, ComboBox, SpinBox, CheckBox } from "../../ink/std_compat.slint";
 
-// A form row's label - plain (InkLabel's elide costs ~2 KB a use).
-component FormLabel inherits Text {
-    width: 120px;
-    font-size: Ink.fs-secondary;
-    color: Ink.text-dim;
-    vertical-alignment: center;
-}
 
 // ----------------------------------------------------------
 // A class of LEARN FROM: ticked = learned, its colour, name and how many
@@ -197,7 +190,9 @@ component BrightnessRow inherits Rectangle {
         }
         for on[col] in root.data.cells: Rectangle {
             width: root.cell-w;
+            if col < root.data.changed.length && root.data.changed[col]: ChangedRing { }
             CheckBox {
+                width: 14px;
                 checked: on;
                 toggled => {
                     AiLearningState.toggle_brightness_cell(root.row_index, col);
@@ -207,46 +202,59 @@ component BrightnessRow inherits Rectangle {
     }
 }
 
-// ----------------------------------------------------------
+// An example of the list (board B3): used or left out, which one, its
+// area (orange when far from its class' others), Show.
 component TrainingObjectRow inherits Rectangle {
     in property <TrainingObjectRowSlint> data;
     in property <int> row_index;
+    in property <length> area-w;
 
-    height: 32px;
-
+    height: 30px;
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: Ink.border-soft;
+    }
     HorizontalLayout {
-        padding-left: 4px;
+        padding-left: 8px;
         padding-right: 4px;
         spacing: 8px;
-        alignment: stretch;
-
-        Text {
-            text: root.data.label;
-            color: Ink.text;
-            font-size: Ink.fs-secondary;
-            vertical-alignment: center;
-            horizontal-stretch: 1;
-            overflow: elide;
-        }
-
-        CheckBox {
-            text: "Train on this";
-            checked: !root.data.excluded;
-            toggled => {
-                AiLearningState.toggle_object_excluded(root.row_index);
+        VerticalLayout {
+            alignment: center;
+            CheckBox {
+                width: 14px;
+                checked: !root.data.excluded;
+                toggled => {
+                    AiLearningState.toggle_object_excluded(root.row_index);
+                }
             }
         }
-
-        InkSelect {
-            width: 140px;
-            horizontal-stretch: 0;
-            label: "Class of " + root.data.label;
-            model: AiLearningState.class_names;
-            swatches: AiLearningState.class_colors;
-            selected: root.data.assigned_class_index;
-            placeholder: "No class";
-            picked(index) => {
-                AiLearningState.assign_object_class(root.row_index, index);
+        Text {
+            horizontal-stretch: 1;
+            text: root.data.label;
+            font-size: Ink.fs-secondary;
+            color: root.data.excluded ? Ink.text-mute : Ink.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            width: root.area-w;
+            text: root.data.area + " px²";
+            font-size: Ink.fs-secondary;
+            font-weight: root.data.unusual ? 600 : 400;
+            color: root.data.unusual ? Ink.warn : Ink.text-dim;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            InkButton {
+                small: true;
+                text: "Show";
+                tip: "Opens its image and points at it – change its class there";
+                clicked => {
+                    AiLearningState.show_training_object(root.row_index);
+                }
             }
         }
     }
@@ -289,17 +297,82 @@ component FeatureChip inherits Rectangle {
     }
 }
 
-// The examples one by one: use it or not, its class.
-export component ExampleObjects inherits Rectangle {
-    height: 200px;
-    border-width: 1px;
-    border-color: Ink.border-soft;
-    border-radius: Ink.radius-sm;
-    ListView {
-        for data[index] in AiLearningState.training_objects: TrainingObjectRow {
-            data: data;
-            row_index: index;
+// The examples one by one (board B3): by class, each used or left out,
+// its area, Show.
+export component ExampleObjects inherits VerticalLayout {
+    // -1 every class, else a class index (AiLearningState.class_names).
+    property <int> filter: -1;
+
+    spacing: 6px;
+    // All · then each ticked class with examples, with its count.
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        InkChip {
+            text: "All " + AiLearningState.training_objects.length;
+            selected: root.filter == -1;
+            clicked => {
+                root.filter = -1;
+            }
         }
+        for row in AiLearningState.class_selection: InkChip {
+            visible: row.selected && row.count > 0;
+            width: self.visible ? self.preferred-width : 0px;
+            text: row.name + " " + row.count;
+            swatch: row.color;
+            selected: root.filter == row.class_index;
+            clicked => {
+                root.filter = row.class_index;
+            }
+        }
+    }
+    Rectangle {
+        // Five rows; more scroll (the list makes only the rows in sight).
+        height: min(AiLearningState.training_objects.length, 5) * 30px + 26px + 2px;
+        Rectangle {
+            border-width: 1px;
+            border-color: Ink.border;
+            border-radius: Ink.radius-md;
+        }
+        VerticalLayout {
+            padding: 1px;
+            HorizontalLayout {
+                height: 26px;
+                padding-left: 30px;
+                padding-right: 4px + 52px + 8px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: "Object";
+                    font-size: Ink.fs-secondary;
+                    color: Ink.text-dim;
+                    vertical-alignment: center;
+                }
+                Text {
+                    width: 80px;
+                    text: "Area";
+                    font-size: Ink.fs-secondary;
+                    color: Ink.text-dim;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
+            }
+            ListView {
+                vertical-stretch: 1;
+                for data[index] in AiLearningState.training_objects: TrainingObjectRow {
+                    visible: root.filter == -1 || data.assigned_class_index == root.filter;
+                    height: self.visible ? 30px : 0px;
+                    data: data;
+                    row_index: index;
+                    area-w: 80px;
+                }
+            }
+        }
+    }
+    Text {
+        text: "Show opens its image and points at it – change its class there. Unusual areas are orange; untick an example to leave it out.";
+        font-size: Ink.fs-secondary;
+        color: Ink.text-mute;
+        wrap: word-wrap;
     }
 }
 
@@ -329,7 +402,10 @@ export component ClassList inherits VerticalLayout {
     // Counted in marked pixels (pixel classifier), else objects.
     in property <bool> pixels;
     in-out property <bool> examples-open: false;
+    // Object classifier: no objects on the marked images at all.
+    property <bool> no-objects: !root.pixels && AiLearningState.objects_on_images == 0;
     callback new-class();
+    callback copy-objects();
 
     spacing: 8px;
     if AiLearningState.learn_empty: Rectangle {
@@ -343,7 +419,9 @@ export component ClassList inherits VerticalLayout {
             padding: 14px;
             spacing: 8px;
             Text {
-                text: root.pixels ? "No examples yet" : "No objects with a class yet";
+                text: root.pixels ? "No examples yet"
+                    : root.no-objects ? "No objects on the marked images"
+                    : "No objects with a class yet";
                 font-size: Ink.fs-body;
                 font-weight: 600;
                 color: Ink.text;
@@ -351,6 +429,8 @@ export component ClassList inherits VerticalLayout {
             Text {
                 text: root.pixels
                     ? "Pick a class and draw over a few pixels of it on the image. Two classes are enough to start – the list fills in while you draw."
+                    : root.no-objects
+                    ? "The object classifier learns from objects you drew or copied from the pipeline. Draw some, or run the preview and copy its objects as annotations – then give some of them a class."
                     : "Give objects on the image a class. Two classes are enough to start – the list fills in while you do.";
                 font-size: Ink.fs-secondary;
                 color: Ink.text-dim;
@@ -358,7 +438,16 @@ export component ClassList inherits VerticalLayout {
             }
             HorizontalLayout {
                 alignment: start;
-                InkButton {
+                spacing: 8px;
+                if root.no-objects: InkButton {
+                    small: true;
+                    text: "Copy pipeline objects…";
+                    tip: "Copies the preview's objects of this image as annotations";
+                    clicked => {
+                        root.copy-objects();
+                    }
+                }
+                if !root.no-objects: InkButton {
                     small: true;
                     text: "+ New class";
                     clicked => {
@@ -411,6 +500,66 @@ export component ClassList inherits VerticalLayout {
     if root.examples-open && !AiLearningState.learn_empty: ExampleObjects { }
 }
 
+
+// A number setting: its label, the field (− / +), a hint after it.
+component SettingRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <float> value;
+    in property <float> min: 0;
+    in property <float> max: 100;
+    in property <float> step: 1;
+    in property <string> unit;
+    in property <string> hint;
+    callback changed(string);
+    spacing: 10px;
+    TrainLabel {
+        text: root.label;
+    }
+    InkNumberField {
+        width: 150px;
+        label: root.label;
+        value: root.value;
+        min: root.min;
+        max: root.max;
+        step: root.step;
+        unit: root.unit;
+        changed(v) => {
+            root.changed(v);
+        }
+    }
+    Text {
+        horizontal-stretch: 1;
+        text: root.hint;
+        font-size: Ink.fs-secondary;
+        color: Ink.text-mute;
+        vertical-alignment: center;
+        wrap: word-wrap;
+    }
+}
+
+// A choice setting: its label and the list.
+component ChoiceRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <[string]> model;
+    in property <int> selected;
+    callback picked(int);
+    spacing: 10px;
+    TrainLabel {
+        text: root.label;
+    }
+    InkSelect {
+        width: 150px;
+        label: root.label;
+        model: root.model;
+        selected: root.selected;
+        picked(i) => {
+            root.picked(i);
+        }
+    }
+    Rectangle {
+        horizontal-stretch: 1;
+    }
+}
 
 // FEATURES of the pixel classifier: the channels, a preset (or Custom),
 // the ticked features in short, and the full table (Customize ›) - what
@@ -624,44 +773,146 @@ export component PixelFeatures inherits VerticalLayout {
 }
 
 // FEATURES of the object classifier: shape, brightness × channels.
+// FEATURES of the object classifier: the channels it measures, a preset
+// (or Custom), the ticked features in short, and the full tables
+// (Customize ›): shape values, brightness statistics × channels, the ring
+// width - what differs from the preset in blue, with Reset.
 export component ObjectFeatures inherits VerticalLayout {
-    property <int> shape-rows: floor((AiLearningState.shape_metrics.length + 2) / 3);
-    spacing: 8px;
-    InkSegmented {
-        model: ["Shape only", "Recommended", "All"];
-        selected: AiLearningState.object_preset;
-        picked(i) => {
-            AiLearningState.apply_object_preset(i);
+    // Started from a model file: the features are the file's.
+    in property <bool> from-file;
+    // Nothing to measure yet (no objects): dimmed.
+    in property <bool> dimmed;
+    property <bool> custom: false;
+    property <bool> table-open: false;
+    property <bool> is-custom: root.custom || AiLearningState.object_preset < 0;
+    property <[string]> presets: ["Shape only", "Recommended", "All"];
+    property <int> shape-rows: floor((AiLearningState.shape_metrics.length + 1) / 2);
+    // The brightness table: channel columns share the width (very many
+    // scroll sideways); narrow ones show numbers, named in a legend.
+    property <int> bright-n: max(1, AiLearningState.channel_names.length);
+    property <length> bright-cw: clamp((root.width - 4px - 100px) / root.bright-n, 32px, 60px);
+    property <bool> bright-narrow: root.bright-cw < 56px;
+
+    spacing: 10px;
+    opacity: root.dimmed ? 0.5 : 1;
+    if AiLearningState.object_channels.length > 0: HorizontalLayout {
+        spacing: 6px;
+        TrainLabel {
+            text: "Channels";
         }
-    }
-    InkCaption {
-        text: "SIZE & SHAPE";
-    }
-    for r in root.shape-rows: HorizontalLayout {
-        height: 26px;
-        for k in 3: Rectangle {
-            horizontal-stretch: 1;
-            if r * 3 + k < AiLearningState.shape_metrics.length: CheckBox {
-                x: 0;
-                text: AiLearningState.shape_metrics[r * 3 + k].label;
-                checked: AiLearningState.shape_metrics[r * 3 + k].selected;
-                toggled => {
-                    AiLearningState.toggle_shape_metric(r * 3 + k);
+        Flickable {
+            height: 26px;
+            content-width: object-channel-chips.preferred-width;
+            object-channel-chips := HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                for chip[c] in AiLearningState.object_channels: InkChip {
+                    text: chip.name;
+                    swatch: chip.color;
+                    selected: chip.selected;
+                    clicked => {
+                        AiLearningState.toggle_brightness_column(c);
+                    }
                 }
             }
         }
     }
-    InkCaption {
-        text: "BRIGHTNESS";
+    InkSegmented {
+        label: "Features";
+        model: ["Shape only", "Recommended", "All", "Custom"];
+        equal: true;
+        selected: root.is-custom ? 3 : AiLearningState.object_preset;
+        picked(i) => {
+            if i == 3 {
+                root.custom = true;
+                root.table-open = true;
+            } else {
+                root.custom = false;
+                AiLearningState.apply_object_preset(i);
+            }
+        }
+    }
+    if !root.table-open: VerticalLayout {
+        spacing: 6px;
+        for chip-row in AiLearningState.object_chips: HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            for chip in chip-row.chips: FeatureChip {
+                name: chip.name;
+                detail: chip.detail;
+            }
+        }
+    }
+    if !root.table-open: HorizontalLayout {
+        alignment: start;
+        TrainLink {
+            text: "Customize – shape values and statistics × channels ›";
+            clicked => {
+                root.table-open = true;
+            }
+        }
+    }
+
+    // -- The shape values --
+    if root.table-open: HorizontalLayout {
+        spacing: 8px;
+        InkCaption {
+            text: "SHAPE";
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+    }
+    if root.table-open: VerticalLayout {
+        for r in root.shape-rows: HorizontalLayout {
+            height: 26px;
+            for k in 2: Rectangle {
+                horizontal-stretch: 1;
+                if r * 2 + k < AiLearningState.shape_metrics.length: HorizontalLayout {
+                    spacing: 8px;
+                    Rectangle {
+                        width: 22px;
+                        if AiLearningState.shape_metrics[r * 2 + k].changed: ChangedRing { }
+                        CheckBox {
+                            width: 14px;
+                            checked: AiLearningState.shape_metrics[r * 2 + k].selected;
+                            toggled => {
+                                AiLearningState.toggle_shape_metric(r * 2 + k);
+                            }
+                        }
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: AiLearningState.shape_metrics[r * 2 + k].label;
+                        font-size: Ink.fs-body;
+                        color: Ink.text;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+    }
+
+    // -- Brightness: a statistic × each channel --
+    if root.table-open: HorizontalLayout {
+        spacing: 6px;
+        InkCaption {
+            text: "BRIGHTNESS";
+        }
+        InkInfoButton {
+            title: "Brightness";
+            text: "Click a channel or a statistic to tick its whole column or row.";
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
     }
     // Channel columns share the width; with very many
     // channels the table scrolls sideways.
-    bright-scroll := Flickable {
-        property <int> n: max(1, AiLearningState.channel_names.length);
-        property <length> cw: clamp((self.width - 4px - 100px) / self.n, 32px, 60px);
-        property <bool> narrow: self.cw < 56px;
+    if root.table-open: bright-scroll := Flickable {
         height: bright-table.preferred-height;
-        content-width: max(self.width, 104px + self.n * self.cw);
+        content-width: max(self.width, 104px + root.bright-n * root.bright-cw);
         bright-table := Rectangle {
             width: parent.content-width;
             border-width: 1px;
@@ -680,7 +931,7 @@ export component ObjectFeatures inherits VerticalLayout {
                         vertical-alignment: center;
                     }
                     for name[c] in AiLearningState.channel_names: Rectangle {
-                        width: bright-scroll.cw;
+                        width: root.bright-cw;
                         ct := TouchArea {
                             mouse-cursor: pointer;
                             clicked => {
@@ -690,7 +941,7 @@ export component ObjectFeatures inherits VerticalLayout {
                         Text {
                             width: parent.width - 4px;
                             // Narrow: the number (the legend below names it).
-                            text: bright-scroll.narrow ? c : name;
+                            text: root.bright-narrow ? c : name;
                             font-size: Ink.fs-secondary;
                             color: ct.has-hover ? Ink.focus : Ink.text;
                             horizontal-alignment: center;
@@ -702,110 +953,75 @@ export component ObjectFeatures inherits VerticalLayout {
                 for row[r] in AiLearningState.brightness_rows: BrightnessRow {
                     data: row;
                     row_index: r;
-                    cell-w: bright-scroll.cw;
+                    cell-w: root.bright-cw;
                     // The hints only when the names have room.
-                    show-hint: bright-table.width - 4px - bright-scroll.n * bright-scroll.cw >= 200px;
+                    show-hint: bright-table.width - 4px - root.bright-n * root.bright-cw >= 200px;
                 }
             }
         }
     }
-    if bright-scroll.narrow: Text {
+    if root.table-open && root.bright-narrow: Text {
         text: AiLearningState.channel_legend;
         font-size: Ink.fs-secondary;
         color: Ink.text-dim;
         wrap: word-wrap;
     }
-    if AiLearningState.ring_in_use: HorizontalLayout {
-        spacing: 12px;
-        alignment: start;
-        FormLabel {
-            text: "Ring width";
-        }
-        SpinBox {
-            width: 80px;
-            minimum: 1;
-            maximum: 100;
-            value <=> AiLearningState.settings.ring_width;
-        }
-        Text {
-            text: "px around each object";
-            font-size: Ink.fs-secondary;
-            color: Ink.text-mute;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-    }
-    Text {
-        text: "Click a channel or statistic to tick its column or row.";
-        font-size: Ink.fs-secondary;
-        color: Ink.text-mute;
-        overflow: elide;
-    }
-    Text {
-        text: "Class and position are never used.";
-        font-size: Ink.fs-secondary;
-        color: Ink.text-mute;
-        overflow: elide;
-    }
-}
-
-// A number setting: its label, the field (− / +), a hint after it.
-component SettingRow inherits HorizontalLayout {
-    in property <string> label;
-    in property <float> value;
-    in property <float> min: 0;
-    in property <float> max: 100;
-    in property <float> step: 1;
-    in property <string> unit;
-    in property <string> hint;
-    callback changed(string);
-    spacing: 10px;
-    TrainLabel {
-        text: root.label;
-    }
-    InkNumberField {
-        width: 150px;
-        label: root.label;
-        value: root.value;
-        min: root.min;
-        max: root.max;
-        step: root.step;
-        unit: root.unit;
+    if root.table-open && AiLearningState.ring_in_use: SettingRow {
+        label: "Ring width";
+        value: AiLearningState.settings.ring_width;
+        min: 1;
+        max: 100;
+        unit: "px";
+        hint: "for Ring mean and Contrast to ring";
         changed(v) => {
-            root.changed(v);
+            if v.is-float() {
+                AiLearningState.settings.ring_width = max(1, round(v.to-float()));
+            }
         }
     }
-    Text {
-        horizontal-stretch: 1;
-        text: root.hint;
+    if root.table-open: HorizontalLayout {
+        spacing: 10px;
+        if AiLearningState.object_changes > 0: HorizontalLayout {
+            spacing: 6px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 10px;
+                    height: 10px;
+                    border-radius: 2px;
+                    background: Ink.focus;
+                }
+            }
+            Text {
+                text: AiLearningState.object_changes + (AiLearningState.object_changes == 1 ? " change" : " changes")
+                    + " from " + root.presets[AiLearningState.object_base_preset];
+                font-size: Ink.fs-secondary;
+                color: Ink.text-dim;
+                vertical-alignment: center;
+            }
+            TrainLink {
+                text: "Reset";
+                clicked => {
+                    AiLearningState.apply_object_preset(AiLearningState.object_base_preset);
+                }
+            }
+        }
+        if AiLearningState.object_changes == 0: TrainLink {
+            text: "‹ Hide the tables";
+            clicked => {
+                root.table-open = false;
+                root.custom = false;
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+    }
+    if root.from-file: Text {
+        text: "Taken from the file. Change them and Train makes a new classifier with your changes.";
         font-size: Ink.fs-secondary;
         color: Ink.text-mute;
-        vertical-alignment: center;
         wrap: word-wrap;
-    }
-}
-
-// A choice setting: its label and the list.
-component ChoiceRow inherits HorizontalLayout {
-    in property <string> label;
-    in property <[string]> model;
-    in property <int> selected;
-    callback picked(int);
-    spacing: 10px;
-    TrainLabel {
-        text: root.label;
-    }
-    InkSelect {
-        width: 150px;
-        label: root.label;
-        model: root.model;
-        selected: root.selected;
-        picked(i) => {
-            root.picked(i);
-        }
-    }
-    Rectangle {
-        horizontal-stretch: 1;
     }
 }
 

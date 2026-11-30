@@ -13,6 +13,7 @@ import { Ink } from "../ink/palette.slint";
 import { DialogType, GlobalAppState } from "../api/state.slint";
 import { AiLearningState } from "../api/ai_learning.slint";
 import { ClassificationSettingsState } from "../api/classification_class_edit.slint";
+import { AnnotationState } from "../api/annotations.slint";
 import { ImagesListState } from "../api/images_list.slint";
 import { LayoutState, WorkspaceMode } from "../api/layout.slint";
 import { PipelineRunningState } from "../api/pipeline_running.slint";
@@ -231,8 +232,14 @@ export component AiLearningDialog inherits InkDialog {
                                 // The class dialog replaces this one, then
                                 // shows it again.
                                 ClassificationSettingsState.reset_to_zero();
-                                ClassificationSettingsState.return-to = DialogType.ai-learning;
+                                GlobalAppState.return-dialog = DialogType.ai-learning;
                                 GlobalAppState.active-dialog = DialogType.classification-edit-class-dialog;
+                            }
+                            copy-objects => {
+                                // The copy dialog replaces this one, then
+                                // shows it again.
+                                GlobalAppState.return-dialog = DialogType.ai-learning;
+                                AnnotationState.open-copy-dialog();
                             }
                         }
                         if root.mode == 2: DlLearnFrom { }
@@ -256,7 +263,10 @@ export component AiLearningDialog inherits InkDialog {
                         if root.mode == 0: PixelFeatures {
                             from-file: root.from-file;
                         }
-                        if root.mode == 1: ObjectFeatures { }
+                        if root.mode == 1: ObjectFeatures {
+                            from-file: root.from-file;
+                            dimmed: AiLearningState.objects_on_images == 0;
+                        }
                         if root.mode == 2: DlFeatures { }
                     }
 

@@ -4,8 +4,6 @@
 // api/classification_class_edit.slint — the Rust interface of dialogs/classification_class_edit_dialog.slint: the state Rust
 // sets, the callbacks it answers.
 
-import { DialogType } from "state.slint";
-
 // What the results keep of a class's objects (`ClassResults`).
 export enum ClassResultsKind {
     // Every object with its measurements.
@@ -27,9 +25,6 @@ export struct ClassSettingsSlint {
 
 export global ClassificationSettingsState {
     in-out property <ClassSettingsSlint> settings;
-    // The dialog shown again when this one closes (the training dialog's
-    // "+ New class"); none: no dialog.
-    in-out property <DialogType> return-to: DialogType.none;
     // Where the dialog opens (from the window's top): at the class row it
     // was opened for (the classes panel sets it), else near the top.
     in-out property <length> anchor-y: 96px;
