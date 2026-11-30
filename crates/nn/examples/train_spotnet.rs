@@ -164,7 +164,6 @@ fn main() {
         progress: &progress,
         cancel: &cancel,
         stop: None,
-        best: None,
         seed,
         device,
         cores: std::thread::available_parallelism().map_or(1, |n| n.get()),

@@ -24,7 +24,7 @@ use evanalyzer_cfg::settings::deep_learning_settings::DeepLearningClassSettings;
 use evanalyzer_cfg::settings::images_settings::TrainingRole;
 use evanalyzer_cfg::settings::object_settings::ObjectMetricSettings;
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
-use evanalyzer_core::{DeepLearningTrainingJob, PreviewPlane, TrainingImage};
+use evanalyzer_core::{DeepLearningTrainingJob, TrainingImage};
 
 /// The `chosen` images, each with its annotations of the training's
 /// classes (objects, training areas, validation areas; the ones excluded
@@ -91,16 +91,6 @@ pub(crate) fn start_network_training(
         DeepLearningTrainingJob::from_settings(&req.settings, images, req.z_stack_handling)
             .map_err(StartTrainingError::Failed)?;
     job.validation_images = validation_images;
-    // The plane the user looks at, opened like the training images.
-    job.preview = match (&req.preview, &req.project.images.root) {
-        (Some(p), Some(root)) => Some(PreviewPlane {
-            path: root.join(&p.image),
-            series: p.series,
-            z: p.z,
-            t: p.t,
-        }),
-        _ => None,
-    };
     let (handle, events, cancel, stop) = job.run_async();
     Ok(RunningTraining::from_parts(
         events,

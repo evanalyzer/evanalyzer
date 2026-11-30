@@ -165,8 +165,6 @@ impl ImagesListController {
                 if let Some(ui) = ui_weak.upgrade() {
                     let object_state = ui.global::<ViewportObjectState>();
                     object_state.set_markers(slint::ModelRc::new(slint::VecModel::default()));
-                    object_state
-                        .set_training_spots(slint::ModelRc::new(slint::VecModel::default()));
                     object_state.set_object_highlight(ObjectHighlightBox::default());
                     // Training on "only this image": the panel names the
                     // new one (it syncs only while open).

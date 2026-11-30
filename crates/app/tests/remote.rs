@@ -487,7 +487,6 @@ fn spotnet_request(project: ProjectSettings) -> NetworkTrainingRequest {
         images: Default::default(),
         z_stack_handling: Default::default(),
         save_to: None,
-        preview: None,
     }
 }
 

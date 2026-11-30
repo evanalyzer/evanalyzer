@@ -247,18 +247,6 @@ export component Viewport inherits Rectangle {
             background: #FFEE00B0;
         }
 
-        // Layer 3b: a network training's spots so far - a ring at each.
-        for spot[i] in ViewportObjectState.training-spots: Rectangle {
-            x: (spot.image-x + 0.5) * ViewportState.zoom_factor * 1px + ViewportState.offset_x - 5px;
-            y: (spot.image-y + 0.5) * ViewportState.zoom_factor * 1px + ViewportState.offset_y - 5px;
-            width: 10px;
-            height: 10px;
-            border-radius: 5px;
-            border-width: 2px;
-            border-color: #00e5ff;
-            background: transparent;
-        }
-
         // Layer 4: Markers
         for marker[i] in ViewportObjectState.markers: Rectangle {
             property <length> sx: marker.image-x * ViewportState.zoom_factor * 1px + ViewportState.offset_x;

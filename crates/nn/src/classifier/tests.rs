@@ -21,7 +21,6 @@ pub(crate) fn with_control<T>(seed: u64, f: impl FnOnce(&TrainControl<'_>) -> T)
         progress: &progress,
         cancel: &cancel,
         stop: None,
-        best: None,
         seed,
         device: TrainDevice::Cpu,
         cores: 1,

@@ -50,7 +50,6 @@ pub fn run(args: TrainNetworkArgs, backend: &dyn Backend) -> Result<(), Internal
             images: super::images(common),
             z_stack_handling: super::z_stack_handling(common.z_stack_handling),
             save_to: Some(destination),
-            preview: None,
         })
         .map_err(|e| match e {
             StartTrainingError::NoTrainingData => InternalErrors::InvalidArgument(e.to_string()),

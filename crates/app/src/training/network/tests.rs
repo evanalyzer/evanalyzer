@@ -111,7 +111,6 @@ fn request(project: ProjectSettings, epochs: usize) -> NetworkTrainingRequest {
         images: TrainingImages::Marked,
         z_stack_handling: ZStackHandling::SingleStack,
         save_to: None,
-        preview: None,
     }
 }
 
@@ -283,33 +282,6 @@ fn a_stopped_training_still_gives_its_model() {
         .wait()
         .expect("stopped, not cancelled: the model comes back");
     assert!(!model.0.is_empty());
-}
-
-#[test]
-fn the_spots_so_far_arrive_for_the_image_shown() {
-    let dir = tempfile::tempdir().unwrap();
-    let project = project(
-        dir.path(),
-        vec![(
-            "a.tif",
-            vec![annotation(AREA, [0, 0, 47, 39]), spot(10, 10)],
-        )],
-    );
-    let mut req = request(project, 2);
-    req.preview = Some(crate::training::NetworkPreview {
-        image: PathBuf::from("a.tif"),
-        series: 0,
-        z: Some(0),
-        t: 0,
-    });
-    let training = start_network_training(req).unwrap();
-    let shown = training
-        .events()
-        .iter()
-        .filter(|e| matches!(e, TrainingProgressEvent::BestSpots { .. }))
-        .count();
-    training.wait().unwrap();
-    assert_eq!(shown, 2, "not checked: the model of every epoch");
 }
 
 #[test]

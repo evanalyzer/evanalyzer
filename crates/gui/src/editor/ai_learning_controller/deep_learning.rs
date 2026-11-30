@@ -13,12 +13,12 @@
 //! backend and saved into the project's models folder as `.safetensors`.
 
 use super::AiLearningController;
-use crate::{AiLearningState, DeepLearningSlint, MarkerData, ViewportObjectState};
+use crate::{AiLearningState, DeepLearningSlint};
 use evanalyzer_app::annotations::ObjectMetricSettingsExt;
 use evanalyzer_app::project::ImageEntryExt;
 use evanalyzer_app::project::ImageListExt;
 use evanalyzer_app::training::{
-    ModelDestination, NetworkPreview, NetworkTrainingRequest, TrainedArtifact, TrainingImages,
+    ModelDestination, NetworkTrainingRequest, TrainedArtifact, TrainingImages,
 };
 use evanalyzer_cfg::core_types::{
     InternalErrors, ObjectClass, TrainingProgressEvent, TrainingStats,
@@ -442,8 +442,6 @@ impl AiLearningController {
                 state.set_dl_wrong("".into());
                 state.set_dl_can_stop(can_stop);
                 state.set_dl_stopping(false);
-                ui.global::<ViewportObjectState>()
-                    .set_training_spots(ModelRc::new(VecModel::default()));
             }
         }) {
             warn!("Failed to reset the training progress: {e}");
@@ -486,36 +484,6 @@ impl AiLearningController {
             }
         }) {
             warn!("Failed to show the training progress: {e}");
-        }
-    }
-
-    /// The best model's spots on the image - if it is still the one shown.
-    fn show_spots(self: &Arc<Self>, image: Option<PathBuf>, spots: &[[u32; 2]]) {
-        let still_shown = image.is_some()
-            && self
-                .app_state
-                .get_project()
-                .get_current_rel_image_path_cloned()
-                == image;
-        if !still_shown {
-            return;
-        }
-        let markers: Vec<MarkerData> = spots
-            .iter()
-            .map(|&[x, y]| MarkerData {
-                image_x: x as f32,
-                image_y: y as f32,
-                label: "".into(),
-            })
-            .collect();
-        let ui_weak = self.ui.clone();
-        if let Err(e) = crate::helper::ui_thread::invoke_from_event_loop(move || {
-            if let Some(ui) = ui_weak.upgrade() {
-                ui.global::<ViewportObjectState>()
-                    .set_training_spots(ModelRc::new(VecModel::from(markers)));
-            }
-        }) {
-            warn!("Failed to show the training's spots: {e}");
         }
     }
 
@@ -691,31 +659,12 @@ impl AiLearningController {
             .as_ref()
             .map(|z| z.z_projection.clone())
             .unwrap_or_default();
-        // The image the user looks at: the best spots so far are shown on it.
-        let preview = {
-            let project = self.app_state.get_project();
-            project
-                .get_current_rel_image_path_cloned()
-                .and_then(|image| {
-                    let entry = project.images.list.get(&image)?;
-                    let series = entry.active_series(&project.images.settings);
-                    let shown = project.get_shown_plane();
-                    Some(NetworkPreview {
-                        image,
-                        series,
-                        z: shown.z,
-                        t: shown.t,
-                    })
-                })
-        };
-        let shown_image = preview.as_ref().map(|p| p.image.clone());
         let Some(images) = self.chosen_images() else {
             self.set_training_status("Open an image to train on it.", true);
             return;
         };
         let request = NetworkTrainingRequest {
             project: project_settings,
-            preview,
             images,
             settings: settings_of(&dl, &model_name, &classes),
             z_stack_handling,
@@ -755,10 +704,6 @@ impl AiLearningController {
             for event in training.events() {
                 if let TrainingProgressEvent::Finished { stats: s } = event {
                     stats = Some(s);
-                    continue;
-                }
-                if let TrainingProgressEvent::BestSpots { spots } = &event {
-                    manager.show_spots(shown_image.clone(), spots);
                     continue;
                 }
                 if let TrainingProgressEvent::Epoch {

@@ -93,7 +93,9 @@ use std::sync::Arc;
 // images or only one) replace `DeepLearningSettings::excluded_images`.
 // 67: `NetworkCheck::NoAnnotations` (a network held back nothing annotated:
 // trained unchecked).
-pub const PROTOCOL_VERSION: u32 = 67;
+// 68: the training's live preview removed: `TrainingProgressEvent::BestSpots`,
+// `NetworkTrainingRequest::preview` and `NetworkPreview` are gone.
+pub const PROTOCOL_VERSION: u32 = 68;
 
 pub(crate) const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 

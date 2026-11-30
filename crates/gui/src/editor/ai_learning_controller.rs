@@ -1576,8 +1576,6 @@ fn describe_training_progress(event: &TrainingProgressEvent) -> Option<String> {
             info!("{line}");
             Some(line)
         }
-        // Shown on the image, not in the banner.
-        TrainingProgressEvent::BestSpots { .. } => None,
         TrainingProgressEvent::Finished { stats } => {
             info!("Training finished: {stats:?}");
             None
