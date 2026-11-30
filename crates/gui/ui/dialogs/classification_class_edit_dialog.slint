@@ -35,7 +35,8 @@ export component ClassEditDialog inherits InkDialog {
     title: "Class settings";
     card-width: 320px;
     close => {
-        GlobalAppState.active-dialog = DialogType.none;
+        GlobalAppState.active-dialog = ClassificationSettingsState.return-to;
+                ClassificationSettingsState.return-to = DialogType.none;
         ClassificationSettingsState.reset_to_zero();
         ClassificationSettingsState.anchor-y = 96px;
     }
@@ -186,7 +187,8 @@ export component ClassEditDialog inherits InkDialog {
         InkButton {
             text: "Cancel";
             clicked => {
-                GlobalAppState.active-dialog = DialogType.none;
+                GlobalAppState.active-dialog = ClassificationSettingsState.return-to;
+                ClassificationSettingsState.return-to = DialogType.none;
                 ClassificationSettingsState.reset_to_zero();
                 ClassificationSettingsState.anchor-y = 96px;
             }
@@ -199,7 +201,8 @@ export component ClassEditDialog inherits InkDialog {
                 // Index 0 is "Auto" for a new class, the own id for an edited one.
                 ClassificationSettingsState.settings.new-id = ClassificationSettingsState.id-index == 0 ? (ClassificationSettingsState.settings.class-id < 0 ? -1 : ClassificationSettingsState.settings.class-id) : ClassificationSettingsState.id-options[ClassificationSettingsState.id-index].to-float();
                 ClassificationSettingsState.apply_classification_settings(ClassificationSettingsState.settings);
-                GlobalAppState.active-dialog = DialogType.none;
+                GlobalAppState.active-dialog = ClassificationSettingsState.return-to;
+                ClassificationSettingsState.return-to = DialogType.none;
                 ClassificationSettingsState.anchor-y = 96px;
             }
         }

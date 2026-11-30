@@ -101,7 +101,10 @@ use std::sync::Arc;
 // `NetworkCheck::Scored::sets`.
 // 70: the prediction overlay removed: `PreviewRequest::prediction` and the
 // `PredictionReached` / `ObjectPredictionReached` progress events are gone.
-pub const PROTOCOL_VERSION: u32 = 70;
+// 71: a classifier training holds examples back to check itself:
+// `PixelTrainingParams::held_back` / `held_back_seed`, and
+// `TrainingProgressEvent::Finished::check`.
+pub const PROTOCOL_VERSION: u32 = 71;
 
 pub(crate) const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 

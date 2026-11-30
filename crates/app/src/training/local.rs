@@ -94,6 +94,7 @@ fn build_training_job(
                 settings,
                 images,
                 channel: pixel_params.channel,
+                held_back: held_back(&pixel_params),
                 z_stack_handling: pixel_params.z_stack_handling,
             }))
         }
@@ -108,9 +109,18 @@ fn build_training_job(
             Ok(TrainingJob::Object(ObjectTrainingJob {
                 settings,
                 images,
+                held_back: held_back(&pixel_params),
                 z_stack_handling: pixel_params.z_stack_handling,
             }))
         }
+    }
+}
+
+/// What the request holds back to check the model.
+fn held_back(params: &PixelTrainingParams) -> evanalyzer_core::ai_learning::training_job::HeldBack {
+    evanalyzer_core::ai_learning::training_job::HeldBack {
+        fraction: params.held_back.clamp(0.0, 0.9),
+        seed: params.held_back_seed,
     }
 }
 

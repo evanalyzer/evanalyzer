@@ -10,7 +10,9 @@
 use crate::ai_learning::model::{
     self, CURRENT_SAVED_CLASSIFIER_VERSION, Classifier, SavedClassifier,
 };
-use evanalyzer_cfg::core_types::{InternalErrors, TrainingProgressEvent, TrainingStats};
+use evanalyzer_cfg::core_types::{
+    ClassCheck, ClassifierCheck, InternalErrors, TrainingProgressEvent, TrainingStats,
+};
 use evanalyzer_cfg::settings::ai_learning_settings::{
     AiLearningBackendSettings, AiLearningSettings, KNNAlgorithmName, KNNDistanceMetric,
     KNNWeightFunction, MlpActivation, SplitCriterion,
@@ -23,6 +25,7 @@ use evanalyzer_nn::classifier::{
     Classifier as _, Knn, KnnParams, Mlp, MlpParams, RandomForest, RandomForestParams, Samples,
 };
 use evanalyzer_nn::train::{TrainControl, TrainDevice, TrainProgress, TrainStats};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -161,6 +164,158 @@ pub fn fit_classifier(
         }
     };
     Ok((classifier, training_stats(stats)))
+}
+
+/// How a classifier checks itself: `fraction` of each class's examples is
+/// held back - never trained on - and classified by the trained model.
+/// Whole examples go (a drawn object of a pixel classifier with all its
+/// pixels, an object of an object classifier): neighbouring pixels of one
+/// stroke are nearly the same, so holding back single pixels would check
+/// the model on what it learned. `seed` picks them; the same seed and
+/// examples hold back the same.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct HeldBack {
+    pub fraction: f32,
+    pub seed: u64,
+}
+
+/// The examples (groups) of each class to hold back: `fraction` of a
+/// class's groups, at least one - but never its last one, so every class is
+/// still learned; a class with one group keeps it. `groups_of_class[c]`:
+/// the distinct groups of class `c`.
+fn held_back_groups(groups_of_class: &[Vec<u32>], held_back: HeldBack) -> HashSet<u32> {
+    let mut held = HashSet::new();
+    if held_back.fraction <= 0.0 {
+        return held;
+    }
+    // SplitMix64: a fixed, portable sequence for the seed (results must not
+    // depend on the platform's or a crate's random generator).
+    let mut state = held_back.seed;
+    let mut next = move || {
+        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    };
+    for groups in groups_of_class {
+        let n = groups.len();
+        if n < 2 {
+            continue;
+        }
+        let count = ((n as f32 * held_back.fraction).round() as usize).clamp(1, n - 1);
+        let mut order = groups.clone();
+        // Fisher-Yates: the first `count` after shuffling are held back.
+        for i in 0..count {
+            let j = i + (next() % (n - i) as u64) as usize;
+            order.swap(i, j);
+        }
+        held.extend(&order[..count]);
+    }
+    held
+}
+
+/// Moves every row whose group is in `held` to the end, in place (rows,
+/// labels and groups together) - no copy of the samples. Returns how many
+/// rows stay in front (the ones to train on).
+fn partition_held_back(
+    rows: &mut [f32],
+    n_features: usize,
+    labels: &mut [u32],
+    groups: &mut [u32],
+    held: &HashSet<u32>,
+) -> usize {
+    let mut front = 0;
+    let mut back = labels.len();
+    while front < back {
+        if !held.contains(&groups[front]) {
+            front += 1;
+        } else if held.contains(&groups[back - 1]) {
+            back -= 1;
+        } else {
+            back -= 1;
+            let (a, b) = rows.split_at_mut(back * n_features);
+            a[front * n_features..(front + 1) * n_features].swap_with_slice(&mut b[..n_features]);
+            labels.swap(front, back);
+            groups.swap(front, back);
+            front += 1;
+        }
+    }
+    front
+}
+
+/// Fits like [`fit_classifier`] after holding back `held_back` of each
+/// class's examples (`groups`: the example each row belongs to), then
+/// classifies the held-back rows: the check per class. Without anything to
+/// hold back (fraction 0, every class one example) it fits on everything
+/// and gives no check. The rows are reordered (held back at the end).
+#[allow(clippy::too_many_arguments)]
+pub fn fit_and_check(
+    backend: &AiLearningBackendSettings,
+    rows: &mut [f32],
+    n_features: usize,
+    labels: &mut [u32],
+    groups: &mut [u32],
+    n_classes: usize,
+    held_back: HeldBack,
+    progress: &Sender<TrainingProgressEvent>,
+    cancel: &Arc<AtomicBool>,
+) -> Result<(Classifier, TrainingStats, Option<ClassifierCheck>), InternalErrors> {
+    let mut groups_of_class: Vec<Vec<u32>> = vec![Vec::new(); n_classes];
+    for (&label, &group) in labels.iter().zip(groups.iter()) {
+        if let Some(of_class) = groups_of_class.get_mut(label as usize) {
+            of_class.push(group);
+        }
+    }
+    for of_class in &mut groups_of_class {
+        of_class.sort_unstable();
+        of_class.dedup();
+    }
+    let held = held_back_groups(&groups_of_class, held_back);
+    if held.is_empty() {
+        let (classifier, stats) = fit_classifier(
+            backend, rows, n_features, labels, n_classes, progress, cancel,
+        )?;
+        return Ok((classifier, stats, None));
+    }
+    let train = partition_held_back(rows, n_features, labels, groups, &held);
+    let (classifier, stats) = fit_classifier(
+        backend,
+        &rows[..train * n_features],
+        n_features,
+        &labels[..train],
+        n_classes,
+        progress,
+        cancel,
+    )?;
+    let predicted = classifier
+        .predict_classes(&rows[train * n_features..], n_features)
+        .map_err(model::nn_error)?;
+    // Per class: held back, right, and what it was taken for instead.
+    let mut classes = vec![ClassCheck::default(); n_classes];
+    let mut confused = vec![0usize; n_classes * n_classes];
+    for (&truth, &guess) in labels[train..].iter().zip(&predicted) {
+        let (truth, guess) = (truth as usize, guess as usize);
+        let Some(class) = classes.get_mut(truth) else {
+            continue;
+        };
+        class.held_back += 1;
+        if truth == guess {
+            class.right += 1;
+        } else if guess < n_classes {
+            confused[truth * n_classes + guess] += 1;
+        }
+    }
+    for (c, class) in classes.iter_mut().enumerate() {
+        let row = &confused[c * n_classes..(c + 1) * n_classes];
+        class.mistaken_for = row
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| **n > 0)
+            .max_by_key(|(other, n)| (**n, std::cmp::Reverse(*other)))
+            .map(|(other, _)| other);
+    }
+    Ok((classifier, stats, Some(ClassifierCheck { classes })))
 }
 
 /// nn's training statistics as the progress events carry them.
@@ -327,6 +482,132 @@ mod tests {
         assert_eq!(saved.settings.meta.name, "test");
     }
 
+    /// Two classes of 10 examples (groups), 3 rows each: an easy split.
+    fn grouped_dataset() -> (Vec<f32>, Vec<u32>, Vec<u32>) {
+        let (mut rows, mut labels, mut groups) = (Vec::new(), Vec::new(), Vec::new());
+        for g in 0..20u32 {
+            let class = g % 2;
+            for r in 0..3 {
+                let v = class as f32 * 10.0 + (g as f32 * 0.01) + r as f32 * 0.001;
+                rows.extend([v, v]);
+                labels.push(class);
+                groups.push(g);
+            }
+        }
+        (rows, labels, groups)
+    }
+
+    #[test]
+    fn whole_examples_are_held_back_and_every_class_keeps_one() {
+        let classes = vec![vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10], vec![20], vec![30, 31]];
+        let held = held_back_groups(
+            &classes,
+            HeldBack {
+                fraction: 0.2,
+                seed: 1,
+            },
+        );
+        assert_eq!(held.iter().filter(|g| **g <= 10).count(), 2, "20 % of 10");
+        assert!(!held.contains(&20), "a single example stays");
+        assert_eq!(
+            held.iter().filter(|g| **g >= 30).count(),
+            1,
+            "at least one, not both"
+        );
+        let again = held_back_groups(
+            &classes,
+            HeldBack {
+                fraction: 0.2,
+                seed: 1,
+            },
+        );
+        assert_eq!(held, again, "the same seed holds back the same");
+        let none = held_back_groups(
+            &classes,
+            HeldBack {
+                fraction: 0.0,
+                seed: 1,
+            },
+        );
+        assert!(none.is_empty());
+    }
+
+    #[test]
+    fn partitioning_moves_the_held_back_rows_to_the_end_with_their_labels() {
+        let (mut rows, mut labels, mut groups) = grouped_dataset();
+        let held: HashSet<u32> = [0, 5].into();
+        let train = partition_held_back(&mut rows, 2, &mut labels, &mut groups, &held);
+        assert_eq!(train, 54);
+        assert!(groups[..train].iter().all(|g| !held.contains(g)));
+        assert!(groups[train..].iter().all(|g| held.contains(g)));
+        for i in 0..labels.len() {
+            assert_eq!(labels[i], groups[i] % 2, "label follows its row");
+            assert_eq!(rows[i * 2] >= 10.0, labels[i] == 1, "row follows its label");
+        }
+    }
+
+    #[test]
+    fn the_check_scores_the_held_back_examples_per_class() {
+        let (mut rows, mut labels, mut groups) = grouped_dataset();
+        let (progress, cancel) = no_op_progress();
+        let forest = RandomForestSettings {
+            n_trees: 10,
+            min_samples_leaf: 1,
+            min_samples_split: 2,
+            ..Default::default()
+        };
+        let (_, stats, check) = fit_and_check(
+            &AiLearningBackendSettings::RandomForest(forest),
+            &mut rows,
+            2,
+            &mut labels,
+            &mut groups,
+            2,
+            HeldBack {
+                fraction: 0.2,
+                seed: 3,
+            },
+            &progress,
+            &cancel,
+        )
+        .unwrap();
+        let check = check.expect("held back 2 of 10 per class");
+        assert_eq!(check.classes.len(), 2);
+        for class in &check.classes {
+            assert_eq!(class.held_back, 6, "2 examples of 3 rows");
+            assert_eq!(class.right, 6, "an easy split");
+            assert_eq!(class.mistaken_for, None);
+        }
+        assert_eq!(check.accuracy(), Some(1.0));
+        assert!(
+            matches!(stats, TrainingStats::RandomForest { n_samples: 48, .. }),
+            "trained without the held back: {stats:?}"
+        );
+    }
+
+    #[test]
+    fn nothing_held_back_trains_on_everything_without_a_check() {
+        let (mut rows, mut labels, mut groups) = grouped_dataset();
+        let (progress, cancel) = no_op_progress();
+        let (_, stats, check) = fit_and_check(
+            &AiLearningBackendSettings::RandomForest(RandomForestSettings::default()),
+            &mut rows,
+            2,
+            &mut labels,
+            &mut groups,
+            2,
+            HeldBack::default(),
+            &progress,
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(check, None);
+        assert!(matches!(
+            stats,
+            TrainingStats::RandomForest { n_samples: 60, .. }
+        ));
+    }
+
     #[test]
     fn spawn_training_job_runs_the_closure_and_streams_progress() {
         let (handle, rx, _cancel) = spawn_training_job(42u32, |job, progress, cancel| {
@@ -343,7 +624,7 @@ mod tests {
                 &progress,
                 &cancel,
             )?;
-            let _ = progress.send(TrainingProgressEvent::Finished { stats });
+            let _ = progress.send(TrainingProgressEvent::Finished { stats, check: None });
             Ok(finish(
                 AiLearningSettings {
                     schema_version: evanalyzer_cfg::CURRENT_AI_LEARNING_SETTINGS_SCHEMA_VERSION,

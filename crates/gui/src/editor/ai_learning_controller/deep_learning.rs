@@ -1066,7 +1066,7 @@ impl AiLearningController {
             let mut stats = None;
             let mut points: Vec<EpochPoint> = Vec::new();
             for event in training.events() {
-                if let TrainingProgressEvent::Finished { stats: s } = event {
+                if let TrainingProgressEvent::Finished { stats: s, .. } = event {
                     if let TrainingStats::Network {
                         check: evanalyzer_cfg::core_types::NetworkCheck::Scored { sets, .. },
                         ..

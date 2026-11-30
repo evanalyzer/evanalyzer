@@ -5,7 +5,7 @@
 // classifier tabs put into the sections of the skeleton (skeleton.slint):
 // the class list, the feature tables, the model settings, the examples.
 
-import { InkButton, InkButtonKind, InkCaption, InkChip, InkIcons, InkHint, InkSegmented, InkSelect } from "../../ink/ink.slint";
+import { InkBanner, InkButton, InkButtonKind, InkCaption, InkChip, InkIcons, InkHint, InkSegmented, InkSelect, InkTone, InkNumberField, InkTextField, InkCheckbox, InkInfoButton } from "../../ink/ink.slint";
 import { Ink } from "../../ink/palette.slint";
 import { AiLearningState, ClassSelectionRowSlint, FeatureGridRowSlint, BrightnessRowSlint, TrainingObjectRowSlint } from "../../api/ai_learning.slint";
 import { ListView } from "std-widgets.slint";
@@ -20,14 +20,21 @@ component FormLabel inherits Text {
 }
 
 // ----------------------------------------------------------
+// A class of LEARN FROM: ticked = learned, its colour, name and how many
+// examples - marked pixels (`pixels`) or objects; a ticked class without
+// any in red (Train is off then).
 component ClassSelectionRow inherits Rectangle {
     in property <ClassSelectionRowSlint> data;
     in property <int> row_index;
+    in property <bool> pixels;
 
-    height: 26px;
+    property <int> amount: root.pixels ? root.data.pixels : root.data.count;
+    property <bool> problem: root.data.selected && root.amount == 0;
+
+    height: 30px;
 
     HorizontalLayout {
-        spacing: 8px;
+        spacing: 10px;
         VerticalLayout {
             alignment: center;
             CheckBox {
@@ -51,17 +58,30 @@ component ClassSelectionRow inherits Rectangle {
             horizontal-stretch: 1;
             text: root.data.name;
             font-size: Ink.fs-body;
-            color: Ink.text;
+            color: root.data.selected ? Ink.text : Ink.text-mute;
             vertical-alignment: center;
             overflow: elide;
         }
         Text {
-            text: root.data.count;
+            text: root.amount > 0 ? (root.pixels ? root.amount + " px" : root.amount)
+                : root.data.selected ? (root.pixels ? "0 px" : "0")
+                : (root.pixels ? "none drawn" : "none given");
             font-size: Ink.fs-secondary;
-            font-family: Ink.font-mono;
-            color: Ink.text-mute;
+            font-weight: root.problem ? 600 : 400;
+            color: root.problem ? Ink.err : root.data.selected ? Ink.text-dim : Ink.text-mute;
             vertical-alignment: center;
         }
+    }
+}
+
+// A cell that differs from the preset the table was started from.
+component ChangedRing inherits Rectangle {
+    width: 22px;
+    height: 22px;
+    ring := Rectangle {
+        border-radius: 5px;
+        border-width: 2px;
+        border-color: Ink.focus;
     }
 }
 
@@ -107,7 +127,10 @@ component FeatureGridRow inherits Rectangle {
         // "as is"
         Rectangle {
             width: root.cell-w;
+            // Changed from the preset: a blue ring.
+            if root.data.raw_changed: ChangedRing { }
             if root.data.has_raw: CheckBox {
+                width: 14px;
                 checked: root.data.raw;
                 toggled => {
                     AiLearningState.toggle_feature_cell(root.row_index, -1);
@@ -122,7 +145,9 @@ component FeatureGridRow inherits Rectangle {
         }
         for on[col] in root.data.cells: Rectangle {
             width: root.cell-w;
+            if col < root.data.changed.length && root.data.changed[col]: ChangedRing { }
             CheckBox {
+                width: 14px;
                 checked: on;
                 toggled => {
                     AiLearningState.toggle_feature_cell(root.row_index, col);
@@ -227,15 +252,40 @@ component TrainingObjectRow inherits Rectangle {
     }
 }
 
-// LEARN FROM: the project's classes, ticked = learned, with their counts.
-export component ClassList inherits VerticalLayout {
-    spacing: 2px;
-    for data[index] in AiLearningState.class_selection: ClassSelectionRow {
-        data: data;
-        row_index: index;
+// A form row's label: as wide as the skeleton's.
+component TrainLabel inherits Text {
+    width: 104px;
+    font-size: Ink.fs-secondary;
+    color: Ink.text-dim;
+    vertical-alignment: center;
+}
+
+// A feature in the summary: "Blur" and its sizes, dimmer.
+component FeatureChip inherits Rectangle {
+    in property <string> name;
+    in property <string> detail;
+    height: 22px;
+    width: chip-row.preferred-width;
+    face := Rectangle {
+        border-radius: Ink.radius-xs;
+        background: Ink.raised;
     }
-    if AiLearningState.class_selection.length == 0: InkHint {
-        text: "No classes yet - add some in the classes panel.";
+    chip-row := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 5px;
+        Text {
+            text: root.name;
+            font-size: Ink.fs-secondary;
+            color: Ink.text;
+            vertical-alignment: center;
+        }
+        if root.detail != "": Text {
+            text: root.detail;
+            font-size: Ink.fs-secondary;
+            color: Ink.text-dim;
+            vertical-alignment: center;
+        }
     }
 }
 
@@ -253,36 +303,190 @@ export component ExampleObjects inherits Rectangle {
     }
 }
 
-// FEATURES of the pixel classifier: channels, presets, the filter table.
-export component PixelFeatures inherits VerticalLayout {
-    property <bool> adding-size: false;
+// A link in a section ("+ New class", "Review examples ›").
+component TrainLink inherits Text {
+    callback clicked;
+    font-size: Ink.fs-secondary;
+    color: link-ta.has-hover ? Ink.text : Ink.focus;
+    vertical-alignment: center;
+    accessible-role: button;
+    accessible-label: self.text;
+    accessible-action-default => {
+        root.clicked();
+    }
+    link-ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// LEARN FROM of the classifiers: the project's classes, ticked = learned,
+// with their counts - or, with no examples at all, how to start; the note
+// on what keeps Train off; "+ New class" and the examples one by one.
+export component ClassList inherits VerticalLayout {
+    // Counted in marked pixels (pixel classifier), else objects.
+    in property <bool> pixels;
+    in-out property <bool> examples-open: false;
+    callback new-class();
+
     spacing: 8px;
-    Flickable {
-        height: 28px;
-        content-width: chips.preferred-width;
-        chips := HorizontalLayout {
-            spacing: 6px;
-            alignment: start;
-            for chip[i] in AiLearningState.pixel_channels: InkChip {
-                text: chip.name;
-                swatch: chip.color;
-                selected: chip.selected;
+    if AiLearningState.learn_empty: Rectangle {
+        height: start-card.preferred-height;
+        Rectangle {
+            border-width: 1px;
+            border-color: Ink.border;
+            border-radius: Ink.radius-lg;
+        }
+        start-card := VerticalLayout {
+            padding: 14px;
+            spacing: 8px;
+            Text {
+                text: root.pixels ? "No examples yet" : "No objects with a class yet";
+                font-size: Ink.fs-body;
+                font-weight: 600;
+                color: Ink.text;
+            }
+            Text {
+                text: root.pixels
+                    ? "Pick a class and draw over a few pixels of it on the image. Two classes are enough to start – the list fills in while you draw."
+                    : "Give objects on the image a class. Two classes are enough to start – the list fills in while you do.";
+                font-size: Ink.fs-secondary;
+                color: Ink.text-dim;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                alignment: start;
+                InkButton {
+                    small: true;
+                    text: "+ New class";
+                    clicked => {
+                        root.new-class();
+                    }
+                }
+            }
+        }
+    }
+    if !AiLearningState.learn_empty: VerticalLayout {
+        for data[index] in AiLearningState.class_selection: ClassSelectionRow {
+            data: data;
+            row_index: index;
+            pixels: root.pixels;
+        }
+        if AiLearningState.class_selection.length == 0: InkHint {
+            text: "No classes yet - add some with + New class.";
+        }
+    }
+    if AiLearningState.learn_note != "": InkBanner {
+        tone: InkTone.err;
+        text: AiLearningState.learn_note;
+    }
+    if !AiLearningState.learn_empty: Rectangle {
+        height: 30px;
+        Rectangle {
+            y: 0;
+            height: 1px;
+            background: Ink.border-soft;
+        }
+        HorizontalLayout {
+            padding-top: 6px;
+            TrainLink {
+                text: "+ New class";
                 clicked => {
-                    AiLearningState.toggle_pixel_channel(i);
+                    root.new-class();
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            TrainLink {
+                text: root.examples-open ? "‹ Hide examples" : "Review examples ›";
+                clicked => {
+                    root.examples-open = !root.examples-open;
+                }
+            }
+        }
+    }
+    if root.examples-open && !AiLearningState.learn_empty: ExampleObjects { }
+}
+
+
+// FEATURES of the pixel classifier: the channels, a preset (or Custom),
+// the ticked features in short, and the full table (Customize ›) - what
+// differs from the preset in blue, with Reset.
+export component PixelFeatures inherits VerticalLayout {
+    // Started from a model file: the features are the file's.
+    in property <bool> from-file;
+    property <bool> adding-size: false;
+    // Custom picked: the table opens, the presets stay as they are.
+    property <bool> custom: false;
+    property <bool> table-open: false;
+    property <bool> is-custom: root.custom || AiLearningState.pixel_preset < 0;
+    property <[string]> presets: ["Simple", "Recommended", "All"];
+
+    spacing: 10px;
+    if AiLearningState.pixel_channels.length > 0: HorizontalLayout {
+        spacing: 6px;
+        TrainLabel {
+            text: "Channels";
+        }
+        Flickable {
+            height: 26px;
+            content-width: channel-chips.preferred-width;
+            channel-chips := HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                for chip[i] in AiLearningState.pixel_channels: InkChip {
+                    text: chip.name;
+                    swatch: chip.color;
+                    selected: chip.selected;
+                    clicked => {
+                        AiLearningState.toggle_pixel_channel(i);
+                    }
                 }
             }
         }
     }
     InkSegmented {
-        model: ["Simple", "Recommended", "All"];
-        selected: AiLearningState.pixel_preset;
+        label: "Features";
+        model: ["Simple", "Recommended", "All", "Custom"];
+        equal: true;
+        selected: root.is-custom ? 3 : AiLearningState.pixel_preset;
         picked(i) => {
-            AiLearningState.apply_pixel_preset(i);
+            if i == 3 {
+                root.custom = true;
+                root.table-open = true;
+            } else {
+                root.custom = false;
+                AiLearningState.apply_pixel_preset(i);
+            }
+        }
+    }
+    // The ticked features in short ("Blur 1 4 16"), in rows that fit.
+    if !root.table-open: VerticalLayout {
+        spacing: 6px;
+        for chip-row in AiLearningState.pixel_chips: HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            for chip in chip-row.chips: FeatureChip {
+                name: chip.name;
+                detail: chip.detail;
+            }
+        }
+    }
+    if !root.table-open: HorizontalLayout {
+        alignment: start;
+        TrainLink {
+            text: "Customize – filters × sizes ›";
+            clicked => {
+                root.table-open = true;
+            }
         }
     }
     // The columns share the table's width: header and
     // checkboxes always line up, however many sizes.
-    pixel-table := Rectangle {
+    if root.table-open: pixel-table := Rectangle {
         property <int> cols: AiLearningState.feature_sizes.length + 1;
         property <length> cw: clamp((self.width - 4px - 120px) / self.cols, 26px, 40px);
         property <length> nw: self.width - 4px - self.cols * self.cw;
@@ -294,13 +498,24 @@ export component PixelFeatures inherits VerticalLayout {
             // Header: the sizes; a click removes one.
             HorizontalLayout {
                 height: 26px;
-                Text {
+                HorizontalLayout {
                     width: pixel-table.nw;
-                    text: "  Size (px)";
-                    font-size: Ink.fs-caption;
-                    font-weight: 600;
-                    color: Ink.text-mute;
-                    vertical-alignment: center;
+                    padding-left: 6px;
+                    spacing: 2px;
+                    Text {
+                        text: "Size (px)";
+                        font-size: Ink.fs-caption;
+                        font-weight: 600;
+                        color: Ink.text-mute;
+                        vertical-alignment: center;
+                    }
+                    InkInfoButton {
+                        title: "Size";
+                        text: "Gaussian σ is half the size; the rank filter's radius is the size. Click a size to remove it.";
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
                 }
                 Text {
                     width: pixel-table.cw;
@@ -347,25 +562,51 @@ export component PixelFeatures inherits VerticalLayout {
             }
         }
     }
-    HorizontalLayout {
-        spacing: 8px;
-        Text {
+    if root.table-open: HorizontalLayout {
+        spacing: 10px;
+        if AiLearningState.pixel_changes > 0: HorizontalLayout {
+            spacing: 6px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 10px;
+                    height: 10px;
+                    border-radius: 2px;
+                    background: Ink.focus;
+                }
+            }
+            Text {
+                text: AiLearningState.pixel_changes + (AiLearningState.pixel_changes == 1 ? " change" : " changes")
+                    + " from " + root.presets[AiLearningState.pixel_base_preset];
+                font-size: Ink.fs-secondary;
+                color: Ink.text-dim;
+                vertical-alignment: center;
+            }
+            TrainLink {
+                text: "Reset";
+                clicked => {
+                    AiLearningState.apply_pixel_preset(AiLearningState.pixel_base_preset);
+                }
+            }
+        }
+        if AiLearningState.pixel_changes == 0: TrainLink {
+            text: "‹ Hide the table";
+            clicked => {
+                root.table-open = false;
+                root.custom = false;
+            }
+        }
+        Rectangle {
             horizontal-stretch: 1;
-            text: "Size: Gaussian σ = size / 2, rank filter radius = size. Click a size to remove it.";
-            font-size: Ink.fs-secondary;
-            color: Ink.text-mute;
-            wrap: word-wrap;
-            vertical-alignment: center;
         }
         if !root.adding-size: InkButton {
             small: true;
-            kind: InkButtonKind.quiet;
-            text: "+ size";
+            text: "+ Size";
             clicked => {
                 root.adding-size = true;
             }
         }
-        if root.adding-size: size-input := LineEdit {
+        if root.adding-size: LineEdit {
             width: 56px;
             placeholder-text: "px";
             accepted(v) => {
@@ -373,6 +614,12 @@ export component PixelFeatures inherits VerticalLayout {
                 root.adding-size = false;
             }
         }
+    }
+    if root.from-file: Text {
+        text: "Taken from the file. Change them and Train makes a new classifier with your changes.";
+        font-size: Ink.fs-secondary;
+        color: Ink.text-mute;
+        wrap: word-wrap;
     }
 }
 
@@ -502,320 +749,328 @@ export component ObjectFeatures inherits VerticalLayout {
     }
 }
 
-// SETTINGS of the classifiers: the chosen model's.
+// A number setting: its label, the field (− / +), a hint after it.
+component SettingRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <float> value;
+    in property <float> min: 0;
+    in property <float> max: 100;
+    in property <float> step: 1;
+    in property <string> unit;
+    in property <string> hint;
+    callback changed(string);
+    spacing: 10px;
+    TrainLabel {
+        text: root.label;
+    }
+    InkNumberField {
+        width: 150px;
+        label: root.label;
+        value: root.value;
+        min: root.min;
+        max: root.max;
+        step: root.step;
+        unit: root.unit;
+        changed(v) => {
+            root.changed(v);
+        }
+    }
+    Text {
+        horizontal-stretch: 1;
+        text: root.hint;
+        font-size: Ink.fs-secondary;
+        color: Ink.text-mute;
+        vertical-alignment: center;
+        wrap: word-wrap;
+    }
+}
+
+// A choice setting: its label and the list.
+component ChoiceRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <[string]> model;
+    in property <int> selected;
+    callback picked(int);
+    spacing: 10px;
+    TrainLabel {
+        text: root.label;
+    }
+    InkSelect {
+        width: 150px;
+        label: root.label;
+        model: root.model;
+        selected: root.selected;
+        picked(i) => {
+            root.picked(i);
+        }
+    }
+    Rectangle {
+        horizontal-stretch: 1;
+    }
+}
+
+// SETTINGS of the classifiers: the chosen model's main settings, how much
+// is held back to check it and the seed; everything else under "More
+// model settings".
 export component ClassifierSettings inherits VerticalLayout {
-    property <length> field-w: 190px;
+    property <bool> more: false;
+    property <int> algorithm: AiLearningState.settings.algorithm;
+    function int-of(text: string, fallback: int) -> int {
+        text.is-float() ? round(text.to-float()) : fallback
+    }
+
     spacing: 10px;
 
-    // Random Forest
-    if AiLearningState.settings.algorithm == 0: VerticalLayout {
-        spacing: 10px;
-
-        HorizontalLayout {
-            spacing: 12px;
-            alignment: start;
-            FormLabel {
-                text: "Number of trees";
-            }
-
-            SpinBox {
-                width: root.field-w;
-                minimum: 1;
-                maximum: 2000;
-                value <=> AiLearningState.settings.rf_n_trees;
-            }
-        }
-
-        HorizontalLayout {
-            spacing: 12px;
-            alignment: start;
-            FormLabel {
-                text: "Max tree depth";
-            }
-
-            SpinBox {
-                width: root.field-w;
-                minimum: 0;
-                maximum: 200;
-                value <=> AiLearningState.settings.rf_max_depth;
-            }
-
-            Text {
-                text: "0 = no limit";
-                color: Ink.text-mute;
-                font-size: Ink.fs-secondary;
-                vertical-alignment: center;
-            }
-        }
-
-        HorizontalLayout {
-            spacing: 12px;
-            alignment: start;
-            FormLabel {
-                text: "Min samples split";
-            }
-
-            SpinBox {
-                width: root.field-w;
-                minimum: 2;
-                maximum: 1000;
-                value <=> AiLearningState.settings.rf_min_samples_split;
-            }
-        }
-
-        HorizontalLayout {
-            spacing: 12px;
-            alignment: start;
-            FormLabel {
-                text: "Min samples leaf";
-            }
-
-            SpinBox {
-                width: root.field-w;
-                minimum: 1;
-                maximum: 1000;
-                value <=> AiLearningState.settings.rf_min_samples_leaf;
-            }
-        }
-
-        HorizontalLayout {
-            spacing: 12px;
-            alignment: start;
-            FormLabel {
-                text: "Split criterion";
-            }
-
-            ComboBox {
-                width: root.field-w;
-                model: ["Gini", "Entropy"];
-                current-index <=> AiLearningState.settings.rf_criterion;
-            }
-        }
-
-        HorizontalLayout {
-            spacing: 12px;
-            alignment: start;
-            FormLabel {
-                text: "Features per split";
-            }
-
-            SpinBox {
-                width: root.field-w;
-                minimum: 0;
-                maximum: 1000;
-                value <=> AiLearningState.settings.rf_max_features;
-            }
-
-            Text {
-                text: "0 = auto";
-                color: Ink.text-mute;
-                font-size: Ink.fs-secondary;
-                vertical-alignment: center;
-            }
-        }
-
-        HorizontalLayout {
-            spacing: 12px;
-            alignment: start;
-            FormLabel {
-                text: "Random seed";
-            }
-
-            SpinBox {
-                width: root.field-w;
-                minimum: 0;
-                maximum: 999999;
-                value <=> AiLearningState.settings.rf_seed;
-            }
+    // -- Random forest --
+    if root.algorithm == 0: SettingRow {
+        label: "Trees";
+        value: AiLearningState.settings.rf_n_trees;
+        min: 1;
+        max: 2000;
+        step: 10;
+        changed(v) => {
+            AiLearningState.settings.rf_n_trees = root.int-of(v, AiLearningState.settings.rf_n_trees);
         }
     }
 
-    // K-Nearest Neighbors
-    if AiLearningState.settings.algorithm == 1: VerticalLayout {
-        spacing: 10px;
-
-        HorizontalLayout {
-            spacing: 12px;
-            alignment: start;
-            FormLabel {
-                text: "K (neighbors)";
-            }
-
-            SpinBox {
-                width: root.field-w;
-                minimum: 1;
-                maximum: 200;
-                value <=> AiLearningState.settings.knn_k;
-            }
+    // -- k-nearest neighbours --
+    if root.algorithm == 1: SettingRow {
+        label: "Neighbours (k)";
+        value: AiLearningState.settings.knn_k;
+        min: 1;
+        max: 200;
+        changed(v) => {
+            AiLearningState.settings.knn_k = root.int-of(v, AiLearningState.settings.knn_k);
         }
-
-        HorizontalLayout {
-            spacing: 12px;
-            alignment: start;
-            FormLabel {
-                text: "Distance metric";
-            }
-
-            distance-combo := ComboBox {
-                width: root.field-w;
-                model: ["Euclidean", "Manhattan", "Minkowski", "Cosine", "Hamming"];
-                current-index <=> AiLearningState.settings.knn_distance;
-            }
-        }
-
-        // Only Minkowski takes an order parameter - the other
-        // four metrics are parameterless.
-        if distance-combo.current-index == 2: HorizontalLayout {
-            spacing: 12px;
-            alignment: start;
-            FormLabel {
-                text: "Minkowski order (p)";
-            }
-
-            SpinBox {
-                width: root.field-w;
-                minimum: 1;
-                maximum: 100;
-                value <=> AiLearningState.settings.knn_minkowski_p;
-            }
-        }
-
-        HorizontalLayout {
-            spacing: 12px;
-            alignment: start;
-            FormLabel {
-                text: "Search algorithm";
-            }
-
-            ComboBox {
-                width: root.field-w;
-                model: ["Linear Search", "Cover Tree"];
-                current-index <=> AiLearningState.settings.knn_search_algorithm;
-            }
-        }
-
-        HorizontalLayout {
-            spacing: 12px;
-            alignment: start;
-            FormLabel {
-                text: "Vote weighting";
-            }
-
-            ComboBox {
-                width: root.field-w;
-                model: ["Uniform", "Distance-weighted"];
-                current-index <=> AiLearningState.settings.knn_weight;
-            }
+    }
+    if root.algorithm == 1: InkCheckbox {
+        text: "Weight by distance – closer examples count more";
+        checked: AiLearningState.settings.knn_weight == 1;
+        toggled(on) => {
+            AiLearningState.settings.knn_weight = on ? 1 : 0;
         }
     }
 
-    // Neural Network (MLP)
-    if AiLearningState.settings.algorithm == 2: VerticalLayout {
+    // -- MLP --
+    if root.algorithm == 2: HorizontalLayout {
         spacing: 10px;
-
-        HorizontalLayout {
-            spacing: 12px;
-            alignment: start;
-            FormLabel {
-                text: "Hidden layers";
-            }
-
-            LineEdit {
-                width: root.field-w;
-                placeholder-text: "e.g. 64, 32";
-                text <=> AiLearningState.settings.mlp_hidden_layers;
-            }
+        TrainLabel {
+            text: "Hidden layers";
         }
-
-        HorizontalLayout {
-            spacing: 12px;
-            alignment: start;
-            FormLabel {
-                text: "Activation";
-            }
-
-            ComboBox {
-                width: root.field-w;
-                model: ["ReLU", "Sigmoid", "Tanh"];
-                current-index <=> AiLearningState.settings.mlp_activation;
-            }
+        InkTextField {
+            width: 150px;
+            label: "Hidden layers";
+            placeholder: "e.g. 64, 32";
+            text <=> AiLearningState.settings.mlp_hidden_layers;
         }
-
-        HorizontalLayout {
-            spacing: 12px;
-            alignment: start;
-            FormLabel {
-                text: "Max iterations";
-            }
-
-            SpinBox {
-                width: root.field-w;
-                minimum: 1;
-                maximum: 100000;
-                value <=> AiLearningState.settings.mlp_max_iterations;
-            }
+        Text {
+            horizontal-stretch: 1;
+            text: "neurons per layer, comma-separated";
+            font-size: Ink.fs-secondary;
+            color: Ink.text-mute;
+            vertical-alignment: center;
+            wrap: word-wrap;
         }
-
-        HorizontalLayout {
-            spacing: 12px;
-            alignment: start;
-            FormLabel {
-                text: "Epsilon";
-            }
-
-            LineEdit {
-                width: root.field-w;
-                text: AiLearningState.settings.mlp_epsilon;
-                edited(v) => {
-                    AiLearningState.settings.mlp_epsilon = v.to-float();
-                }
-            }
+    }
+    if root.algorithm == 2: SettingRow {
+        label: "Epochs";
+        value: AiLearningState.settings.mlp_max_iterations;
+        min: 1;
+        max: 100000;
+        step: 50;
+        changed(v) => {
+            AiLearningState.settings.mlp_max_iterations = root.int-of(v, AiLearningState.settings.mlp_max_iterations);
         }
-
-        HorizontalLayout {
-            spacing: 12px;
-            alignment: start;
-            FormLabel {
-                text: "Learning rate";
-            }
-
-            LineEdit {
-                width: root.field-w;
-                text: AiLearningState.settings.mlp_learning_rate;
-                edited(v) => {
+    }
+    if root.algorithm == 2: HorizontalLayout {
+        spacing: 10px;
+        TrainLabel {
+            text: "Learning rate";
+        }
+        InkTextField {
+            width: 150px;
+            label: "Learning rate";
+            mono: true;
+            text: AiLearningState.settings.mlp_learning_rate;
+            edited(v) => {
+                if v.is-float() && v.to-float() > 0 {
                     AiLearningState.settings.mlp_learning_rate = v.to-float();
                 }
             }
         }
+        Text {
+            horizontal-stretch: 1;
+            text: "how big each step is";
+            font-size: Ink.fs-secondary;
+            color: Ink.text-mute;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+    }
 
-        HorizontalLayout {
-            spacing: 12px;
-            alignment: start;
-            FormLabel {
-                text: "Batch size";
-            }
-
-            SpinBox {
-                width: root.field-w;
-                minimum: 1;
-                maximum: 10000;
-                value <=> AiLearningState.settings.mlp_batch_size;
+    // -- Every model --
+    SettingRow {
+        label: "Held back";
+        value: round(AiLearningState.settings.validation_split * 100);
+        min: 0;
+        max: 50;
+        step: 5;
+        unit: "%";
+        hint: AiLearningState.settings.validation_split > 0
+            ? "of the examples, never trained on – gives the accuracy"
+            : "no check: no accuracy";
+        changed(v) => {
+            if v.is-float() {
+                AiLearningState.settings.validation_split = clamp(v.to-float(), 0, 50) / 100;
             }
         }
-
-        HorizontalLayout {
-            spacing: 12px;
-            alignment: start;
-            FormLabel {
-                text: "Random seed";
+    }
+    SettingRow {
+        label: "Seed";
+        value: root.algorithm == 0 ? AiLearningState.settings.rf_seed
+            : root.algorithm == 1 ? AiLearningState.settings.knn_seed
+            : AiLearningState.settings.mlp_seed;
+        min: 0;
+        max: 999999;
+        hint: root.algorithm == 1 ? "picks what is held back" : "the same seed, the same model";
+        changed(v) => {
+            if root.algorithm == 0 {
+                AiLearningState.settings.rf_seed = root.int-of(v, AiLearningState.settings.rf_seed);
+            } else if root.algorithm == 1 {
+                AiLearningState.settings.knn_seed = root.int-of(v, AiLearningState.settings.knn_seed);
+            } else {
+                AiLearningState.settings.mlp_seed = root.int-of(v, AiLearningState.settings.mlp_seed);
             }
+        }
+    }
 
-            SpinBox {
-                width: root.field-w;
-                minimum: 0;
-                maximum: 999999;
-                value <=> AiLearningState.settings.mlp_seed;
+    HorizontalLayout {
+        alignment: start;
+        TrainLink {
+            text: root.more ? "‹ Fewer settings" : "More model settings ›";
+            clicked => {
+                root.more = !root.more;
             }
+        }
+    }
+
+    // -- More: random forest --
+    if root.more && root.algorithm == 0: SettingRow {
+        label: "Max tree depth";
+        value: AiLearningState.settings.rf_max_depth;
+        min: 0;
+        max: 200;
+        hint: "0 = no limit";
+        changed(v) => {
+            AiLearningState.settings.rf_max_depth = root.int-of(v, AiLearningState.settings.rf_max_depth);
+        }
+    }
+    if root.more && root.algorithm == 0: SettingRow {
+        label: "Min samples split";
+        value: AiLearningState.settings.rf_min_samples_split;
+        min: 2;
+        max: 1000;
+        changed(v) => {
+            AiLearningState.settings.rf_min_samples_split = root.int-of(v, AiLearningState.settings.rf_min_samples_split);
+        }
+    }
+    if root.more && root.algorithm == 0: SettingRow {
+        label: "Min samples leaf";
+        value: AiLearningState.settings.rf_min_samples_leaf;
+        min: 1;
+        max: 1000;
+        changed(v) => {
+            AiLearningState.settings.rf_min_samples_leaf = root.int-of(v, AiLearningState.settings.rf_min_samples_leaf);
+        }
+    }
+    if root.more && root.algorithm == 0: ChoiceRow {
+        label: "Split criterion";
+        model: ["Gini", "Entropy"];
+        selected: AiLearningState.settings.rf_criterion;
+        picked(i) => {
+            AiLearningState.settings.rf_criterion = i;
+        }
+    }
+    if root.more && root.algorithm == 0: SettingRow {
+        label: "Features per split";
+        value: AiLearningState.settings.rf_max_features;
+        min: 0;
+        max: 1000;
+        hint: "0 = auto";
+        changed(v) => {
+            AiLearningState.settings.rf_max_features = root.int-of(v, AiLearningState.settings.rf_max_features);
+        }
+    }
+
+    // -- More: k-nearest neighbours --
+    if root.more && root.algorithm == 1: ChoiceRow {
+        label: "Distance";
+        model: ["Euclidean", "Manhattan", "Minkowski", "Cosine", "Hamming"];
+        selected: AiLearningState.settings.knn_distance;
+        picked(i) => {
+            AiLearningState.settings.knn_distance = i;
+        }
+    }
+    // Only Minkowski has an order.
+    if root.more && root.algorithm == 1 && AiLearningState.settings.knn_distance == 2: SettingRow {
+        label: "Minkowski order";
+        value: AiLearningState.settings.knn_minkowski_p;
+        min: 1;
+        max: 100;
+        changed(v) => {
+            AiLearningState.settings.knn_minkowski_p = root.int-of(v, AiLearningState.settings.knn_minkowski_p);
+        }
+    }
+    if root.more && root.algorithm == 1: ChoiceRow {
+        label: "Search";
+        model: ["Linear search", "Cover tree"];
+        selected: AiLearningState.settings.knn_search_algorithm;
+        picked(i) => {
+            AiLearningState.settings.knn_search_algorithm = i;
+        }
+    }
+
+    // -- More: MLP --
+    if root.more && root.algorithm == 2: ChoiceRow {
+        label: "Activation";
+        model: ["ReLU", "Sigmoid", "Tanh"];
+        selected: AiLearningState.settings.mlp_activation;
+        picked(i) => {
+            AiLearningState.settings.mlp_activation = i;
+        }
+    }
+    if root.more && root.algorithm == 2: HorizontalLayout {
+        spacing: 10px;
+        TrainLabel {
+            text: "Epsilon";
+        }
+        InkTextField {
+            width: 150px;
+            label: "Epsilon";
+            mono: true;
+            text: AiLearningState.settings.mlp_epsilon;
+            edited(v) => {
+                if v.is-float() && v.to-float() > 0 {
+                    AiLearningState.settings.mlp_epsilon = v.to-float();
+                }
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: "Adam's guard against dividing by 0";
+            font-size: Ink.fs-secondary;
+            color: Ink.text-mute;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+    if root.more && root.algorithm == 2: SettingRow {
+        label: "Batch size";
+        value: AiLearningState.settings.mlp_batch_size;
+        min: 1;
+        max: 10000;
+        changed(v) => {
+            AiLearningState.settings.mlp_batch_size = root.int-of(v, AiLearningState.settings.mlp_batch_size);
         }
     }
 }

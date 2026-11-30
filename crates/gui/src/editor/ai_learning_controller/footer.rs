@@ -62,7 +62,8 @@ pub(super) fn model_file_summary(settings: &AiLearningSettings) -> String {
             format!("MLP · {}", layers.join(", "))
         }
     };
-    let plural = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    let plural =
+        |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     let (classes, features) = match &settings.classifier {
         AiLearningClassifierSettings::Pixel {
             feature_spec,
@@ -85,7 +86,10 @@ pub(super) fn model_file_summary(settings: &AiLearningSettings) -> String {
             plural(feature_spec.metrics.len(), "feature", "features"),
         ),
     };
-    format!("{model} · {} · {features}", plural(classes, "class", "classes"))
+    format!(
+        "{model} · {} · {features}",
+        plural(classes, "class", "classes")
+    )
 }
 
 impl AiLearningController {
@@ -113,9 +117,8 @@ impl AiLearningController {
             .current_project
             .as_ref()
             .and_then(|p| p.parent().map(PathBuf::from));
-        let path = project_dir.and_then(|dir| {
-            output_path(&dir, settings.mode == 2, settings.model_name.as_str())
-        });
+        let path = project_dir
+            .and_then(|dir| output_path(&dir, settings.mode == 2, settings.model_name.as_str()));
         let Some(path) = path else {
             // No project saved yet, or no name: nothing to replace.
             NAME_CHECK.fetch_add(1, Ordering::Relaxed);

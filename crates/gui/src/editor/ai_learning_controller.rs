@@ -14,8 +14,8 @@ use crate::editor::ai_learning_features::{
 };
 use crate::{
     AiLearningState, AiTrainingSettingsSlint, AppWindow, BrightnessRowSlint, ChannelChipSlint,
-    ChannelState, ClassSelectionRowSlint, DialogType, FeatureGridRowSlint, GlobalAppState,
-    ToggleRowSlint, TrainingObjectRowSlint,
+    ChannelState, ClassSelectionRowSlint, DialogType, FeatureChipRowSlint, FeatureChipSlint,
+    FeatureGridRowSlint, GlobalAppState, ToggleRowSlint, TrainingObjectRowSlint,
 };
 use evanalyzer_app::jobs::CancelHandle;
 use evanalyzer_app::project::ImageEntryExt;
@@ -57,6 +57,9 @@ const FEW_EXAMPLES: i32 = 5;
 /// The feature tables the panel shows, kept here (Slint gets copies).
 struct Features {
     pixel: PixelFeatureTable,
+    /// The preset the pixel table was started from: its changes count
+    /// against it, Reset goes back to it.
+    pixel_base: Preset,
     /// (channel name, read by the pixel classifier).
     channels: Vec<(String, bool)>,
     object: ObjectFeatureTable,
@@ -99,6 +102,7 @@ impl AiLearningController {
             gpu_looked_up: std::sync::atomic::AtomicBool::new(false),
             features: std::sync::Mutex::new(Features {
                 pixel: PixelFeatureTable::preset(Preset::Recommended),
+                pixel_base: Preset::Recommended,
                 channels: Vec::new(),
                 object: ObjectFeatureTable::preset(Preset::Recommended, 0),
                 object_preset: Some(Preset::Recommended),
@@ -181,7 +185,10 @@ impl AiLearningController {
         ui.global::<AiLearningState>()
             .on_apply_pixel_preset(move |i| {
                 if let Some(preset) = preset_of(i) {
-                    manager.edit_features(|f| f.pixel = PixelFeatureTable::preset(preset));
+                    manager.edit_features(|f| {
+                        f.pixel = PixelFeatureTable::preset(preset);
+                        f.pixel_base = preset;
+                    });
                 }
             });
         let manager = self.clone();
@@ -332,18 +339,22 @@ impl AiLearningController {
     /// the feature count.
     fn push_features_to_slint(self: &Arc<Self>) {
         // Plain copies over to the UI thread (Slint models aren't `Send`).
-        let (pixel, channels, object, object_preset) = {
+        let (pixel, pixel_base, channels, object, object_preset) = {
             let f = self.features.lock().expect("Poisoned");
             let object_preset = f
                 .object_preset
                 .or_else(|| f.object.matches(f.channels.len()));
             (
                 f.pixel.clone(),
+                f.pixel_base,
                 f.channels.clone(),
                 f.object.clone(),
                 object_preset,
             )
         };
+        let (pixel_changed, pixel_changes) =
+            pixel.changes_from(&PixelFeatureTable::preset(pixel_base));
+        let pixel_chips = pixel.chips();
         let ui_weak = self.ui.clone();
         if let Err(e) = crate::helper::ui_thread::invoke_from_event_loop(move || {
             let Some(ui) = ui_weak.upgrade() else {
@@ -375,22 +386,42 @@ impl AiLearningController {
                 .rows
                 .iter()
                 .zip(PIXEL_FEATURES.iter())
+                .zip(&pixel_changed)
                 .map(
-                    |(row, (label, hint, has_raw, options))| FeatureGridRowSlint {
-                        label: (*label).into(),
-                        hint: (*hint).into(),
-                        has_raw: *has_raw,
-                        raw: row.raw,
-                        cells: ModelRc::new(VecModel::from(row.cells.clone())),
-                        options: ModelRc::new(VecModel::from(
-                            options
-                                .iter()
-                                .map(|o| slint::SharedString::from(*o))
-                                .collect::<Vec<_>>(),
-                        )),
-                        option: row.option as i32,
+                    |((row, (label, hint, has_raw, options)), (raw_changed, changed))| {
+                        FeatureGridRowSlint {
+                            label: (*label).into(),
+                            hint: (*hint).into(),
+                            has_raw: *has_raw,
+                            raw: row.raw,
+                            cells: ModelRc::new(VecModel::from(row.cells.clone())),
+                            options: ModelRc::new(VecModel::from(
+                                options
+                                    .iter()
+                                    .map(|o| slint::SharedString::from(*o))
+                                    .collect::<Vec<_>>(),
+                            )),
+                            option: row.option as i32,
+                            raw_changed: *raw_changed,
+                            changed: ModelRc::new(VecModel::from(changed.clone())),
+                        }
                     },
                 )
+                .collect();
+            let rows = chip_rows(&pixel_chips);
+            let mut feature_chips: Vec<Vec<FeatureChipSlint>> =
+                vec![Vec::new(); rows.last().map_or(0, |r| r + 1)];
+            for ((name, detail), row) in pixel_chips.iter().zip(&rows) {
+                feature_chips[*row].push(FeatureChipSlint {
+                    name: name.clone().into(),
+                    detail: detail.clone().into(),
+                });
+            }
+            let feature_chips: Vec<FeatureChipRowSlint> = feature_chips
+                .into_iter()
+                .map(|chips| FeatureChipRowSlint {
+                    chips: ModelRc::new(VecModel::from(chips)),
+                })
                 .collect();
             let sizes: Vec<slint::SharedString> =
                 pixel.sizes.iter().map(|s| size_label(*s).into()).collect();
@@ -413,18 +444,20 @@ impl AiLearningController {
                 .collect();
             let selected = channels.iter().filter(|c| c.1).count();
             let per_channel = pixel.count();
-            let count = if state.get_settings().mode == 0 && rgb && selected == 1 {
-                // Each feature on red, green and blue.
-                format!("{per_channel} × 3 colours = {}", per_channel * 3)
-            } else if state.get_settings().mode == 0 {
-                format!("{per_channel} × {selected} ch = {}", per_channel * selected)
+            let count = if state.get_settings().mode == 0 {
+                // A colour image: each feature on red, green and blue.
+                let channels = if rgb && selected == 1 { 3 } else { selected };
+                format!("{} per pixel", per_channel * channels)
             } else {
-                object.count().to_string()
+                format!("{} per object", object.count())
             };
             state.set_pixel_channels(ModelRc::new(VecModel::from(chips)));
             state.set_feature_sizes(ModelRc::new(VecModel::from(sizes)));
             state.set_feature_grid(ModelRc::new(VecModel::from(grid)));
             state.set_pixel_preset(preset_index(pixel.matches()));
+            state.set_pixel_base_preset(preset_index(Some(pixel_base)));
+            state.set_pixel_changes(pixel_changes as i32);
+            state.set_pixel_chips(ModelRc::new(VecModel::from(feature_chips)));
             state.set_shape_metrics(ModelRc::new(VecModel::from(shape)));
             state.set_brightness_rows(ModelRc::new(VecModel::from(brightness)));
             state.set_object_preset(preset_index(object_preset));
@@ -637,11 +670,17 @@ impl AiLearningController {
         apply_loaded_backend_settings(&mut settings, &loaded.backend);
 
         match &loaded.classifier {
-            AiLearningClassifierSettings::Pixel { feature_spec, .. } => {
+            AiLearningClassifierSettings::Pixel {
+                feature_spec,
+                class_labels,
+                ..
+            } => {
                 settings.mode = 0;
                 let table = PixelFeatureTable::from_recipe(&feature_spec.channels);
                 let mut f = self.features.lock().expect("Poisoned");
                 if let Some(table) = table {
+                    // Its changes count against the preset it is closest to.
+                    f.pixel_base = table.matches().unwrap_or(Preset::Recommended);
                     f.pixel = table;
                 } else {
                     warn!(
@@ -654,6 +693,14 @@ impl AiLearningController {
                         channel.1 = feature_spec.image_channels.contains(&(i as i32));
                     }
                 }
+                drop(f);
+                self.tick_classes(
+                    &state,
+                    &class_labels
+                        .iter()
+                        .map(|l| ObjectClass::from_segmentation_class(l.class))
+                        .collect::<Vec<_>>(),
+                );
             }
             AiLearningClassifierSettings::Object {
                 feature_spec,
@@ -668,18 +715,10 @@ impl AiLearningController {
                     f.object_preset = None;
                 }
                 settings.ring_width = feature_spec.ring_width as i32;
-
-                let project = self.app_state.get_project();
-                let classes = project.classification.classes().clone();
-                drop(project);
-                let mut class_rows: Vec<ClassSelectionRowSlint> =
-                    state.get_class_selection().iter().collect();
-                for row in &mut class_rows {
-                    let class_id = classes.get(row.class_index as usize).map(|c| c.global());
-                    row.selected =
-                        class_id.is_some_and(|id| class_labels.iter().any(|l| l.class == id));
-                }
-                state.set_class_selection(ModelRc::new(VecModel::from(class_rows)));
+                self.tick_classes(
+                    &state,
+                    &class_labels.iter().map(|l| l.class).collect::<Vec<_>>(),
+                );
             }
         }
 
@@ -689,6 +728,25 @@ impl AiLearningController {
         // would replace it.
         self.set_training_status("", false);
         self.refresh_name_warning();
+    }
+
+    /// Ticks exactly the project's classes in `classes` (a loaded model's).
+    fn tick_classes(&self, state: &AiLearningState<'_>, classes: &[ObjectClass]) {
+        let project_classes = self
+            .app_state
+            .get_project()
+            .classification
+            .classes()
+            .clone();
+        let mut class_rows: Vec<ClassSelectionRowSlint> =
+            state.get_class_selection().iter().collect();
+        for row in &mut class_rows {
+            let class_id = project_classes
+                .get(row.class_index as usize)
+                .map(|c| c.global());
+            row.selected = class_id.is_some_and(|id| classes.contains(&id));
+        }
+        state.set_class_selection(ModelRc::new(VecModel::from(class_rows)));
     }
 
     // -- Training entry point ------------------------------------------------
@@ -787,6 +845,14 @@ impl AiLearningController {
             // Not read: the features name their channels.
             channel: image_channels.first().copied().unwrap_or(0),
             z_stack_handling,
+            held_back: settings.validation_split.clamp(0.0, 0.9),
+            // The model's seed also picks what is held back.
+            held_back_seed: match settings.algorithm {
+                0 => settings.rf_seed,
+                1 => settings.knn_seed,
+                _ => settings.mlp_seed,
+            }
+            .max(0) as u64,
         };
 
         let Some(images) = self.chosen_images() else {
@@ -827,9 +893,11 @@ impl AiLearningController {
             // `describe_training_progress`'s doc comment for why `Finished`
             // doesn't update the live banner itself.
             let mut stats: Option<evanalyzer_cfg::core_types::TrainingStats> = None;
+            let mut check: Option<evanalyzer_cfg::core_types::ClassifierCheck> = None;
             for event in training.events() {
-                if let TrainingProgressEvent::Finished { stats: s } = event {
+                if let TrainingProgressEvent::Finished { stats: s, check: c } = event {
                     stats = Some(s);
+                    check = c;
                     continue;
                 }
                 if let Some(line) = describe_training_progress(&event) {
@@ -841,10 +909,15 @@ impl AiLearningController {
 
             let (message, is_error) = match result {
                 Ok(classifier) => {
-                    let stats_line = stats
+                    let mut stats_line = stats
                         .as_ref()
                         .map(evanalyzer_app::training::describe_training_stats)
                         .unwrap_or_default();
+                    if let Some(check) = &check {
+                        stats_line.push(' ');
+                        stats_line
+                            .push_str(&describe_check(check, &class_names(&classifier_settings)));
+                    }
                     match evanalyzer_app::ai::learning::save_trained_model(
                         manager.app_state.backend().files(),
                         &classifier,
@@ -1062,16 +1135,14 @@ impl AiLearningController {
             };
             let project = app_state.get_project();
             let used = evanalyzer_app::ai::learning::used_object_classes(&project.settings);
-            // Hand-drawn objects per class on the images a training learns
-            // from, and how many of those images have any.
-            let mut counts: std::collections::HashMap<_, i32> = std::collections::HashMap::new();
-            let mut annotated_images = 0;
-            let mut examples = 0;
-            let mut current_annotated = false;
+            // Hand-drawn objects (and their pixels) per class on the images
+            // a training learns from - the ones it uses (not left out).
+            let mut counts: std::collections::HashMap<_, (i32, i32)> =
+                std::collections::HashMap::new();
             let current = project.get_current_rel_image_path_cloned();
             let chosen = training_images::chosen_images(
                 ui.global::<AiLearningState>().get_only_this_image(),
-                current.clone(),
+                current,
             );
             for (path, image) in project.images.list.iter() {
                 // Only what a training learns from.
@@ -1079,20 +1150,17 @@ impl AiLearningController {
                 {
                     continue;
                 }
-                let mut any = false;
                 for series in image.series.values() {
-                    for object in &series.objects {
+                    for object in series.objects.iter().filter(|o| !o.exclude_from_training) {
                         for class in &object.object_class {
-                            *counts.entry(*class).or_default() += 1;
-                            any = true;
+                            let (objects, pixels) = counts.entry(*class).or_default();
+                            *objects += 1;
+                            *pixels =
+                                pixels.saturating_add(object.area.min(i32::MAX as usize) as i32);
                         }
-                        examples += i32::from(!object.object_class.is_empty());
                     }
                 }
-                annotated_images += i32::from(any);
-                current_annotated |= any && current.as_ref() == Some(path);
             }
-            let summary = examples_summary(annotated_images, current_annotated, examples);
             // Ticked by the user, by class name (kept on a refresh).
             let ticked: Option<std::collections::HashSet<slint::SharedString>> = keep.then(|| {
                 ui.global::<AiLearningState>()
@@ -1115,17 +1183,14 @@ impl AiLearningController {
                         None => used.contains(&c.global()),
                     },
                     color: slint::Color::from_argb_encoded(c.color | 0xff00_0000),
-                    count: counts.get(&c.global()).copied().unwrap_or(0),
+                    count: counts.get(&c.global()).map_or(0, |c| c.0),
+                    pixels: counts.get(&c.global()).map_or(0, |c| c.1),
                 })
                 .collect();
             drop(project);
             let state = ui.global::<AiLearningState>();
-            let (text, tone) = readiness(&rows, annotated_images);
             state.set_class_selection(ModelRc::new(VecModel::from(rows)));
-            state.set_annotated_image_count(annotated_images);
-            state.set_examples_summary(summary.into());
-            state.set_readiness_text(text.into());
-            state.set_readiness_tone(tone);
+            show_readiness(&state);
         }) {
             warn!(
                 "Failed to sync AI classifier class selection to Slint: {}",
@@ -1143,10 +1208,7 @@ impl AiLearningController {
                 return;
             };
             let state = ui.global::<AiLearningState>();
-            let rows: Vec<ClassSelectionRowSlint> = state.get_class_selection().iter().collect();
-            let (text, tone) = readiness(&rows, state.get_annotated_image_count());
-            state.set_readiness_text(text.into());
-            state.set_readiness_tone(tone);
+            show_readiness(&state);
             // Pixel or object classifier: the feature count says which.
             manager.push_features_to_slint();
             // The Deep-Learning tab has its own.
@@ -1250,61 +1312,193 @@ fn preset_index(preset: Option<Preset>) -> i32 {
     }
 }
 
-/// "This image + 2 more · 94": where the examples come from.
-fn examples_summary(images: i32, current: bool, examples: i32) -> String {
-    match (images, current) {
-        (0, _) => "none yet".into(),
-        (1, true) => format!("This image · {examples}"),
-        (n, true) => format!("This image + {} more · {examples}", n - 1),
-        (n, false) => format!("{n} image{} · {examples}", if n == 1 { "" } else { "s" }),
-    }
+/// The width of a section's content, px (the dialog less its margins).
+const SECTION_WIDTH: usize = 420;
+
+/// The row each feature chip goes in, so they wrap like words: the width
+/// estimated from the characters (Slint has no wrapping layout).
+fn chip_rows(chips: &[(String, String)]) -> Vec<usize> {
+    const PADDING: usize = 16;
+    const GAP: usize = 6;
+    // Letters are wider than digits and spaces.
+    let text_w = |text: &str| -> usize {
+        text.chars()
+            .map(|c| if c.is_ascii_digit() || c == ' ' { 5 } else { 7 })
+            .sum()
+    };
+    let mut row = 0;
+    let mut used = 0;
+    chips
+        .iter()
+        .map(|(name, detail)| {
+            let detail_w = if detail.is_empty() {
+                0
+            } else {
+                5 + text_w(detail)
+            };
+            let width = PADDING + text_w(name) + detail_w;
+            if used > 0 && used + GAP + width > SECTION_WIDTH {
+                row += 1;
+                used = 0;
+            }
+            used += if used == 0 { width } else { GAP + width };
+            row
+        })
+        .collect()
 }
 
-/// The footer's hint for the ticked classes: (text, tone - 0 can't train
-/// yet, 1 trains but weak, 2 ready).
-fn readiness(rows: &[ClassSelectionRowSlint], images: i32) -> (String, i32) {
-    if images == 0 {
-        return (
-            "Not yet: no examples on the images to train on – mark images for training in the \
-             images list and draw examples on them."
-                .into(),
-            0,
-        );
-    }
+/// The classifier tabs' readiness, from the class list and the model, into
+/// the footer and LEARN FROM.
+fn show_readiness(state: &AiLearningState<'_>) {
+    let rows: Vec<ClassSelectionRowSlint> = state.get_class_selection().iter().collect();
+    let settings = state.get_settings();
+    let ready = readiness(&rows, settings.mode == 0, settings.algorithm);
+    state.set_readiness_text(ready.text.into());
+    state.set_readiness_tone(ready.tone);
+    state.set_learn_count(ready.count.into());
+    state.set_learn_problem(ready.problem);
+    state.set_learn_note(ready.note.into());
+    state.set_learn_empty(ready.empty);
+}
+
+/// Below this many examples (pixels, objects) an MLP is warned about: it
+/// may learn them by heart.
+const MLP_FEW_PIXELS: i32 = 5000;
+const MLP_FEW_OBJECTS: i32 = 200;
+/// A class with this many times fewer examples than another is warned
+/// about: the model leans to the bigger one.
+const UNEVEN: i32 = 4;
+
+/// Whether the classifier tabs can train, and what to tell where: the
+/// footer's status, the LEARN FROM count (red with `problem`) and the note
+/// under the class list at the place to fix it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(super) struct Readiness {
+    pub text: String,
+    /// 0 can't train yet, 1 trains but weak, 2 ready.
+    pub tone: i32,
+    pub count: String,
+    pub problem: bool,
+    pub note: String,
+    /// No examples at all: the class list shows how to start instead.
+    pub empty: bool,
+}
+
+/// [`Readiness`] for the ticked classes: by marked pixels (`pixels`, the
+/// pixel classifier) or objects (`count`), `algorithm` 0 random forest,
+/// 1 k-NN, 2 MLP.
+fn readiness(rows: &[ClassSelectionRowSlint], pixels: bool, algorithm: i32) -> Readiness {
+    let amount = |r: &ClassSelectionRowSlint| if pixels { r.pixels } else { r.count };
+    let plural = |n: usize| if n == 1 { "class" } else { "classes" };
     let ticked: Vec<&ClassSelectionRowSlint> = rows.iter().filter(|r| r.selected).collect();
-    let with_examples = ticked.iter().filter(|r| r.count > 0).count();
-    if with_examples < 2 {
-        return (
-            "Not yet: draw examples of at least 2 classes (and tick them).".into(),
-            0,
-        );
+    let with: Vec<&&ClassSelectionRowSlint> = ticked.iter().filter(|r| amount(r) > 0).collect();
+    let total: i32 = with.iter().map(|r| amount(r)).sum();
+    if rows.iter().all(|r| amount(r) == 0) {
+        // The class list shows how to start.
+        return Readiness {
+            text: if pixels {
+                "Not ready – draw examples of at least 2 classes.".into()
+            } else {
+                "Not ready – give objects of at least 2 classes a class.".into()
+            },
+            tone: 0,
+            count: if pixels {
+                "nothing drawn yet"
+            } else {
+                "none given yet"
+            }
+            .into(),
+            problem: false,
+            note: String::new(),
+            empty: true,
+        };
     }
-    if let Some(empty) = ticked.iter().find(|r| r.count == 0) {
-        return (
-            format!("{} has no examples - draw some or untick it.", empty.name),
-            1,
-        );
-    }
-    if let Some(few) = ticked.iter().find(|r| r.count < FEW_EXAMPLES) {
-        return (
+    let empty = ticked.iter().find(|r| amount(r) == 0);
+    let empty_note = |name: &str| {
+        if pixels {
             format!(
-                "{} has {} example{} - it trains, but draw ~{FEW_EXAMPLES} or more for a steadier model.",
-                few.name,
-                few.count,
-                if few.count == 1 { "" } else { "s" }
-            ),
-            1,
+                "{name} is ticked but has no marked pixels. Draw some with the {name} brush, or untick it."
+            )
+        } else {
+            format!(
+                "{name} is ticked but no object has it. Give some objects the class, or untick it."
+            )
+        }
+    };
+    if with.len() < 2 {
+        return Readiness {
+            text: "Not ready – a classifier needs 2 classes with examples.".into(),
+            tone: 0,
+            count: format!("{} {} with examples", with.len(), plural(with.len())),
+            problem: true,
+            note: match empty {
+                Some(empty) => empty_note(&empty.name),
+                None if pixels => {
+                    "Draw examples of a second class – a classifier needs at least 2.".into()
+                }
+                None => {
+                    "Give objects of a second class a class – a classifier needs at least 2.".into()
+                }
+            },
+            empty: false,
+        };
+    }
+    if let Some(empty) = empty {
+        return Readiness {
+            text: format!("Not ready – {} is ticked but has no examples.", empty.name),
+            tone: 0,
+            count: format!("{} of {} classes with examples", with.len(), ticked.len()),
+            problem: true,
+            note: empty_note(&empty.name),
+            empty: false,
+        };
+    }
+    let unit = if pixels { "px" } else { "objects" };
+    let mut ready = Readiness {
+        text: if pixels {
+            format!("Ready – {} classes, {total} marked pixels.", with.len())
+        } else {
+            format!("Ready – {} classes, {total} objects.", with.len())
+        },
+        tone: 2,
+        count: format!("{} classes · {total} {unit}", with.len()),
+        problem: false,
+        note: String::new(),
+        empty: false,
+    };
+    let few = if pixels {
+        MLP_FEW_PIXELS
+    } else {
+        MLP_FEW_OBJECTS
+    };
+    let smallest = with.iter().min_by_key(|r| amount(r));
+    let largest = with.iter().max_by_key(|r| amount(r));
+    if algorithm == 2 && total < few {
+        ready.tone = 1;
+        ready.text = format!(
+            "Ready – an MLP on {total} {} may learn them by heart. Mark more, or use a random forest.",
+            if pixels { "pixels" } else { "objects" }
+        );
+    } else if let (Some(small), Some(large)) = (smallest, largest)
+        && amount(small) * UNEVEN <= amount(large)
+    {
+        ready.tone = 1;
+        ready.text = format!(
+            "Ready – {} has {}× fewer examples than {}. Mark more of it for a steadier model.",
+            small.name,
+            amount(large) / amount(small).max(1),
+            large.name
+        );
+    } else if !pixels && let Some(few) = with.iter().find(|r| r.count < FEW_EXAMPLES) {
+        ready.tone = 1;
+        ready.text = format!(
+            "Ready – {} has {} example{}: it trains, but give ~{FEW_EXAMPLES} or more a class for a steadier model.",
+            few.name,
+            few.count,
+            if few.count == 1 { "" } else { "s" }
         );
     }
-    let examples: i32 = ticked.iter().map(|r| r.count).sum();
-    (
-        format!(
-            "Ready: {} classes, {examples} examples from {images} image{}.",
-            ticked.len(),
-            if images == 1 { "" } else { "s" }
-        ),
-        2,
-    )
+    ready
 }
 
 fn push_object_rows(
@@ -1589,11 +1783,45 @@ fn describe_training_progress(event: &TrainingProgressEvent) -> Option<String> {
             info!("{line}");
             Some(line)
         }
-        TrainingProgressEvent::Finished { stats } => {
-            info!("Training finished: {stats:?}");
+        TrainingProgressEvent::Finished { stats, check } => {
+            info!("Training finished: {stats:?}, check {check:?}");
             None
         }
     }
+}
+
+/// The classes of a classifier, in its order (the check's).
+fn class_names(classifier: &AiLearningClassifierSettings) -> Vec<String> {
+    match classifier {
+        AiLearningClassifierSettings::Pixel { class_labels, .. } => {
+            class_labels.iter().map(|l| l.name.clone()).collect()
+        }
+        AiLearningClassifierSettings::Object { class_labels, .. } => {
+            class_labels.iter().map(|l| l.name.clone()).collect()
+        }
+    }
+}
+
+/// The check on the held-back examples in a sentence: "0.95 right on the
+/// held back (Background 0.97 · Nucleus 0.92)."
+fn describe_check(check: &evanalyzer_cfg::core_types::ClassifierCheck, names: &[String]) -> String {
+    let Some(all) = check.accuracy() else {
+        return String::new();
+    };
+    let per_class: Vec<String> = check
+        .classes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, c)| {
+            let name = names.get(i).map(String::as_str).unwrap_or("?");
+            c.accuracy().map(|a| format!("{name} {a:.2}"))
+        })
+        .collect();
+    format!(
+        "{all:.2} right on the {} held back ({}).",
+        check.held_back(),
+        per_class.join(" · ")
+    )
 }
 
 #[cfg(test)]
@@ -2006,10 +2234,35 @@ mod tests {
         );
         assert!(
             line(TrainingProgressEvent::Finished {
-                stats: TrainingStats::Knn { k: 3, n_samples: 9 }
+                stats: TrainingStats::Knn { k: 3, n_samples: 9 },
+                check: None,
             })
             .is_none()
         );
+    }
+
+    #[test]
+    fn the_check_reads_as_one_sentence_per_class() {
+        use evanalyzer_cfg::core_types::{ClassCheck, ClassifierCheck};
+        let check = ClassifierCheck {
+            classes: vec![
+                ClassCheck {
+                    held_back: 100,
+                    right: 97,
+                    mistaken_for: Some(1),
+                },
+                ClassCheck {
+                    held_back: 50,
+                    right: 46,
+                    mistaken_for: Some(0),
+                },
+            ],
+        };
+        assert_eq!(
+            describe_check(&check, &["Background".into(), "Nucleus".into()]),
+            "0.95 right on the 150 held back (Background 0.97 · Nucleus 0.92)."
+        );
+        assert_eq!(describe_check(&ClassifierCheck::default(), &[]), "");
     }
 
     // -- dialog sync and training, with a window -----------------------------
@@ -2129,7 +2382,7 @@ mod tests {
         assert!(chips[0].selected);
         assert_eq!(s.get_feature_grid().row_count(), PIXEL_FEATURES.len());
         assert_eq!(s.get_pixel_preset(), 1, "recommended");
-        assert_eq!(s.get_feature_count(), "10 × 1 ch = 10");
+        assert_eq!(s.get_feature_count(), "10 per pixel");
         assert_eq!(s.get_shape_metrics().row_count(), SHAPE_METRICS.len());
         assert!(
             s.get_brightness_rows()
@@ -2137,7 +2390,7 @@ mod tests {
                 .all(|r| r.cells.row_count() == 1)
         );
         // The open image is marked for training, the other one not.
-        assert_eq!(s.get_images_summary(), "1 training");
+        assert_eq!(s.get_images_summary(), "Marked · 1 image");
         assert_eq!(s.get_training_objects().row_count(), 6);
         // Classes with labeled objects start checked.
         let selected: Vec<String> = s
@@ -2196,12 +2449,16 @@ mod tests {
         d.state().invoke_images_choice_changed();
         drain_ui_queue();
         assert_eq!(d.state().get_training_objects().row_count(), 7);
-        assert_eq!(d.state().get_images_summary(), "2 training");
+        assert_eq!(d.state().get_images_summary(), "Marked · 2 images");
         d.state().set_only_this_image(true);
         d.state().invoke_images_choice_changed();
         drain_ui_queue();
         assert_eq!(d.state().get_training_objects().row_count(), 6);
-        assert_eq!(d.state().get_images_summary(), "this image");
+        assert_eq!(
+            d.state().get_images_summary(),
+            "Marked · 2 images",
+            "the marked ones, whatever is picked"
+        );
         d.state().set_only_this_image(false);
         mark(None);
         d.state().invoke_images_choice_changed();
@@ -2337,20 +2594,43 @@ mod tests {
         let s = d.state();
         s.invoke_toggle_feature_cell(2, 0); // Gaussian gradient · 1 px off
         drain_ui_queue();
-        assert_eq!(s.get_feature_count(), "9 × 1 ch = 9");
+        assert_eq!(s.get_feature_count(), "9 per pixel");
         assert_eq!(s.get_pixel_preset(), -1, "edited: no preset");
+        // Custom: one change from Recommended, the cell in blue.
+        assert_eq!(s.get_pixel_base_preset(), 1);
+        assert_eq!(s.get_pixel_changes(), 1);
+        let edges = s.get_feature_grid().row_data(2).unwrap();
+        assert!(edges.changed.row_data(0).unwrap(), "1 px edges unticked");
+        assert!(!edges.changed.row_data(2).unwrap());
+        let chips: Vec<String> = s
+            .get_pixel_chips()
+            .iter()
+            .flat_map(|row| row.chips.iter().collect::<Vec<_>>())
+            .map(|c| format!("{} {}", c.name, c.detail).trim().to_string())
+            .collect();
+        assert!(chips.contains(&"Edges 4".to_string()), "{chips:?}");
         s.invoke_set_feature_option(6, 2); // Rank filter: min
         s.invoke_add_feature_size("3".into());
         drain_ui_queue();
         assert_eq!(s.get_feature_sizes().row_count(), 6);
         assert_eq!(s.get_feature_grid().row_data(6).unwrap().option, 2);
+        assert_eq!(
+            s.get_pixel_changes(),
+            2,
+            "the option too, not the empty size"
+        );
         s.invoke_apply_pixel_preset(2);
         drain_ui_queue();
         assert_eq!(s.get_pixel_preset(), 2);
-        assert_eq!(s.get_feature_count(), "31 × 1 ch = 31");
+        assert_eq!(
+            (s.get_pixel_base_preset(), s.get_pixel_changes()),
+            (2, 0),
+            "reset to All"
+        );
+        assert_eq!(s.get_feature_count(), "31 per pixel");
         s.invoke_toggle_pixel_channel(0);
         drain_ui_queue();
-        assert_eq!(s.get_feature_count(), "31 × 0 ch = 0");
+        assert_eq!(s.get_feature_count(), "0 per pixel");
     }
 
     /// The object presets: "Recommended" ticks mean, median and std dev for
@@ -2366,7 +2646,7 @@ mod tests {
         drain_ui_queue();
         // Opening: Recommended, with the channel that arrived after it.
         assert_eq!(s.get_object_preset(), 1);
-        assert_eq!(s.get_feature_count(), "10");
+        assert_eq!(s.get_feature_count(), "10 per object");
         s.invoke_apply_object_preset(0);
         drain_ui_queue();
         assert_eq!(s.get_object_preset(), 0);
@@ -2381,7 +2661,7 @@ mod tests {
             .iter()
             .collect();
         assert_eq!(mean, [true]);
-        assert_eq!(s.get_feature_count(), "10");
+        assert_eq!(s.get_feature_count(), "10 per object");
     }
 
     /// The channels get other names (another image): none of the chosen
@@ -2407,49 +2687,106 @@ mod tests {
         drain_ui_queue();
         let chips: Vec<ChannelChipSlint> = s.get_pixel_channels().iter().collect();
         assert_eq!(chips.iter().filter(|c| c.selected).count(), 1, "{chips:?}");
-        assert_eq!(s.get_feature_count(), "10 × 1 ch = 10");
+        assert_eq!(s.get_feature_count(), "10 per pixel");
     }
 
     #[test]
-    fn the_footer_says_whether_it_can_train() {
+    fn the_chips_wrap_into_rows_that_fit_the_section() {
+        let chip = |name: &str, detail: &str| (name.to_string(), detail.to_string());
+        assert_eq!(chip_rows(&[]), Vec::<usize>::new());
+        assert_eq!(
+            chip_rows(&[chip("Raw", ""), chip("Blur", "1 4 16")]),
+            [0, 0]
+        );
+        let long: Vec<_> = (0..8).map(|_| chip("Texture", "1 2 4 8 16")).collect();
+        let rows = chip_rows(&long);
+        assert!(rows.windows(2).all(|w| w[1] == w[0] || w[1] == w[0] + 1));
+        assert!(
+            *rows.last().unwrap() > 0,
+            "eight wide chips need more than one row"
+        );
+    }
+
+    #[test]
+    fn the_footer_and_the_class_list_say_whether_it_can_train() {
         let row = |name: &str, count: i32, selected: bool| ClassSelectionRowSlint {
             class_index: 0,
             name: name.into(),
             selected,
             color: Default::default(),
             count,
+            pixels: count * 100,
         };
-        assert!(
-            readiness(&[row("Cell", 9, true), row("Spot", 9, true)], 0)
-                .0
-                .contains("mark images for training"),
-            "nothing to train on"
-        );
-        assert_eq!(readiness(&[row("Cell", 9, true)], 1).1, 0, "one class");
+        // Nothing drawn: the list shows how to start.
+        let ready = readiness(&[row("Bg", 0, true), row("Nucleus", 0, true)], true, 0);
+        assert_eq!(ready.tone, 0);
+        assert_eq!(ready.count, "nothing drawn yet");
         assert_eq!(
-            readiness(&[row("Cell", 9, true), row("Spot", 9, false)], 1).1,
-            0,
-            "the other unticked"
+            ready.text,
+            "Not ready – draw examples of at least 2 classes."
         );
-        let (text, tone) = readiness(&[row("Cell", 9, true), row("Spot", 3, true)], 2);
-        assert_eq!(tone, 1);
-        assert!(text.starts_with("Spot has 3 examples"), "{text}");
-        let (text, tone) = readiness(
+        assert!(!ready.problem);
+        assert!(ready.empty);
+        // A ticked class without examples (HPx7): red count, a note.
+        let ready = readiness(&[row("Bg", 4, true), row("Nucleus", 0, true)], true, 0);
+        assert_eq!(ready.tone, 0);
+        assert!(ready.problem);
+        assert_eq!(ready.count, "1 class with examples");
+        assert_eq!(
+            ready.text,
+            "Not ready – a classifier needs 2 classes with examples."
+        );
+        assert!(
+            ready
+                .note
+                .starts_with("Nucleus is ticked but has no marked pixels.")
+        );
+        // Two with examples and one ticked without: still not ready.
+        let ready = readiness(
             &[
-                row("Cell", 9, true),
-                row("Spot", 0, true),
                 row("Bg", 4, true),
+                row("Nucleus", 4, true),
+                row("Cyto", 0, true),
             ],
-            2,
+            true,
+            0,
         );
-        assert_eq!(tone, 1);
-        assert!(text.starts_with("Spot has no examples"), "{text}");
-        let (text, tone) = readiness(&[row("Cell", 9, true), row("Spot", 6, true)], 2);
-        assert_eq!(tone, 2);
-        assert_eq!(text, "Ready: 2 classes, 15 examples from 2 images.");
-        assert_eq!(examples_summary(0, false, 0), "none yet");
-        assert_eq!(examples_summary(3, true, 94), "This image + 2 more · 94");
-        assert_eq!(examples_summary(1, false, 4), "1 image · 4");
+        assert_eq!(ready.tone, 0);
+        assert_eq!(ready.count, "2 of 3 classes with examples");
+        // Only one class at all.
+        let ready = readiness(&[row("Bg", 4, true), row("Nucleus", 4, false)], false, 0);
+        assert!(ready.note.starts_with("Give objects of a second class"));
+        // Ready, in pixels or objects.
+        let ready = readiness(&[row("Bg", 9, true), row("Nucleus", 6, true)], true, 0);
+        assert_eq!((ready.tone, ready.problem), (2, false));
+        assert_eq!(ready.count, "2 classes · 1500 px");
+        assert_eq!(ready.text, "Ready – 2 classes, 1500 marked pixels.");
+        let ready = readiness(&[row("Live", 9, true), row("Dead", 6, true)], false, 0);
+        assert_eq!(ready.text, "Ready – 2 classes, 15 objects.");
+        // Warnings: an MLP on few, uneven classes, few objects of a class.
+        let ready = readiness(&[row("Bg", 9, true), row("Nucleus", 6, true)], true, 2);
+        assert_eq!(ready.tone, 1);
+        assert!(
+            ready.text.contains("an MLP on 1500 pixels"),
+            "{}",
+            ready.text
+        );
+        let ready = readiness(&[row("Live", 40, true), row("Dead", 10, true)], false, 0);
+        assert_eq!(ready.tone, 1);
+        assert!(
+            ready
+                .text
+                .starts_with("Ready – Dead has 4× fewer examples than Live"),
+            "{}",
+            ready.text
+        );
+        let ready = readiness(&[row("Live", 9, true), row("Dead", 3, true)], false, 0);
+        assert_eq!(ready.tone, 1);
+        assert!(
+            ready.text.starts_with("Ready – Dead has 3 examples"),
+            "{}",
+            ready.text
+        );
     }
 
     /// While the dialog is closed, changes don't touch its lists.
@@ -2809,7 +3146,7 @@ mod tests {
             s.get_readiness_text(),
             "No image to learn from – mark images for training."
         );
-        assert_eq!(s.get_images_summary(), "none marked");
+        assert_eq!(s.get_images_summary(), "Marked");
     }
 
     #[test]

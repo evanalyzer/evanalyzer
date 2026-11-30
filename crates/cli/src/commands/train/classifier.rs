@@ -36,6 +36,8 @@ pub fn run(args: TrainClassifierArgs, backend: &dyn Backend) -> Result<(), Inter
     let pixel_params = PixelTrainingParams {
         channel: args.channel,
         z_stack_handling: super::z_stack_handling(common.z_stack_handling),
+        // No check: the CLI trains on every example.
+        ..Default::default()
     };
 
     let training = backend
@@ -135,7 +137,7 @@ fn print_training_progress(event: TrainingProgressEvent) {
             }
             std::io::stdout().flush().ok();
         }
-        TrainingProgressEvent::Finished { stats } => {
+        TrainingProgressEvent::Finished { stats, .. } => {
             println!(
                 "\n{}",
                 evanalyzer_app::training::describe_training_stats(&stats)
@@ -383,6 +385,7 @@ mod tests {
                 n_trees: 10,
                 n_samples: 100,
             },
+            check: None,
         });
     }
 

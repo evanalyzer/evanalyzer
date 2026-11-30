@@ -378,6 +378,7 @@ impl DeepLearningTrainingJob {
         let stats = network_stats(stats, held_back);
         let _ = progress.send(TrainingProgressEvent::Finished {
             stats: stats.clone(),
+            check: None,
         });
         Ok(TrainedNetwork {
             model: Box::new(model),

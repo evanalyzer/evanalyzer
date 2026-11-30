@@ -117,7 +117,7 @@ pub fn run(args: TrainNetworkArgs, backend: &dyn Backend) -> Result<(), Internal
                     log.write(epoch, train_loss, val_loss, held_back)?;
                 }
             }
-            TrainingProgressEvent::Finished { stats: s } => stats = Some(s),
+            TrainingProgressEvent::Finished { stats: s, .. } => stats = Some(s),
             _ => {}
         }
     }

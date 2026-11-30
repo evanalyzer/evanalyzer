@@ -78,7 +78,50 @@ pub enum TrainingProgressEvent {
     },
     Finished {
         stats: TrainingStats,
+        /// A classifier's check on the examples it held back - `None`
+        /// without held-back examples (nothing held back, a class with a
+        /// single example only) and for the networks (`stats` has theirs).
+        #[serde(default)]
+        check: Option<ClassifierCheck>,
     },
+}
+
+/// A classifier's check on the examples it held back (never trained on):
+/// per class, in the model's class order.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ClassifierCheck {
+    pub classes: Vec<ClassCheck>,
+}
+
+/// One class of a [`ClassifierCheck`]: its held-back samples (pixels or
+/// objects), how many it got right, and the class (index) it took the
+/// others for most often.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ClassCheck {
+    pub held_back: usize,
+    pub right: usize,
+    pub mistaken_for: Option<usize>,
+}
+
+impl ClassCheck {
+    /// The share it got right; `None` without held-back samples.
+    pub fn accuracy(&self) -> Option<f32> {
+        (self.held_back > 0).then(|| self.right as f32 / self.held_back as f32)
+    }
+}
+
+impl ClassifierCheck {
+    /// Held-back samples of every class.
+    pub fn held_back(&self) -> usize {
+        self.classes.iter().map(|c| c.held_back).sum()
+    }
+
+    /// The share of all held-back samples it got right; `None` without any.
+    pub fn accuracy(&self) -> Option<f32> {
+        let held_back = self.held_back();
+        (held_back > 0)
+            .then(|| self.classes.iter().map(|c| c.right).sum::<usize>() as f32 / held_back as f32)
+    }
 }
 
 /// Backend-specific summary reported once, alongside `TrainingProgressEvent::Finished`,

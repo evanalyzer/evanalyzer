@@ -12,12 +12,13 @@ import { InkButton, InkButtonKind, InkDialog, InkDialogPlacement, InkDivider, In
 import { Ink } from "../ink/palette.slint";
 import { DialogType, GlobalAppState } from "../api/state.slint";
 import { AiLearningState } from "../api/ai_learning.slint";
+import { ClassificationSettingsState } from "../api/classification_class_edit.slint";
 import { ImagesListState } from "../api/images_list.slint";
 import { LayoutState, WorkspaceMode } from "../api/layout.slint";
 import { PipelineRunningState } from "../api/pipeline_running.slint";
 import { ScrollView } from "std-widgets.slint";
 import { TrainFooter, TrainModelBlock, TrainSectionHead, TrainSettingsHead } from "ai_learning/skeleton.slint";
-import { ClassList, ClassifierSettings, ExampleObjects, ObjectFeatures, PixelFeatures } from "ai_learning/classifier_parts.slint";
+import { ClassList, ClassifierSettings, ObjectFeatures, PixelFeatures } from "ai_learning/classifier_parts.slint";
 import { DlArea, DlFeatures, DlLearnFrom, DlProgress, DlSettings } from "ai_learning/deep_learning_parts.slint";
 
 // A section's body: as wide as the dialog less its margins.
@@ -52,6 +53,11 @@ export component AiLearningDialog inherits InkDialog {
 
     close => {
         GlobalAppState.active-dialog = DialogType.none;
+    }
+    // Shown again (e.g. back from "+ New class"): the lists follow the
+    // project, the ticks stay.
+    init => {
+        AiLearningState.project_changed();
     }
 
     VerticalLayout {
@@ -119,6 +125,8 @@ export component AiLearningDialog inherits InkDialog {
                             enabled: !root.busy;
                             type-picked(i) => {
                                 AiLearningState.settings.algorithm = i;
+                                // An MLP is warned about on few examples.
+                                AiLearningState.class_selection_changed();
                             }
                             start-picked(i) => {
                                 if i == 1 {
@@ -180,7 +188,7 @@ export component AiLearningDialog inherits InkDialog {
                         }
                         InkSegmented {
                             label: "Images to train on";
-                            model: ["Marked", "Only this image"];
+                            model: [AiLearningState.images_summary, "Only this image"];
                             equal: true;
                             selected: AiLearningState.only_this_image ? 1 : 0;
                             enabled: !root.busy;
@@ -213,29 +221,20 @@ export component AiLearningDialog inherits InkDialog {
                                 : root.mode == 1
                                 ? "Give objects on the image a class – this list follows. Untick a class to leave it out."
                                 : "Each set is a class of marked spots and the channel they are on. All sets train one model together.";
-                            count: root.mode == 2 ? AiLearningState.dl_sets_summary : AiLearningState.examples_summary;
+                            count: root.mode == 2 ? AiLearningState.dl_sets_summary : AiLearningState.learn_count;
+                            problem: root.mode != 2 && AiLearningState.learn_problem;
                         }
-                        if root.mode != 2: ClassList { }
-                        if root.mode != 2: HorizontalLayout {
-                            alignment: start;
-                            Text {
-                                text: root.examples-open ? "‹ Hide examples" : "Review examples ›";
-                                font-size: Ink.fs-secondary;
-                                color: examples-ta.has-hover ? Ink.text : Ink.focus;
-                                accessible-role: button;
-                                accessible-label: self.text;
-                                accessible-action-default => {
-                                    root.examples-open = !root.examples-open;
-                                }
-                                examples-ta := TouchArea {
-                                    mouse-cursor: pointer;
-                                    clicked => {
-                                        root.examples-open = !root.examples-open;
-                                    }
-                                }
+                        if root.mode != 2: ClassList {
+                            pixels: root.mode == 0;
+                            examples-open <=> root.examples-open;
+                            new-class => {
+                                // The class dialog replaces this one, then
+                                // shows it again.
+                                ClassificationSettingsState.reset_to_zero();
+                                ClassificationSettingsState.return-to = DialogType.ai-learning;
+                                GlobalAppState.active-dialog = DialogType.classification-edit-class-dialog;
                             }
                         }
-                        if root.mode != 2 && root.examples-open: ExampleObjects { }
                         if root.mode == 2: DlLearnFrom { }
                     }
 
@@ -254,7 +253,9 @@ export component AiLearningDialog inherits InkDialog {
                                 ? (AiLearningState.dl.augment ? "learned · varied crops" : "learned")
                                 : AiLearningState.feature_count;
                         }
-                        if root.mode == 0: PixelFeatures { }
+                        if root.mode == 0: PixelFeatures {
+                            from-file: root.from-file;
+                        }
                         if root.mode == 1: ObjectFeatures { }
                         if root.mode == 2: DlFeatures { }
                     }
@@ -268,11 +269,14 @@ export component AiLearningDialog inherits InkDialog {
                                 : AiLearningState.dl.patience > 0 ? "stops after " + AiLearningState.dl.patience
                                 : "every epoch")
                                 + (AiLearningState.dl.gpu && AiLearningState.dl_gpu_name != "" ? " · GPU" : " · CPU")
-                            : AiLearningState.settings.algorithm == 0
-                            ? "Random forest · " + AiLearningState.settings.rf_n_trees + " trees"
-                            : AiLearningState.settings.algorithm == 1
-                            ? "k-NN · k " + AiLearningState.settings.knn_k + (AiLearningState.settings.knn_weight == 1 ? " · by distance" : "")
-                            : "MLP · " + AiLearningState.settings.mlp_hidden_layers + " · " + AiLearningState.settings.mlp_max_iterations + " epochs";
+                            : (AiLearningState.settings.algorithm == 0
+                                ? "Random forest · " + AiLearningState.settings.rf_n_trees + " trees"
+                                : AiLearningState.settings.algorithm == 1
+                                ? "k-NN · k " + AiLearningState.settings.knn_k + (AiLearningState.settings.knn_weight == 1 ? " · by distance" : "")
+                                : "MLP · " + AiLearningState.settings.mlp_hidden_layers + " · " + AiLearningState.settings.mlp_max_iterations + " epochs")
+                                + (AiLearningState.settings.validation_split > 0
+                                    ? " · " + round(AiLearningState.settings.validation_split * 100) + " % held back"
+                                    : " · not checked");
                     }
                     if root.settings-open: SectionBody {
                         if root.mode != 2: ClassifierSettings { }

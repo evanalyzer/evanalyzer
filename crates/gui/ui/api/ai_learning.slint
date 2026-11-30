@@ -25,6 +25,21 @@ export struct FeatureGridRowSlint {
     // The row's choices (e.g. "median", "mean"); empty: none.
     options: [string],
     option: int,
+    // Differs from the preset it was started from (blue): the "as is"
+    // box, each size cell.
+    raw_changed: bool,
+    changed: [bool],
+}
+
+// A chip of the features summary: "Blur" and its sizes "1 4 16".
+export struct FeatureChipSlint {
+    name: string,
+    detail: string,
+}
+
+// A row of chips: they wrap like words (Rust lays them out).
+export struct FeatureChipRowSlint {
+    chips: [FeatureChipSlint],
 }
 
 // A checkbox in a list (shape metrics).
@@ -70,8 +85,10 @@ export struct ClassSelectionRowSlint {
     name: string,
     selected: bool,
     color: color,
-    // Hand-drawn objects of this class, in all images.
+    // Hand-drawn objects of this class on the training images (the ones
+    // not left out), and their pixels.
     count: int,
+    pixels: int,
 }
 
 export struct AiTrainingSettingsSlint {
@@ -100,6 +117,8 @@ export struct AiTrainingSettingsSlint {
     knn_minkowski_p: int, // order of the Minkowski norm - only shown/used when knn_distance == 2
     knn_search_algorithm: int, // 0 = Linear Search, 1 = Cover Tree
     knn_weight: int, // 0 = Uniform, 1 = Distance-weighted
+    // k-NN itself has no randomness: picks only what is held back.
+    knn_seed: int,
 
     // -- Neural Network (MLP) --
     mlp_hidden_layers: string, // comma-separated node counts, e.g. "64, 32"
@@ -203,6 +222,7 @@ export global AiLearningState {
         knn_minkowski_p: 3,
         knn_search_algorithm: 1,
         knn_weight: 1,
+        knn_seed: 1,
         mlp_hidden_layers: "64, 32",
         mlp_activation: 0,
         mlp_max_iterations: 200,
@@ -300,8 +320,14 @@ export global AiLearningState {
     // The size columns, as headers ("1", "2", ...).
     in property <[string]> feature_sizes: [];
     in property <[FeatureGridRowSlint]> feature_grid: [];
-    // 0 Simple, 1 Recommended, 2 All, -1 none (edited by hand).
+    // 0 Simple, 1 Recommended, 2 All, -1 none (edited by hand: Custom).
     in property <int> pixel_preset: 1;
+    // The preset the table was started from (its changes count against
+    // it, Reset goes back to it) and how many changes.
+    in property <int> pixel_base_preset: 1;
+    in property <int> pixel_changes: 0;
+    // The ticked features in short, above the table.
+    in property <[FeatureChipRowSlint]> pixel_chips: [];
     in property <[ToggleRowSlint]> shape_metrics: [];
     in property <[BrightnessRowSlint]> brightness_rows: [];
     // 0 Shape only, 1 Recommended, 2 All, -1 none.
@@ -315,8 +341,13 @@ export global AiLearningState {
     in property <string> channel_legend: "";
 
     // -- What the panel tells about the examples (Rust) --
-    // "This image + 2 more · 94"
-    in property <string> examples_summary: "";
+    // LEARN FROM: "2 classes · 698 px" - red with `learn_problem`
+    // ("1 class with examples") - and a note at the list on what to fix.
+    in property <string> learn_count: "";
+    in property <bool> learn_problem: false;
+    in property <string> learn_note: "";
+    // No examples at all: the list shows how to start.
+    in property <bool> learn_empty: false;
     // The footer's hint: 0 not yet (Train off), 1 trains but weak, 2 ready.
     in property <string> readiness_text: "";
     in property <int> readiness_tone: 0;
@@ -325,9 +356,6 @@ export global AiLearningState {
     // Which project classes to train on - see `ClassSelectionRowSlint`'s doc
     // comment. Shared by both pixel- and object-classifier training.
     in-out property <[ClassSelectionRowSlint]> class_selection: [];
-    // The images a training learns from that have hand-drawn objects of a
-    // class.
-    in property <int> annotated-image-count: 0;
     // Project's ObjectClass names, used as the label picker's options for
     // each training object row.
     in property <[string]> class_names: [];
