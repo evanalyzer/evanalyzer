@@ -557,6 +557,9 @@ export global ResultsState {
     in-out property <bool> loading: false;
     // File name of the open results database, for the status bar.
     in-out property <string> database-name: "";
+    // Back to the analyses: the open one closed, Results stays (with the
+    // analyses to pick one).
+    callback close-analysis();
     // "81 images · 1 disabled" - the status bar's.
     in-out property <string> analysis-summary: "";
 

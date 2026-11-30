@@ -19,6 +19,7 @@ import {
     InkIcons,
     InkSegmented,
     InkButton,
+    InkButtonKind,
     InkIconButton,
     InkMenuFrame,
     InkMenuItem,
@@ -183,14 +184,48 @@ export component ResultsBarNav inherits HorizontalLayout {
     property <ResultsViewTab> menu-tab;
     property <length> all-x;
 
-    // The analysis shown first: then how to look at it (the views).
-    chip-box := VerticalLayout {
+    property <bool> has-analysis: ResultsState.database-name != "";
+    // Where the analyses' menu opens: under the chip.
+    property <length> chip-x;
+
+    // Where one is: "‹ Analyses / Analysis 16 Oct ▾" - the crumb leads
+    // back to the analyses, the name lists them all to switch.
+    if root.has-analysis: VerticalLayout {
         alignment: center;
-        chip := AnalysisChip {
+        InkButton {
+            kind: InkButtonKind.quiet;
+            small: true;
+            icon: InkIcons.caret-left;
+            text: "Analyses";
+            tip: "Back to all analyses";
             clicked => {
+                ResultsState.close-analysis();
+            }
+        }
+    }
+    if root.has-analysis: Text {
+        text: "/";
+        font-size: Ink.fs-body;
+        color: Ink.text-faint;
+        vertical-alignment: center;
+    }
+    // The analysis shown first: then how to look at it (the views).
+    if root.has-analysis: VerticalLayout {
+        alignment: center;
+        AnalysisChip {
+            clicked => {
+                root.chip-x = self.absolute-position.x - root.absolute-position.x;
                 analyses-menu.show();
             }
         }
+    }
+    // No analysis open: the analyses are below, the crumb says so.
+    if !root.has-analysis: Text {
+        text: "Analyses";
+        font-size: Ink.fs-body;
+        font-weight: 500;
+        color: Ink.text;
+        vertical-alignment: center;
     }
 
     // The project's views: one is shown; + makes another.
@@ -526,7 +561,7 @@ export component ResultsBarNav inherits HorizontalLayout {
     }
 
     analyses-menu := PopupWindow {
-        x: chip-box.x;
+        x: root.chip-x;
         y: Ink.bar-h - 6px;
         analyses-frame := InkMenuFrame {
             open-y: root.absolute-position.y + Ink.bar-h - 6px;

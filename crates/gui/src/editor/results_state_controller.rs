@@ -576,6 +576,8 @@ pub struct ResultsStateController {
     pub(crate) _app_state: Arc<UiState>,
     /// The open results database - on the server in remote mode.
     result_generator: Mutex<Option<Arc<dyn ResultsSource>>>,
+    /// The results file open - the analysis selected in the results list.
+    open_path: Mutex<Option<PathBuf>>,
     list_filter: Mutex<ListFilter>,
     matrix_filter: Mutex<Option<MatrixFilter>>,
     chart_filter: Mutex<ChartFilter>,
@@ -704,6 +706,7 @@ impl ResultsStateController {
             ui,
             _app_state: app_state.clone(),
             result_generator: Mutex::new(None),
+            open_path: Mutex::new(None),
             list_filter: Mutex::new(ListFilter::default()),
             matrix_filter: Mutex::new(None),
             chart_filter: Mutex::new(ChartFilter::default()),
@@ -770,6 +773,12 @@ impl ResultsStateController {
             self.attach_tracks_all_callbacks(&ui);
             self.attach_paths_callbacks(&ui);
             self.attach_trees_callbacks(&ui);
+
+            // Back to the analyses (the crumb, Results clicked again).
+            let manager = self.clone();
+            ui.global::<ResultsState>().on_close_analysis(move || {
+                manager.close_analysis();
+            });
 
             // -------- ResultsState (api/results.slint) --------
             // Prototypes only for now - wire up the real behavior next.
@@ -2658,6 +2667,22 @@ impl ResultsStateController {
         .ok();
     }
 
+    /// Selects the analysis of `path` in the results list (none if it
+    /// isn't listed).
+    fn select_open_in_list(&self, path: &Path) {
+        let open = path.to_string_lossy().into_owned();
+        let ui_weak = self.ui.clone();
+        crate::helper::ui_thread::invoke_from_event_loop(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let state = ui.global::<crate::ResultsListState>();
+                let index =
+                    crate::editor::results_list_controller::index_of(&state, Some(open.as_str()));
+                state.set_selected_result_index(index);
+            }
+        })
+        .ok();
+    }
+
     fn set_loading_in_slint(&self, loading: bool) {
         let ui_weak = self.ui.clone();
         crate::helper::ui_thread::invoke_from_event_loop(move || {
@@ -2736,7 +2761,18 @@ impl ResultsStateController {
     }
 
     pub fn close_database(self: &Arc<Self>) {
-        self.run_db_job(|manager| manager.close_database_now());
+        self.run_db_job(|manager| manager.close_database_now(true));
+    }
+
+    /// Back to the analyses: the open one closed, Results stays shown
+    /// (with the analyses to pick one).
+    pub fn close_analysis(self: &Arc<Self>) {
+        self.run_db_job(|manager| manager.close_database_now(false));
+    }
+
+    /// The results file open (`None`: none).
+    pub fn open_path(&self) -> Option<PathBuf> {
+        self.open_path.lock().expect("Poisoned").clone()
     }
 
     /// Closes the open results, then runs `then` - on the database thread,
@@ -2744,13 +2780,17 @@ impl ResultsStateController {
     /// open file fails on Windows).
     pub fn close_database_then(self: &Arc<Self>, then: impl FnOnce() + Send + 'static) {
         self.run_db_job(move |manager| {
-            manager.close_database_now();
+            manager.close_database_now(true);
             then();
         });
     }
 
-    fn close_database_now(&self) {
+    /// `leave_results`: the window goes from Results to Pipelines (another
+    /// project, a deleted analysis) - else Results stays, with the
+    /// analyses to pick one.
+    fn close_database_now(&self, leave_results: bool) {
         *self.result_generator.lock().expect("Poisoned") = None;
+        *self.open_path.lock().expect("Poisoned") = None;
         *self.run_image_root.lock().expect("Poisoned") = None;
         *self.view_unavailable.lock().expect("Poisoned") = None;
         // Another project (or none): its views.
@@ -2809,9 +2849,11 @@ impl ResultsStateController {
             state.set_split_thumbs(ModelRc::default());
             state.set_split_channels(ModelRc::default());
             state.set_split_values(false);
+            ui.global::<crate::ResultsListState>()
+                .set_selected_result_index(-1);
             // Like an empty project (opening one goes on to its images).
             let layout = ui.global::<crate::LayoutState>();
-            if layout.get_mode() == crate::WorkspaceMode::Results {
+            if leave_results && layout.get_mode() == crate::WorkspaceMode::Results {
                 layout.set_mode(crate::WorkspaceMode::Pipelines);
             }
         })
@@ -2885,6 +2927,10 @@ impl ResultsStateController {
                     warn!("{}: {run_warning}", path.display());
                 }
                 self.set_run_warning_in_slint(run_warning);
+                // Selected in the results list, whichever way it was opened
+                // ("Open results", the file browser, the list itself).
+                *self.open_path.lock().expect("Poisoned") = Some(path.clone());
+                self.select_open_in_list(&path);
                 self.set_database_name_in_slint(
                     path.file_name()
                         .map(|name| name.to_string_lossy().into_owned())
@@ -6989,6 +7035,83 @@ pub(crate) mod tests {
         assert!(results.has_open_database());
         assert_eq!(state.get_selected_result_index(), 0);
         assert_eq!(path_of(0), newer_path);
+    }
+
+    /// A finished analysis comes on top of the results list: the open one
+    /// stays selected (not whichever moved into its row); "Open results"
+    /// selects the new one; back to the analyses (the crumb) closes it and
+    /// stays in Results.
+    #[test]
+    fn the_results_list_selects_the_open_analysis_after_a_run() {
+        use crate::editor::results_list_controller::ResultsListController;
+        use crate::{LayoutState, PipelineRunningState, ResultsListState, WorkspaceMode};
+        let dir = tempfile::tempdir().expect("tempdir");
+        let project = dir.path().join("plate");
+        let results_dir = project.join("results");
+        let older = results_dir.join("20261001T000000Z__older");
+        std::fs::create_dir_all(&older).unwrap();
+        seed_test_db(&older.join("older.evadb"));
+
+        let ui = test_ui_window();
+        let ui_state = test_ui_state();
+        ui_state.get_project_write().tmp_settings.current_project =
+            Some(project.join("plate.evaproj"));
+        let results = make_controller_with_state(ui.as_weak(), ui_state.clone());
+        results.attach_callbacks();
+        let list = Arc::new(ResultsListController::new(
+            ui.as_weak(),
+            ui_state,
+            results.clone(),
+        ));
+        list.attach_callbacks();
+        list.sync_results_files_to_slint();
+        drain_ui_queue();
+        let state = ui.global::<ResultsListState>();
+        let selected = |ui: &crate::AppWindow| {
+            let state = ui.global::<ResultsListState>();
+            usize::try_from(state.get_selected_result_index())
+                .ok()
+                .and_then(|i| slint::Model::row_data(&state.get_results_list(), i))
+                .map(|r| r.name.to_string())
+        };
+        let database = |ui: &crate::AppWindow| ui.global::<ResultsState>().get_database_name();
+
+        // The older one open.
+        state.invoke_result_selected(older.join("older.evadb").to_string_lossy().as_ref().into());
+        wait_until(&ui, |ui| database(ui) == "older.evadb");
+        assert_eq!(selected(&ui).as_deref(), Some("older"));
+
+        // A new analysis finishes - on top of the list.
+        let newest = results_dir.join("20261130T000000Z__newest");
+        std::fs::create_dir_all(&newest).unwrap();
+        seed_test_db(&newest.join("newest.evadb"));
+        std::fs::File::options()
+            .write(true)
+            .open(newest.join("newest.evadb"))
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60))
+            .unwrap();
+        list.analysis_finished(&newest);
+        drain_ui_queue();
+        assert_eq!(slint::Model::row_count(&state.get_results_list()), 2);
+        assert_eq!(database(&ui), "older.evadb");
+        assert_eq!(selected(&ui).as_deref(), Some("older"));
+
+        // "Open results": the new one, selected.
+        ui.global::<PipelineRunningState>().invoke_open_results();
+        wait_until(&ui, |ui| database(ui) == "newest.evadb");
+        assert_eq!(selected(&ui).as_deref(), Some("newest"));
+
+        // Back to the analyses: none open or selected, Results stays.
+        ui.global::<LayoutState>().set_mode(WorkspaceMode::Results);
+        ui.global::<ResultsState>().invoke_close_analysis();
+        wait_until(&ui, |ui| database(ui).is_empty());
+        assert!(!results.has_open_database());
+        assert_eq!(state.get_selected_result_index(), -1);
+        assert_eq!(
+            ui.global::<LayoutState>().get_mode(),
+            WorkspaceMode::Results
+        );
     }
 
     #[test]

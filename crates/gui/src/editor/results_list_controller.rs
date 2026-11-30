@@ -69,13 +69,8 @@ impl ResultsListController {
         let ui_handle = self.ui.clone();
         if let Some(ui) = ui_handle.upgrade() {
             let manager = self.clone();
-            let weak = ui.as_weak();
             ui.global::<ResultsListState>().on_refresh_clicked(move || {
-                // The analysis open stays the one ticked - a new one comes
-                // on top, the rows move.
-                let open = weak.upgrade().and_then(|ui| open_results_path(&ui));
                 manager.sync_results_files_to_slint();
-                manager.select_open(open);
             });
 
             let table = self.results_state_controller.clone();
@@ -186,10 +181,17 @@ impl ResultsListController {
         let slint_items: Vec<ResultItemData> = items.into_iter().map(|(_, d)| d).collect();
 
         let ui_handle = self.ui.clone();
+        let results = self.results_state_controller.clone();
         let _ = crate::helper::ui_thread::invoke_from_event_loop(move || {
             if let Some(ui) = ui_handle.upgrade() {
-                ui.global::<ResultsListState>()
-                    .set_results_list(slint::ModelRc::new(slint::VecModel::from(slint_items)));
+                let state = ui.global::<ResultsListState>();
+                state.set_results_list(slint::ModelRc::new(slint::VecModel::from(slint_items)));
+                // The analysis open stays the one selected - a new one
+                // comes on top, the rows move.
+                let open = results
+                    .open_path()
+                    .map(|p| p.to_string_lossy().into_owned());
+                state.set_selected_result_index(index_of(&state, open.as_deref()));
             }
         });
     }
@@ -304,18 +306,6 @@ impl ResultsListController {
                 crate::helper::ui_thread::spawn(delete);
             }
         }
-    }
-
-    /// Ticks `open` (the analysis open in Results) in the list again, once
-    /// the list filled in the meantime is shown - none if nothing is open.
-    fn select_open(&self, open: Option<String>) {
-        let ui_handle = self.ui.clone();
-        let _ = crate::helper::ui_thread::invoke_from_event_loop(move || {
-            if let Some(ui) = ui_handle.upgrade() {
-                let state = ui.global::<ResultsListState>();
-                state.set_selected_result_index(index_of(&state, open.as_deref()));
-            }
-        });
     }
 
     /// The list after deleting: the question closed (or saying what was
@@ -476,7 +466,7 @@ fn collect_results_files(
 }
 
 /// The row of analysis `open` in the list shown, -1 for none.
-fn index_of(state: &ResultsListState, open: Option<&str>) -> i32 {
+pub(crate) fn index_of(state: &ResultsListState, open: Option<&str>) -> i32 {
     let list = state.get_results_list();
     open.and_then(|open| {
         (0..slint::Model::row_count(&list))

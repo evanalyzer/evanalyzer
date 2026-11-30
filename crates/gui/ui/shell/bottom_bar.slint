@@ -138,6 +138,10 @@ export component BottomBar inherits Rectangle {
                     enabled: !StartState.active;
                     active: !StartState.active && LayoutState.mode == WorkspaceMode.results;
                     clicked => {
+                        // Clicked again on Results: back to the analyses.
+                        if LayoutState.mode == WorkspaceMode.results && ResultsState.database-name != "" {
+                            ResultsState.close-analysis();
+                        }
                         LayoutState.mode = WorkspaceMode.results;
                     }
                 }
