@@ -25,7 +25,6 @@ use crate::{
     },
     image::ImageContainer,
     pipeline::{
-        pipeline::{PredictedClass, PredictionCapture, PredictionRequest},
         pipeline_cache::{CacheAddress, GlobalPipelineCache},
         pipeline_context::PipelineContext,
     },
@@ -129,9 +128,6 @@ impl ImageAlgorithm for PixelClassifier {
             }
             compute_pixel_features_on(ctx, feature_spec, &images)?
         };
-        let size = ctx.image.size();
-        let (width, height) = (size.width, size.height);
-
         let (rows, n_features) = (bank.rows(), bank.n_features());
         let mapping: HashMap<SegmentationClass, u32> = self
             .segmentation_mapping
@@ -139,25 +135,12 @@ impl ImageAlgorithm for PixelClassifier {
             .map(|m| (m.model_class, m.segmentation_class.as_u32()))
             .collect();
 
-        // The prediction overlay wants every pixel's class as predicted (the
-        // minimum certainty is applied after it) and how probable it is.
-        let wants_prediction = ctx.prediction == PredictionRequest::Asked;
-        let predicted = if self.min_certainty > 0.0 || wants_prediction {
+        let predicted = if self.min_certainty > 0.0 {
             let prediction = saved
                 .classifier
                 .predict(&rows, n_features)
                 .map_err(nn_error)?;
             let (mut predicted, certainty) = (prediction.classes, prediction.certainty);
-            if wants_prediction {
-                ctx.prediction = prediction_capture(
-                    &predicted,
-                    &certainty,
-                    class_labels,
-                    &mapping,
-                    width,
-                    height,
-                );
-            }
             // Below the minimum certainty: background (`write_predictions`).
             for (class, certainty) in predicted.iter_mut().zip(certainty) {
                 if certainty < self.min_certainty {
@@ -221,47 +204,6 @@ fn check_input_color(
         ))),
         _ => Ok(()),
     }
-}
-
-/// The prediction overlay's capture of a tile: each pixel's class (an index
-/// into the model's `class_labels`, as predicted - before the minimum
-/// certainty) and its probability as a byte. `Captured`, or `None` for a
-/// model with more classes than a byte holds (no overlay then).
-fn prediction_capture(
-    predicted: &[u32],
-    certainty: &[f32],
-    class_labels: &[evanalyzer_cfg::settings::ai_learning_settings::PixelClassLabel],
-    mapping: &HashMap<SegmentationClass, u32>,
-    width: usize,
-    height: usize,
-) -> PredictionRequest {
-    if class_labels.len() > usize::from(u8::MAX) {
-        log::warn!(
-            "prediction overlay: {} classes don't fit a byte - not shown",
-            class_labels.len()
-        );
-        return PredictionRequest::None;
-    }
-    PredictionRequest::Captured(PredictionCapture {
-        width,
-        height,
-        classes: class_labels
-            .iter()
-            .map(|label| PredictedClass {
-                name: label.name.clone(),
-                segmentation_class: mapping
-                    .get(&label.class)
-                    .map_or(SegmentationClass::BACKGROUND, |&class| {
-                        SegmentationClass(class)
-                    }),
-            })
-            .collect(),
-        class_of_pixel: predicted.iter().map(|&class| class as u8).collect(),
-        probability: certainty
-            .iter()
-            .map(|&p| (p.clamp(0.0, 1.0) * 255.0).round() as u8)
-            .collect(),
-    })
 }
 
 /// Remaps each pixel's predicted class index (into `class_labels`) through
@@ -376,117 +318,6 @@ mod tests {
                     class_labels: vec![],
                 },
             },
-        }
-    }
-
-    /// Cost of the prediction overlay in the step: one 512² tile, the
-    /// panel's "Recommended" features (10), a forest of 50 trees (depth 20,
-    /// 3 classes), without and with the overlay's request; median of 5 per
-    /// case, on 1 and 4 threads, peak RSS above the start. Run with
-    /// `cargo test --release -p evanalyzer_core --lib
-    /// bench_prediction_overlay_in_the_step -- --ignored --nocapture`.
-    #[test]
-    #[ignore]
-    fn bench_prediction_overlay_in_the_step() {
-        use crate::pipeline::pipeline::PredictionRequest;
-        let peak_mb = || {
-            std::fs::read_to_string("/proc/self/status")
-                .ok()
-                .and_then(|s| {
-                    s.lines()
-                        .find(|l| l.starts_with("VmHWM:"))
-                        .and_then(|l| l.split_whitespace().nth(1)?.parse::<u64>().ok())
-                })
-                .unwrap_or(0)
-                / 1024
-        };
-        let recipe: Vec<Vec<evanalyzer_cfg::settings::ai_learning_pixel_settings::PreprocessingSteps>> =
-            serde_json::from_str(r#"[[],[{"GAUSSIAN_BLUR":{"kernelSize":5,"sigma":0.5}}],[{"GAUSSIAN_BLUR":{"kernelSize":13,"sigma":2.0}}],[{"GAUSSIAN_BLUR":{"kernelSize":49,"sigma":8.0}}],[{"GAUSSIAN_BLUR":{"kernelSize":5,"sigma":0.5}},{"EDGE_DETECTION_SOBEL":{"kernelSize":3}}],[{"GAUSSIAN_BLUR":{"kernelSize":13,"sigma":2.0}},{"EDGE_DETECTION_SOBEL":{"kernelSize":3}}],[{"GAUSSIAN_BLUR":{"kernelSize":7,"sigma":1.0}},{"LAPLACIAN":{"kernelSize":3}}],[{"GAUSSIAN_BLUR":{"kernelSize":13,"sigma":2.0}},{"LAPLACIAN":{"kernelSize":3}}],[{"GAUSSIAN_BLUR":{"kernelSize":7,"sigma":1.0}},{"HESSIAN":{"mode":"DETERMINANT"}}],[{"RANK_FILTER":{"radius":4.0,"filterType":"MEDIAN"}}]]"#).unwrap();
-        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
-        let mut next = move || {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            (seed >> 40) as f32 / (1u64 << 24) as f32
-        };
-        let labels: Vec<usize> = (0..20_000).map(|i| i % 3).collect();
-        let rows: Vec<Vec<f32>> = labels
-            .iter()
-            .map(|&c| {
-                (0..recipe.len())
-                    .map(|f| next() * 0.3 + (c * (f % 3)) as f32 * 0.2)
-                    .collect()
-            })
-            .collect();
-        let forest = RandomForestSettings {
-            n_trees: 50,
-            max_depth: Some(20),
-            min_samples_leaf: 1,
-            min_samples_split: 2,
-            seed: 1,
-            ..Default::default()
-        };
-        let mut saved = saved_pixel_classifier(
-            (0..3)
-                .map(|i| PixelClassLabel {
-                    class: SegmentationClass(i),
-                    name: format!("c{i}"),
-                })
-                .collect(),
-        );
-        saved.classifier = fit_random_forest(&rows, &labels, &forest).unwrap();
-        if let AiLearningClassifierSettings::Pixel { feature_spec, .. } =
-            &mut saved.settings.classifier
-        {
-            feature_spec.channels = recipe;
-        }
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("bench.evamodel");
-        save_to_file(&saved, &path).unwrap();
-        let cmd = PixelClassifier {
-            model_path: path,
-            segmentation_mapping: vec![],
-            min_certainty: 0.0,
-        };
-        let pixels: Vec<f32> = (0..512 * 512)
-            .map(|i| ((i % 512) as f32 / 40.0).sin() * 0.5 + next() * 0.2)
-            .collect();
-        let _models = super::super::classifier_cache::ClassifierCacheScope::enter();
-        for threads in [1, 4] {
-            let pool = rayon::ThreadPoolBuilder::new()
-                .num_threads(threads)
-                .build()
-                .unwrap();
-            for asked in [false, true, false, true] {
-                let before = peak_mb();
-                let mut times: Vec<f64> = (0..5)
-                    .map(|_| {
-                        let mut ctx = gray_ctx(512, 512, pixels.clone());
-                        if asked {
-                            ctx.prediction = PredictionRequest::Asked;
-                        }
-                        let mut cache = GlobalPipelineCache::default();
-                        let start = std::time::Instant::now();
-                        pool.install(|| cmd.execute(&mut ctx, &mut cache)).unwrap();
-                        let took = start.elapsed().as_secs_f64();
-                        assert_eq!(
-                            matches!(ctx.prediction, PredictionRequest::Captured(_)),
-                            asked
-                        );
-                        took
-                    })
-                    .collect();
-                times.sort_by(f64::total_cmp);
-                println!(
-                    "{threads} thread(s), overlay {}: median {:.3} s (min {:.3}, max {:.3}); peak {} MB (+{} MB)",
-                    if asked { "on " } else { "off" },
-                    times[2],
-                    times[0],
-                    times[4],
-                    peak_mb(),
-                    peak_mb().saturating_sub(before)
-                );
-            }
         }
     }
 
@@ -720,35 +551,6 @@ mod tests {
         );
     }
 
-    /// A model with more classes than a byte holds gets no overlay: 255
-    /// classes (indices 0..=254) still fit `class_of_pixel`'s bytes, 256 do
-    /// not.
-    #[test]
-    fn the_overlay_is_not_captured_for_more_classes_than_a_byte_holds() {
-        let many = |n: u32| -> Vec<PixelClassLabel> {
-            (0..n)
-                .map(|i| PixelClassLabel {
-                    class: SegmentationClass(i),
-                    name: format!("c{i}"),
-                })
-                .collect()
-        };
-        let mapping = HashMap::new();
-
-        let too_many = prediction_capture(&[0], &[1.0], &many(256), &mapping, 1, 1);
-        assert_eq!(too_many, PredictionRequest::None);
-
-        let PredictionRequest::Captured(capture) =
-            prediction_capture(&[254], &[0.5], &many(255), &mapping, 1, 1)
-        else {
-            panic!("255 classes fit a byte");
-        };
-        assert_eq!(capture.classes.len(), 255);
-        assert_eq!(capture.class_of_pixel, vec![254]);
-        // 0.5 * 255 = 127.5, rounded half away from zero -> 128.
-        assert_eq!(capture.probability, vec![128]);
-    }
-
     // -- colour (RGB) models and images -----------------------------------------
 
     fn rgb_ctx(width: usize, height: usize, values: Vec<f32>) -> PipelineContext {
@@ -807,98 +609,6 @@ mod tests {
             ],
             min_certainty: 0.0,
         }
-    }
-
-    /// Asked for its prediction (the prediction overlay), the step captures
-    /// every pixel's class as predicted - also where the minimum certainty
-    /// turns it into background - with its probability, and the model's
-    /// classes with the project class each goes to (background when the
-    /// step maps a class nowhere). Not asked, it captures nothing.
-    #[test]
-    fn the_prediction_is_captured_only_when_asked() {
-        let saved = saved_pixel_classifier(labels());
-        let dir = tempfile::tempdir().unwrap();
-        let mut cache = GlobalPipelineCache::default();
-
-        let mut ctx = gray_ctx(2, 1, vec![0.05, 10.05]);
-        command_for(&saved, &dir)
-            .execute(&mut ctx, &mut cache)
-            .unwrap();
-        assert_eq!(ctx.prediction, PredictionRequest::None);
-
-        let mut cmd = PixelClassifier {
-            min_certainty: 1.0,
-            ..command_for(&saved, &dir)
-        };
-        cmd.segmentation_mapping.truncate(1);
-        let mut ctx = gray_ctx(2, 1, vec![0.05, 10.05]);
-        ctx.prediction = PredictionRequest::Asked;
-        cmd.execute(&mut ctx, &mut cache).unwrap();
-
-        assert_eq!(
-            ctx.prediction,
-            PredictionRequest::Captured(PredictionCapture {
-                width: 2,
-                height: 1,
-                classes: vec![
-                    PredictedClass {
-                        name: "Background".into(),
-                        segmentation_class: SegmentationClass(41),
-                    },
-                    PredictedClass {
-                        name: "Cell".into(),
-                        segmentation_class: SegmentationClass::BACKGROUND,
-                    },
-                ],
-                class_of_pixel: vec![0, 1],
-                probability: vec![255, 255],
-            })
-        );
-    }
-
-    /// The captured probability is the certainty as a byte, for every pixel
-    /// - here pixels the trees disagree on.
-    #[test]
-    fn the_captured_probability_is_the_certainty_as_a_byte() {
-        let mut rows = Vec::new();
-        let mut row_classes = Vec::new();
-        for i in 0..15 {
-            rows.push(vec![0.0 + (i % 3) as f32 * 0.1]);
-            row_classes.push(0);
-            rows.push(vec![10.0 + (i % 3) as f32 * 0.1]);
-            row_classes.push(1);
-            rows.push(vec![5.0]);
-            row_classes.push(i % 2);
-        }
-        let mut saved = saved_pixel_classifier(labels());
-        saved.classifier = fit_random_forest(&rows, &row_classes, &reliable_rf_settings()).unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let pixels = vec![0.05, 5.0, 10.05];
-        let mut ctx = gray_ctx(3, 1, pixels.clone());
-        ctx.prediction = PredictionRequest::Asked;
-        command_for(&saved, &dir)
-            .execute(&mut ctx, &mut GlobalPipelineCache::default())
-            .unwrap();
-
-        let (classes, certainty) = test_support::predict_with_certainty(
-            &saved.classifier,
-            &pixels.iter().map(|&v| vec![v]).collect::<Vec<_>>(),
-        );
-        let PredictionRequest::Captured(capture) = ctx.prediction else {
-            panic!("captured")
-        };
-        assert_eq!(
-            capture.class_of_pixel,
-            classes.iter().map(|&c| c as u8).collect::<Vec<_>>()
-        );
-        assert_eq!(
-            capture.probability,
-            certainty
-                .iter()
-                .map(|&p| (p * 255.0).round() as u8)
-                .collect::<Vec<_>>()
-        );
-        assert!(capture.probability.iter().any(|&p| p < 255), "{capture:?}");
     }
 
     #[test]

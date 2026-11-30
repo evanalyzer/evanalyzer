@@ -306,7 +306,6 @@ fn check_usable(
             zoom: 1.0,
         },
         breakpoint: None,
-        prediction: None,
         max_visible_tiles: None,
         breakpoint_tiles: 1,
         whole_image: false,

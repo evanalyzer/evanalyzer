@@ -1,5 +1,5 @@
 {
-  "protocol_version": 69,
+  "protocol_version": 70,
   "postcard_types": {
     "Aggregation": {
       "ENUM": {

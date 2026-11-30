@@ -82,9 +82,6 @@ pub use crate::object::Track;
 pub use crate::object::annotation_plane::ObjectMetricSettingsExt;
 pub use crate::object::intensities::{ChannelTile, IntensityAccumulator, MaskIntensities};
 pub use crate::object::regions::{measure_on_planes, ring_of};
-pub use crate::pipeline::pipeline::{
-    ObjectPredictionCapture, PredictedClass, PredictedObjectClass, PredictionCapture,
-};
 pub use crate::pipeline::pipeline_cache::{AnalysedPlane, GlobalPipelineCache};
 pub use crate::pipeline::pipeline_cache::{channel_pixel_slice, sample_channel_pixel};
 pub use crate::pipeline::step_roles::{RoleTracker, run_commands, step_roles, tracker_after};

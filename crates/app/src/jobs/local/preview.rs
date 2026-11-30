@@ -57,7 +57,6 @@ pub(crate) fn start_preview(request: PreviewRequest) -> Result<RunningJob, Start
     }
 
     job.breakpoint = request.breakpoint;
-    job.prediction = request.prediction;
     job.breakpoint_tiles = request.breakpoint_tiles.max(1) as usize;
 
     let parallelism = job.recommended_parallelism();

@@ -155,7 +155,6 @@ mod tests {
         let pipelines_controller = Arc::new(PipelinesController::new(
             ui.clone(),
             ui_state.clone(),
-            object_list_controller.clone(),
             viewport_controller.clone(),
             template_controller,
             crate::editor::test_support::test_focus_controller(

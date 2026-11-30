@@ -18,7 +18,7 @@ mod chart_export;
 pub(crate) mod coloc;
 pub(crate) mod column_panel;
 mod paths;
-pub(crate) mod split;
+mod split;
 mod tracks;
 mod tracks_all;
 mod trees;

@@ -90,11 +90,6 @@ pub struct AppSettings {
     #[serde(default)]
     pub viewport: ViewportMemorySettings,
 
-    /// How the AI training panel's prediction overlay looks (whether it is
-    /// on isn't kept: it starts off).
-    #[serde(default)]
-    pub prediction_overlay: PredictionOverlayPrefs,
-
     /// How much of this computer EVAnalyzer may use (Settings ›
     /// Performance) - read at startup; `--max-threads` / `--max-ram` win.
     #[serde(default)]
@@ -180,28 +175,6 @@ impl PerformanceSettings {
         evanalyzer_core::memory::ResourceLimits {
             max_threads: max_threads.or(self.max_threads.map(|n| n as usize)),
             max_ram_mb: max_ram_mb.or(self.max_ram_mb.map(u64::from)),
-        }
-    }
-}
-
-/// The prediction overlay's look, kept between sessions.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct PredictionOverlayPrefs {
-    /// 0..=1, of a pixel the model is sure of.
-    pub opacity: f32,
-    /// The background class in its colour too, else left clear.
-    pub show_background: bool,
-    /// The class and its probability under the cursor (the pixel info).
-    pub show_values: bool,
-}
-
-impl Default for PredictionOverlayPrefs {
-    fn default() -> Self {
-        Self {
-            opacity: 0.7,
-            show_background: true,
-            show_values: true,
         }
     }
 }

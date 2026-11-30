@@ -583,8 +583,7 @@ impl ViewportImageController {
     /// What lies under the pointer, for the bar at the bottom of the image
     /// (`ImagePixelInfo`): the position in µm, each channel's value in the
     /// file's range (R, G and B for a colour image) in the colour it is
-    /// drawn in, the breakpoint image's value while comparing and the
-    /// prediction where the overlay shows values.
+    /// drawn in and the breakpoint image's value while comparing.
     ///
     /// Off the image nothing is read: the last values stay (dimmed - the
     /// pointer left the image).
@@ -682,29 +681,6 @@ impl ViewportImageController {
                 extras.push(PixelExtra {
                     label: "Breakpoint".into(),
                     text: slint::format!("{value}"),
-                });
-            }
-        }
-
-        // The prediction overlay: the class predicted here, how probable.
-        let prediction = self.viewport_controller.prediction.settings();
-        if prediction.on && prediction.show_values && viewport_state.zoom > 0.0 {
-            let x = (viewport_state.mouse_pos_x - viewport_state.offset_x) / viewport_state.zoom;
-            let y = (viewport_state.mouse_pos_y - viewport_state.offset_y) / viewport_state.zoom;
-            let value = self
-                .viewport_controller
-                .prediction
-                .value_at(x, y)
-                .or_else(|| {
-                    let objects = self.viewport_controller.prediction.has_objects();
-                    objects
-                        .then(|| object_prediction_at(&project, &self.viewport_controller, x, y))
-                        .flatten()
-                });
-            if let Some((class, percent)) = value {
-                extras.push(PixelExtra {
-                    label: "Prediction".into(),
-                    text: slint::format!("{class} {percent} %"),
                 });
             }
         }
@@ -1117,43 +1093,6 @@ fn show_channels(ui: &AppWindow, row: Option<usize>) {
     if changed {
         state.invoke_trigger_channel_state_changed();
     }
-}
-
-/// The object classifier's prediction for the object under image point
-/// `(x, y)` - the one drawn on top, picked as a click picks it.
-fn object_prediction_at(
-    project: &evanalyzer_app::project::ProjectWithRuntime,
-    viewport: &ViewportController,
-    x: f32,
-    y: f32,
-) -> Option<(String, u8)> {
-    use crate::editor::object_render::{ZOrder, pick};
-    use evanalyzer_app::project::ObjectExt;
-    if x < 0.0 || y < 0.0 {
-        return None;
-    }
-    let (x, y) = (x as u32, y as u32);
-    let shown = project.get_shown_plane();
-    let hide_unclassified = project.hide_unclassified_objects();
-    let z = ZOrder::new(project);
-    let objects: Vec<_> = project
-        .get_preview_objects()
-        .iter()
-        .filter(|o| {
-            crate::editor::viewport_controller::is_object_drawn(
-                project,
-                hide_unclassified,
-                &o.object_class,
-            )
-        })
-        .collect();
-    let i = pick(objects.iter().map(|o| {
-        (
-            z.key(&o.object_class, false),
-            o.is_part_of_on_plane(x, y, shown),
-        )
-    }))?;
-    viewport.prediction.object_value(&objects[i].id)
 }
 
 /// `rows` into `model` in place when it has as many rows (no new model

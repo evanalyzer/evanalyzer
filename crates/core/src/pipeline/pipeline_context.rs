@@ -15,7 +15,7 @@ use crate::pipeline::scope::Scope;
 use crate::{
     ImagePlane,
     image::{ImageContainer, ImageTypeMarker, ManagedImage, PixelSizes},
-    pipeline::pipeline::{PipelineImageMeta, PredictionRequest},
+    pipeline::pipeline::PipelineImageMeta,
 };
 use evanalyzer_cfg::core_types::InternalErrors;
 use evanalyzer_cfg::settings::pipeline_command::CommandCategory;
@@ -46,9 +46,6 @@ pub struct PipelineContext {
     /// each command; `None` outside a pipeline step. Morphological works on
     /// the segmentation mask in the Instance Segmentation role.
     pub role: Option<CommandCategory>,
-    /// Set to `Asked` by the pipeline before the step a run wants the
-    /// prediction of; a pixel classifier answers with `Captured`.
-    pub prediction: PredictionRequest,
     /// The image the tile pass kept for the running whole-image command
     /// (`ImageAlgorithm::kept_image`) - set by the pipeline before each
     /// command; `None` for every other command.
@@ -76,7 +73,6 @@ impl PipelineContext {
             output_path: Some(output_path),
             scope: Scope::Global,
             role: None,
-            prediction: PredictionRequest::None,
             kept_image: None,
             image_meta,
             image: Arc::new(T::create_container(size, tile_offset, plane)?),
@@ -103,7 +99,6 @@ impl PipelineContext {
             output_path: Some(output_path),
             scope: Scope::Global,
             role: None,
-            prediction: PredictionRequest::None,
             kept_image: None,
             image_meta,
             image,
@@ -149,7 +144,6 @@ impl PipelineContext {
             output_path: Some(output_path),
             scope: Scope::Global,
             role: None,
-            prediction: PredictionRequest::None,
             kept_image: None,
             image: placeholder()?,
             scratch_pad: placeholder()?,
@@ -184,7 +178,6 @@ impl PipelineContext {
             output_path: None,
             scope: Scope::Global,
             role: None,
-            prediction: PredictionRequest::None,
             kept_image: None,
             image_meta: self.image_meta.clone(),
             image: placeholder(),
@@ -704,7 +697,6 @@ mod tests {
                 output_path: None,
                 scope: Scope::Global,
                 role: None,
-                prediction: PredictionRequest::None,
                 kept_image: None,
                 image: Arc::new(image),
                 scratch_pad: Arc::new(empty_image),
@@ -747,7 +739,6 @@ mod tests {
                 output_path: None,
                 scope: Scope::Global,
                 role: None,
-                prediction: PredictionRequest::None,
                 kept_image: None,
                 image: Arc::new(image),
                 scratch_pad: Arc::new(empty_image),
@@ -790,7 +781,6 @@ mod tests {
                 output_path: None,
                 scope: Scope::Global,
                 role: None,
-                prediction: PredictionRequest::None,
                 kept_image: None,
                 image: Arc::new(image),
                 scratch_pad: Arc::new(empty_image),
@@ -826,7 +816,6 @@ mod tests {
                 output_path: Some(PathBuf::default()),
                 scope: Scope::Global,
                 role: None,
-                prediction: PredictionRequest::None,
                 kept_image: None,
                 image: Arc::new(T::create_container(
                     size,
@@ -872,7 +861,6 @@ mod tests {
                 output_path: Some(PathBuf::default()),
                 scope: Scope::Global,
                 role: None,
-                prediction: PredictionRequest::None,
                 kept_image: None,
                 image: Arc::new(T::create_container(
                     size,
