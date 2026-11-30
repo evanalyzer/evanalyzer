@@ -20,23 +20,9 @@ component FormLabel inherits Text {
 }
 
 // The training while it runs and after (board B): losses, the check per
-// set, Stop and keep best.
+// set (its head with the bar: run_states.slint).
 export component DlProgress inherits VerticalLayout {
     spacing: 8px;
-    HorizontalLayout {
-        spacing: 8px;
-        InkCaption {
-            text: "PROGRESS";
-        }
-        Text {
-            horizontal-stretch: 1;
-            text: "Epoch " + AiLearningState.dl_epoch + " of " + AiLearningState.dl_total_epochs;
-            font-size: Ink.fs-secondary;
-            color: Ink.text-mute;
-            horizontal-alignment: right;
-            vertical-alignment: center;
-        }
-    }
     // The losses: training and held back, over the epochs.
     Rectangle {
         height: 90px;
@@ -248,17 +234,6 @@ export component DlProgress inherits VerticalLayout {
         font-size: Ink.fs-secondary;
         color: Ink.text-mute;
         wrap: word-wrap;
-    }
-    if AiLearningState.training_in_progress && AiLearningState.dl_can_stop: HorizontalLayout {
-        alignment: start;
-        InkButton {
-            small: true;
-            text: AiLearningState.dl_stopping ? "Stopping after this epoch…" : "Stop and keep best";
-            enabled: !AiLearningState.dl_stopping;
-            clicked => {
-                AiLearningState.dl_stop_clicked();
-            }
-        }
     }
 }
 

@@ -294,6 +294,7 @@ pub fn fit_and_check(
         progress,
         cancel,
     )?;
+    let _ = progress.send(TrainingProgressEvent::Checking);
     // The held-back rows scored: at most `MAX_SCORED_PER_CLASS` of each
     // class, evenly over its rows (a compact copy - only these few).
     let mut of_class: Vec<Vec<usize>> = vec![Vec::new(); n_classes];

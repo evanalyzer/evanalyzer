@@ -104,7 +104,8 @@ use std::sync::Arc;
 // 71: a classifier training holds examples back to check itself:
 // `PixelTrainingParams::held_back` / `held_back_seed`, and
 // `TrainingProgressEvent::Finished::check`.
-pub const PROTOCOL_VERSION: u32 = 71;
+// 72: `TrainingProgressEvent::Checking` (a classifier checks itself).
+pub const PROTOCOL_VERSION: u32 = 72;
 
 pub(crate) const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 

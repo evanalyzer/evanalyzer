@@ -118,6 +118,9 @@ fn print_training_progress(event: TrainingProgressEvent) {
         TrainingProgressEvent::Training => {
             println!("\nFitting model...");
         }
+        TrainingProgressEvent::Checking => {
+            println!("Checking on the held-back examples...");
+        }
         TrainingProgressEvent::Epoch {
             epoch,
             total_epochs,

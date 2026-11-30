@@ -641,13 +641,6 @@ pub(super) fn settings_of(
     }
 }
 
-/// The result line of a network's training.
-pub(super) fn result_line(stats: Option<&TrainingStats>) -> String {
-    stats
-        .map(evanalyzer_app::training::describe_training_stats)
-        .unwrap_or_default()
-}
-
 /// A new LEARN FROM row: no class yet, on `channel`.
 fn new_set_row(channel: i32) -> crate::DlSetSlint {
     crate::DlSetSlint {
@@ -848,6 +841,8 @@ impl AiLearningController {
     fn stop_training(self: &Arc<Self>) {
         if let Some(stop) = self.training_stop.lock().unwrap().as_ref() {
             stop.cancel();
+            self.stop_requested
+                .store(true, std::sync::atomic::Ordering::Relaxed);
         }
         if let Some(ui) = self.ui.upgrade() {
             ui.global::<AiLearningState>().set_dl_stopping(true);
@@ -858,6 +853,7 @@ impl AiLearningController {
     pub(super) fn attach_deep_learning_callbacks(self: &Arc<Self>, ui: &crate::AppWindow) {
         let manager = self.clone();
         ui.global::<AiLearningState>().on_dl_changed(move || {
+            manager.clear_cancel_note();
             manager.sync_deep_learning_to_slint();
         });
         let manager = self.clone();
@@ -1185,12 +1181,48 @@ impl AiLearningController {
         };
         info!("Starting network training ('{model_name}')");
         self.set_can_add_to_pipeline(false);
-        self.set_training_status("Training started...", false);
+        self.set_training_status("", false);
+        self.clear_cancel_note();
         self.set_training_in_progress(true);
+        self.stop_requested
+            .store(false, std::sync::atomic::Ordering::Relaxed);
         *self.training_cancel_flag.lock().unwrap() = Some(training.cancel_handle());
         *self.training_stop.lock().unwrap() = training.stop_handle();
         *self.last_network.lock().unwrap() = None;
         self.reset_progress(training.stop_handle().is_some());
+        // The summary card: "SpotNet · new model · 3 sets (CY5, CY7, FITC) · GPU".
+        let set_channels: Vec<String> = named
+            .iter()
+            .map(|(label, _)| label.rsplit(" · ").next().unwrap_or_default().to_string())
+            .collect();
+        let subtitle = format!(
+            "SpotNet · {} · {} ({}) · {}",
+            if dl.start == 1 {
+                "fine-tuned"
+            } else {
+                "new model"
+            },
+            plural(sets.len(), "set", "sets"),
+            set_channels.join(", "),
+            if dl.gpu { "GPU" } else { "CPU" }
+        );
+        let setup = format!(
+            "SpotNet · {} · {} epochs · crops {} px · {}",
+            plural(sets.len(), "set", "sets"),
+            dl.epochs,
+            dl.patch_size,
+            if dl.gpu { "GPU" } else { "CPU" }
+        );
+        let crop = dl.patch_size;
+        let start = std::time::Instant::now();
+        self.show_run(super::run::RunView {
+            phase: 1,
+            title: model_name.clone(),
+            subtitle: subtitle.clone(),
+            fraction: 0.0,
+            pill: "starting".into(),
+            ..Default::default()
+        });
         let trained = TrainedSpotNet {
             model: PathBuf::new(),
             sets: sets
@@ -1211,6 +1243,9 @@ impl AiLearningController {
         crate::helper::ui_thread::spawn(move || {
             let mut stats = None;
             let mut points: Vec<EpochPoint> = Vec::new();
+            // The best epoch's check so far (its mean F1 picks it).
+            let mut best: Option<(usize, f32)> = None;
+            let mut last_epoch = 0;
             for event in training.events() {
                 if let TrainingProgressEvent::Finished { stats: s, .. } = event {
                     if let TrainingStats::Network {
@@ -1232,76 +1267,134 @@ impl AiLearningController {
                     held_back_sets,
                 } = &event
                 {
+                    last_epoch = epoch + 1;
                     points.push(EpochPoint {
                         train: *train_loss,
                         held_back: *val_loss,
                     });
                     manager.push_progress(*epoch, *total_epochs, &points, *held_back);
-                    manager.push_set_scores(held_back_sets, &named, false);
+                    let score = if held_back_sets.is_empty() {
+                        held_back.map(|h| h.f1())
+                    } else {
+                        Some(HeldBackCount::mean_f1(held_back_sets))
+                    };
+                    if let Some(score) = score
+                        && best.is_none_or(|(_, b)| score > b)
+                    {
+                        best = Some((epoch + 1, score));
+                        manager.push_set_scores(held_back_sets, &named, false);
+                    }
+                    let done = epoch + 1;
+                    let left = if done < *total_epochs {
+                        let per = start.elapsed().as_secs_f64() / done as f64;
+                        format!(
+                            "~{} left",
+                            super::run::duration_text(std::time::Duration::from_secs_f64(
+                                per * (*total_epochs - done) as f64
+                            ))
+                        )
+                    } else {
+                        String::new()
+                    };
+                    let mut pill = format!("epoch {done} / {total_epochs}");
+                    if let Some((_, b)) = best {
+                        pill.push_str(&format!(" · F1 {b:.2}"));
+                    }
+                    if !left.is_empty() {
+                        pill.push_str(&format!(" · {}", left.trim_end_matches(" left")));
+                    }
+                    manager.show_run(super::run::RunView {
+                        phase: 1,
+                        title: model_name.clone(),
+                        subtitle: subtitle.clone(),
+                        fraction: done as f32 / (*total_epochs).max(1) as f32,
+                        eta: match best {
+                            Some((e, _)) if left.is_empty() => format!("best: epoch {e}"),
+                            Some((e, _)) => format!("{left} · best: epoch {e}"),
+                            None => left,
+                        },
+                        pill,
+                        ..Default::default()
+                    });
                 }
                 if let Some(line) = super::describe_training_progress(&event) {
-                    manager.set_training_status(&line, false);
+                    log::debug!("{line}");
                 }
             }
             *manager.training_stop.lock().unwrap() = None;
-            let (message, is_error) = match training.wait() {
-                Ok(network) => {
-                    let line = result_line(stats.as_ref());
-                    match network.save(
-                        manager.app_state.backend().files(),
-                        &project_dir,
-                        &model_name,
-                    ) {
-                        Ok(path) => {
-                            info!("Network training completed: {}", path.display());
-                            manager.app_state.model_saved();
-                            let used = evanalyzer_app::ai::learning::model_is_used(
-                                &manager.app_state.get_project().settings,
-                                &path,
-                            );
-                            *manager.last_network.lock().unwrap() = Some(TrainedSpotNet {
-                                model: path.clone(),
-                                ..trained
-                            });
-                            manager.set_can_add_to_pipeline(!used);
-                            (
-                                format!(
-                                    "Training complete. {line} Model saved to {}.{}",
-                                    path.display(),
-                                    if used {
-                                        " The preview shows it with auto preview on."
-                                    } else {
-                                        " No pipeline uses it yet - \"Add to pipeline\" adds one \
-                                         per set with the step \"AI SpotNet Spot Detection\"."
-                                    }
-                                ),
-                                false,
-                            )
+            let stopped = manager
+                .stop_requested
+                .swap(false, std::sync::atomic::Ordering::Relaxed);
+            match training.wait() {
+                Ok(network) => match network.save(
+                    manager.app_state.backend().files(),
+                    &project_dir,
+                    &model_name,
+                ) {
+                    Ok(path) => {
+                        info!("Network training completed: {}", path.display());
+                        manager.app_state.model_saved();
+                        let used = evanalyzer_app::ai::learning::model_is_used(
+                            &manager.app_state.get_project().settings,
+                            &path,
+                        );
+                        *manager.last_network.lock().unwrap() = Some(TrainedSpotNet {
+                            model: path.clone(),
+                            ..trained
+                        });
+                        manager.set_can_add_to_pipeline(!used);
+                        let mut view = super::run::network_result(
+                            &model_name,
+                            stats.as_ref(),
+                            &named,
+                            stopped,
+                            start.elapsed(),
+                        );
+                        view.file = path.to_string_lossy().to_string();
+                        view.setup = setup.clone();
+                        if used {
+                            view.note = "A pipeline already uses it – the preview shows it.".into();
                         }
-                        Err(e) => {
-                            warn!("Failed to save the trained network: {e}");
-                            (
-                                format!("Training completed ({line}), but saving failed: {e}"),
-                                true,
-                            )
-                        }
+                        let toast = if view.score.is_empty() {
+                            format!("{model_name} trained")
+                        } else {
+                            format!("{model_name} trained · F1 {}", view.score)
+                        };
+                        manager.show_run(view);
+                        manager.toast_if_closed(toast);
                     }
+                    Err(e) => {
+                        warn!("Failed to save the trained network: {e}");
+                        manager.show_run(super::run::failed(
+                            &format!("It trained, but saving failed: {e}"),
+                            crop,
+                            true,
+                        ));
+                    }
+                },
+                Err(InternalErrors::Cancelled) => {
+                    manager.cancelled(&if last_epoch > 0 {
+                        format!(
+                            "Training cancelled at epoch {last_epoch} – nothing was saved. The setup is as you left it."
+                        )
+                    } else {
+                        "Training cancelled – nothing was saved. The setup is as you left it."
+                            .to_string()
+                    });
                 }
-                Err(InternalErrors::Cancelled) => ("Training cancelled.".to_string(), false),
                 Err(e) => {
                     warn!("Network training failed: {e}");
-                    (format!("Training failed: {e}"), true)
+                    let mut view = super::run::failed(&e.to_string(), crop, true);
+                    if view.out_of_memory && last_epoch == 0 {
+                        view.fail_text = view.fail_text.replacen(
+                            "The GPU ran out of memory",
+                            "The GPU ran out of memory in epoch 1",
+                            1,
+                        );
+                    }
+                    manager.show_run(view);
                 }
-            };
-            // A network trained without a check: shown, but as a warning.
-            let unchecked = matches!(
-                stats,
-                Some(TrainingStats::Network {
-                    check: evanalyzer_cfg::core_types::NetworkCheck::NoAnnotations { .. },
-                    ..
-                })
-            );
-            manager.set_training_status_marked(&message, is_error, unchecked && !is_error);
+            }
             manager.set_training_in_progress(false);
             // The model file exists now: training again would replace it.
             manager.refresh_name_warning();

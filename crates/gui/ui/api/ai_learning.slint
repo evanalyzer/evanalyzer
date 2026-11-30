@@ -203,6 +203,27 @@ export struct DeepLearningSlint {
     gpu: bool,
 }
 
+// A bar of the result card: a class's (set's) share right / F1.
+export struct ResultBarSlint {
+    name: string,
+    color: color,
+    // 0..1
+    value: float,
+    // "0.97"
+    text: string,
+    // the weak one: amber
+    weak: bool,
+}
+
+// A step of a classifier's training (board D1).
+export struct RunStepSlint {
+    label: string,
+    // "4 / 4 images", "epoch 12 / 300"; "" none
+    detail: string,
+    // 0 to come, 1 running, 2 done
+    state: int,
+}
+
 export global AiLearningState {
     in-out property <AiTrainingSettingsSlint> settings: {
         mode: 0,
@@ -322,6 +343,62 @@ export global AiLearningState {
     // The network file fine-tuned: its name and what it is.
     in property <string> dl_start_name: "";
     in property <string> dl_start_summary: "";
+
+    // -- The run (boards D1-D9): while a training runs and after it --
+    // 0 the setup, 1 training, 2 trained, 3 stopped by the user (the best
+    // epoch kept), 4 failed.
+    in property <int> run_phase: 0;
+    // The summary card: the name and what trains ("Random forest · 50
+    // trees · 2 classes · 10 features on DAPI").
+    in property <string> run_title: "";
+    in property <string> run_subtitle: "";
+    // A classifier's steps; a network shows the epochs (dl_*) instead.
+    in property <[RunStepSlint]> run_steps: [];
+    // How far (0..1; < 0: no count - fitting), "~4 s left" / "".
+    in property <float> run_fraction: -1;
+    in property <string> run_eta: "";
+    // The pill in the top bar: "epoch 64 / 200 · F1 0.89 · ~6 min".
+    in property <string> pill_text: "";
+    // An amber line in the footer after a cancel ("Training cancelled –
+    // nothing was saved."); cleared by the next change or training.
+    in-out property <string> cancel_note: "";
+    // -- The result card --
+    // "nuclei-pixels is trained" / "is saved", "random forest · 50 trees ·
+    // 698 pixels · 3 s".
+    in property <string> result_title: "";
+    in property <string> result_subtitle: "";
+    // The one big number ("0.95"; "" no check) and what it is.
+    in property <string> result_score: "";
+    in property <string> result_score_text: "";
+    in property <[ResultBarSlint]> result_bars: [];
+    // The weak class (set) and what to do (amber); "" none.
+    in property <string> result_hint: "";
+    // A line under Add to pipeline ("Adds 3 pipelines – one per channel").
+    in property <string> result_note: "";
+    // The saved file.
+    in property <string> result_file: "";
+    // The setup in one line.
+    in property <string> result_setup: "";
+    // -- A failed training (board D7) --
+    in property <string> fail_title: "";
+    in property <string> fail_text: "";
+    in property <string> fail_details: "";
+    // The GPU ran out of memory: one-click fixes - smaller crops (their
+    // size, 0: none smaller) and the CPU.
+    in property <bool> fail_out_of_memory: false;
+    in property <int> fail_smaller_crops: 0;
+    // The training's toast in the window when it ends with the dialog
+    // closed ("nuclei-pixels trained · accuracy 0.95").
+    in-out property <string> done_toast: "";
+    // "Show in folder" of the result.
+    callback show_result_file();
+    // "Change setup and train again" / "Back to setup".
+    callback back_to_setup();
+    // "Fine-tune" of a stopped network: the setup with that file.
+    callback fine_tune_result();
+    // The fixes of D7: smaller crops, the CPU - train again.
+    callback retry_smaller_crops();
+    callback retry_on_cpu();
 
     // -- Features (built by Rust; changed through the callbacks below) --
     // The image channels the pixel classifier reads (several: features of

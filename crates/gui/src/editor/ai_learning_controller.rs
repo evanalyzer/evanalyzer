@@ -38,7 +38,7 @@ use evanalyzer_cfg::settings::images_settings::TrainingRole;
 use evanalyzer_cfg::settings::meta_data::MetaData;
 use evanalyzer_cfg::settings::object_settings::ObjectMetricSettings;
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
-use log::{info, warn};
+use log::{debug, info, warn};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 /// How a colour (RGB) image's single channel is listed: an analysis reads it
@@ -50,6 +50,7 @@ use std::sync::Arc;
 /// A class with fewer examples than this gets a hint (it still trains).
 mod deep_learning;
 mod footer;
+mod run;
 mod training_images;
 
 const FEW_EXAMPLES: i32 = 5;
@@ -91,6 +92,8 @@ pub struct AiLearningController {
     training_stop: std::sync::Mutex<Option<CancelHandle>>,
     /// The backend was asked for its GPU (once, for the Deep-Learning tab).
     gpu_looked_up: std::sync::atomic::AtomicBool,
+    /// "Stop and keep best" was pressed for the running network training.
+    stop_requested: std::sync::atomic::AtomicBool,
     /// Opens an image and points at an object ("Show" of an example); set
     /// once the images list exists (`set_images_list`).
     images_list:
@@ -107,6 +110,7 @@ impl AiLearningController {
             last_network: std::sync::Mutex::new(None),
             training_stop: std::sync::Mutex::new(None),
             gpu_looked_up: std::sync::atomic::AtomicBool::new(false),
+            stop_requested: std::sync::atomic::AtomicBool::new(false),
             images_list: std::sync::OnceLock::new(),
             features: std::sync::Mutex::new(Features {
                 pixel: PixelFeatureTable::preset(Preset::Recommended),
@@ -286,6 +290,7 @@ impl AiLearningController {
         let manager = self.clone();
         ui.global::<AiLearningState>()
             .on_class_selection_changed(move || {
+                manager.clear_cancel_note();
                 manager.sync_readiness_to_slint();
                 // Another tab: the classifiers leave validation images out.
                 manager.sync_training_images_section();
@@ -340,6 +345,7 @@ impl AiLearningController {
         self.attach_deep_learning_callbacks(&ui);
         self.attach_training_images_callbacks(&ui);
         self.attach_footer_callbacks(&ui);
+        self.attach_run_callbacks(&ui);
     }
 
     // -- Features ----------------------------------------------------------
@@ -943,46 +949,97 @@ impl AiLearningController {
         };
 
         // Every pre-flight check passed - hand off to the background worker.
-        // The dialog is never closed here (or on completion below) so the
-        // user can watch it finish and immediately retrain if they want to.
+        // The dialog is never closed here (or on completion below): it shows
+        // the steps, then the result; closed, the pill in the top bar does.
         info!("Starting classifier training ('{model_name}')");
+        let model = model_label(&settings);
+        let pixels = settings.mode == 0;
+        let names = class_names(&classifier_settings);
+        // Each class's colour and examples (pixels or objects), in the
+        // model's order.
+        let rows: Vec<ClassSelectionRowSlint> = class_selection.iter().collect();
+        let row_of = |name: &String| rows.iter().find(|r| r.name.as_str() == name);
+        let colors: Vec<slint::Color> = names
+            .iter()
+            .map(|n| row_of(n).map(|r| r.color).unwrap_or_default())
+            .collect();
+        let examples: Vec<i32> = names
+            .iter()
+            .map(|n| row_of(n).map_or(0, |r| if pixels { r.pixels } else { r.count }))
+            .collect();
+        let features = match &classifier_settings {
+            AiLearningClassifierSettings::Pixel { feature_spec, .. } => {
+                let n = feature_spec.channels.len() * feature_spec.image_channels.len().max(1);
+                if feature_spec.image_channel_names.is_empty() {
+                    format!("{n} features")
+                } else {
+                    format!(
+                        "{n} features on {}",
+                        feature_spec.image_channel_names.join(", ")
+                    )
+                }
+            }
+            AiLearningClassifierSettings::Object { feature_spec, .. } => {
+                format!("{} features", feature_spec.metrics.len())
+            }
+        };
+        let subtitle = format!("{model} · {} classes · {features}", names.len());
+        let setup = format!("{} classes · {features} · {model}", names.len());
+        let held_back = settings.validation_split.clamp(0.0, 0.9);
+        let file = evanalyzer_app::ai::learning::model_output_path(&project_dir, &model_name);
+        let mut run = run::ClassifierRun {
+            start: std::time::Instant::now(),
+            fit_label: match settings.algorithm {
+                0 => format!("Fitting {} trees", settings.rf_n_trees),
+                1 => "Storing the examples".into(),
+                _ => "Training the MLP".into(),
+            },
+            check_label: if held_back > 0.0 {
+                format!(
+                    "Checking on the {} % held back",
+                    (held_back * 100.0).round()
+                )
+            } else {
+                String::new()
+            },
+            save_label: format!(
+                "Saving {}",
+                file.file_name()
+                    .map(|f| f.to_string_lossy().to_string())
+                    .unwrap_or_default()
+            ),
+            step: 0,
+            images: (0, 0),
+            epochs: (0, 0),
+        };
         self.set_can_add_to_pipeline(false);
-        self.set_training_status("Training started...", false);
+        self.set_training_status("", false);
+        self.clear_cancel_note();
+        self.show_run(run.view(&model_name, &subtitle));
         self.set_training_in_progress(true);
         *self.training_cancel_flag.lock().unwrap() = Some(training.cancel_handle());
         let manager = self.clone();
         crate::helper::ui_thread::spawn(move || {
-            // Captured here (rather than re-derived after `wait()`,
-            // which only returns the `SavedClassifier`/error, not the
-            // backend stats) so the final banner below can report it - see
-            // `describe_training_progress`'s doc comment for why `Finished`
-            // doesn't update the live banner itself.
             let mut stats: Option<evanalyzer_cfg::core_types::TrainingStats> = None;
             let mut check: Option<evanalyzer_cfg::core_types::ClassifierCheck> = None;
             for event in training.events() {
-                if let TrainingProgressEvent::Finished { stats: s, check: c } = event {
-                    stats = Some(s);
-                    check = c;
+                if let TrainingProgressEvent::Finished { stats: s, check: c } = &event {
+                    stats = Some(s.clone());
+                    check = c.clone();
                     continue;
                 }
+                if run.apply(&event) {
+                    manager.show_run(run.view(&model_name, &subtitle));
+                }
                 if let Some(line) = describe_training_progress(&event) {
-                    manager.set_training_status(&line, false);
+                    debug!("{line}");
                 }
             }
+            run.step = 3;
+            manager.show_run(run.view(&model_name, &subtitle));
 
-            let result = training.wait();
-
-            let (message, is_error) = match result {
+            match training.wait() {
                 Ok(classifier) => {
-                    let mut stats_line = stats
-                        .as_ref()
-                        .map(evanalyzer_app::training::describe_training_stats)
-                        .unwrap_or_default();
-                    if let Some(check) = &check {
-                        stats_line.push(' ');
-                        stats_line
-                            .push_str(&describe_check(check, &class_names(&classifier_settings)));
-                    }
                     match evanalyzer_app::ai::learning::save_trained_model(
                         manager.app_state.backend().files(),
                         &classifier,
@@ -999,43 +1056,78 @@ impl AiLearningController {
                             *manager.last_model.lock().expect("Poisoned") =
                                 Some((path.clone(), classifier_settings.clone()));
                             manager.set_can_add_to_pipeline(!used);
-                            let preview = if used {
-                                " The preview shows it with auto preview on."
-                            } else {
-                                " No pipeline uses it yet - \"Add to pipeline\" adds one that does."
+                            let mut view = run::classifier_result(
+                                &model_name,
+                                &model,
+                                stats.as_ref(),
+                                check.as_ref(),
+                                &names,
+                                &colors,
+                                &examples,
+                                pixels,
+                                held_back,
+                                run.start.elapsed(),
+                            );
+                            view.file = path.to_string_lossy().to_string();
+                            view.setup = setup.clone();
+                            if used {
+                                view.note =
+                                    "A pipeline already uses it – the preview shows it.".into();
+                            }
+                            let toast = match check.as_ref().and_then(|c| c.accuracy()) {
+                                Some(a) => format!("{model_name} trained · accuracy {a:.2}"),
+                                None => format!("{model_name} trained"),
                             };
-                            (
-                                format!(
-                                    "Training complete. {stats_line} Model saved to {}.{preview}",
-                                    path.display()
-                                ),
-                                false,
-                            )
+                            manager.show_run(view);
+                            manager.toast_if_closed(toast);
                         }
                         Err(e) => {
                             warn!("Failed to save trained classifier: {e}");
-                            (
-                                format!(
-                                    "Training completed ({stats_line}), but saving failed: {e}"
-                                ),
-                                true,
-                            )
+                            manager.show_run(run::failed(
+                                &format!("It trained, but saving failed: {e}"),
+                                0,
+                                false,
+                            ));
                         }
                     }
                 }
                 Err(evanalyzer_cfg::core_types::InternalErrors::Cancelled) => {
                     info!("Classifier training cancelled by user");
-                    ("Training cancelled.".to_string(), false)
+                    manager.cancelled(
+                        "Training cancelled – nothing was saved. The setup is as you left it.",
+                    );
                 }
                 Err(e) => {
                     warn!("Classifier training failed: {e}");
-                    (format!("Training failed: {e}"), true)
+                    manager.show_run(run::failed(&e.to_string(), 0, false));
                 }
-            };
-            manager.set_training_status(&message, is_error);
+            }
             manager.set_training_in_progress(false);
             // The model file exists now: training again would replace it.
             manager.refresh_name_warning();
+        });
+    }
+
+    /// Back in the setup after a cancel, with a line that nothing was saved.
+    pub(super) fn cancelled(&self, note: &str) {
+        let note = note.to_string();
+        let ui_weak = self.ui.clone();
+        let _ = crate::helper::ui_thread::invoke_from_event_loop(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let state = ui.global::<AiLearningState>();
+                state.set_run_phase(0);
+                state.set_cancel_note(note.into());
+            }
+        });
+    }
+
+    /// The cancel line goes with the next change or training.
+    pub(super) fn clear_cancel_note(&self) {
+        let ui_weak = self.ui.clone();
+        let _ = crate::helper::ui_thread::invoke_from_event_loop(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.global::<AiLearningState>().set_cancel_note("".into());
+            }
         });
     }
 
@@ -1905,6 +1997,9 @@ fn describe_training_progress(event: &TrainingProgressEvent) -> Option<String> {
             info!("Fitting model...");
             Some("Fitting model...".to_string())
         }
+        TrainingProgressEvent::Checking => {
+            Some("Checking on the held-back examples...".to_string())
+        }
         TrainingProgressEvent::Epoch {
             epoch,
             total_epochs,
@@ -1942,6 +2037,16 @@ fn describe_training_progress(event: &TrainingProgressEvent) -> Option<String> {
     }
 }
 
+/// The model in short: "Random forest · 50 trees", "k-NN · k 5",
+/// "MLP · 64, 32".
+fn model_label(settings: &AiTrainingSettingsSlint) -> String {
+    match settings.algorithm {
+        0 => format!("Random forest · {} trees", settings.rf_n_trees),
+        1 => format!("k-NN · k {}", settings.knn_k),
+        _ => format!("MLP · {}", settings.mlp_hidden_layers),
+    }
+}
+
 /// The classes of a classifier, in its order (the check's).
 fn class_names(classifier: &AiLearningClassifierSettings) -> Vec<String> {
     match classifier {
@@ -1952,28 +2057,6 @@ fn class_names(classifier: &AiLearningClassifierSettings) -> Vec<String> {
             class_labels.iter().map(|l| l.name.clone()).collect()
         }
     }
-}
-
-/// The check on the held-back examples in a sentence: "0.95 right on the
-/// held back (Background 0.97 · Nucleus 0.92)."
-fn describe_check(check: &evanalyzer_cfg::core_types::ClassifierCheck, names: &[String]) -> String {
-    let Some(all) = check.accuracy() else {
-        return String::new();
-    };
-    let per_class: Vec<String> = check
-        .classes
-        .iter()
-        .enumerate()
-        .filter_map(|(i, c)| {
-            let name = names.get(i).map(String::as_str).unwrap_or("?");
-            c.accuracy().map(|a| format!("{name} {a:.2}"))
-        })
-        .collect();
-    format!(
-        "{all:.2} right on the {} held back ({}).",
-        check.held_back(),
-        per_class.join(" · ")
-    )
 }
 
 #[cfg(test)]
@@ -2393,30 +2476,6 @@ mod tests {
             })
             .is_none()
         );
-    }
-
-    #[test]
-    fn the_check_reads_as_one_sentence_per_class() {
-        use evanalyzer_cfg::core_types::{ClassCheck, ClassifierCheck};
-        let check = ClassifierCheck {
-            classes: vec![
-                ClassCheck {
-                    held_back: 100,
-                    right: 97,
-                    mistaken_for: Some(1),
-                },
-                ClassCheck {
-                    held_back: 50,
-                    right: 46,
-                    mistaken_for: Some(0),
-                },
-            ],
-        };
-        assert_eq!(
-            describe_check(&check, &["Background".into(), "Nucleus".into()]),
-            "0.95 right on the 150 held back (Background 0.97 · Nucleus 0.92)."
-        );
-        assert_eq!(describe_check(&ClassifierCheck::default(), &[]), "");
     }
 
     // -- dialog sync and training, with a window -----------------------------
@@ -3034,14 +3093,21 @@ mod tests {
         set_up_object_training(&d, dir.path());
         d.train();
         let s = d.state();
-        let status = s.get_training_status().to_string();
-        assert!(status.starts_with("Training complete."), "{status}");
-        assert!(status.contains("tree(s)"), "{status}");
+        drain_ui_queue();
+        // The result card (D2): trained, saved, Add to pipeline offered.
+        assert_eq!(s.get_run_phase(), 2, "{}", s.get_fail_details());
+        assert_eq!(s.get_result_title(), "cells is trained");
         assert!(
-            status.contains("No pipeline uses it yet"),
-            "no step uses it yet: {status}"
+            s.get_result_subtitle()
+                .starts_with("random forest · 5 trees"),
+            "{}",
+            s.get_result_subtitle()
         );
-        assert!(!s.get_training_status_is_error());
+        assert!(s.get_result_file().ends_with(&format!(
+            "cells.{}",
+            evanalyzer_cfg::EVANALYZER_TRAINED_AI_MODELS
+        )));
+        assert!(s.get_can_add_to_pipeline(), "no step uses it yet");
         assert!(!s.get_training_in_progress());
         let model = dir.path().join("models").join(format!(
             "cells.{}",
@@ -3357,8 +3423,16 @@ mod tests {
         d.state()
             .set_class_selection(ModelRc::new(VecModel::from(none)));
         d.train();
-        assert!(d.state().get_training_status_is_error());
-        assert!(!d.state().get_training_in_progress());
+        drain_ui_queue();
+        let s = d.state();
+        // Refused before it starts, or failed: either way it says why.
+        assert!(
+            s.get_training_status_is_error()
+                || (s.get_run_phase() == 4 && !s.get_fail_details().is_empty()),
+            "phase {}",
+            s.get_run_phase()
+        );
+        assert!(!s.get_training_in_progress());
     }
 
     #[test]

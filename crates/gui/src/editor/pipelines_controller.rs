@@ -365,7 +365,15 @@ impl PipelinesController {
             // rather than dispatching immediately (see `open_run_analysis_dialog`).
             let manager = self.clone();
             ui.global::<PipelinesPanelState>().on_run_all(move || {
-                manager.open_run_analysis_dialog();
+                // No analysis while a training runs (Run is hidden then;
+                // the command palette could still ask).
+                let training = manager.ui.upgrade().is_some_and(|ui| {
+                    ui.global::<crate::AiLearningState>()
+                        .get_training_in_progress()
+                });
+                if !training {
+                    manager.open_run_analysis_dialog();
+                }
             });
 
             // Run-analysis dialog confirmed: read back the (optional) job

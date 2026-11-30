@@ -105,6 +105,18 @@ impl AiLearningController {
     /// the tab's kind, off the UI thread (the backend's file system can be
     /// a remote one), and says so in the footer.
     pub(super) fn refresh_name_warning(self: &Arc<Self>) {
+        // Also called when a training ends, off the UI thread: the window
+        // is only reachable on it.
+        let manager = self.clone();
+        if let Err(e) = crate::helper::ui_thread::invoke_from_event_loop(move || {
+            manager.check_name_now();
+        }) {
+            warn!("Failed to check the model name: {e}");
+        }
+    }
+
+    /// [`Self::refresh_name_warning`] on the UI thread.
+    fn check_name_now(self: &Arc<Self>) {
         let Some(ui) = self.ui.upgrade() else {
             return;
         };

@@ -21,6 +21,7 @@ import { ScrollView } from "std-widgets.slint";
 import { TrainFooter, TrainModelBlock, TrainSectionHead, TrainSettingsHead } from "ai_learning/skeleton.slint";
 import { ClassList, ClassifierSettings, ObjectFeatures, PixelFeatures } from "ai_learning/classifier_parts.slint";
 import { DlArea, DlFeatures, DlLearnFrom, DlProgress, DlSettings } from "ai_learning/deep_learning_parts.slint";
+import { ClassifierProgress, FailedCard, NetworkProgressHead, ResultCard, RunSummaryCard } from "ai_learning/run_states.slint";
 
 // A section's body: as wide as the dialog less its margins.
 component SectionBody inherits VerticalLayout {
@@ -51,6 +52,10 @@ export component AiLearningDialog inherits InkDialog {
     // The training images are shown filtered in the images list.
     property <bool> shown-in-list: mod(floor(ImagesListState.marker-filter / 128), 2) == 1;
     property <bool> from-file: AiLearningState.settings.loaded_model_path != "";
+    // 0 the setup, 1 training, 2 trained, 3 stopped (best kept), 4 failed.
+    property <int> phase: AiLearningState.run_phase;
+    // While training: the setup shown below the summary (read only).
+    property <bool> setup-shown: false;
 
     close => {
         GlobalAppState.active-dialog = DialogType.none;
@@ -77,6 +82,8 @@ export component AiLearningDialog inherits InkDialog {
                 selected: root.mode;
                 enabled: !root.busy;
                 picked(i) => {
+                    // Another tab: back to its setup.
+                    AiLearningState.back_to_setup();
                     AiLearningState.settings.mode = i;
                     AiLearningState.class_selection_changed();
                     AiLearningState.model_name_edited(AiLearningState.settings.model_name);
@@ -95,210 +102,238 @@ export component AiLearningDialog inherits InkDialog {
                     width: parent.width;
                     alignment: start;
 
-                    if root.mode == 2 && AiLearningState.dl_total_epochs > 0: SectionBody {
+                    // -- While training (D1, D4): the summary, the progress --
+                    if root.phase == 1: SectionBody {
+                        RunSummaryCard {
+                            setup-shown <=> root.setup-shown;
+                        }
+                    }
+                    if root.phase == 1: InkDivider { }
+                    if root.phase == 1 && root.mode != 2: SectionBody {
+                        ClassifierProgress { }
+                    }
+                    if root.phase == 1 && root.mode == 2: SectionBody {
+                        NetworkProgressHead { }
                         DlProgress { }
                     }
-
-                    // -- 1 MODEL --
-                    InkDivider { }
-                    SectionBody {
-                        TrainSectionHead {
-                            number: 1;
-                            title: "MODEL";
-                            info: root.mode == 2
-                                ? "Which network learns – it decides what you mark."
-                                : "Random forest, k-NN or a small neural net – what learns from your examples.";
-                        }
-                        if root.mode != 2: TrainModelBlock {
-                            type-label: "Type";
-                            types: ["Random forest", "k-nearest neighbours", "MLP neural net"];
-                            type-details: [
-                                "Robust default. Fast, works with few examples.",
-                                "Compares with the closest examples. Simple; slows down with many.",
-                                "Small neural network for harder cases. Needs more examples, trains longer."
-                            ];
-                            type-index: AiLearningState.settings.algorithm;
-                            type-locked: root.from-file;
-                            file-choice: "Load a file";
-                            start-index: root.from-file ? 1 : 0;
-                            file-name: AiLearningState.loaded_model_name;
-                            file-summary: AiLearningState.loaded_model_summary;
-                            enabled: !root.busy;
-                            type-picked(i) => {
-                                AiLearningState.settings.algorithm = i;
-                                // An MLP is warned about on few examples.
-                                AiLearningState.class_selection_changed();
+                    // -- After it: the result (D2, D3, D5, D6) or what failed (D7) --
+                    if root.phase == 2 || root.phase == 3: SectionBody {
+                        ResultCard {
+                            add-to-pipeline => {
+                                AiLearningState.add_to_pipeline_clicked();
                             }
-                            start-picked(i) => {
-                                if i == 1 {
+                        }
+                        if root.mode == 2 && AiLearningState.dl_total_epochs > 0: DlProgress { }
+                    }
+                    if root.phase == 4: SectionBody {
+                        FailedCard { }
+                    }
+
+                    // -- The setup: the five sections --
+                    if root.phase == 0 || (root.phase == 1 && root.setup-shown): VerticalLayout {
+
+                        // -- 1 MODEL --
+                        InkDivider { }
+                        SectionBody {
+                            TrainSectionHead {
+                                number: 1;
+                                title: "MODEL";
+                                info: root.mode == 2
+                                    ? "Which network learns – it decides what you mark."
+                                    : "Random forest, k-NN or a small neural net – what learns from your examples.";
+                            }
+                            if root.mode != 2: TrainModelBlock {
+                                type-label: "Type";
+                                types: ["Random forest", "k-nearest neighbours", "MLP neural net"];
+                                type-details: [
+                                    "Robust default. Fast, works with few examples.",
+                                    "Compares with the closest examples. Simple; slows down with many.",
+                                    "Small neural network for harder cases. Needs more examples, trains longer."
+                                ];
+                                type-index: AiLearningState.settings.algorithm;
+                                type-locked: root.from-file;
+                                file-choice: "Load a file";
+                                start-index: root.from-file ? 1 : 0;
+                                file-name: AiLearningState.loaded_model_name;
+                                file-summary: AiLearningState.loaded_model_summary;
+                                enabled: !root.busy;
+                                type-picked(i) => {
+                                    AiLearningState.settings.algorithm = i;
+                                    // An MLP is warned about on few examples.
+                                    AiLearningState.class_selection_changed();
+                                }
+                                start-picked(i) => {
+                                    if i == 1 {
+                                        AiLearningState.browse_existing_model_clicked();
+                                    } else {
+                                        AiLearningState.settings.loaded_model_path = "";
+                                        AiLearningState.loaded_model_name = "";
+                                        AiLearningState.loaded_model_summary = "";
+                                    }
+                                }
+                                change-file => {
                                     AiLearningState.browse_existing_model_clicked();
-                                } else {
-                                    AiLearningState.settings.loaded_model_path = "";
-                                    AiLearningState.loaded_model_name = "";
-                                    AiLearningState.loaded_model_summary = "";
                                 }
                             }
-                            change-file => {
-                                AiLearningState.browse_existing_model_clicked();
-                            }
-                        }
-                        if root.mode == 2: TrainModelBlock {
-                            type-label: "Network";
-                            types: ["SpotNet – finds spots"];
-                            type-details: ["Learns from clicked spot centres – also touching spots a threshold merges."];
-                            type-index: AiLearningState.dl.model;
-                            type-locked: AiLearningState.dl.start == 1;
-                            file-choice: "Fine-tune a file";
-                            start-index: AiLearningState.dl.start;
-                            file-name: AiLearningState.dl_start_name;
-                            file-summary: AiLearningState.dl_start_summary;
-                            enabled: !root.busy;
-                            type-picked(i) => {
-                                AiLearningState.dl.model = i;
-                                AiLearningState.dl_changed();
-                            }
-                            start-picked(i) => {
-                                if i == 1 {
-                                    AiLearningState.dl_browse_start_clicked();
-                                } else {
-                                    AiLearningState.dl.start = 0;
+                            if root.mode == 2: TrainModelBlock {
+                                type-label: "Network";
+                                types: ["SpotNet – finds spots"];
+                                type-details: ["Learns from clicked spot centres – also touching spots a threshold merges."];
+                                type-index: AiLearningState.dl.model;
+                                type-locked: AiLearningState.dl.start == 1;
+                                file-choice: "Fine-tune a file";
+                                start-index: AiLearningState.dl.start;
+                                file-name: AiLearningState.dl_start_name;
+                                file-summary: AiLearningState.dl_start_summary;
+                                enabled: !root.busy;
+                                type-picked(i) => {
+                                    AiLearningState.dl.model = i;
                                     AiLearningState.dl_changed();
                                 }
-                            }
-                            change-file => {
-                                AiLearningState.dl_browse_start_clicked();
+                                start-picked(i) => {
+                                    if i == 1 {
+                                        AiLearningState.dl_browse_start_clicked();
+                                    } else {
+                                        AiLearningState.dl.start = 0;
+                                        AiLearningState.dl_changed();
+                                    }
+                                }
+                                change-file => {
+                                    AiLearningState.dl_browse_start_clicked();
+                                }
                             }
                         }
-                    }
 
-                    // -- 2 IMAGES --
-                    InkDivider { }
-                    SectionBody {
-                        TrainSectionHead {
-                            number: 2;
-                            title: "IMAGES";
-                            info: root.mode == 2
-                                ? "Which images, and which parts of them, it trains and checks on. Inside an area mark every spot – an unmarked one is learned as background."
-                                : "Which images the examples come from.";
-                            // The list narrowed to the training images.
-                            link: AiLearningState.only_this_image || root.shown-in-list ? "" : "Show in the list";
-                            count: !AiLearningState.only_this_image && root.shown-in-list ? "Shown in the list" : "";
-                            link-clicked => {
-                                ImagesListState.marker-filter-toggled(7);
+                        // -- 2 IMAGES --
+                        InkDivider { }
+                        SectionBody {
+                            TrainSectionHead {
+                                number: 2;
+                                title: "IMAGES";
+                                info: root.mode == 2
+                                    ? "Which images, and which parts of them, it trains and checks on. Inside an area mark every spot – an unmarked one is learned as background."
+                                    : "Which images the examples come from.";
+                                // The list narrowed to the training images.
+                                link: AiLearningState.only_this_image || root.shown-in-list ? "" : "Show in the list";
+                                count: !AiLearningState.only_this_image && root.shown-in-list ? "Shown in the list" : "";
+                                link-clicked => {
+                                    ImagesListState.marker-filter-toggled(7);
+                                }
                             }
-                        }
-                        InkSegmented {
-                            label: "Images to train on";
-                            model: [AiLearningState.images_summary, "Only this image"];
-                            equal: true;
-                            selected: AiLearningState.only_this_image ? 1 : 0;
-                            enabled: !root.busy;
-                            tips: ["The images marked in the images list (image card › Use for training)", "Just the image you look at, whatever is marked"];
-                            picked(index) => {
-                                AiLearningState.only_this_image = index == 1;
-                                AiLearningState.images_choice_changed();
+                            InkSegmented {
+                                label: "Images to train on";
+                                model: [AiLearningState.images_summary, "Only this image"];
+                                equal: true;
+                                selected: AiLearningState.only_this_image ? 1 : 0;
+                                enabled: !root.busy;
+                                tips: ["The images marked in the images list (image card › Use for training)", "Just the image you look at, whatever is marked"];
+                                picked(index) => {
+                                    AiLearningState.only_this_image = index == 1;
+                                    AiLearningState.images_choice_changed();
+                                }
                             }
+                            if AiLearningState.images_text != "": Text {
+                                text: AiLearningState.images_text;
+                                font-size: Ink.fs-secondary;
+                                color: Ink.text-dim;
+                                wrap: word-wrap;
+                            }
+                            if AiLearningState.images_warning != "": InkHint {
+                                text: AiLearningState.images_warning;
+                            }
+                            if root.mode == 2: DlArea { }
                         }
-                        if AiLearningState.images_text != "": Text {
-                            text: AiLearningState.images_text;
-                            font-size: Ink.fs-secondary;
-                            color: Ink.text-dim;
-                            wrap: word-wrap;
-                        }
-                        if AiLearningState.images_warning != "": InkHint {
-                            text: AiLearningState.images_warning;
-                        }
-                        if root.mode == 2: DlArea { }
-                    }
 
-                    // -- 3 LEARN FROM --
-                    InkDivider { }
-                    SectionBody {
-                        TrainSectionHead {
-                            number: 3;
-                            title: "LEARN FROM";
-                            info: root.mode == 0
-                                ? "Draw on the image – this list follows while you draw. Untick a class to leave it out."
-                                : root.mode == 1
-                                ? "Give objects on the image a class – this list follows. Untick a class to leave it out."
-                                : "Each set is a class of marked spots and the channel they are on. All sets train one model together.";
-                            count: AiLearningState.learn_count;
-                            problem: AiLearningState.learn_problem;
-                        }
-                        if root.mode != 2: ClassList {
-                            pixels: root.mode == 0;
-                            examples-open <=> root.examples-open;
-                            new-class => {
-                                // The class dialog replaces this one, then
-                                // shows it again.
-                                ClassificationSettingsState.reset_to_zero();
-                                GlobalAppState.return-dialog = DialogType.ai-learning;
-                                GlobalAppState.active-dialog = DialogType.classification-edit-class-dialog;
+                        // -- 3 LEARN FROM --
+                        InkDivider { }
+                        SectionBody {
+                            TrainSectionHead {
+                                number: 3;
+                                title: "LEARN FROM";
+                                info: root.mode == 0
+                                    ? "Draw on the image – this list follows while you draw. Untick a class to leave it out."
+                                    : root.mode == 1
+                                    ? "Give objects on the image a class – this list follows. Untick a class to leave it out."
+                                    : "Each set is a class of marked spots and the channel they are on. All sets train one model together.";
+                                count: AiLearningState.learn_count;
+                                problem: AiLearningState.learn_problem;
                             }
-                            copy-objects => {
-                                // The copy dialog replaces this one, then
-                                // shows it again.
-                                GlobalAppState.return-dialog = DialogType.ai-learning;
-                                AnnotationState.open-copy-dialog();
+                            if root.mode != 2: ClassList {
+                                pixels: root.mode == 0;
+                                examples-open <=> root.examples-open;
+                                new-class => {
+                                    // The class dialog replaces this one, then
+                                    // shows it again.
+                                    ClassificationSettingsState.reset_to_zero();
+                                    GlobalAppState.return-dialog = DialogType.ai-learning;
+                                    GlobalAppState.active-dialog = DialogType.classification-edit-class-dialog;
+                                }
+                                copy-objects => {
+                                    // The copy dialog replaces this one, then
+                                    // shows it again.
+                                    GlobalAppState.return-dialog = DialogType.ai-learning;
+                                    AnnotationState.open-copy-dialog();
+                                }
                             }
+                            if root.mode == 2: DlLearnFrom { }
                         }
-                        if root.mode == 2: DlLearnFrom { }
-                    }
 
-                    // -- 4 FEATURES --
-                    InkDivider { }
-                    SectionBody {
-                        TrainSectionHead {
-                            number: 4;
-                            title: "FEATURES";
-                            info: root.mode == 0
-                                ? "Filters computed for every pixel, on the ticked channels."
-                                : root.mode == 1
-                                ? "Measurements per object. Class and position are never used."
-                                : "The network learns its own features from the crops. Varying the crops teaches it that a spot rotated, mirrored or dimmer is still a spot.";
-                            count: root.mode == 2
-                                ? (AiLearningState.dl.augment ? "learned · varied crops" : "learned")
-                                : AiLearningState.feature_count;
+                        // -- 4 FEATURES --
+                        InkDivider { }
+                        SectionBody {
+                            TrainSectionHead {
+                                number: 4;
+                                title: "FEATURES";
+                                info: root.mode == 0
+                                    ? "Filters computed for every pixel, on the ticked channels."
+                                    : root.mode == 1
+                                    ? "Measurements per object. Class and position are never used."
+                                    : "The network learns its own features from the crops. Varying the crops teaches it that a spot rotated, mirrored or dimmer is still a spot.";
+                                count: root.mode == 2
+                                    ? (AiLearningState.dl.augment ? "learned · varied crops" : "learned")
+                                    : AiLearningState.feature_count;
+                            }
+                            if root.mode == 0: PixelFeatures {
+                                from-file: root.from-file;
+                            }
+                            if root.mode == 1: ObjectFeatures {
+                                from-file: root.from-file;
+                                dimmed: AiLearningState.objects_on_images == 0;
+                            }
+                            if root.mode == 2: DlFeatures { }
                         }
-                        if root.mode == 0: PixelFeatures {
-                            from-file: root.from-file;
-                        }
-                        if root.mode == 1: ObjectFeatures {
-                            from-file: root.from-file;
-                            dimmed: AiLearningState.objects_on_images == 0;
-                        }
-                        if root.mode == 2: DlFeatures { }
-                    }
 
-                    // -- 5 SETTINGS (folded) --
-                    TrainSettingsHead {
-                        open <=> root.settings-open;
-                        summary: root.mode == 2
-                            ? AiLearningState.dl.epochs + " epochs · crops " + AiLearningState.dl.patch_size + " px · "
-                                + (AiLearningState.dl.validation == 2 ? "not checked"
-                                : AiLearningState.dl.patience > 0 ? "stops after " + AiLearningState.dl.patience
-                                : "every epoch")
-                                + (AiLearningState.dl.gpu && AiLearningState.dl_gpu_name != "" ? " · GPU" : " · CPU")
-                            : (AiLearningState.settings.algorithm == 0
-                                ? "Random forest · " + AiLearningState.settings.rf_n_trees + " trees"
-                                : AiLearningState.settings.algorithm == 1
-                                ? "k-NN · k " + AiLearningState.settings.knn_k + (AiLearningState.settings.knn_weight == 1 ? " · by distance" : "")
-                                : "MLP · " + AiLearningState.settings.mlp_hidden_layers + " · " + AiLearningState.settings.mlp_max_iterations + " epochs")
-                                + (AiLearningState.settings.validation_split > 0
-                                    ? " · " + round(AiLearningState.settings.validation_split * 100) + " % held back"
-                                    : " · not checked");
+                        // -- 5 SETTINGS (folded) --
+                        TrainSettingsHead {
+                            open <=> root.settings-open;
+                            summary: root.mode == 2
+                                ? AiLearningState.dl.epochs + " epochs · crops " + AiLearningState.dl.patch_size + " px · "
+                                    + (AiLearningState.dl.validation == 2 ? "not checked"
+                                    : AiLearningState.dl.patience > 0 ? "stops after " + AiLearningState.dl.patience
+                                    : "every epoch")
+                                    + (AiLearningState.dl.gpu && AiLearningState.dl_gpu_name != "" ? " · GPU" : " · CPU")
+                                : (AiLearningState.settings.algorithm == 0
+                                    ? "Random forest · " + AiLearningState.settings.rf_n_trees + " trees"
+                                    : AiLearningState.settings.algorithm == 1
+                                    ? "k-NN · k " + AiLearningState.settings.knn_k + (AiLearningState.settings.knn_weight == 1 ? " · by distance" : "")
+                                    : "MLP · " + AiLearningState.settings.mlp_hidden_layers + " · " + AiLearningState.settings.mlp_max_iterations + " epochs")
+                                    + (AiLearningState.settings.validation_split > 0
+                                        ? " · " + round(AiLearningState.settings.validation_split * 100) + " % held back"
+                                        : " · not checked");
+                        }
+                        if root.settings-open: SectionBody {
+                            if root.mode != 2: ClassifierSettings { }
+                            if root.mode == 2: DlSettings { }
+                        }
+                        if root.settings-open: InkDivider { }
                     }
-                    if root.settings-open: SectionBody {
-                        if root.mode != 2: ClassifierSettings { }
-                        if root.mode == 2: DlSettings { }
-                    }
-                    if root.settings-open: InkDivider { }
                 }
             }
         }
 
         // ----- The result (until the run states are redesigned) -----
-        if AiLearningState.training_status != "" && !AiLearningState.training_in_progress: VerticalLayout {
+        // A check before training refused it (no name, project not saved).
+        if root.phase == 0 && AiLearningState.training_status != "" && !AiLearningState.training_in_progress: VerticalLayout {
             padding-left: 20px;
             padding-right: 20px;
             padding-top: 10px;
@@ -323,12 +358,68 @@ export component AiLearningDialog inherits InkDialog {
             }
         }
 
+        // ----- FOOTER while training: cancel (a network: or stop, keeping
+        // the best epoch) -----
+        if root.phase == 1: VerticalLayout {
+            InkDivider { }
+            HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-top: 12px;
+                padding-bottom: 16px;
+                spacing: 8px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: AiLearningState.dl_stopping ? "Stops after this epoch, keeping the best." : "Nothing is saved if you cancel.";
+                    font-size: Ink.fs-secondary;
+                    color: Ink.text-mute;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+                InkButton {
+                    kind: InkButtonKind.danger;
+                    text: root.mode == 2 ? "Cancel" : "Cancel training";
+                    clicked => {
+                        AiLearningState.cancel_training_clicked();
+                    }
+                }
+                if root.mode == 2 && AiLearningState.dl_can_stop: InkButton {
+                    kind: InkButtonKind.primary;
+                    text: "Stop and keep best";
+                    enabled: !AiLearningState.dl_stopping && AiLearningState.dl_epoch > 0;
+                    disabled-reason: AiLearningState.dl_stopping ? "Stops after this epoch" : "After the first epoch";
+                    clicked => {
+                        AiLearningState.dl_stop_clicked();
+                    }
+                }
+            }
+        }
+        // ----- FOOTER of a failed training -----
+        if root.phase == 4: VerticalLayout {
+            InkDivider { }
+            HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-top: 12px;
+                padding-bottom: 16px;
+                alignment: end;
+                InkButton {
+                    text: "Back to setup";
+                    clicked => {
+                        AiLearningState.back_to_setup();
+                    }
+                }
+            }
+        }
+
         // ----- FOOTER: is it ready, the name, Train -----
-        TrainFooter {
+        if root.phase == 0: TrainFooter {
             status: root.busy ? AiLearningState.training_status
                 : root.analysing ? "An analysis runs" + (PipelineRunningState.images-total > 1 ? " (image " + PipelineRunningState.images-done + " / " + PipelineRunningState.images-total + ")" : "") + " – Train is possible when it ends."
+                : AiLearningState.cancel_note != "" ? AiLearningState.cancel_note
                 : AiLearningState.readiness_text;
             tone: root.busy || root.analysing ? InkTone.info
+                : AiLearningState.cancel_note != "" ? InkTone.warn
                 : AiLearningState.readiness_tone == 2 ? InkTone.ok
                 : AiLearningState.readiness_tone == 1 ? InkTone.warn
                 : InkTone.err;

@@ -51,6 +51,9 @@ pub enum TrainingProgressEvent {
         reason: String,
     },
     Training,
+    /// A classifier is trained and classifies the examples it held back
+    /// (its check) - sent only when it holds some back.
+    Checking,
     /// One MLP training epoch finished. Only ever sent by the `Mlp` backend
     /// (core's `fit_mlp`) — `RandomForest`/`Knn` fit in one blocking
     /// smartcore call with no per-iteration hook to report from, so they
