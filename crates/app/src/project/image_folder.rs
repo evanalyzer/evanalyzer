@@ -18,12 +18,13 @@ use crate::images::ImageMeta;
 use crate::images::image_list::ImageListExt;
 use crate::project::ProjectWithRuntime;
 use crate::project::utils::{get_relative_key, is_in_root, natural_cmp};
+use evanalyzer_cfg::IGNORE_FILE_NAME;
 use evanalyzer_cfg::settings::images_settings::SeriesSettings;
 use evanalyzer_cfg::settings::images_settings::{ChannelSettings, PixelSizeSettings};
 use evanalyzer_cfg::settings::images_settings::{ImageEntry, ImageSettings};
 use log::{info, trace, warn};
 use rayon::prelude::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -84,6 +85,8 @@ impl ProjectWithRuntime {
         // Clear the image list first (Prevent UI from accessing dead paths)
 
         self.images.list.clear();
+        // A new folder: its formats by the default rule again.
+        self.images.skipped_formats = None;
 
         // Update the root
 
@@ -358,8 +361,12 @@ impl ProjectWithRuntime {
     ///
     pub fn scan_image_folder_and_add(&mut self, backend: &dyn Backend) {
         if let Some(root_folder) = self.settings.images.root.clone() {
-            let found_images = collect_images_at_root(backend, &root_folder);
-            self.apply_scanned_images(found_images);
+            let scan = scan_folder(
+                backend,
+                &root_folder,
+                self.settings.images.skipped_formats.as_ref(),
+            );
+            self.apply_scanned_images(scan.images);
         }
     }
 
@@ -492,37 +499,230 @@ fn same_image(old: &ImageEntry, new: &ImageEntry) -> bool {
             })
 }
 
-pub fn collect_images_at_root(backend: &dyn Backend, dir: &Path) -> Vec<(PathBuf, ImageMeta)> {
-    // 1. Check if the current directory itself is named "results"
-    if let Some(name) = dir.file_name().and_then(|n| n.to_str())
-        && name.eq_ignore_ascii_case("results")
-    {
-        return vec![]; // Skip this folder and everything inside it
-    }
+/// Plain image formats (lower case, no dot): by default left out of a
+/// folder that holds a microscopy format - there they are mostly
+/// snapshots, overviews or charts, not the images to analyse.
+pub const PLAIN_IMAGE_FORMATS: &[&str] = &["png", "jpg", "jpeg", "bmp", "gif", "webp"];
 
-    let Ok(entries) = backend.files().list_dir(dir) else {
-        return vec![];
-    };
+/// What a folder scan found.
+#[derive(Debug, Default, Clone)]
+pub struct FolderScan {
+    /// The images of the formats not left out, with their metadata.
+    pub images: Vec<(PathBuf, ImageMeta)>,
+    /// Every readable file found (also those left out), by extension (lower
+    /// case, no dot): how many.
+    pub formats: BTreeMap<String, usize>,
+    /// The folders not scanned (a `.evaignore` file, or named "results"),
+    /// relative to the scanned folder, sorted - not their subfolders.
+    pub ignored_folders: Vec<PathBuf>,
+    /// The extensions left out (see [`skipped_formats`]).
+    pub skipped_formats: BTreeSet<String>,
+}
+
+/// The extensions a scan leaves out: the user's choice, else the plain
+/// formats when `found` holds any other format, else none.
+pub fn skipped_formats(
+    chosen: Option<&BTreeSet<String>>,
+    found: &BTreeMap<String, usize>,
+) -> BTreeSet<String> {
+    if let Some(chosen) = chosen {
+        return chosen.clone();
+    }
+    if found
+        .keys()
+        .any(|ext| !PLAIN_IMAGE_FORMATS.contains(&ext.as_str()))
+    {
+        PLAIN_IMAGE_FORMATS
+            .iter()
+            .map(|ext| ext.to_string())
+            .collect()
+    } else {
+        BTreeSet::new()
+    }
+}
+
+/// Recursively scans `root` for supported image files and reads the
+/// metadata of those whose format isn't left out (`chosen`: the project's
+/// [`ImageSettings::skipped_formats`]), through `backend` (so in remote mode
+/// the server's folder is scanned). A folder with a `.evaignore` file, or
+/// named "results", is left out with all its subfolders; a file left out is
+/// never opened. Takes no project reference and holds no lock, so callers
+/// on a project shared behind an `RwLock` (the GUI) run this *before*
+/// taking the write guard, then commit `images` with
+/// `ProjectWithRuntime::apply_scanned_images`.
+pub fn scan_folder(
+    backend: &dyn Backend,
+    root: &Path,
+    chosen: Option<&BTreeSet<String>>,
+) -> FolderScan {
+    walk_root(backend, root, Some(chosen))
+}
+
+/// Like [`scan_folder`] but only lists the folders - no image is opened,
+/// `images` stays empty: which formats lie in `root` and which folders are
+/// never scanned.
+pub fn find_formats(
+    backend: &dyn Backend,
+    root: &Path,
+    chosen: Option<&BTreeSet<String>>,
+) -> FolderScan {
+    let mut scan = walk_root(backend, root, None);
+    scan.skipped_formats = skipped_formats(chosen, &scan.formats);
+    scan
+}
+
+/// [`scan_folder`]'s images, by the default format rule.
+pub fn collect_images_at_root(backend: &dyn Backend, dir: &Path) -> Vec<(PathBuf, ImageMeta)> {
+    scan_folder(backend, dir, None).images
+}
+
+/// Walks `root` once. `read`: `None` opens no image (only lists);
+/// `Some(chosen)` opens each image as it is found - only the plain images
+/// under the default rule (`chosen` `None`) wait for the walk's end: they
+/// are opened then only if no microscopy format turned up.
+fn walk_root(
+    backend: &dyn Backend,
+    root: &Path,
+    read: Option<Option<&BTreeSet<String>>>,
+) -> FolderScan {
     // The backend's formats - in remote mode the worker decides what it can
     // read, not the client's build.
     let formats = backend.image_formats();
+    let mode = match read {
+        None => ReadMode::None,
+        Some(Some(chosen)) => ReadMode::Chosen(chosen),
+        Some(None) => ReadMode::DefaultRule,
+    };
+    let walk = walk_folder(backend, root, &formats, &mode);
 
+    let mut found: BTreeMap<String, usize> = BTreeMap::new();
+    for ext in &walk.exts {
+        *found.entry(ext.clone()).or_default() += 1;
+    }
+    let skipped = match &mode {
+        ReadMode::Chosen(chosen) => (*chosen).clone(),
+        _ => skipped_formats(None, &found),
+    };
+    let mut images = walk.images;
+    // Default rule, no microscopy format found: the plain images count.
+    if matches!(mode, ReadMode::DefaultRule) && skipped.is_empty() {
+        images.par_extend(walk.deferred.into_par_iter().filter_map(|path| {
+            let meta = backend.read_image_meta(&path).ok()?;
+            Some((path, meta))
+        }));
+    }
+    let mut ignored_folders: Vec<PathBuf> = walk
+        .ignored
+        .into_iter()
+        .map(|dir| dir.strip_prefix(root).map(Path::to_path_buf).unwrap_or(dir))
+        .collect();
+    ignored_folders.sort();
+    FolderScan {
+        images,
+        formats: found,
+        ignored_folders,
+        skipped_formats: skipped,
+    }
+}
+
+/// Which images a walk opens.
+enum ReadMode<'a> {
+    /// None - only lists.
+    None,
+    /// Those not in the user's choice.
+    Chosen(&'a BTreeSet<String>),
+    /// No choice: microscopy formats at once, plain ones noted for later.
+    DefaultRule,
+}
+
+/// What a walk of a folder found.
+#[derive(Default)]
+struct Walk {
+    /// The images opened.
+    images: Vec<(PathBuf, ImageMeta)>,
+    /// The plain images not opened yet (default rule).
+    deferred: Vec<PathBuf>,
+    /// Every readable file's extension (lower case).
+    exts: Vec<String>,
+    /// The folders left out.
+    ignored: Vec<PathBuf>,
+}
+
+impl Walk {
+    fn join(mut self, mut other: Walk) -> Walk {
+        self.images.append(&mut other.images);
+        self.deferred.append(&mut other.deferred);
+        self.exts.append(&mut other.exts);
+        self.ignored.append(&mut other.ignored);
+        self
+    }
+}
+
+fn walk_folder(backend: &dyn Backend, dir: &Path, formats: &[String], mode: &ReadMode) -> Walk {
+    let ignored = || Walk {
+        ignored: vec![dir.to_path_buf()],
+        ..Default::default()
+    };
+    // Older projects' results folders have no `.evaignore` yet.
+    if let Some(name) = dir.file_name().and_then(|n| n.to_str())
+        && name.eq_ignore_ascii_case("results")
+    {
+        return ignored();
+    }
+    let Ok(entries) = backend.files().list_dir(dir) else {
+        return Walk::default();
+    };
+    if entries
+        .iter()
+        .any(|entry| !entry.is_dir && entry.path.file_name() == Some(IGNORE_FILE_NAME.as_ref()))
+    {
+        return ignored();
+    }
     entries
         .into_par_iter()
-        .flat_map(|entry| {
+        .map(|entry| {
             if entry.is_dir {
-                // The check happens again here for subdirectories
-                collect_images_at_root(backend, &entry.path)
-            } else if is_supported_image_path(&entry.path, &formats) {
-                match backend.read_image_meta(&entry.path) {
-                    Ok(meta) => vec![(entry.path, meta)],
-                    Err(_) => vec![],
+                return walk_folder(backend, &entry.path, formats, mode);
+            }
+            let Some(ext) = image_extension(&entry.path, formats) else {
+                return Walk::default();
+            };
+            let open = match mode {
+                ReadMode::None => false,
+                ReadMode::Chosen(chosen) => !chosen.contains(&ext),
+                ReadMode::DefaultRule => {
+                    if PLAIN_IMAGE_FORMATS.contains(&ext.as_str()) {
+                        return Walk {
+                            deferred: vec![entry.path],
+                            exts: vec![ext],
+                            ..Default::default()
+                        };
+                    }
+                    true
                 }
+            };
+            let images = if open {
+                backend
+                    .read_image_meta(&entry.path)
+                    .ok()
+                    .map(|meta| vec![(entry.path, meta)])
+                    .unwrap_or_default()
             } else {
-                vec![]
+                Vec::new()
+            };
+            Walk {
+                images,
+                exts: vec![ext],
+                ..Default::default()
             }
         })
-        .collect()
+        .reduce(Walk::default, Walk::join)
+}
+
+/// `path`'s extension in lower case if it is one of `formats`.
+fn image_extension(path: &Path, formats: &[String]) -> Option<String> {
+    let ext = path.extension()?.to_str()?.to_lowercase();
+    formats.contains(&ext).then_some(ext)
 }
 
 /// Whether `path`'s extension is one of `formats` (lowercase, no dot).

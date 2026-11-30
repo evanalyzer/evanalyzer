@@ -49,7 +49,8 @@ pub use class_ids::{ClassIdChange, change_class_id, free_class_ids, next_class_i
 pub use classes::ClassificationExt;
 pub use current_image::{ConfigValueSource, DEFAULT_FRAME_INTERVAL_S};
 pub use image_folder::{
-    ImageSettingsExt, ProjectAction, SelectNewProjectRootAction, collect_images_at_root,
+    FolderScan, ImageSettingsExt, PLAIN_IMAGE_FORMATS, ProjectAction, SelectNewProjectRootAction,
+    collect_images_at_root, find_formats, scan_folder, skipped_formats,
 };
 pub use load_save::{SaveProjectActions, load_project};
 pub use objects::{ObjectExt, ShownPlane};

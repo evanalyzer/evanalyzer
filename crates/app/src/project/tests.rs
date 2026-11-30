@@ -2874,3 +2874,83 @@ fn a_template_module_with_two_steps_of_one_id_is_kept_as_it_is() {
     let ids: Vec<u32> = project.modules[0].steps.iter().map(|s| s.id.0).collect();
     assert_eq!(ids, [1, 1]);
 }
+
+// -- scan_folder: .evaignore and formats --------------------------------
+
+/// A folder with a `.evaignore` file is left out with its subfolders and
+/// listed as never scanned; the images beside it are found.
+#[test]
+fn scan_folder_leaves_out_a_folder_with_an_evaignore_file_and_its_subfolders() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::copy(fixture_tif(), dir.path().join("good.tif")).unwrap();
+    let chart = dir.path().join("exports").join("chart");
+    let deeper = chart.join("deeper");
+    std::fs::create_dir_all(&deeper).unwrap();
+    std::fs::write(chart.join(evanalyzer_cfg::IGNORE_FILE_NAME), "# mine\n").unwrap();
+    std::fs::copy(fixture_tif(), chart.join("chart.tif")).unwrap();
+    std::fs::copy(fixture_tif(), deeper.join("deeper.tif")).unwrap();
+
+    let scan = scan_folder(&backend(), dir.path(), None);
+
+    let found: Vec<PathBuf> = scan.images.into_iter().map(|(path, _)| path).collect();
+    assert_eq!(found, [dir.path().join("good.tif")]);
+    assert_eq!(scan.ignored_folders, [PathBuf::from("exports/chart")]);
+    // Only what the scan looked at counts.
+    assert_eq!(scan.formats.get("tif"), Some(&1));
+}
+
+/// A format the user left out is counted but its files are not added.
+#[test]
+fn scan_folder_counts_but_does_not_add_a_left_out_format() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::copy(fixture_tif(), dir.path().join("good.tif")).unwrap();
+    let chosen: std::collections::BTreeSet<String> = ["tif".to_string()].into_iter().collect();
+
+    let scan = scan_folder(&backend(), dir.path(), Some(&chosen));
+
+    assert!(scan.images.is_empty());
+    assert_eq!(scan.formats.get("tif"), Some(&1));
+    assert_eq!(scan.skipped_formats, chosen);
+}
+
+/// `find_formats` lists formats and ignored folders without opening any
+/// image.
+#[test]
+fn find_formats_lists_without_images() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::copy(fixture_tif(), dir.path().join("good.tif")).unwrap();
+    std::fs::create_dir(dir.path().join("results")).unwrap();
+
+    let scan = find_formats(&backend(), dir.path(), None);
+
+    assert!(scan.images.is_empty());
+    assert_eq!(scan.formats.get("tif"), Some(&1));
+    assert_eq!(scan.ignored_folders, [PathBuf::from("results")]);
+}
+
+/// Without a choice, plain images are left out only next to a microscopy
+/// format; a choice wins.
+#[test]
+fn skipped_formats_default_rule_and_choice() {
+    let found = |exts: &[&str]| -> BTreeMap<String, usize> {
+        exts.iter().map(|ext| (ext.to_string(), 1)).collect()
+    };
+    let with_czi = skipped_formats(None, &found(&["czi", "png"]));
+    assert!(with_czi.contains("png") && with_czi.contains("jpg"));
+    assert!(!with_czi.contains("czi"));
+    assert!(skipped_formats(None, &found(&["png", "jpg"])).is_empty());
+    let chosen: std::collections::BTreeSet<String> = ["czi".to_string()].into_iter().collect();
+    assert_eq!(
+        skipped_formats(Some(&chosen), &found(&["czi", "png"])),
+        chosen
+    );
+}
+
+/// A new image folder forgets the format choice of the old one.
+#[test]
+fn change_images_root_resets_the_format_choice() {
+    let mut project = ProjectWithRuntime::default();
+    project.images.skipped_formats = Some(Default::default());
+    project.change_images_root(&PathBuf::from("/other"));
+    assert!(project.images.skipped_formats.is_none());
+}

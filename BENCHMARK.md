@@ -3116,3 +3116,20 @@ rounded on this data, zeros exact for values from integers, not guaranteed
 for any floats). The rings hold only the rows in use (kernel 27: 3, 5, 9 and
 12 rows for the lengths 2-16 instead of 28 each) - with 28 each the colour
 case took 25 ms. `ram_per_tile_pixel` stays 0.
+
+## Image folder scan: `.evaignore` and image formats (2026-11-30)
+
+`cargo build-linux -p evanalyzer_app --example bench_scan`, then
+`bench_scan <folder> --iters 5`. Folder: 40 subfolders × 100 TIFFs (copies of
+`crates/core/tests/slice_Z0_C0_T0.tif`, 4000 images) plus 200 broken PNGs in
+`exports/chart` (the old scan tries to open them; the new one leaves plain
+images out next to TIFFs). Old (HEAD) and new alternated, 10 s pauses, 22
+cores, warm page cache.
+
+| | warm run, wall | CPU per run | peak RSS |
+|---|---|---|---|
+| old | 14-16 ms | 240-310 ms | 91-92 MB |
+| new | 15-17 ms | 240-330 ms | 91-95 MB |
+
+Same within noise: the new scan walks once and opens microscopy files as
+found; plain images wait for the walk's end only under the default rule.

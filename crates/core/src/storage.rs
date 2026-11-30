@@ -13,6 +13,7 @@ use crate::{
 };
 use evanalyzer_cfg::core_types::{InternalErrors, MeasurementInfo, ObjectClass};
 pub mod duckdb;
+pub mod evaignore;
 pub mod file;
 pub mod mask_codec;
 pub mod memory;

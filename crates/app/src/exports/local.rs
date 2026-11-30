@@ -66,6 +66,9 @@ pub(crate) fn run_export(
     may_write(&folder)?;
     std::fs::create_dir_all(&folder)
         .map_err(|e| InternalErrors::Io(format!("Could not create {}: {e}", folder.display())))?;
+    // E.g. a chart's PNGs in a folder inside the image folder: the image
+    // scan leaves them out.
+    evanalyzer_core::mark_folder_ignored(&folder);
     let output = Output {
         dir: folder.clone(),
         if_exists: export.output.if_exists,

@@ -1248,3 +1248,21 @@ fn image_rows_have_the_marker_and_note() {
     assert!(!lines(&dir.path().join("objects.csv"))[0].contains("marker"));
     assert!(!lines(&dir.path().join("wells.csv"))[0].contains("marker"));
 }
+
+/// The export's folder gets a `.evaignore` file: a folder inside the image
+/// folder (e.g. `exports/chart`) is never scanned for images.
+#[test]
+fn the_export_folder_is_marked_ignored_for_the_image_scan() {
+    let dir = tempfile::tempdir().unwrap();
+    let results = results(dir.path());
+    let run_ = run_of(
+        dir.path(),
+        json!({ "id": 1, "name": "Objects",
+            "output": { "location": "FIXED_FOLDER", "folder": "exports/chart" },
+            "entries": [ { "kind": "DATA", "outputs": ["OBJECTS"], "columns": ["area_px"] } ]}),
+    );
+    let report = run(&results, &run_);
+    assert!(report.all_written(), "{report:?}");
+    let folder = dir.path().join("project").join("exports").join("chart");
+    assert!(folder.join(evanalyzer_cfg::IGNORE_FILE_NAME).is_file());
+}

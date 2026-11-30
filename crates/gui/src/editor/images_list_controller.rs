@@ -16,11 +16,13 @@ use crate::editor::object_list_controller::ObjectListController;
 use crate::editor::viewport_controller::ViewportController;
 use crate::helper::size_formater::format_bytes;
 use crate::{AppWindow, DialogType, GlobalAppState, ObjectHighlightBox, ViewportObjectState};
-use crate::{ImageItemData, ImagesListState, WellState};
+use crate::{ImageFormatRow, ImageItemData, ImagesListState, WellState};
 use evanalyzer_app::project::ImageListExt;
 use evanalyzer_app::project::ImageSettingsExt;
 use evanalyzer_app::project::SelectNewProjectRootAction;
-use evanalyzer_app::project::collect_images_at_root;
+use evanalyzer_app::project::{
+    FolderScan, PLAIN_IMAGE_FORMATS, find_formats, scan_folder, skipped_formats,
+};
 use log::{debug, info, warn};
 use slint::{ComponentHandle, Model};
 use std::path::PathBuf;
@@ -53,6 +55,10 @@ pub struct ImagesListControllerState {
     pub by_groups: std::sync::atomic::AtomicBool,
     /// Folded group heads (by the group's name) - this session only.
     pub collapsed_groups: std::sync::Mutex<std::collections::BTreeSet<String>>,
+    /// What the last scan of the image folder found (formats, never-scanned
+    /// folders; no images) and for which folder - the formats popover.
+    /// `None` until a scan or the popover's first look.
+    pub folder_scan: std::sync::Mutex<Option<(PathBuf, FolderScan)>>,
 }
 pub struct ImagesListController {
     pub(crate) ui: slint::Weak<AppWindow>,
@@ -87,6 +93,7 @@ impl ImagesListController {
                 quick_query: RwLock::new(String::new()),
                 by_groups: std::sync::atomic::AtomicBool::new(false),
                 collapsed_groups: Default::default(),
+                folder_scan: Default::default(),
             }),
             object_list_controller,
             classification_controller,
@@ -425,14 +432,25 @@ impl ImagesListController {
             // other thread that needs the project (viewport render, object
             // edits, dirty-tracking). Only the fast in-memory apply step
             // below needs the lock.
-            let root_folder = manager.app_state.get_project().images.root.clone();
+            let (root_folder, chosen) = {
+                let project = manager.app_state.get_project();
+                (
+                    project.images.root.clone(),
+                    project.images.skipped_formats.clone(),
+                )
+            };
             if let Some(root_folder) = root_folder {
-                let found_images =
-                    collect_images_at_root(manager.app_state.backend().as_ref(), &root_folder);
+                let mut scan = scan_folder(
+                    manager.app_state.backend().as_ref(),
+                    &root_folder,
+                    chosen.as_ref(),
+                );
+                let images = std::mem::take(&mut scan.images);
+                manager.store_folder_scan(root_folder, scan);
                 manager
                     .app_state
                     .get_project_write()
-                    .apply_scanned_images(found_images);
+                    .apply_scanned_images(images);
             }
 
             manager.sync_image_list_to_slint();
@@ -637,6 +655,14 @@ impl ImagesListController {
                         manager.set_selected_image_index_in_slint_images_list(image_path, false);
                     }
                 });
+
+            // The formats popover: a row clicked, or opened before any scan
+            let manager = Arc::clone(self);
+            ui.global::<ImagesListState>()
+                .on_format_toggled(move |exts| manager.toggle_format(&exts));
+            let manager = Arc::clone(self);
+            ui.global::<ImagesListState>()
+                .on_formats_opened(move || manager.find_formats_once());
 
             // Rerun folder scan on selected image root
             let manager = Arc::clone(self);
@@ -1030,6 +1056,32 @@ impl ImagesListController {
         };
         // Every head of the open tab ticked: the button unticks them all.
         let all_ticked = run_images == total_images;
+        let (format_rows, ignored_folders, formats_off_text) = {
+            let scan = self
+                .image_controller_state
+                .folder_scan
+                .lock()
+                .expect("Poisoned");
+            match &*scan {
+                Some((root, scan)) if Some(root) == project.images.root.as_ref() => {
+                    let rows = format_rows(&scan.formats, project.images.skipped_formats.as_ref());
+                    let off = formats_off_text(&rows);
+                    let folders: Vec<slint::SharedString> = scan
+                        .ignored_folders
+                        .iter()
+                        .map(|folder| {
+                            if folder.as_os_str().is_empty() {
+                                "(the image folder)".into()
+                            } else {
+                                folder.to_string_lossy().replace('\\', "/").into()
+                            }
+                        })
+                        .collect();
+                    (rows, folders, off)
+                }
+                _ => (Vec::new(), Vec::new(), String::new()),
+            }
+        };
         drop(project);
 
         // The final assignment goes into the event loop
@@ -1045,11 +1097,74 @@ impl ImagesListController {
                     images_state.set_total_images(total_images as i32);
                     images_state.set_run_images(run_images as i32);
                     images_state.set_all_ticked(all_ticked);
+                    images_state.set_formats(slint::ModelRc::new(slint::VecModel::from(format_rows)));
+                    images_state.set_ignored_folders(slint::ModelRc::new(slint::VecModel::from(ignored_folders)));
+                    images_state.set_formats_off_text(formats_off_text.into());
                 }else{
                     warn!("Failed to upgrade UI handle in sync_image_list_to_slint, cannot update image list!");
                 }
             })
             .ok();
+    }
+
+    /// Keeps what a scan of `root` found for the formats popover (without
+    /// its images).
+    fn store_folder_scan(&self, root: PathBuf, mut scan: FolderScan) {
+        scan.images = Vec::new();
+        *self
+            .image_controller_state
+            .folder_scan
+            .lock()
+            .expect("Poisoned") = Some((root, scan));
+    }
+
+    /// The formats popover opened before any scan of this image folder
+    /// (e.g. a project just opened): lists its folders in the background -
+    /// no image is opened - for the formats and never-scanned folders.
+    pub fn find_formats_once(self: &Arc<Self>) {
+        let Some(root) = self.app_state.get_project().images.root.clone() else {
+            return;
+        };
+        let known = matches!(
+            &*self.image_controller_state.folder_scan.lock().expect("Poisoned"),
+            Some((scanned, _)) if *scanned == root
+        );
+        if known {
+            return;
+        }
+        let manager = Arc::clone(self);
+        crate::helper::ui_thread::spawn(move || {
+            let scan = find_formats(manager.app_state.backend().as_ref(), &root, None);
+            manager.store_folder_scan(root, scan);
+            manager.sync_image_list_to_slint();
+        });
+    }
+
+    /// The formats popover's row of `exts` ("tif tiff") clicked: the scan
+    /// adds its files, or leaves them out - saved in the project (one undo
+    /// step), then the folder is scanned again.
+    pub fn toggle_format(self: &Arc<Self>, exts: &str) {
+        let found = match &*self
+            .image_controller_state
+            .folder_scan
+            .lock()
+            .expect("Poisoned")
+        {
+            Some((_, scan)) => scan.formats.clone(),
+            None => return,
+        };
+        self.app_state.begin_undo_step();
+        {
+            let mut project = self.app_state.get_project_write();
+            project.images.skipped_formats = Some(toggled_formats(
+                project.images.skipped_formats.as_ref(),
+                &found,
+                exts,
+            ));
+        }
+        self.app_state.mark_dirty();
+        let image_path = self.app_state.get_project().get_current_image_path_cloned();
+        self.scan_image_root_for_images(image_path.as_ref());
     }
 
     /// The image chip's quick picker: the images matching `query`.
@@ -1786,6 +1901,78 @@ fn folder_split(path: &str) -> (String, String) {
     }
 }
 
+/// The label of a format's row: "TIFF" for tif and tiff, "JPEG" for jpg
+/// and jpeg, else the extension in capitals.
+fn format_label(ext: &str) -> String {
+    match ext {
+        "tif" | "tiff" => "TIFF".into(),
+        "jpg" | "jpeg" => "JPEG".into(),
+        other => other.to_uppercase(),
+    }
+}
+
+/// The formats popover's rows: one per label (its extensions found
+/// together), microscopy before plain images, each by label.
+fn format_rows(
+    found: &std::collections::BTreeMap<String, usize>,
+    chosen: Option<&std::collections::BTreeSet<String>>,
+) -> Vec<ImageFormatRow> {
+    let skipped = skipped_formats(chosen, found);
+    let mut by_label: std::collections::BTreeMap<(bool, String), (Vec<&str>, usize, bool)> =
+        Default::default();
+    for (ext, count) in found {
+        let plain = PLAIN_IMAGE_FORMATS.contains(&ext.as_str());
+        let row = by_label
+            .entry((plain, format_label(ext)))
+            .or_insert_with(|| (Vec::new(), 0, true));
+        row.0.push(ext);
+        row.1 += count;
+        row.2 &= !skipped.contains(ext);
+    }
+    by_label
+        .into_iter()
+        .map(|((plain, label), (exts, count, on))| ImageFormatRow {
+            label: label.into(),
+            exts: exts.join(" ").into(),
+            count: count as i32,
+            on,
+            plain,
+        })
+        .collect()
+}
+
+/// "3 PNG not added" (one format left out), "5 files not added" (more),
+/// or "" when every format found is added.
+fn formats_off_text(rows: &[ImageFormatRow]) -> String {
+    let off: Vec<&ImageFormatRow> = rows.iter().filter(|row| !row.on).collect();
+    let files: i32 = off.iter().map(|row| row.count).sum();
+    match off.as_slice() {
+        [] => String::new(),
+        [one] => format!("{files} {} not added", one.label),
+        _ => format!("{files} files not added"),
+    }
+}
+
+/// The skipped formats after the row of `exts` ("tif tiff") is clicked:
+/// an added row is left out, a left-out one added.
+fn toggled_formats(
+    chosen: Option<&std::collections::BTreeSet<String>>,
+    found: &std::collections::BTreeMap<String, usize>,
+    exts: &str,
+) -> std::collections::BTreeSet<String> {
+    let mut skipped = skipped_formats(chosen, found);
+    let exts: Vec<String> = exts.split_whitespace().map(str::to_lowercase).collect();
+    let added = exts.iter().all(|ext| !skipped.contains(ext));
+    for ext in exts {
+        if added {
+            skipped.insert(ext);
+        } else {
+            skipped.remove(&ext);
+        }
+    }
+    skipped
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -1807,6 +1994,46 @@ mod tests {
     }
 
     use super::*;
+
+    fn found(exts: &[(&str, usize)]) -> std::collections::BTreeMap<String, usize> {
+        exts.iter().map(|(ext, n)| (ext.to_string(), *n)).collect()
+    }
+
+    #[test]
+    fn format_rows_join_tif_and_tiff_and_list_microscopy_first() {
+        let rows = format_rows(
+            &found(&[("png", 3), ("tif", 2), ("tiff", 1), ("czi", 96)]),
+            None,
+        );
+        let labels: Vec<&str> = rows.iter().map(|row| row.label.as_str()).collect();
+        assert_eq!(labels, ["CZI", "TIFF", "PNG"]);
+        assert_eq!(rows[1].exts.as_str(), "tif tiff");
+        assert_eq!(rows[1].count, 3);
+        // Plain images start off next to a microscopy format.
+        assert!(rows[0].on && rows[1].on && !rows[2].on);
+        assert_eq!(formats_off_text(&rows), "3 PNG not added");
+    }
+
+    #[test]
+    fn formats_off_text_counts_files_of_several_formats() {
+        let rows = format_rows(&found(&[("czi", 1), ("png", 3), ("jpg", 2)]), None);
+        assert_eq!(formats_off_text(&rows), "5 files not added");
+        let only_plain = format_rows(&found(&[("png", 3)]), None);
+        assert_eq!(formats_off_text(&only_plain), "");
+    }
+
+    #[test]
+    fn toggling_a_row_adds_or_leaves_out_all_its_extensions() {
+        let found = found(&[("czi", 1), ("png", 3), ("tif", 1), ("tiff", 1)]);
+        // PNG is off by default: clicking adds it, the rule's others stay.
+        let after = toggled_formats(None, &found, "png");
+        assert!(!after.contains("png") && after.contains("jpg"));
+        // TIFF is on: clicking leaves out both extensions.
+        let after = toggled_formats(Some(&after), &found, "tif tiff");
+        assert!(after.contains("tif") && after.contains("tiff"));
+        let after = toggled_formats(Some(&after), &found, "tif tiff");
+        assert!(!after.contains("tif") && !after.contains("tiff"));
+    }
 
     /// The selected image's row: whole paths, not a substring - "1.tif"
     /// must not find ".../11.tif", nor "a/1.tif" find "b/a/1.tif".

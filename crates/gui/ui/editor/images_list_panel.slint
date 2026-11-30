@@ -10,7 +10,7 @@ import { ImageItemData, ImagesListState, WellState } from "../api/images_list.sl
 import { ImageReviewState } from "../api/image_review.slint";
 import { ImageReviewPopover, MarkerFilterRow } from "image_review_card.slint";
 import { ListView } from "std-widgets.slint";
-import { Ink, InkIcons, InkCheckbox, InkSearchField, InkBusy, InkButton, InkButtonKind, InkIconButton, InkHint, InkSegmented, InkTipZone } from "../ink/ink.slint";
+import { Ink, InkIcons, InkCheckbox, InkSearchField, InkBusy, InkButton, InkButtonKind, InkIconButton, InkHint, InkSegmented, InkTipZone, InkCaption, InkDivider } from "../ink/ink.slint";
 import { InkPopupSurface } from "../ink/ink.slint";
 
 // How far an image is, as a dot: analysed filled, preview an amber ring,
@@ -345,6 +345,125 @@ component FolderRow inherits Rectangle {
     }
 }
 
+// The head's formats popover (design B): which formats found in the image
+// folder the scan adds, and the folders it never scans.
+component ImageFormatsPopover inherits InkPopupSurface {
+    min-width: 320px;
+    max-width: 320px;
+    min-height: body.preferred-height;
+    max-height: body.preferred-height;
+
+    // Clicks on the card stay in it (the popup closes on clicks outside).
+    TouchArea { }
+
+    body := VerticalLayout {
+        padding: 12px;
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 4px;
+        HorizontalLayout {
+            padding-bottom: 4px;
+            Text {
+                text: "Image formats";
+                font-size: Ink.fs-body;
+                font-weight: 600;
+                color: Ink.text;
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: "found in this folder";
+                font-size: Ink.fs-caption;
+                color: Ink.text-mute;
+                vertical-alignment: center;
+            }
+        }
+        if ImagesListState.formats.length == 0: InkHint {
+            text: "No image files found.";
+        }
+        for format[i] in ImagesListState.formats: VerticalLayout {
+            spacing: 2px;
+            // A caption above the first row of each kind.
+            if i == 0 || format.plain != ImagesListState.formats[i - 1].plain: InkCaption {
+                height: 22px;
+                vertical-alignment: bottom;
+                text: format.plain ? "Plain images" : "Microscopy";
+            }
+            HorizontalLayout {
+                height: 26px;
+                spacing: 10px;
+                VerticalLayout {
+                    alignment: center;
+                    InkCheckbox {
+                        checked: format.on;
+                        text: format.label;
+                        accessible-label: "Add the " + format.label + " files";
+                        toggled => {
+                            ImagesListState.format-toggled(format.exts);
+                        }
+                    }
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: format.exts;
+                    font-size: Ink.fs-caption;
+                    font-family: Ink.font-mono;
+                    color: Ink.text-mute;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Text {
+                    text: format.count;
+                    font-size: Ink.fs-caption;
+                    font-family: Ink.font-mono;
+                    color: format.on ? Ink.text : Ink.text-mute;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        if ImagesListState.ignored-folders.length > 0: VerticalLayout {
+            padding-top: 6px;
+            spacing: 4px;
+            InkDivider { }
+            InkCaption {
+                height: 22px;
+                vertical-alignment: bottom;
+                text: "Never scanned";
+            }
+            for folder in ImagesListState.ignored-folders: HorizontalLayout {
+                height: 20px;
+                spacing: 7px;
+                Image {
+                    y: (parent.height - self.height) / 2;
+                    source: InkIcons.open;
+                    width: 12px;
+                    height: 12px;
+                    colorize: Ink.text-mute;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: folder;
+                    font-size: Ink.fs-caption;
+                    font-family: Ink.font-mono;
+                    color: Ink.text-dim;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            InkHint {
+                text: "Folders with a .evaignore file - EVAnalyzer writes one into its results and exports.";
+            }
+        }
+        VerticalLayout {
+            padding-top: 6px;
+            InkHint {
+                text: "Saved in the project: a rescan and the command line add the same images.";
+            }
+        }
+    }
+}
+
 // A folder's / group's ⋯ popover: what every one of its images is used for
 // in training (no current choice shown: its images may differ).
 component FolderTrainingPopover inherits InkPopupSurface {
@@ -452,6 +571,35 @@ export component ImagesListPanel inherits Rectangle {
             }
             VerticalLayout {
                 alignment: center;
+                formats-button := InkIconButton {
+                    icon: InkIcons.filter;
+                    label: "Image formats the scan adds";
+                    clicked => {
+                        ImagesListState.formats-opened();
+                        formats-popup.show();
+                    }
+                    // A format found is left out.
+                    if ImagesListState.formats-off-text != "": Rectangle {
+                        x: parent.width - 9px;
+                        y: 4px;
+                        width: 6px;
+                        height: 6px;
+                        border-radius: 3px;
+                        background: Ink.left-out;
+                        border-width: 1px;
+                        border-color: Ink.panel;
+                    }
+                }
+                formats-popup := PopupWindow {
+                    // Right of the panel, like the list's popovers.
+                    x: root.absolute-position.x + root.width + 10px - formats-button.absolute-position.x;
+                    y: 0px;
+                    close-policy: close-on-click-outside;
+                    ImageFormatsPopover { }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
                 InkIconButton {
                     icon: InkIcons.open;
                     label: "Select the images folder";
@@ -477,9 +625,16 @@ export component ImagesListPanel inherits Rectangle {
         // tip. Another folder: the head's folder button.
         if ImagesListState.act_image_root_dir != "": Rectangle {
           height: 20px;
+          off-measure := Text {
+              visible: false;
+              text: ImagesListState.formats-off-text;
+              font-size: Ink.fs-caption;
+          }
           path-row := HorizontalLayout {
+            // Room for the "3 PNG not added" at the right.
+            property <length> off-w: ImagesListState.formats-off-text == "" ? 0px : off-measure.preferred-width + 10px;
             padding-left: Ink.pad-panel;
-            padding-right: Ink.pad-panel;
+            padding-right: Ink.pad-panel + self.off-w;
             spacing: 6px;
             Image {
                 y: (parent.height - self.height) / 2;
@@ -516,12 +671,38 @@ export component ImagesListPanel inherits Rectangle {
                 }
             }
           }
-          path-ta := TouchArea { }
+          path-ta := TouchArea {
+              width: parent.width - path-row.off-w;
+              x: 0px;
+          }
           InkTipZone {
-              width: 100%;
+              width: path-ta.width;
+              x: 0px;
               height: 100%;
               wanted: path-ta.has-hover;
               text: ImagesListState.act_image_root_dir;
+          }
+          // A format found is left out: say so, click for the formats.
+          // Above the path's tip, so the click reaches it.
+          if ImagesListState.formats-off-text != "": Text {
+              x: parent.width - Ink.pad-panel - self.width;
+              width: self.preferred-width;
+              height: parent.height;
+              text: ImagesListState.formats-off-text;
+              font-size: Ink.fs-caption;
+              color: off-ta.has-hover ? Ink.text : Ink.left-out;
+              vertical-alignment: center;
+              accessible-role: button;
+              accessible-label: ImagesListState.formats-off-text + " - show the image formats";
+              accessible-action-default => {
+                  formats-popup.show();
+              }
+              off-ta := TouchArea {
+                  mouse-cursor: pointer;
+                  clicked => {
+                      formats-popup.show();
+                  }
+              }
           }
         }
 

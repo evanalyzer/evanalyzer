@@ -43,6 +43,7 @@ pub use crate::storage::duckdb::shared_connection as open_results_database;
 pub use crate::storage::duckdb::{
     RESULTS_SCHEMA_VERSION, ResultsConnection, add_review_columns, reject_newer_results,
 };
+pub use crate::storage::evaignore::mark_folder_ignored;
 pub use crate::storage::mask_codec::{decode_mask, encode_mask};
 pub use evanalyzer_nn::GpuInfo;
 

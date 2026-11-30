@@ -44,6 +44,13 @@ pub struct ImageSettings {
     /// project unsaved but takes no undo step.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub collapsed_folders: BTreeSet<PathBuf>,
+
+    /// File extensions (lower case, no dot) the folder scan leaves out, as
+    /// the user chose them. `None`: not chosen - plain images (PNG, JPEG …)
+    /// are left out when the folder holds a microscopy format, else nothing.
+    /// A new image folder starts at `None` again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skipped_formats: Option<BTreeSet<String>>,
 }
 
 // In memory the map and every entry are shared between copies until one

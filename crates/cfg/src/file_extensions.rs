@@ -27,3 +27,9 @@ pub const EVANALYZER_TRAINED_AI_MODELS: &str = "evamodel";
 /// extension model hubs (e.g. Hugging Face) expect. What makes it one of
 /// EVAnalyzer's models is that metadata, not the name.
 pub const NN_MODEL_EXTENSIONS: &str = "safetensors";
+/// A file in a folder that tells the image scan to leave the folder and
+/// all its subfolders out. EVAnalyzer writes one into every folder it
+/// writes results or exports into; users can add one by hand. Only `#`
+/// comment lines for now: an empty or comments-only file ignores the whole
+/// folder (lines that are no comments are kept free for patterns).
+pub const IGNORE_FILE_NAME: &str = ".evaignore";

@@ -2842,6 +2842,7 @@ impl PipelinesController {
                 // A preview looks at any image.
                 skipped_folders: Default::default(),
                 collapsed_folders: Default::default(),
+                skipped_formats: None,
             },
             pipelines: project.pipelines.clone(),
             tile_merge: project.tile_merge.clone(),
@@ -7923,6 +7924,7 @@ mod tests {
                 settings: Default::default(),
                 skipped_folders: Default::default(),
                 collapsed_folders: Default::default(),
+                skipped_formats: None,
             },
             ..Default::default()
         }

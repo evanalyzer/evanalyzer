@@ -96,6 +96,8 @@ pub fn generate_preview_job_with_breakpoint(
         error!("Failed to create preview output directory: {e}");
         return Err(InternalErrors::Io(format!("{e}")));
     }
+    // The scan never lists the control images written here.
+    crate::storage::evaignore::mark_folder_ignored(&project_path.join("results"));
 
     let mut job = generate_job_from_project_settings_intenal(
         config,
@@ -265,6 +267,8 @@ fn create_results_dir(
         error!("Failed to create output directory: {e}");
         return Err(InternalErrors::Io(format!("{e}")));
     }
+    // The scan never lists the control images and exports written here.
+    crate::storage::evaignore::mark_folder_ignored(&project_path.join("results"));
     Ok((output_path, job_name))
 }
 

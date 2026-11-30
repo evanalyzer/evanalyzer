@@ -52,6 +52,20 @@ export struct ImageItemData {
     folders: int,
 }
 
+// One format found in the image folder: a row of the formats popover.
+export struct ImageFormatRow {
+    // "TIFF", "PNG".
+    label: string,
+    // Its extensions found, "tif tiff" - also the key the toggle sends.
+    exts: string,
+    // Files found (also when left out).
+    count: int,
+    // The scan adds them.
+    on: bool,
+    // A plain image format (PNG, JPEG …), else microscopy.
+    plain: bool,
+}
+
 export global ImagesListState {
     in property <bool> is_scanning: false;
     in-out property <string> filter_text;
@@ -120,6 +134,19 @@ export global ImagesListState {
     in property <bool> all-folded: false;
     // Folds every head, or unfolds them all when they all are folded.
     callback fold-all();
+
+    // -- The formats popover: which formats the folder scan adds --
+    // The formats found in the image folder, microscopy first.
+    in property <[ImageFormatRow]> formats: [];
+    // The folders not scanned (a `.evaignore` file, or "results"),
+    // relative to the image folder.
+    in property <[string]> ignored-folders: [];
+    // "3 PNG not added" while a format found is left out, else "".
+    in property <string> formats-off-text: "";
+    // A format's row clicked (its `exts`): add or leave out its files.
+    callback format-toggled(string);
+    // The popover opened: Rust lists the folder's formats if no scan has.
+    callback formats-opened();
 
     // -- The quick picker of the editor's image chip --
     // The images matching the picker's search, at most `QUICK_PICK_LIMIT`.

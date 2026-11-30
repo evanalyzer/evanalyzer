@@ -2717,6 +2717,17 @@
             "type": "string"
           },
           "uniqueItems": true
+        },
+        "skippedFormats": {
+          "description": "File extensions (lower case, no dot) the folder scan leaves out, as\nthe user chose them. `None`: not chosen - plain images (PNG, JPEG …)\nare left out when the folder holds a microscopy format, else nothing.\nA new image folder starts at `None` again.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
         }
       },
       "required": [
