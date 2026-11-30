@@ -222,8 +222,8 @@ export component AiLearningDialog inherits InkDialog {
                                 : root.mode == 1
                                 ? "Give objects on the image a class – this list follows. Untick a class to leave it out."
                                 : "Each set is a class of marked spots and the channel they are on. All sets train one model together.";
-                            count: root.mode == 2 ? AiLearningState.dl_sets_summary : AiLearningState.learn_count;
-                            problem: root.mode != 2 && AiLearningState.learn_problem;
+                            count: AiLearningState.learn_count;
+                            problem: AiLearningState.learn_problem;
                         }
                         if root.mode != 2: ClassList {
                             pixels: root.mode == 0;

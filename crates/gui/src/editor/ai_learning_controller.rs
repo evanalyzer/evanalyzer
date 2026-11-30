@@ -1421,7 +1421,7 @@ fn chip_rows(chips: &[(String, String)]) -> Vec<usize> {
 }
 
 /// The chips as rows of Slint chips (see [`chip_rows`]).
-fn chip_row_models(chips: &[(String, String)]) -> Vec<FeatureChipRowSlint> {
+pub(super) fn chip_row_models(chips: &[(String, String)]) -> Vec<FeatureChipRowSlint> {
     let rows = chip_rows(chips);
     let mut models: Vec<Vec<FeatureChipSlint>> = vec![Vec::new(); rows.last().map_or(0, |r| r + 1)];
     for ((name, detail), row) in chips.iter().zip(&rows) {
@@ -1443,6 +1443,10 @@ fn chip_row_models(chips: &[(String, String)]) -> Vec<FeatureChipRowSlint> {
 fn show_readiness(state: &AiLearningState<'_>) {
     let rows: Vec<ClassSelectionRowSlint> = state.get_class_selection().iter().collect();
     let settings = state.get_settings();
+    // The Deep-Learning tab says its own (`sync_deep_learning_to_slint`).
+    if settings.mode == 2 {
+        return;
+    }
     let ready = if settings.mode == 1 && state.get_objects_on_images() == 0 {
         // An object classifier learns from objects - there are none.
         Readiness {
@@ -3236,9 +3240,9 @@ mod tests {
         let sets = s.get_dl_sets();
         assert_eq!(sets.row_data(0).unwrap().count, "3");
         assert!(
-            s.get_dl_sets_summary().starts_with("2 sets"),
+            s.get_learn_count().starts_with("2 sets"),
             "{}",
-            s.get_dl_sets_summary()
+            s.get_learn_count()
         );
         assert!(
             s.get_dl_objects_text()
@@ -3283,7 +3287,7 @@ mod tests {
             s.get_dl_objects_text()
         );
         assert_eq!(s.get_dl_sets().row_data(0).unwrap().count, "3");
-        assert_eq!(s.get_dl_sets_summary(), "1 set · 3 spots");
+        assert_eq!(s.get_learn_count(), "1 set · 3 spots");
         assert_eq!(s.get_images_warning(), "");
 
         // The other image (one Cell, no Nucleus) marked too: no spots on it.
@@ -3312,7 +3316,7 @@ mod tests {
         drain_ui_queue();
         assert_eq!(
             s.get_readiness_text(),
-            "No image to learn from – mark images for training."
+            "Not ready – no image to learn from: mark images for training."
         );
         assert_eq!(s.get_images_summary(), "Marked");
     }

@@ -379,42 +379,46 @@ pub(super) fn sets_summary(counts: &DlCounts) -> String {
 }
 
 /// The footer's hint: the text and 0 can't train, 1 trains but weak, 2
-/// ready.
+/// ready. `labels`: each set's name; `gpu`: it trains on a GPU (chosen and
+/// found).
 pub(super) fn readiness(
     counts: &DlCounts,
     dl: &DeepLearningSlint,
     sets: &[DlSet],
+    labels: &[String],
+    gpu: bool,
 ) -> (String, i32) {
+    let not_ready = |why: &str| (format!("Not ready – {why}"), 0);
     let several = sets.len() > 1;
     if sets.is_empty() || sets.iter().any(|s| s.class < 0) {
-        let text = if several {
-            "Choose the class of every set."
+        return not_ready(if several {
+            "choose the class of every set."
         } else {
-            "Choose the spot class to learn."
-        };
-        return (text.into(), 0);
+            "choose the spot class to learn."
+        });
     }
     if counts.training_images == 0 {
-        return (
-            "No image to learn from – mark images for training.".into(),
-            0,
-        );
+        return not_ready("no image to learn from: mark images for training.");
     }
     if counts.spots == 0 {
-        return ("No spots to learn from yet.".into(), 0);
+        return not_ready("no marked spots to learn from yet.");
     }
     if let Some(i) = counts.sets.iter().position(|c| c.spots == 0) {
-        return (format!("Set {} has no spots yet.", i + 1), 0);
+        let name = labels
+            .get(i)
+            .cloned()
+            .unwrap_or_else(|| format!("Set {}", i + 1));
+        return not_ready(&format!("{name} has no marked spots."));
     }
     if dl.start == 1 && dl.start_file.is_empty() {
-        return ("Choose the model file to fine-tune.".into(), 0);
+        return not_ready("choose the model file to fine-tune.");
     }
     if dl.use_reference {
         if sets.iter().any(|s| s.reference < 0) {
-            return ("Choose the reference channel of every set.".into(), 0);
+            return not_ready("choose the reference channel of every set.");
         }
         if sets.iter().any(|s| s.reference == s.channel) {
-            return ("The reference channel must be another channel.".into(), 0);
+            return not_ready("the reference channel must be another channel.");
         }
     }
     let key = |s: &DlSet| {
@@ -426,21 +430,18 @@ pub(super) fn readiness(
     };
     for (i, set) in sets.iter().enumerate() {
         if let Some(j) = sets[..i].iter().position(|other| key(other) == key(set)) {
-            return (format!("Set {} is the same as set {}.", i + 1, j + 1), 0);
+            return not_ready(&format!("set {} is the same as set {}.", i + 1, j + 1));
         }
     }
     if dl.validation == 1 && counts.validation_areas == 0 && counts.validation_images == 0 {
-        return ("No validation areas or images to check on.".into(), 0);
+        return not_ready("no validation areas or images to check on.");
     }
     let areas: Vec<i32> = [dl.area_class, dl.validation_class]
         .into_iter()
         .filter(|&c| c >= 0)
         .collect();
     if (areas.len() == 2 && areas[0] == areas[1]) || sets.iter().any(|s| areas.contains(&s.class)) {
-        return (
-            "Spots, training areas and validation areas need different classes.".into(),
-            0,
-        );
+        return not_ready("spots, training areas and validation areas need different classes.");
     }
     if let Some((i, few)) = counts
         .sets
@@ -456,10 +457,37 @@ pub(super) fn readiness(
         };
         return (
             format!(
-                "Few spots{which} ({few}) – the network may learn little; 100 or more are better."
+                "Ready – but few spots{which} ({few}): the network may learn little; 100 or more are better."
             ),
             1,
         );
+    }
+    // Trains, but slower, or without knowing how well.
+    let unchecked = dl.validation == 2;
+    match (gpu, unchecked) {
+        (false, true) => {
+            return (
+                "Ready – on the CPU (about 3× slower) and without a check: no F1, the last epoch \
+                 is kept."
+                    .into(),
+                1,
+            );
+        }
+        (false, false) => {
+            return (
+                "Ready – on the CPU: about 3× slower than on a GPU, and the computer is busy \
+                 meanwhile."
+                    .into(),
+                1,
+            );
+        }
+        (true, true) => {
+            return (
+                "Ready – without a check: no F1, the last epoch is kept.".into(),
+                1,
+            );
+        }
+        (true, false) => {}
     }
     let used = counts.spots - counts.spots_outside;
     let where_ = if dl.area_class >= 0 && counts.areas > 0 {
@@ -474,6 +502,62 @@ pub(super) fn readiness(
         );
     }
     (format!("Ready – {used} spots {where_}."), 2)
+}
+
+/// LEARN FROM's head and note: "3 sets · 2976 spots", or - a set with a
+/// class but no marked spot - "3 sets · 1 empty" (red) and what to do
+/// about it. `channels`: each set's spot channel name.
+pub(super) fn learn_head(
+    counts: &DlCounts,
+    sets: &[DlSet],
+    labels: &[String],
+    channels: &[String],
+) -> (String, bool, String) {
+    let empty: Vec<usize> = counts
+        .sets
+        .iter()
+        .enumerate()
+        .filter(|&(i, c)| c.spots == 0 && sets.get(i).is_some_and(|s| s.class >= 0))
+        .map(|(i, _)| i)
+        .collect();
+    let Some(&first) = empty.first() else {
+        return (sets_summary(counts), false, String::new());
+    };
+    let name = labels.get(first).cloned().unwrap_or_default();
+    let channel = channels.get(first).cloned().unwrap_or_default();
+    (
+        format!(
+            "{} · {} empty",
+            plural(sets.len(), "set", "sets"),
+            empty.len()
+        ),
+        true,
+        format!(
+            "{name} has no marked spots on {channel}. Mark some with the Spot tool (X), or remove \
+             the set."
+        ),
+    )
+}
+
+/// The crop variations "Recommended" trains with, in short: the chips
+/// under FEATURES (the reference shift only with a reference channel).
+pub(super) fn augment_chips(use_reference: bool, max_shift: i32) -> Vec<(String, String)> {
+    let a = evanalyzer_cfg::settings::deep_learning_settings::AugmentationSettings::default();
+    let mut chips = Vec::new();
+    if a.rotate {
+        chips.push(("Rotate".to_string(), "90°".to_string()));
+    }
+    if a.flip {
+        chips.push(("Mirror".to_string(), String::new()));
+    }
+    chips.push((
+        "Brightness".to_string(),
+        format!("×{}–{}", a.brightness_low, a.brightness_high),
+    ));
+    if use_reference {
+        chips.push(("Reference shift".to_string(), format!("≤ {max_shift} px")));
+    }
+    chips
 }
 
 /// The tab's choices as the training's settings; `classes`: the project's
@@ -572,6 +656,7 @@ fn new_set_row(channel: i32) -> crate::DlSetSlint {
         reference: -1,
         count: "".into(),
         weak: false,
+        empty: false,
     }
 }
 
@@ -842,6 +927,35 @@ impl AiLearningController {
         });
     }
 
+    /// What the network file `path` is, in one line, from its header (the
+    /// model card of an AI step): "SpotNet · its description"; why not,
+    /// when it can't be read or is no SpotNet.
+    fn network_file_summary(&self, path: &std::path::Path) -> String {
+        use evanalyzer_app::ai::model_file::{self, ModelFileNote, ModelKind};
+        let backend = self.app_state.backend();
+        let files = backend.files();
+        let read = |len: usize| files.read_file_start(path, len).map_err(|e| e.to_string());
+        let start =
+            read(model_file::FIRST_READ).and_then(|start| match model_file::header_size(&start) {
+                Ok(size) if size > start.len() && start.len() == model_file::FIRST_READ => {
+                    read(size)
+                }
+                _ => Ok(start),
+            });
+        match model_file::model_file_note(
+            ModelKind::SpotNet,
+            path,
+            start.as_deref().map_err(Clone::clone),
+        ) {
+            ModelFileNote::Fits(card) => [card.kind.to_string(), card.description, card.details]
+                .into_iter()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · "),
+            ModelFileNote::WrongKind(problem) | ModelFileNote::Unusable(problem) => problem.message,
+        }
+    }
+
     /// The model file a fine-tuning starts from.
     fn browse_start_model(self: &Arc<Self>) {
         let request = crate::FileRequest::open_file("Fine-tune a model file")
@@ -865,6 +979,18 @@ impl AiLearningController {
                     .unwrap_or_default()
                     .into(),
             );
+            state.set_dl_start_summary(this.network_file_summary(&path).into());
+            // Saved under a new name, so the file fine-tuned stays.
+            let stem = path
+                .file_stem()
+                .map(|f| f.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let mut settings = state.get_settings();
+            if settings.model_name.trim().is_empty() || settings.model_name.trim() == stem {
+                settings.model_name = format!("{stem}-v2").into();
+                state.set_settings(settings);
+            }
+            this.refresh_name_warning();
             this.sync_deep_learning_to_slint();
         });
     }
@@ -934,16 +1060,36 @@ impl AiLearningController {
                     c.spots.to_string().into()
                 };
                 let weak = row.class >= 0 && (c.used() < FEW_SPOTS || small == Some(i));
-                if row.count != text || row.weak != weak {
+                let empty = row.class >= 0 && c.spots == 0;
+                if row.count != text || row.weak != weak || row.empty != empty {
                     row.count = text;
                     row.weak = weak;
+                    row.empty = empty;
                     rows.set_row_data(i, row);
                 }
             }
             state.set_images_warning(empty_warning(&counts).into());
             let (objects, area, validation) = texts(&counts, &dl, &sets);
-            let (ready, tone) = readiness(&counts, &dl, &sets);
-            state.set_dl_sets_summary(sets_summary(&counts).into());
+            let gpu = dl.gpu && !state.get_dl_gpu_name().is_empty();
+            let (ready, tone) = readiness(&counts, &dl, &sets, &labels, gpu);
+            let channel_names = state.get_channel_names();
+            let set_channels: Vec<String> = sets
+                .iter()
+                .map(|s| {
+                    channel_names
+                        .row_data(s.channel.max(0) as usize)
+                        .map(|c| c.to_string())
+                        .unwrap_or_default()
+                })
+                .collect();
+            let (count_text, problem, note) = learn_head(&counts, &sets, &labels, &set_channels);
+            state.set_learn_count(count_text.into());
+            state.set_learn_problem(problem);
+            state.set_learn_note(note.into());
+            state.set_learn_empty(false);
+            state.set_dl_chips(ModelRc::new(VecModel::from(super::chip_row_models(
+                &augment_chips(dl.use_reference, dl.max_shift),
+            ))));
             state.set_dl_sets_warning(sets_warning(&counts, &sets, &labels).into());
             state.set_dl_objects_text(objects.into());
             state.set_dl_area_text(area.into());
@@ -1381,18 +1527,20 @@ mod tests {
         let mut checked = dl();
         checked.validation = 1; // only drawn areas / validation images
         assert_ne!(
-            readiness(&counts, &checked, &one()).0,
-            "No validation areas or images to check on.",
+            readiness(&counts, &checked, &one(), &[], true).0,
+            "Not ready – no validation areas or images to check on.",
             "a validation image is one"
         );
         assert_eq!(
             readiness(
                 &count(&project, &[Some(SPOT)], Some(AREA), None, None),
                 &dl(),
-                &one()
+                &one(),
+                &[],
+                true
             )
             .0,
-            "No image to learn from – mark images for training."
+            "Not ready – no image to learn from: mark images for training."
         );
     }
 
@@ -1473,23 +1621,27 @@ mod tests {
     fn the_footer_says_when_it_can_train() {
         let ready = counted(&[spots(150)]);
         assert_eq!(
-            readiness(&ready, &dl(), &one()),
+            readiness(&ready, &dl(), &one(), &[], true),
             ("Ready – 150 spots in 4 areas.".into(), 2)
         );
         let few = counted(&[spots(8)]);
-        assert_eq!(readiness(&few, &dl(), &one()).1, 1);
+        assert_eq!(readiness(&few, &dl(), &one(), &[], true).1, 1);
         let unset = [DlSet {
             class: -1,
             ..one()[0]
         }];
-        assert_eq!(readiness(&ready, &dl(), &unset).1, 0);
+        assert_eq!(readiness(&ready, &dl(), &unset, &[], true).1, 0);
         let mut fine_tune = dl();
         fine_tune.start = 1;
-        assert_eq!(readiness(&ready, &fine_tune, &one()).1, 0, "no file chosen");
+        assert_eq!(
+            readiness(&ready, &fine_tune, &one(), &[], true).1,
+            0,
+            "no file chosen"
+        );
         let mut same = dl();
         same.area_class = 0;
         assert_eq!(
-            readiness(&ready, &same, &one()).1,
+            readiness(&ready, &same, &one(), &[], true).1,
             0,
             "the spot class as area class"
         );
@@ -1500,16 +1652,16 @@ mod tests {
             ..one()[0]
         }];
         assert_eq!(
-            readiness(&ready, &reference, &on_itself).1,
+            readiness(&ready, &reference, &on_itself, &[], true).1,
             0,
             "the spot channel as reference"
         );
         assert_eq!(
-            readiness(&ready, &reference, &one()).0,
-            "Choose the reference channel of every set."
+            readiness(&ready, &reference, &one(), &[], true).0,
+            "Not ready – choose the reference channel of every set."
         );
         assert_eq!(
-            readiness(&DlCounts::default(), &dl(), &one()).1,
+            readiness(&DlCounts::default(), &dl(), &one(), &[], true).1,
             0,
             "no image"
         );
@@ -1519,9 +1671,62 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            readiness(&no_spots, &dl(), &one()).0,
-            "No spots to learn from yet."
+            readiness(&no_spots, &dl(), &one(), &[], true).0,
+            "Not ready – no marked spots to learn from yet."
         );
+    }
+
+    #[test]
+    fn an_empty_set_is_red_with_what_to_do() {
+        let sets = [
+            DlSet {
+                class: 1,
+                channel: 0,
+                reference: -1,
+            },
+            DlSet {
+                class: 2,
+                channel: 1,
+                reference: -1,
+            },
+        ];
+        let labels = ["Spots CY5".to_string(), "Spots CY7".to_string()];
+        let channels = ["CY5".to_string(), "CY7".to_string()];
+        let empty = counted(&[spots(812), spots(0)]);
+        let (count, problem, note) = learn_head(&empty, &sets, &labels, &channels);
+        assert_eq!(count, "2 sets · 1 empty");
+        assert!(problem);
+        assert!(
+            note.starts_with("Spots CY7 has no marked spots on CY7."),
+            "{note}"
+        );
+        assert_eq!(
+            readiness(&empty, &dl(), &sets, &labels, true).0,
+            "Not ready – Spots CY7 has no marked spots."
+        );
+        let full = counted(&[spots(812), spots(204)]);
+        let (count, problem, note) = learn_head(&full, &sets, &labels, &channels);
+        assert_eq!(
+            (count.as_str(), problem, note.as_str()),
+            ("2 sets · 1016 spots", false, "")
+        );
+    }
+
+    #[test]
+    fn the_cpu_and_no_check_are_warned_of() {
+        let ready = counted(&[spots(500)]);
+        let (text, tone) = readiness(&ready, &dl(), &one(), &[], false);
+        assert_eq!(tone, 1);
+        assert!(text.starts_with("Ready – on the CPU"), "{text}");
+        let mut unchecked = dl();
+        unchecked.validation = 2;
+        let (text, tone) = readiness(&ready, &unchecked, &one(), &[], true);
+        assert_eq!(
+            (text.as_str(), tone),
+            ("Ready – without a check: no F1, the last epoch is kept.", 1)
+        );
+        let (text, _) = readiness(&ready, &unchecked, &one(), &[], false);
+        assert!(text.contains("CPU") && text.contains("no F1"), "{text}");
     }
 
     #[test]
@@ -1538,29 +1743,29 @@ mod tests {
         };
         let ready = counted(&[spots(150), spots(60)]);
         assert_eq!(
-            readiness(&ready, &dl(), &[a, b]),
+            readiness(&ready, &dl(), &[a, b], &[], true),
             ("Ready – 210 spots of 2 sets in 4 areas.".into(), 2)
         );
         let empty = counted(&[spots(150), spots(0)]);
         assert_eq!(
-            readiness(&empty, &dl(), &[a, b]).0,
-            "Set 2 has no spots yet."
+            readiness(&empty, &dl(), &[a, b], &[], true).0,
+            "Not ready – Set 2 has no marked spots."
         );
         let few = counted(&[spots(150), spots(8)]);
         assert!(
-            readiness(&few, &dl(), &[a, b])
+            readiness(&few, &dl(), &[a, b], &[], true)
                 .0
-                .starts_with("Few spots in set 2 (8)"),
+                .starts_with("Ready – but few spots in set 2 (8)"),
             "{:?}",
-            readiness(&few, &dl(), &[a, b])
+            readiness(&few, &dl(), &[a, b], &[], true)
         );
         assert_eq!(
-            readiness(&ready, &dl(), &[a, a]).0,
-            "Set 2 is the same as set 1."
+            readiness(&ready, &dl(), &[a, a], &[], true).0,
+            "Not ready – set 2 is the same as set 1."
         );
         // The same class on another channel is another set.
         let a_on_1 = DlSet { channel: 1, ..a };
-        assert_eq!(readiness(&ready, &dl(), &[a, a_on_1]).1, 2);
+        assert_eq!(readiness(&ready, &dl(), &[a, a_on_1], &[], true).1, 2);
     }
 
     #[test]
