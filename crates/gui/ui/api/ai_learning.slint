@@ -111,9 +111,6 @@ export struct AiTrainingSettingsSlint {
     mlp_seed: int,
 
     // -- Shared training options --
-    // Off for Random Forest (scale-insensitive); should default on for KNN/MLP.
-    normalize_features: bool,
-    balance_classes: bool,
     validation_split: float, // fraction (0..1) held out to report accuracy
 
     // -- Object features --
@@ -178,20 +175,6 @@ export struct DeepLearningSlint {
     gpu: bool,
 }
 
-// A class of the prediction overlay's legend: its name and colour.
-export struct PredictionClassSlint {
-    name: string,
-    color: color,
-}
-
-// An object the object classifier is unsure of (the "Most unsure" list).
-export struct PredictionUnsureSlint {
-    id: string,
-    class: string,
-    color: color,
-    percent: int,
-}
-
 export global AiLearningState {
     in-out property <AiTrainingSettingsSlint> settings: {
         mode: 0,
@@ -230,9 +213,7 @@ export global AiLearningState {
         mlp_learning_rate: 0.001,
         mlp_batch_size: 32,
         mlp_seed: 0,
-        normalize_features: true,
         ring_width: 5,
-        balance_classes: true,
         validation_split: 0.2,
     };
 
@@ -299,6 +280,18 @@ export global AiLearningState {
     // "Stop and keep best" offered (a local training), and pressed.
     in property <bool> dl_can_stop: false;
     in property <bool> dl_stopping: false;
+
+    // -- The footer and the MODEL section (Rust) --
+    // "Replaces nuclei.evamodel – rename to keep both." while the name in
+    // "Save as" is an existing model file of the tab's kind; "" none.
+    in property <string> name_warning: "";
+    // The classifier file started from (Load a file): its name and what it
+    // is ("50 trees · 2 classes · 10 features on DAPI"). Cleared by "New".
+    in-out property <string> loaded_model_name: "";
+    in-out property <string> loaded_model_summary: "";
+    // The network file fine-tuned: its name and what it is.
+    in property <string> dl_start_name: "";
+    in property <string> dl_start_summary: "";
 
     // -- Features (built by Rust; changed through the callbacks below) --
     // The image channels the pixel classifier reads (several: features of
@@ -369,24 +362,6 @@ export global AiLearningState {
     // offers "Add to pipeline".
     in property <bool> can_add_to_pipeline: false;
 
-    // -- The prediction overlay (design canvas "AI Training Dialog", U6):
-    // each pixel in its predicted class's colour, the stronger the more
-    // probable. Changes go to Rust through `prediction_changed`. --
-    in-out property <bool> prediction_on: false;
-    in-out property <float> prediction_opacity: 0.7;
-    in-out property <bool> prediction_background: true;
-    // The class and its probability under the cursor (the pixel info).
-    in-out property <bool> prediction_values: true;
-    // The legend: the classes of the last prediction (Rust).
-    in property <[PredictionClassSlint]> prediction_classes: [];
-    // Why nothing is shown (no pipeline applies the model yet), else "".
-    in property <string> prediction_hint: "";
-    // Of an object classifier: the objects it is least sure of (Rust).
-    in property <[PredictionUnsureSlint]> prediction_unsure: [];
-    callback prediction_changed();
-    // An object of `prediction_unsure` clicked: select it, fly to it.
-    callback prediction_object_clicked(string);
-
     // Fired by the toolbar button, before the dialog is shown, so Rust can
     // refresh class_names/object_metrics/training_images/training_objects
     // from the current project rather than showing stale data from the
@@ -429,6 +404,9 @@ export global AiLearningState {
     callback dl_stop_clicked();
     // "Marked for training" / "Only this image" picked.
     callback images_choice_changed();
+    // The "Save as" name changed (typed, or the tab): Rust checks whether
+    // it would replace a model file (`name_warning`).
+    callback model_name_edited(string);
 
     public function trigger_train() {
         train_clicked(root.settings, root.class_selection);

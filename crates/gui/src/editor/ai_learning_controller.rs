@@ -49,6 +49,7 @@ use std::sync::Arc;
 
 /// A class with fewer examples than this gets a hint (it still trains).
 mod deep_learning;
+mod footer;
 mod training_images;
 
 const FEW_EXAMPLES: i32 = 5;
@@ -129,6 +130,7 @@ impl AiLearningController {
                 ui.global::<GlobalAppState>()
                     .set_active_dialog(DialogType::AiLearning);
             }
+            manager.refresh_name_warning();
         });
 
         // Objects, classes or channels changed while the dialog is open (an
@@ -315,6 +317,7 @@ impl AiLearningController {
             });
         self.attach_deep_learning_callbacks(&ui);
         self.attach_training_images_callbacks(&ui);
+        self.attach_footer_callbacks(&ui);
     }
 
     // -- Features ----------------------------------------------------------
@@ -616,6 +619,13 @@ impl AiLearningController {
         let state = ui.global::<AiLearningState>();
         let mut settings = state.get_settings();
         settings.loaded_model_path = path.to_string_lossy().to_string().into();
+        state.set_loaded_model_name(
+            path.file_name()
+                .map(|f| f.to_string_lossy().to_string())
+                .unwrap_or_default()
+                .into(),
+        );
+        state.set_loaded_model_summary(footer::model_file_summary(&loaded).into());
         settings.model_name = if loaded.meta.name.trim().is_empty() {
             path.file_stem()
                 .map(|s| s.to_string_lossy().to_string())
@@ -675,10 +685,10 @@ impl AiLearningController {
 
         state.set_settings(settings);
         self.push_features_to_slint();
-        self.set_training_status(
-            &format!("Loaded settings from '{}'.", path.display()),
-            false,
-        );
+        // The card in MODEL shows the file; the name is the file's - it
+        // would replace it.
+        self.set_training_status("", false);
+        self.refresh_name_warning();
     }
 
     // -- Training entry point ------------------------------------------------
@@ -886,6 +896,8 @@ impl AiLearningController {
             };
             manager.set_training_status(&message, is_error);
             manager.set_training_in_progress(false);
+            // The model file exists now: training again would replace it.
+            manager.refresh_name_warning();
         });
     }
 
@@ -2541,7 +2553,24 @@ mod tests {
         assert_eq!(settings.mode, 1);
         assert_eq!(settings.model_name, "cells", "falls back to the file name");
         assert_eq!(settings.loaded_model_path, model.to_string_lossy().as_ref());
-        assert!(s.get_training_status().starts_with("Loaded settings"));
+        assert_eq!(
+            s.get_loaded_model_name(),
+            format!("cells.{}", evanalyzer_cfg::EVANALYZER_TRAINED_AI_MODELS).as_str()
+        );
+        assert!(
+            s.get_loaded_model_summary().starts_with("5 trees · "),
+            "{}",
+            s.get_loaded_model_summary()
+        );
+        assert_eq!(s.get_training_status(), "", "the card shows the file");
+        // The name is the file's: training would replace it (checked off
+        // the UI thread).
+        drain_ui_queue();
+        assert!(
+            s.get_name_warning().starts_with("Replaces cells."),
+            "{}",
+            s.get_name_warning()
+        );
         drain_ui_queue();
         // Back to what the model has: Area only.
         let shape: Vec<ToggleRowSlint> = s.get_shape_metrics().iter().collect();

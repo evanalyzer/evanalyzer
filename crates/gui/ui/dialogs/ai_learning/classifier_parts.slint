@@ -1,0 +1,821 @@
+// Copyright 2026 Joachim Danmayr.
+// Licensed under the PolyForm Noncommercial License 1.0.0.
+
+// dialogs/ai_learning/classifier_parts.slint — what the Pixel and Object
+// classifier tabs put into the sections of the skeleton (skeleton.slint):
+// the class list, the feature tables, the model settings, the examples.
+
+import { InkButton, InkButtonKind, InkCaption, InkChip, InkIcons, InkHint, InkSegmented, InkSelect } from "../../ink/ink.slint";
+import { Ink } from "../../ink/palette.slint";
+import { AiLearningState, ClassSelectionRowSlint, FeatureGridRowSlint, BrightnessRowSlint, TrainingObjectRowSlint } from "../../api/ai_learning.slint";
+import { ListView } from "std-widgets.slint";
+import { LineEdit, ComboBox, SpinBox, CheckBox } from "../../ink/std_compat.slint";
+
+// A form row's label - plain (InkLabel's elide costs ~2 KB a use).
+component FormLabel inherits Text {
+    width: 120px;
+    font-size: Ink.fs-secondary;
+    color: Ink.text-dim;
+    vertical-alignment: center;
+}
+
+// ----------------------------------------------------------
+component ClassSelectionRow inherits Rectangle {
+    in property <ClassSelectionRowSlint> data;
+    in property <int> row_index;
+
+    height: 26px;
+
+    HorizontalLayout {
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            CheckBox {
+                checked: root.data.selected;
+                toggled => {
+                    AiLearningState.class_selection[root.row_index].selected = self.checked;
+                    AiLearningState.class_selection_changed();
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 9px;
+                height: 9px;
+                border-radius: 2px;
+                background: root.data.color;
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.data.name;
+            font-size: Ink.fs-body;
+            color: Ink.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: root.data.count;
+            font-size: Ink.fs-secondary;
+            font-family: Ink.font-mono;
+            color: Ink.text-mute;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// ----------------------------------------------------------
+// A row of the pixel feature table: name (and its option), then a
+// checkbox per size column.
+component FeatureGridRow inherits Rectangle {
+    in property <FeatureGridRowSlint> data;
+    in property <int> row_index;
+    in property <length> name-w;
+    in property <length> cell-w;
+
+    // As high as the name (wrapped) and its option need.
+    height: max(32px, row-layout.preferred-height);
+    border-radius: Ink.radius-sm;
+    background: ta.has-hover ? Ink.hover : transparent;
+    ta := TouchArea { }
+
+    row-layout := HorizontalLayout {
+        VerticalLayout {
+            width: root.name-w;
+            padding-left: 6px;
+            padding-top: 4px;
+            padding-bottom: 4px;
+            spacing: 2px;
+            alignment: center;
+            Text {
+                text: root.data.label;
+                font-size: Ink.fs-body;
+                color: Ink.text;
+                wrap: word-wrap;
+            }
+            if root.data.options.length > 0: ComboBox {
+                width: root.name-w - 14px;
+                height: 22px;
+                model: root.data.options;
+                current-index: root.data.option;
+                selected(v) => {
+                    AiLearningState.set_feature_option(root.row_index, self.current-index);
+                }
+            }
+        }
+        // "as is"
+        Rectangle {
+            width: root.cell-w;
+            if root.data.has_raw: CheckBox {
+                checked: root.data.raw;
+                toggled => {
+                    AiLearningState.toggle_feature_cell(root.row_index, -1);
+                }
+            }
+            if !root.data.has_raw: Text {
+                text: "·";
+                color: Ink.text-faint;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        for on[col] in root.data.cells: Rectangle {
+            width: root.cell-w;
+            CheckBox {
+                checked: on;
+                toggled => {
+                    AiLearningState.toggle_feature_cell(root.row_index, col);
+                }
+            }
+        }
+    }
+}
+
+// A row of the brightness table: the statistic (a click ticks the whole
+// row), then a checkbox per channel.
+component BrightnessRow inherits Rectangle {
+    in property <BrightnessRowSlint> data;
+    in property <int> row_index;
+    in property <length> cell-w;
+    in property <bool> show-hint: true;
+
+    height: 28px;
+    HorizontalLayout {
+        Rectangle {
+            horizontal-stretch: 1;
+            lt := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    AiLearningState.toggle_brightness_row(root.row_index);
+                }
+            }
+            HorizontalLayout {
+                padding-left: 6px;
+                spacing: 6px;
+                Text {
+                    text: root.data.label;
+                    font-size: Ink.fs-body;
+                    color: lt.has-hover ? Ink.focus : Ink.text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if root.show-hint: Text {
+                    text: root.data.hint;
+                    font-size: Ink.fs-secondary;
+                    color: Ink.text-mute;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+            }
+        }
+        for on[col] in root.data.cells: Rectangle {
+            width: root.cell-w;
+            CheckBox {
+                checked: on;
+                toggled => {
+                    AiLearningState.toggle_brightness_cell(root.row_index, col);
+                }
+            }
+        }
+    }
+}
+
+// ----------------------------------------------------------
+component TrainingObjectRow inherits Rectangle {
+    in property <TrainingObjectRowSlint> data;
+    in property <int> row_index;
+
+    height: 32px;
+
+    HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 4px;
+        spacing: 8px;
+        alignment: stretch;
+
+        Text {
+            text: root.data.label;
+            color: Ink.text;
+            font-size: Ink.fs-secondary;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+
+        CheckBox {
+            text: "Train on this";
+            checked: !root.data.excluded;
+            toggled => {
+                AiLearningState.toggle_object_excluded(root.row_index);
+            }
+        }
+
+        InkSelect {
+            width: 140px;
+            horizontal-stretch: 0;
+            label: "Class of " + root.data.label;
+            model: AiLearningState.class_names;
+            swatches: AiLearningState.class_colors;
+            selected: root.data.assigned_class_index;
+            placeholder: "No class";
+            picked(index) => {
+                AiLearningState.assign_object_class(root.row_index, index);
+            }
+        }
+    }
+}
+
+// LEARN FROM: the project's classes, ticked = learned, with their counts.
+export component ClassList inherits VerticalLayout {
+    spacing: 2px;
+    for data[index] in AiLearningState.class_selection: ClassSelectionRow {
+        data: data;
+        row_index: index;
+    }
+    if AiLearningState.class_selection.length == 0: InkHint {
+        text: "No classes yet - add some in the classes panel.";
+    }
+}
+
+// The examples one by one: use it or not, its class.
+export component ExampleObjects inherits Rectangle {
+    height: 200px;
+    border-width: 1px;
+    border-color: Ink.border-soft;
+    border-radius: Ink.radius-sm;
+    ListView {
+        for data[index] in AiLearningState.training_objects: TrainingObjectRow {
+            data: data;
+            row_index: index;
+        }
+    }
+}
+
+// FEATURES of the pixel classifier: channels, presets, the filter table.
+export component PixelFeatures inherits VerticalLayout {
+    property <bool> adding-size: false;
+    spacing: 8px;
+    Flickable {
+        height: 28px;
+        content-width: chips.preferred-width;
+        chips := HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            for chip[i] in AiLearningState.pixel_channels: InkChip {
+                text: chip.name;
+                swatch: chip.color;
+                selected: chip.selected;
+                clicked => {
+                    AiLearningState.toggle_pixel_channel(i);
+                }
+            }
+        }
+    }
+    InkSegmented {
+        model: ["Simple", "Recommended", "All"];
+        selected: AiLearningState.pixel_preset;
+        picked(i) => {
+            AiLearningState.apply_pixel_preset(i);
+        }
+    }
+    // The columns share the table's width: header and
+    // checkboxes always line up, however many sizes.
+    pixel-table := Rectangle {
+        property <int> cols: AiLearningState.feature_sizes.length + 1;
+        property <length> cw: clamp((self.width - 4px - 120px) / self.cols, 26px, 40px);
+        property <length> nw: self.width - 4px - self.cols * self.cw;
+        border-width: 1px;
+        border-color: Ink.border;
+        border-radius: Ink.radius-md;
+        VerticalLayout {
+            padding: 2px;
+            // Header: the sizes; a click removes one.
+            HorizontalLayout {
+                height: 26px;
+                Text {
+                    width: pixel-table.nw;
+                    text: "  Size (px)";
+                    font-size: Ink.fs-caption;
+                    font-weight: 600;
+                    color: Ink.text-mute;
+                    vertical-alignment: center;
+                }
+                Text {
+                    width: pixel-table.cw;
+                    text: "raw";
+                    font-size: Ink.fs-caption;
+                    color: Ink.text-mute;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                for size[col] in AiLearningState.feature_sizes: size-cell := Rectangle {
+                    width: pixel-table.cw;
+                    property <bool> removable: AiLearningState.feature_sizes.length > 1;
+                    st := TouchArea {
+                        mouse-cursor: parent.removable ? pointer : default;
+                        clicked => {
+                            if (parent.removable) {
+                                AiLearningState.remove_feature_size(col);
+                            }
+                        }
+                    }
+                    // Hovered: ✕ (drawn, not in the UI font) to
+                    // remove the size.
+                    if !(st.has-hover && size-cell.removable): Text {
+                        text: size;
+                        font-size: Ink.fs-caption;
+                        font-weight: 600;
+                        color: Ink.text-mute;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    if st.has-hover && size-cell.removable: Image {
+                        source: InkIcons.close;
+                        width: 10px;
+                        height: 10px;
+                        colorize: Ink.err;
+                    }
+                }
+            }
+            for row[r] in AiLearningState.feature_grid: FeatureGridRow {
+                data: row;
+                row_index: r;
+                name-w: pixel-table.nw;
+                cell-w: pixel-table.cw;
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        Text {
+            horizontal-stretch: 1;
+            text: "Size: Gaussian σ = size / 2, rank filter radius = size. Click a size to remove it.";
+            font-size: Ink.fs-secondary;
+            color: Ink.text-mute;
+            wrap: word-wrap;
+            vertical-alignment: center;
+        }
+        if !root.adding-size: InkButton {
+            small: true;
+            kind: InkButtonKind.quiet;
+            text: "+ size";
+            clicked => {
+                root.adding-size = true;
+            }
+        }
+        if root.adding-size: size-input := LineEdit {
+            width: 56px;
+            placeholder-text: "px";
+            accepted(v) => {
+                AiLearningState.add_feature_size(v);
+                root.adding-size = false;
+            }
+        }
+    }
+}
+
+// FEATURES of the object classifier: shape, brightness × channels.
+export component ObjectFeatures inherits VerticalLayout {
+    property <int> shape-rows: floor((AiLearningState.shape_metrics.length + 2) / 3);
+    spacing: 8px;
+    InkSegmented {
+        model: ["Shape only", "Recommended", "All"];
+        selected: AiLearningState.object_preset;
+        picked(i) => {
+            AiLearningState.apply_object_preset(i);
+        }
+    }
+    InkCaption {
+        text: "SIZE & SHAPE";
+    }
+    for r in root.shape-rows: HorizontalLayout {
+        height: 26px;
+        for k in 3: Rectangle {
+            horizontal-stretch: 1;
+            if r * 3 + k < AiLearningState.shape_metrics.length: CheckBox {
+                x: 0;
+                text: AiLearningState.shape_metrics[r * 3 + k].label;
+                checked: AiLearningState.shape_metrics[r * 3 + k].selected;
+                toggled => {
+                    AiLearningState.toggle_shape_metric(r * 3 + k);
+                }
+            }
+        }
+    }
+    InkCaption {
+        text: "BRIGHTNESS";
+    }
+    // Channel columns share the width; with very many
+    // channels the table scrolls sideways.
+    bright-scroll := Flickable {
+        property <int> n: max(1, AiLearningState.channel_names.length);
+        property <length> cw: clamp((self.width - 4px - 100px) / self.n, 32px, 60px);
+        property <bool> narrow: self.cw < 56px;
+        height: bright-table.preferred-height;
+        content-width: max(self.width, 104px + self.n * self.cw);
+        bright-table := Rectangle {
+            width: parent.content-width;
+            border-width: 1px;
+            border-color: Ink.border;
+            border-radius: Ink.radius-md;
+            VerticalLayout {
+                padding: 2px;
+                HorizontalLayout {
+                    height: 26px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: "  STATISTIC";
+                        font-size: Ink.fs-caption;
+                        font-weight: 600;
+                        color: Ink.text-mute;
+                        vertical-alignment: center;
+                    }
+                    for name[c] in AiLearningState.channel_names: Rectangle {
+                        width: bright-scroll.cw;
+                        ct := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                AiLearningState.toggle_brightness_column(c);
+                            }
+                        }
+                        Text {
+                            width: parent.width - 4px;
+                            // Narrow: the number (the legend below names it).
+                            text: bright-scroll.narrow ? c : name;
+                            font-size: Ink.fs-secondary;
+                            color: ct.has-hover ? Ink.focus : Ink.text;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                }
+                for row[r] in AiLearningState.brightness_rows: BrightnessRow {
+                    data: row;
+                    row_index: r;
+                    cell-w: bright-scroll.cw;
+                    // The hints only when the names have room.
+                    show-hint: bright-table.width - 4px - bright-scroll.n * bright-scroll.cw >= 200px;
+                }
+            }
+        }
+    }
+    if bright-scroll.narrow: Text {
+        text: AiLearningState.channel_legend;
+        font-size: Ink.fs-secondary;
+        color: Ink.text-dim;
+        wrap: word-wrap;
+    }
+    if AiLearningState.ring_in_use: HorizontalLayout {
+        spacing: 12px;
+        alignment: start;
+        FormLabel {
+            text: "Ring width";
+        }
+        SpinBox {
+            width: 80px;
+            minimum: 1;
+            maximum: 100;
+            value <=> AiLearningState.settings.ring_width;
+        }
+        Text {
+            text: "px around each object";
+            font-size: Ink.fs-secondary;
+            color: Ink.text-mute;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    Text {
+        text: "Click a channel or statistic to tick its column or row.";
+        font-size: Ink.fs-secondary;
+        color: Ink.text-mute;
+        overflow: elide;
+    }
+    Text {
+        text: "Class and position are never used.";
+        font-size: Ink.fs-secondary;
+        color: Ink.text-mute;
+        overflow: elide;
+    }
+}
+
+// SETTINGS of the classifiers: the chosen model's.
+export component ClassifierSettings inherits VerticalLayout {
+    property <length> field-w: 190px;
+    spacing: 10px;
+
+    // Random Forest
+    if AiLearningState.settings.algorithm == 0: VerticalLayout {
+        spacing: 10px;
+
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            FormLabel {
+                text: "Number of trees";
+            }
+
+            SpinBox {
+                width: root.field-w;
+                minimum: 1;
+                maximum: 2000;
+                value <=> AiLearningState.settings.rf_n_trees;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            FormLabel {
+                text: "Max tree depth";
+            }
+
+            SpinBox {
+                width: root.field-w;
+                minimum: 0;
+                maximum: 200;
+                value <=> AiLearningState.settings.rf_max_depth;
+            }
+
+            Text {
+                text: "0 = no limit";
+                color: Ink.text-mute;
+                font-size: Ink.fs-secondary;
+                vertical-alignment: center;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            FormLabel {
+                text: "Min samples split";
+            }
+
+            SpinBox {
+                width: root.field-w;
+                minimum: 2;
+                maximum: 1000;
+                value <=> AiLearningState.settings.rf_min_samples_split;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            FormLabel {
+                text: "Min samples leaf";
+            }
+
+            SpinBox {
+                width: root.field-w;
+                minimum: 1;
+                maximum: 1000;
+                value <=> AiLearningState.settings.rf_min_samples_leaf;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            FormLabel {
+                text: "Split criterion";
+            }
+
+            ComboBox {
+                width: root.field-w;
+                model: ["Gini", "Entropy"];
+                current-index <=> AiLearningState.settings.rf_criterion;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            FormLabel {
+                text: "Features per split";
+            }
+
+            SpinBox {
+                width: root.field-w;
+                minimum: 0;
+                maximum: 1000;
+                value <=> AiLearningState.settings.rf_max_features;
+            }
+
+            Text {
+                text: "0 = auto";
+                color: Ink.text-mute;
+                font-size: Ink.fs-secondary;
+                vertical-alignment: center;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            FormLabel {
+                text: "Random seed";
+            }
+
+            SpinBox {
+                width: root.field-w;
+                minimum: 0;
+                maximum: 999999;
+                value <=> AiLearningState.settings.rf_seed;
+            }
+        }
+    }
+
+    // K-Nearest Neighbors
+    if AiLearningState.settings.algorithm == 1: VerticalLayout {
+        spacing: 10px;
+
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            FormLabel {
+                text: "K (neighbors)";
+            }
+
+            SpinBox {
+                width: root.field-w;
+                minimum: 1;
+                maximum: 200;
+                value <=> AiLearningState.settings.knn_k;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            FormLabel {
+                text: "Distance metric";
+            }
+
+            distance-combo := ComboBox {
+                width: root.field-w;
+                model: ["Euclidean", "Manhattan", "Minkowski", "Cosine", "Hamming"];
+                current-index <=> AiLearningState.settings.knn_distance;
+            }
+        }
+
+        // Only Minkowski takes an order parameter - the other
+        // four metrics are parameterless.
+        if distance-combo.current-index == 2: HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            FormLabel {
+                text: "Minkowski order (p)";
+            }
+
+            SpinBox {
+                width: root.field-w;
+                minimum: 1;
+                maximum: 100;
+                value <=> AiLearningState.settings.knn_minkowski_p;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            FormLabel {
+                text: "Search algorithm";
+            }
+
+            ComboBox {
+                width: root.field-w;
+                model: ["Linear Search", "Cover Tree"];
+                current-index <=> AiLearningState.settings.knn_search_algorithm;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            FormLabel {
+                text: "Vote weighting";
+            }
+
+            ComboBox {
+                width: root.field-w;
+                model: ["Uniform", "Distance-weighted"];
+                current-index <=> AiLearningState.settings.knn_weight;
+            }
+        }
+    }
+
+    // Neural Network (MLP)
+    if AiLearningState.settings.algorithm == 2: VerticalLayout {
+        spacing: 10px;
+
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            FormLabel {
+                text: "Hidden layers";
+            }
+
+            LineEdit {
+                width: root.field-w;
+                placeholder-text: "e.g. 64, 32";
+                text <=> AiLearningState.settings.mlp_hidden_layers;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            FormLabel {
+                text: "Activation";
+            }
+
+            ComboBox {
+                width: root.field-w;
+                model: ["ReLU", "Sigmoid", "Tanh"];
+                current-index <=> AiLearningState.settings.mlp_activation;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            FormLabel {
+                text: "Max iterations";
+            }
+
+            SpinBox {
+                width: root.field-w;
+                minimum: 1;
+                maximum: 100000;
+                value <=> AiLearningState.settings.mlp_max_iterations;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            FormLabel {
+                text: "Epsilon";
+            }
+
+            LineEdit {
+                width: root.field-w;
+                text: AiLearningState.settings.mlp_epsilon;
+                edited(v) => {
+                    AiLearningState.settings.mlp_epsilon = v.to-float();
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            FormLabel {
+                text: "Learning rate";
+            }
+
+            LineEdit {
+                width: root.field-w;
+                text: AiLearningState.settings.mlp_learning_rate;
+                edited(v) => {
+                    AiLearningState.settings.mlp_learning_rate = v.to-float();
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            FormLabel {
+                text: "Batch size";
+            }
+
+            SpinBox {
+                width: root.field-w;
+                minimum: 1;
+                maximum: 10000;
+                value <=> AiLearningState.settings.mlp_batch_size;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            FormLabel {
+                text: "Random seed";
+            }
+
+            SpinBox {
+                width: root.field-w;
+                minimum: 0;
+                maximum: 999999;
+                value <=> AiLearningState.settings.mlp_seed;
+            }
+        }
+    }
+}

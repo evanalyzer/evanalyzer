@@ -857,7 +857,14 @@ impl AiLearningController {
             let state = ui.global::<AiLearningState>();
             let mut dl = state.get_dl();
             dl.start_file = path.display().to_string().into();
+            dl.start = 1;
             state.set_dl(dl);
+            state.set_dl_start_name(
+                path.file_name()
+                    .map(|f| f.to_string_lossy().to_string())
+                    .unwrap_or_default()
+                    .into(),
+            );
             this.sync_deep_learning_to_slint();
         });
     }
@@ -1150,6 +1157,8 @@ impl AiLearningController {
             );
             manager.set_training_status_marked(&message, is_error, unchecked && !is_error);
             manager.set_training_in_progress(false);
+            // The model file exists now: training again would replace it.
+            manager.refresh_name_warning();
         });
     }
 }

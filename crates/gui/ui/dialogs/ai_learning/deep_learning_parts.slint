@@ -1,0 +1,661 @@
+// Copyright 2026 Joachim Danmayr.
+// Licensed under the PolyForm Noncommercial License 1.0.0.
+
+// dialogs/ai_learning/deep_learning_parts.slint — what the Deep-Learning tab
+// puts into the sections of the skeleton (skeleton.slint): the training and
+// validation areas, the sets it learns from, the crop variations, the
+// settings - and the progress while a network trains.
+
+import { InkButton, InkButtonKind, InkCaption, InkIconButton, InkIcons, InkHint, InkSegmented, InkSelect, InkNumberField } from "../../ink/ink.slint";
+import { Ink } from "../../ink/palette.slint";
+import { AiLearningState } from "../../api/ai_learning.slint";
+import { CheckBox } from "../../ink/std_compat.slint";
+
+// A form row's label.
+component FormLabel inherits Text {
+    width: 104px;
+    font-size: Ink.fs-secondary;
+    color: Ink.text-dim;
+    vertical-alignment: center;
+}
+
+// A form row: its label on the left, the field on the right.
+component DlRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <length> label-w: 104px;
+    spacing: 8px;
+    FormLabel {
+        text: root.label;
+        width: root.label-w;
+        vertical-alignment: center;
+    }
+    @children
+}
+
+// The training while it runs and after (board B): losses, the check per
+// set, Stop and keep best.
+export component DlProgress inherits VerticalLayout {
+    spacing: 8px;
+    HorizontalLayout {
+        spacing: 8px;
+        InkCaption {
+            text: "PROGRESS";
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: "Epoch " + AiLearningState.dl_epoch + " of " + AiLearningState.dl_total_epochs;
+            font-size: Ink.fs-secondary;
+            color: Ink.text-mute;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+    }
+    // The losses: training and held back, over the epochs.
+    Rectangle {
+        height: 90px;
+        background: Ink.ground;
+        border-width: 1px;
+        border-color: Ink.border-soft;
+        border-radius: Ink.radius-md;
+        if AiLearningState.dl_train_curve != "": Path {
+            x: 6px;
+            y: 6px;
+            width: parent.width - 12px;
+            height: parent.height - 12px;
+            viewbox-width: 100;
+            viewbox-height: 100;
+            // Stretched to the box: the default (contain) keeps the
+            // 100 x 100 view square, a small curve in the middle.
+            fit: fill;
+            commands: AiLearningState.dl_train_curve;
+            stroke: Ink.focus;
+            stroke-width: 1.5px;
+            fill: transparent;
+        }
+        if AiLearningState.dl_held_curve != "": Path {
+            x: 6px;
+            y: 6px;
+            width: parent.width - 12px;
+            height: parent.height - 12px;
+            viewbox-width: 100;
+            viewbox-height: 100;
+            // Stretched to the box: the default (contain) keeps the
+            // 100 x 100 view square, a small curve in the middle.
+            fit: fill;
+            commands: AiLearningState.dl_held_curve;
+            stroke: Ink.ok;
+            stroke-width: 1.5px;
+            fill: transparent;
+        }
+    }
+    HorizontalLayout {
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 4px;
+            Rectangle {
+                width: 10px;
+                height: 2px;
+                y: (parent.height - self.height) / 2;
+                background: Ink.focus;
+            }
+            Text {
+                text: "Training";
+                font-size: Ink.fs-secondary;
+                color: Ink.text-dim;
+            }
+        }
+        if AiLearningState.dl_held_curve != "": HorizontalLayout {
+            spacing: 4px;
+            Rectangle {
+                width: 10px;
+                height: 2px;
+                y: (parent.height - self.height) / 2;
+                background: Ink.ok;
+            }
+            Text {
+                text: "Held back";
+                font-size: Ink.fs-secondary;
+                color: Ink.text-dim;
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        Text {
+            text: "loss";
+            font-size: Ink.fs-secondary;
+            color: Ink.text-mute;
+        }
+    }
+    if AiLearningState.dl_found != "": HorizontalLayout {
+        spacing: 12px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            Text {
+                text: "Found in held-back areas";
+                font-size: Ink.fs-secondary;
+                color: Ink.text-dim;
+                overflow: elide;
+            }
+            Text {
+                text: AiLearningState.dl_found;
+                font-size: Ink.fs-body;
+                color: Ink.text;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            Text {
+                text: "Wrongly found";
+                font-size: Ink.fs-secondary;
+                color: Ink.text-dim;
+                overflow: elide;
+            }
+            Text {
+                text: AiLearningState.dl_wrong;
+                font-size: Ink.fs-body;
+                color: Ink.text;
+            }
+        }
+    }
+    // Per set: found, wrongly found, F1 - and the mean that picks
+    // the best epoch.
+    if AiLearningState.dl_set_scores.length > 1: VerticalLayout {
+        spacing: 2px;
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                horizontal-stretch: 1;
+                text: AiLearningState.dl_scores_final ? "Per set, kept model" : "Per set, this epoch";
+                font-size: Ink.fs-secondary;
+                color: Ink.text-mute;
+            }
+            Text {
+                width: 72px;
+                text: "Found";
+                font-size: Ink.fs-secondary;
+                color: Ink.text-mute;
+                horizontal-alignment: right;
+            }
+            Text {
+                width: 44px;
+                text: "Wrong";
+                font-size: Ink.fs-secondary;
+                color: Ink.text-mute;
+                horizontal-alignment: right;
+            }
+            Text {
+                width: 40px;
+                text: "F1";
+                font-size: Ink.fs-secondary;
+                color: Ink.text-mute;
+                horizontal-alignment: right;
+            }
+        }
+        for score in AiLearningState.dl_set_scores: HorizontalLayout {
+            spacing: 6px;
+            height: 22px;
+            Rectangle {
+                width: 8px;
+                Rectangle {
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 2px;
+                    background: score.color;
+                }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: score.name;
+                font-size: Ink.fs-secondary;
+                color: Ink.text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                width: 72px;
+                text: score.found;
+                font-size: Ink.fs-secondary;
+                color: Ink.text;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+            Text {
+                width: 44px;
+                text: score.wrong;
+                font-size: Ink.fs-secondary;
+                color: Ink.text-dim;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+            Text {
+                width: 40px;
+                text: score.score;
+                font-size: Ink.fs-secondary;
+                color: score.weak ? Ink.warn : Ink.text;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                horizontal-stretch: 1;
+                text: "Mean – picks the best epoch";
+                font-size: Ink.fs-secondary;
+                font-weight: 600;
+                color: Ink.text;
+            }
+            Text {
+                width: 40px;
+                text: AiLearningState.dl_mean_score;
+                font-size: Ink.fs-secondary;
+                font-weight: 600;
+                color: Ink.text;
+                horizontal-alignment: right;
+            }
+        }
+    }
+    if AiLearningState.training_in_progress: Text {
+        text: "Stops early when the held-back spots stop getting better. The best epoch so far is kept.";
+        font-size: Ink.fs-secondary;
+        color: Ink.text-mute;
+        wrap: word-wrap;
+    }
+    if AiLearningState.training_in_progress && AiLearningState.dl_can_stop: HorizontalLayout {
+        alignment: start;
+        InkButton {
+            small: true;
+            text: AiLearningState.dl_stopping ? "Stopping after this epoch…" : "Stop and keep best";
+            enabled: !AiLearningState.dl_stopping;
+            clicked => {
+                AiLearningState.dl_stop_clicked();
+            }
+        }
+    }
+}
+
+// IMAGES: where on the images it trains (the area class).
+export component DlArea inherits VerticalLayout {
+    spacing: 6px;
+    DlRow {
+        label: "Area class";
+        InkSelect {
+            label: "Area class";
+            model: AiLearningState.dl_class_choices;
+            swatches: AiLearningState.dl_class_choice_colors;
+            selected: AiLearningState.dl.area_class + 1;
+            enabled: !AiLearningState.training_in_progress;
+            picked(i) => {
+                AiLearningState.dl.area_class = i - 1;
+                AiLearningState.dl_changed();
+            }
+        }
+    }
+    Text {
+        text: AiLearningState.dl_area_text;
+        font-size: Ink.fs-secondary;
+        color: Ink.text-dim;
+        wrap: word-wrap;
+    }
+    InkHint {
+        text: "Inside an area mark every spot – an unmarked one is learned as background. An image without an area counts as fully marked; “None”: every image does.";
+    }
+}
+
+// LEARN FROM: one row per set, all trained together.
+export component DlLearnFrom inherits VerticalLayout {
+    // Column widths shared by the head and the rows.
+    property <length> count-w: 44px;
+    property <length> remove-w: 24px;
+    spacing: 6px;
+    HorizontalLayout {
+        spacing: 6px;
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            preferred-width: 0px;
+            text: "Class (spots)";
+            font-size: Ink.fs-secondary;
+            color: Ink.text-dim;
+            overflow: elide;
+        }
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            preferred-width: 0px;
+            text: "Spot channel";
+            font-size: Ink.fs-secondary;
+            color: Ink.text-dim;
+            overflow: elide;
+        }
+        if AiLearningState.dl.use_reference: Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            preferred-width: 0px;
+            text: "Reference";
+            font-size: Ink.fs-secondary;
+            color: Ink.text-dim;
+            overflow: elide;
+        }
+        Text {
+            width: root.count-w;
+            text: "Marked";
+            font-size: Ink.fs-secondary;
+            color: Ink.text-dim;
+            horizontal-alignment: right;
+        }
+        Rectangle {
+            width: root.remove-w;
+        }
+    }
+    for set[index] in AiLearningState.dl_sets: HorizontalLayout {
+        spacing: 6px;
+        InkSelect {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            preferred-width: 0px;
+            label: "Class of set " + (index + 1);
+            model: AiLearningState.class_names;
+            swatches: AiLearningState.class_colors;
+            selected: set.class;
+            placeholder: "Choose…";
+            enabled: !AiLearningState.training_in_progress;
+            picked(i) => {
+                AiLearningState.dl_sets[index].class = i;
+                AiLearningState.dl_changed();
+            }
+        }
+        InkSelect {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            preferred-width: 0px;
+            label: "Spot channel of set " + (index + 1);
+            model: AiLearningState.channel_names;
+            swatches: AiLearningState.channel_colors;
+            selected: set.channel;
+            enabled: !AiLearningState.training_in_progress;
+            picked(i) => {
+                AiLearningState.dl_sets[index].channel = i;
+                AiLearningState.dl_changed();
+            }
+        }
+        if AiLearningState.dl.use_reference: InkSelect {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            preferred-width: 0px;
+            label: "Reference channel of set " + (index + 1);
+            model: AiLearningState.channel_names;
+            swatches: AiLearningState.channel_colors;
+            selected: set.reference;
+            placeholder: "Choose…";
+            enabled: !AiLearningState.training_in_progress;
+            picked(i) => {
+                AiLearningState.dl_sets[index].reference = i;
+                AiLearningState.dl_changed();
+            }
+        }
+        Text {
+            width: root.count-w;
+            text: set.count;
+            font-size: Ink.fs-secondary;
+            color: set.weak ? Ink.warn : Ink.text-dim;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            width: root.remove-w;
+            if AiLearningState.dl_sets.length > 1: InkIconButton {
+                size: 24px;
+                icon: InkIcons.close;
+                label: "Remove set " + (index + 1);
+                enabled: !AiLearningState.training_in_progress;
+                clicked => {
+                    AiLearningState.dl_remove_set(index);
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        alignment: start;
+        InkButton {
+            small: true;
+            text: "+ Add set";
+            enabled: !AiLearningState.training_in_progress;
+            clicked => {
+                AiLearningState.dl_add_set();
+            }
+        }
+    }
+    Text {
+        text: AiLearningState.dl_objects_text;
+        font-size: Ink.fs-secondary;
+        color: Ink.text-dim;
+        wrap: word-wrap;
+    }
+    // A warning of several lines (InkBanner is sized for one).
+    if AiLearningState.dl_sets_warning != "": Rectangle {
+        background: Ink.warn-tint;
+        border-radius: Ink.radius-md;
+        HorizontalLayout {
+            padding: 8px;
+            padding-left: 10px;
+            spacing: 8px;
+            Image {
+                source: InkIcons.warning;
+                width: 14px;
+                height: 14px;
+                colorize: Ink.warn;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: AiLearningState.dl_sets_warning;
+                font-size: Ink.fs-secondary;
+                color: Ink.text;
+                wrap: word-wrap;
+            }
+        }
+    }
+    CheckBox {
+        text: "With a reference channel";
+        checked: AiLearningState.dl.use_reference;
+        enabled: !AiLearningState.training_in_progress;
+        toggled => {
+            AiLearningState.dl.use_reference = self.checked;
+            AiLearningState.dl_changed();
+        }
+    }
+    if AiLearningState.dl.use_reference: Text {
+        text: "The network also sees the reference channel (e.g. serum, where spots must not be found) – it then only works on images that have it.";
+        font-size: Ink.fs-secondary;
+        color: Ink.text-mute;
+        wrap: word-wrap;
+    }
+}
+
+// FEATURES: the network learns its own - only how the crops vary.
+export component DlFeatures inherits VerticalLayout {
+    CheckBox {
+        text: "Vary the crops (rotate, mirror, brightness)";
+        checked: AiLearningState.dl.augment;
+        enabled: !AiLearningState.training_in_progress;
+        toggled => {
+            AiLearningState.dl.augment = self.checked;
+            AiLearningState.dl_changed();
+        }
+    }
+}
+
+// SETTINGS: how the network trains, and on which device.
+export component DlSettings inherits VerticalLayout {
+    // A number field's text into the setting `set` writes.
+    function int-of(text: string, fallback: int) -> int {
+        text.is-float() ? round(text.to-float()) : fallback
+    }
+    spacing: 8px;
+    DlRow {
+        label: "Epochs";
+        InkNumberField {
+            label: "Epochs";
+            value: AiLearningState.dl.epochs;
+            min: 1;
+            max: 10000;
+            enabled: !AiLearningState.training_in_progress;
+            changed(v) => {
+                AiLearningState.dl.epochs = root.int-of(v, AiLearningState.dl.epochs);
+                AiLearningState.dl_changed();
+            }
+        }
+    }
+    DlRow {
+        label: "Crop size";
+        InkNumberField {
+            label: "Crop size";
+            value: AiLearningState.dl.patch_size;
+            step: 16;
+            min: 32;
+            max: 1024;
+            unit: "px";
+            enabled: !AiLearningState.training_in_progress;
+            changed(v) => {
+                AiLearningState.dl.patch_size = root.int-of(v, AiLearningState.dl.patch_size);
+                AiLearningState.dl_changed();
+            }
+        }
+    }
+    VerticalLayout {
+        spacing: 6px;
+        FormLabel {
+            text: "Checked on";
+        }
+        InkSegmented {
+            label: "Checked on";
+            model: ["Automatic", "Validation areas", "Not checked"];
+            selected: AiLearningState.dl.validation;
+            enabled: !AiLearningState.training_in_progress;
+            picked(i) => {
+                AiLearningState.dl.validation = i;
+                AiLearningState.dl_changed();
+            }
+        }
+    }
+    if AiLearningState.dl.validation != 2: DlRow {
+        label: "Validation class";
+        InkSelect {
+            label: "Validation class";
+            model: AiLearningState.dl_class_choices;
+            swatches: AiLearningState.dl_class_choice_colors;
+            selected: AiLearningState.dl.validation_class + 1;
+            enabled: !AiLearningState.training_in_progress;
+            picked(i) => {
+                AiLearningState.dl.validation_class = i - 1;
+                AiLearningState.dl_changed();
+            }
+        }
+    }
+    if AiLearningState.dl.validation == 0: DlRow {
+        label: "Held back";
+        InkNumberField {
+            label: "Held back";
+            value: AiLearningState.dl.held_back_percent;
+            step: 5;
+            min: 5;
+            max: 50;
+            unit: "%";
+            enabled: !AiLearningState.training_in_progress;
+            changed(v) => {
+                AiLearningState.dl.held_back_percent = root.int-of(v, AiLearningState.dl.held_back_percent);
+                AiLearningState.dl_changed();
+            }
+        }
+    }
+    if AiLearningState.dl.validation != 2: Text {
+        text: AiLearningState.dl_validation_text;
+        font-size: Ink.fs-secondary;
+        color: Ink.text-mute;
+        wrap: word-wrap;
+    }
+    if AiLearningState.dl.validation != 2: DlRow {
+        label: "Stop after";
+        InkNumberField {
+            label: "Stop after";
+            value: AiLearningState.dl.patience;
+            min: 0;
+            max: 1000;
+            unit: "epochs";
+            enabled: !AiLearningState.training_in_progress;
+            changed(v) => {
+                AiLearningState.dl.patience = root.int-of(v, AiLearningState.dl.patience);
+                AiLearningState.dl_changed();
+            }
+        }
+    }
+    if AiLearningState.dl.validation != 2: Text {
+        text: "without a better check (0: every epoch runs) – the best epoch is kept.";
+        font-size: Ink.fs-secondary;
+        color: Ink.text-mute;
+        wrap: word-wrap;
+    }
+    if AiLearningState.dl.use_reference: DlRow {
+        label: "Channel offset";
+        InkNumberField {
+            label: "Channel offset";
+            value: AiLearningState.dl.max_shift;
+            min: 0;
+            max: 10;
+            unit: "px";
+            enabled: !AiLearningState.training_in_progress;
+            changed(v) => {
+                AiLearningState.dl.max_shift = root.int-of(v, AiLearningState.dl.max_shift);
+                AiLearningState.dl_changed();
+            }
+        }
+    }
+    DlRow {
+        label: "Seed";
+        InkNumberField {
+            label: "Seed";
+            value: AiLearningState.dl.seed;
+            min: 0;
+            max: 1000000;
+            enabled: !AiLearningState.training_in_progress;
+            changed(v) => {
+                AiLearningState.dl.seed = root.int-of(v, AiLearningState.dl.seed);
+                AiLearningState.dl_changed();
+            }
+        }
+    }
+    VerticalLayout {
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 8px;
+            InkCaption {
+                text: "DEVICE";
+                vertical-alignment: center;
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            InkSegmented {
+                label: "Device";
+                model: ["GPU", "CPU"];
+                selected: AiLearningState.dl.gpu && AiLearningState.dl_gpu_name != "" ? 0 : 1;
+                disabled-index: AiLearningState.dl_gpu_name == "" ? 0 : -1;
+                disabled-why: "No GPU to train on";
+                enabled: !AiLearningState.training_in_progress;
+                picked(i) => {
+                    AiLearningState.dl.gpu = i == 0;
+                    AiLearningState.dl_changed();
+                }
+            }
+        }
+        Text {
+            text: AiLearningState.dl.gpu && AiLearningState.dl_gpu_name != ""
+                ? AiLearningState.dl_gpu_name + " – about 3× as fast as the CPU, which stays free for you."
+                : AiLearningState.dl_gpu_name == "" ? "No GPU found – trains on the CPU." : "Trains on the CPU – every core.";
+            font-size: Ink.fs-secondary;
+            color: Ink.text-mute;
+            wrap: word-wrap;
+        }
+    }
+}

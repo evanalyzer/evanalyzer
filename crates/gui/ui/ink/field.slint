@@ -424,7 +424,15 @@ export component InkSelect inherits Rectangle {
     /// A color per entry (a class's), drawn before it; transparent: none.
     in property <[color]> swatches;
     in property <string> label;
+    /// A line under each entry in the list, what it is good for (empty: one
+    /// line per entry). Same order as `model`.
+    in property <[string]> details;
+    /// Dim text after the chosen entry in the field ("from the file").
+    in property <string> note;
     callback picked(int, string);
+
+    // An entry's height in the list: two lines with `details`.
+    property <length> row-h: root.details.length > 0 ? 44px : 26px;
 
     property <color> shown-swatch: root.swatch != transparent ? root.swatch
         : root.selected >= 0 && root.selected < root.swatches.length ? root.swatches[root.selected] : transparent;
@@ -477,11 +485,20 @@ export component InkSelect inherits Rectangle {
                 }
             }
             Text {
-                horizontal-stretch: 1;
+                horizontal-stretch: root.note == "" ? 1 : 0;
                 text: root.current != "" ? root.current : root.placeholder;
                 font-size: Ink.fs-body;
                 font-family: root.mono ? Ink.font-mono : Ink.font-sans;
                 color: root.current != "" ? Ink.text : Ink.text-faint;
+                vertical-alignment: center;
+                overflow: elide;
+                accessible-role: none;
+            }
+            if root.note != "": Text {
+                horizontal-stretch: 1;
+                text: root.note;
+                font-size: Ink.fs-secondary;
+                color: Ink.text-mute;
                 vertical-alignment: center;
                 overflow: elide;
                 accessible-role: none;
@@ -506,8 +523,9 @@ export component InkSelect inherits Rectangle {
         x: 0px;
         y: root.height + 4px;
         // As wide as its longest entry (at most 360px), at least the field's.
-        width: min(max(root.width, 140px, list.preferred-width + 8px), max(root.width, 360px));
-        height: min(list.preferred-height + 8px, 280px);
+        // With `details`: as wide as the field, the lines wrap.
+        width: root.details.length > 0 ? root.width : min(max(root.width, 140px, list.preferred-width + 8px), max(root.width, 360px));
+        height: min(list.preferred-height + 8px, root.details.length > 0 ? 400px : 280px);
 
         InkPopupSurface {
             compact: true;
@@ -522,22 +540,24 @@ export component InkSelect inherits Rectangle {
 
             list := VerticalLayout {
                 for entry[i] in root.model: Rectangle {
-                    height: 26px;
+                    height: root.details.length > 0 ? max(root.row-h, entry-layout.preferred-height) : root.row-h;
                     border-radius: Ink.radius-sm;
                     background: item-ta.has-hover ? Ink.hover : entry == root.current ? Ink.selection : transparent;
                     // Opens with the chosen entry in sight (`init` runs while
                     // the rows are made: the list's height from the model).
                     init => {
                         if entry == root.current {
-                            flick.content-y = Ink.center-row(i * 26px, 26px, min(root.model.length * 26px, 272px), root.model.length * 26px);
+                            flick.content-y = Ink.center-row(i * root.row-h, root.row-h, min(root.model.length * root.row-h, flick.height), root.model.length * root.row-h);
                         }
                     }
                     accessible-role: list-item;
                     accessible-label: entry;
                     accessible-item-selected: entry == root.current;
-                    HorizontalLayout {
+                    entry-layout := HorizontalLayout {
                         padding-left: 8px;
                         padding-right: 8px;
+                        padding-top: root.details.length > 0 ? 6px : 0px;
+                        padding-bottom: root.details.length > 0 ? 6px : 0px;
                         spacing: 8px;
                         if i < root.swatches.length && root.swatches[i] != transparent: VerticalLayout {
                             alignment: center;
@@ -548,15 +568,23 @@ export component InkSelect inherits Rectangle {
                                 background: root.swatches[i];
                             }
                         }
-                        Text {
+                        VerticalLayout {
                             horizontal-stretch: 1;
-                            text: entry;
-                            font-size: Ink.fs-body;
-                            font-family: root.mono ? Ink.font-mono : Ink.font-sans;
-                            font-weight: entry == root.current ? 600 : 400;
-                            color: Ink.text;
-                            vertical-alignment: center;
-                            overflow: elide;
+                            alignment: center;
+                            Text {
+                                text: entry;
+                                font-size: Ink.fs-body;
+                                font-family: root.mono ? Ink.font-mono : Ink.font-sans;
+                                font-weight: entry == root.current || root.details.length > 0 ? 600 : 400;
+                                color: Ink.text;
+                                overflow: elide;
+                            }
+                            if i < root.details.length && root.details[i] != "": Text {
+                                text: root.details[i];
+                                font-size: Ink.fs-secondary;
+                                color: Ink.text-dim;
+                                wrap: word-wrap;
+                            }
                         }
                         Image {
                             source: InkIcons.check;
