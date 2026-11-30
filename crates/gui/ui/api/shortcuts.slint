@@ -68,9 +68,17 @@ export global ShortcutsDoc {
         {
             title: "Image notes",
             rows: [
-                { combo: "1 … 6", label: "Mark the open image (red, orange, yellow, green, blue, purple)" },
-                { combo: "0", label: "Remove the marker" },
+                { combo: "Alt+1 … Alt+6", label: "Mark the open image (red, orange, yellow, green, blue, purple)" },
+                { combo: "Alt+0", label: "Remove the marker" },
                 { combo: "N", label: "Note and marker of the open image" },
+            ],
+        },
+        {
+            title: "Channels",
+            rows: [
+                { combo: "0 … 9", label: "Show only the channel with that number (Image panel)" },
+                { combo: "Same digit again", label: "Show all channels" },
+                { combo: "[ / ]", label: "Show only the previous / next channel" },
             ],
         },
         {
@@ -89,8 +97,7 @@ export global ShortcutsDoc {
                 { combo: "Ctrl+3", label: "Results" },
                 { combo: "Ctrl+4", label: "Exports" },
                 { combo: "Ctrl+F", label: "Jump to the image search field" },
-                { combo: "Tab", label: "Hide / show all panels (nothing focused)" },
-                { combo: "Alt+1…4", label: "Show / hide Steps, Classes, Image, Objects" },
+                { combo: "Tab", label: "Hide / show all panels (nothing focused; one panel: Ctrl+K)" },
                 { combo: "Ctrl++ / Ctrl+-", label: "Bigger / smaller buttons and text" },
                 { combo: "Ctrl+0", label: "Buttons and text at 100 %" },
             ],

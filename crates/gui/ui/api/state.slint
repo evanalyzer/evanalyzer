@@ -298,6 +298,11 @@ export global ChannelState {
         callback active_channel_changed(int);
         callback active_series_changed(int);
         callback toggle_play(bool);
+        // The channel keys (shortcuts.slint): 0…9 only the channel with
+        // that `idx` shown and selected (already alone: every channel);
+        // `step-channel` [ ] the previous / next row alone.
+        callback show-channel(int);
+        callback step-channel(int);
 
         public function trigger_channel_state_changed() {
             channel_state_changed(root.channels, root.selected_series, root.selected_z_stack, root.selected_t_stack, root.intensity_projection, root.selected_channel_index, root.play_back_speed_hz);

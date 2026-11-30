@@ -28,7 +28,7 @@
 import { ModuleSettingsState } from "api/create_module.slint";
 import { LayoutState, WorkspaceMode } from "api/layout.slint";
 import { CommandPaletteState } from "api/command_palette.slint";
-import { AnalysisRunningCloseState, ConnectState, DialogType, GlobalAppState, UnsavedChangesState } from "api/state.slint";
+import { AnalysisRunningCloseState, ChannelState, ConnectState, DialogType, GlobalAppState, UnsavedChangesState } from "api/state.slint";
 import { ToolbarState } from "api/toolbar.slint";
 import { ToolState, ViewportObjectState } from "api/viewport.slint";
 import { ImagesListState } from "api/images_list.slint";
@@ -236,27 +236,27 @@ export component GlobalShortcuts inherits FocusScope {
         }
 
         // -- Panels -- Tab (nothing else focused: in a field or on a
-        // button it moves the focus) hides / shows them all; Alt+1…4 shows
-        // or hides one.
+        // button it moves the focus) hides / shows them all; one at a time
+        // through the command palette (Ctrl+K). No key per panel: Super+digit
+        // belongs to the OS (taskbar, dash, desktops).
         if e.text == Key.Tab && !e.modifiers.shift && self.has-focus {
             LayoutState.panels-hidden = !LayoutState.panels-hidden;
             return accept;
         }
-        if e.modifiers.alt && !e.modifiers.control && (e.text == "1" || e.text == "2" || e.text == "3" || e.text == "4" || e.text == "5") {
-            if e.text == "1" {
-                LayoutState.steps-open = !LayoutState.steps-open;
-            } else if e.text == "2" {
-                LayoutState.classes-open = !LayoutState.classes-open;
-            } else if e.text == "3" {
-                LayoutState.image-open = !LayoutState.image-open;
-            } else if e.text == "4" {
-                LayoutState.objects-open = !LayoutState.objects-open;
-            } else {
-                LayoutState.measurements-open = !LayoutState.measurements-open;
+
+        // -- Channels -- wherever the image is shown: 0…9 only the channel
+        // with that number (as the Image panel shows it), the same key again
+        // every channel; [ ] the previous / next one alone. [ ] with any
+        // modifier: AltGr+8 / 9 types them on e.g. a German keyboard.
+        if ChannelState.channels.length > 0 && (LayoutState.mode == WorkspaceMode.images || LayoutState.mode == WorkspaceMode.pipelines || (LayoutState.mode == WorkspaceMode.results && ResultsState.split && ResultsState.split-offered)) {
+            if !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && (e.text == "0" || e.text == "1" || e.text == "2" || e.text == "3" || e.text == "4" || e.text == "5" || e.text == "6" || e.text == "7" || e.text == "8" || e.text == "9") {
+                ChannelState.show-channel(e.text.to-float());
+                return accept;
             }
-            LayoutState.panels-hidden = false;
-            LayoutState.panels-changed();
-            return accept;
+            if e.text == "[" || e.text == "]" {
+                ChannelState.step-channel(e.text == "[" ? -1 : 1);
+                return accept;
+            }
         }
 
         // -- Z / T -- the stack bar's ◀ ▶ (the slice only while no
@@ -339,15 +339,15 @@ export component GlobalShortcuts inherits FocusScope {
             return accept;
         }
 
-        // -- The open image's review -- 1-6 a marker, 0 none (Ctrl+0 is
-        // the interface size, above); N its note & marker popover. Not in
-        // Results: there the notes are the results' own.
-        if !e.modifiers.control && !e.modifiers.alt && (LayoutState.mode == WorkspaceMode.images || LayoutState.mode == WorkspaceMode.pipelines) && ImageReviewState.has-image {
-            if e.text == "0" || e.text == "1" || e.text == "2" || e.text == "3" || e.text == "4" || e.text == "5" || e.text == "6" {
+        // -- The open image's review -- Alt+1…6 a marker, Alt+0 none (the
+        // plain digits are the channels, above); N its note & marker
+        // popover. Not in Results: there the notes are the results' own.
+        if !e.modifiers.control && (LayoutState.mode == WorkspaceMode.images || LayoutState.mode == WorkspaceMode.pipelines) && ImageReviewState.has-image {
+            if e.modifiers.alt && (e.text == "0" || e.text == "1" || e.text == "2" || e.text == "3" || e.text == "4" || e.text == "5" || e.text == "6") {
                 ImageReviewState.set-marker("", e.text.to-float());
                 return accept;
             }
-            if e.text == "n" || e.text == "N" {
+            if !e.modifiers.alt && (e.text == "n" || e.text == "N") {
                 ImageReviewState.chip-popup-requested += 1;
                 return accept;
             }

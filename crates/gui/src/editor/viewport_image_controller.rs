@@ -367,6 +367,20 @@ impl ViewportImageController {
                     manager.update_active_channel_in_project(&active_channel);
                 });
 
+            // The channel keys: 0…9, [ ]
+            let ui_weak = ui.as_weak();
+            ui.global::<ChannelState>().on_show_channel(move |idx| {
+                if let Some(ui) = ui_weak.upgrade() {
+                    show_channel_key(&ui, idx);
+                }
+            });
+            let ui_weak = ui.as_weak();
+            ui.global::<ChannelState>().on_step_channel(move |step| {
+                if let Some(ui) = ui_weak.upgrade() {
+                    step_channel(&ui, step);
+                }
+            });
+
             // Play button toggeled
             let manager = Rc::clone(self);
             ui.global::<ChannelState>()
@@ -1041,6 +1055,68 @@ fn analyzed_plane(
         .and_then(|z| z.z_range.clone());
     let t = project.get_t_stack().map_or(0, |t| t.t_stack);
     (handling, range, t)
+}
+
+/// A digit key: only the channel with number `idx` (as the Image panel shows
+/// it) visible and selected - or, when it already is the only one, every
+/// channel again. Nothing for a number the image doesn't have.
+fn show_channel_key(ui: &AppWindow, idx: i32) {
+    let channels = ui.global::<ChannelState>().get_channels();
+    let Some(row) = channels.iter().position(|channel| channel.idx == idx) else {
+        return;
+    };
+    let alone = channels
+        .iter()
+        .enumerate()
+        .all(|(r, channel)| channel.active == (r == row));
+    show_channels(ui, if alone { None } else { Some(row) });
+}
+
+/// [ ]: only the channel `step` rows from the selected one (wrapping
+/// around) visible and selected.
+fn step_channel(ui: &AppWindow, step: i32) {
+    let state = ui.global::<ChannelState>();
+    let count = state.get_channels().row_count() as i32;
+    if count > 0 {
+        let next = (state.get_selected_channel_index() + step).rem_euclid(count);
+        show_channels(ui, Some(next as usize));
+    }
+}
+
+/// Only the channel in Image panel row `row` visible and selected, or
+/// (`None`) every channel visible - through the same callbacks as the
+/// clicks in that panel. Nothing for a colour image (red, green and blue
+/// aren't channels to switch) or every channel in grayscale mode (one at a
+/// time there).
+fn show_channels(ui: &AppWindow, row: Option<usize>) {
+    let state = ui.global::<ChannelState>();
+    let channels = state.get_channels();
+    let rows = channels.row_count();
+    let past_the_list = row.is_some_and(|row| row >= rows);
+    let all_in_grayscale = row.is_none() && state.get_grayscale();
+    if rows == 0 || past_the_list || all_in_grayscale || ui.global::<ImageMetaData>().get_is_rgb() {
+        return;
+    }
+    let mut changed = false;
+    for r in 0..channels.row_count() {
+        if let Some(mut channel) = channels.row_data(r) {
+            let on = row.is_none_or(|row| row == r);
+            if channel.active != on {
+                channel.active = on;
+                channels.set_row_data(r, channel);
+                changed = true;
+            }
+        }
+    }
+    if let Some(row) = row.map(|row| row as i32)
+        && state.get_selected_channel_index() != row
+    {
+        state.set_selected_channel_index(row);
+        state.invoke_trigger_active_channel_selection_changed();
+    }
+    if changed {
+        state.invoke_trigger_channel_state_changed();
+    }
 }
 
 /// The object classifier's prediction for the object under image point
@@ -2292,6 +2368,152 @@ mod tests {
             ui_state.get_project().images.settings.selected_series,
             Some(1)
         );
+    }
+
+    /// An attached controller whose Image panel lists channels 0, 1, 2 -
+    /// visible as `active` says.
+    fn with_three_channels(active: [bool; 3]) -> (AppWindow, Arc<UiState>) {
+        let (ui, ui_state, controller) = attached();
+        let rows: Vec<ChannelInfo> = (0..3).map(|i| channel(i, active[i as usize])).collect();
+        controller.update_channel_options_in_project(
+            rows.clone(),
+            0,
+            0,
+            IntensityProjection::SingleStack,
+            1.0,
+        );
+        ui.global::<ChannelState>()
+            .set_channels(Rc::new(VecModel::from(rows)).into());
+        drain_ui_queue();
+        (ui, ui_state)
+    }
+
+    fn shown_rows(ui: &AppWindow) -> Vec<bool> {
+        ui.global::<ChannelState>()
+            .get_channels()
+            .iter()
+            .map(|c| c.active)
+            .collect()
+    }
+
+    #[test]
+    fn a_channel_key_shows_only_that_channel_and_selects_it() {
+        let (ui, ui_state) = with_three_channels([true, true, true]);
+
+        ui.global::<ChannelState>().invoke_show_channel(1);
+        drain_ui_queue();
+
+        assert_eq!(shown_rows(&ui), vec![false, true, false]);
+        assert_eq!(ui.global::<ChannelState>().get_selected_channel_index(), 1);
+        let project = ui_state.get_project();
+        let visibilities = project.get_image_channel_visibilities();
+        // The test image has channels 0 and 1.
+        assert_eq!(
+            (visibilities.get(&0), visibilities.get(&1)),
+            (Some(&false), Some(&true))
+        );
+        assert_eq!(project.get_selected_image_channel_idx(), 1);
+    }
+
+    #[test]
+    fn the_same_channel_key_again_shows_every_channel() {
+        let (ui, ui_state) = with_three_channels([true, false, true]);
+        let state = ui.global::<ChannelState>();
+
+        state.invoke_show_channel(2);
+        state.invoke_show_channel(2);
+        drain_ui_queue();
+
+        assert_eq!(shown_rows(&ui), vec![true, true, true]);
+        assert!(
+            ui_state
+                .get_project()
+                .get_image_channel_visibilities()
+                .values()
+                .all(|visible| *visible)
+        );
+    }
+
+    #[test]
+    fn a_channel_key_matches_the_channel_number_not_the_row() {
+        let (ui, _, _controller) = attached();
+        // Rows of channels 3 and 5 (e.g. a project naming only those).
+        ui.global::<ChannelState>()
+            .set_channels(Rc::new(VecModel::from(vec![channel(3, true), channel(5, true)])).into());
+
+        ui.global::<ChannelState>().invoke_show_channel(5);
+        assert_eq!(shown_rows(&ui), vec![false, true]);
+
+        ui.global::<ChannelState>().invoke_show_channel(1);
+        assert_eq!(shown_rows(&ui), vec![false, true], "no channel 1: nothing");
+    }
+
+    #[test]
+    fn the_bracket_keys_step_through_the_channels_and_wrap_around() {
+        let (ui, _) = with_three_channels([true, true, true]);
+        let state = ui.global::<ChannelState>();
+        state.set_selected_channel_index(0);
+
+        state.invoke_step_channel(-1);
+        assert_eq!(shown_rows(&ui), vec![false, false, true]);
+        assert_eq!(state.get_selected_channel_index(), 2);
+
+        state.invoke_step_channel(1);
+        assert_eq!(shown_rows(&ui), vec![true, false, false]);
+        assert_eq!(state.get_selected_channel_index(), 0);
+    }
+
+    #[test]
+    fn in_grayscale_the_same_channel_key_again_keeps_the_one_channel() {
+        let (ui, _) = with_three_channels([true, false, false]);
+        let state = ui.global::<ChannelState>();
+        state.set_grayscale(true);
+
+        state.invoke_show_channel(1);
+        assert_eq!(shown_rows(&ui), vec![false, true, false]);
+        state.invoke_show_channel(1);
+        assert_eq!(shown_rows(&ui), vec![false, true, false]);
+    }
+
+    #[test]
+    fn the_digit_and_bracket_keys_reach_the_channels_and_alt_digits_dont() {
+        use slint::platform::{Key, WindowEvent};
+        let (ui, _) = with_three_channels([true, true, true]);
+        ui.global::<crate::LayoutState>()
+            .set_mode(crate::WorkspaceMode::Images);
+        let press = |text: slint::SharedString| {
+            ui.window()
+                .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            ui.window()
+                .dispatch_event(WindowEvent::KeyReleased { text });
+        };
+
+        press("2".into());
+        assert_eq!(shown_rows(&ui), vec![false, false, true]);
+        press("[".into());
+        assert_eq!(shown_rows(&ui), vec![false, true, false]);
+
+        // Alt+0: the image's marker, not channel 0.
+        ui.window().dispatch_event(WindowEvent::KeyPressed {
+            text: Key::Alt.into(),
+        });
+        press("0".into());
+        ui.window().dispatch_event(WindowEvent::KeyReleased {
+            text: Key::Alt.into(),
+        });
+        assert_eq!(shown_rows(&ui), vec![false, true, false]);
+    }
+
+    #[test]
+    fn a_colour_image_ignores_the_channel_keys() {
+        let (ui, _) = with_three_channels([true, true, true]);
+        ui.global::<ImageMetaData>().set_is_rgb(true);
+        let state = ui.global::<ChannelState>();
+
+        state.invoke_show_channel(1);
+        state.invoke_step_channel(1);
+
+        assert_eq!(shown_rows(&ui), vec![true, true, true]);
     }
 
     #[test]

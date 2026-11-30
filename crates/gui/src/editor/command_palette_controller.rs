@@ -38,6 +38,11 @@ const ACTIONS: &[(&str, &str, &str)] = &[
     ("mode-pipelines", "Show pipelines", "Ctrl 2"),
     ("mode-results", "Show results", "Ctrl 3"),
     ("mode-exports", "Show exports", "Ctrl 4"),
+    ("panel-steps", "Steps panel: show / hide", ""),
+    ("panel-classes", "Classes panel: show / hide", ""),
+    ("panel-image", "Image panel: show / hide", ""),
+    ("panel-objects", "Objects panel: show / hide", ""),
+    ("panel-measurements", "Measurements panel: show / hide", ""),
     ("annotate", "Annotate mode on / off", ""),
     ("debug", "Debug mode on / off", ""),
     ("ai", "AI training…", ""),
@@ -206,6 +211,13 @@ fn entries_for(ui: &AppWindow, query: &str) -> Vec<PaletteEntry> {
     entries
 }
 
+/// After one panel was shown or hidden: with the panels hidden (Tab) they
+/// come back, so the change shows.
+fn panels_changed(layout: &LayoutState<'_>) {
+    layout.set_panels_hidden(false);
+    layout.invoke_panels_changed();
+}
+
 /// Runs the entry `id` (see [`PaletteEntry::id`]).
 fn run(ui: &AppWindow, id: &str) {
     let Some((kind, what)) = id.split_once(':') else {
@@ -236,6 +248,26 @@ fn run(ui: &AppWindow, id: &str) {
             "mode-pipelines" => layout.set_mode(WorkspaceMode::Pipelines),
             "mode-results" => layout.set_mode(WorkspaceMode::Results),
             "mode-exports" => layout.set_mode(WorkspaceMode::Exports),
+            "panel-steps" => {
+                layout.set_steps_open(!layout.get_steps_open());
+                panels_changed(&layout);
+            }
+            "panel-classes" => {
+                layout.set_classes_open(!layout.get_classes_open());
+                panels_changed(&layout);
+            }
+            "panel-image" => {
+                layout.set_image_open(!layout.get_image_open());
+                panels_changed(&layout);
+            }
+            "panel-objects" => {
+                layout.set_objects_open(!layout.get_objects_open());
+                panels_changed(&layout);
+            }
+            "panel-measurements" => {
+                layout.set_measurements_open(!layout.get_measurements_open());
+                panels_changed(&layout);
+            }
             "annotate" => layout.set_annotate(!layout.get_annotate()),
             "debug" => panel.invoke_debug_mode_toggled(!panel.get_debug_mode()),
             "ai" => ui.global::<AiLearningState>().invoke_open_requested(),
