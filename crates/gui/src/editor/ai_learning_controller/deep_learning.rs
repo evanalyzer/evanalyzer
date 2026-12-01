@@ -539,10 +539,66 @@ pub(super) fn learn_head(
     )
 }
 
-/// The crop variations "Recommended" trains with, in short: the chips
-/// under FEATURES (the reference shift only with a reference channel).
-pub(super) fn augment_chips(use_reference: bool, max_shift: i32) -> Vec<(String, String)> {
-    let a = evanalyzer_cfg::settings::deep_learning_settings::AugmentationSettings::default();
+/// A strength in % as a factor range: 20 → ×0.83-1.2 (a halving as likely
+/// as a doubling).
+fn percent_range(percent: i32) -> (f32, f32) {
+    let high = 1.0 + percent.max(0) as f32 / 100.0;
+    (1.0 / high, high)
+}
+
+/// The crop variations the tab's choice trains with: none (Off), the
+/// training's own (Recommended - exactly as before Custom existed), or each
+/// as set (Custom). The reference shift in every case.
+pub(super) fn augmentation_of(dl: &DeepLearningSlint) -> AugmentationSettings {
+    let max_channel_shift = dl.max_shift.max(0) as usize;
+    if !dl.augment {
+        return AugmentationSettings {
+            rotate: false,
+            flip: false,
+            brightness_low: 1.0,
+            brightness_high: 1.0,
+            max_channel_shift,
+            ..AugmentationSettings::default()
+        };
+    }
+    if !dl.aug_custom {
+        return AugmentationSettings {
+            max_channel_shift,
+            ..AugmentationSettings::default()
+        };
+    }
+    let (brightness_low, brightness_high) = if dl.aug_brightness_on {
+        percent_range(dl.aug_brightness)
+    } else {
+        (1.0, 1.0)
+    };
+    let strength = |on: bool, percent: i32| {
+        if on {
+            percent.max(0) as f32 / 100.0
+        } else {
+            0.0
+        }
+    };
+    AugmentationSettings {
+        rotate: dl.aug_rotate,
+        flip: dl.aug_flip,
+        brightness_low,
+        brightness_high,
+        max_channel_shift,
+        zoom: strength(dl.aug_zoom_on, dl.aug_zoom),
+        contrast: strength(dl.aug_contrast_on, dl.aug_contrast),
+        noise: if dl.aug_noise_on {
+            dl.aug_noise.max(0.0)
+        } else {
+            0.0
+        },
+    }
+}
+
+/// The crop variations it trains with, in short: the chips under FEATURES
+/// (the reference shift only with a reference channel).
+pub(super) fn augment_chips(dl: &DeepLearningSlint) -> Vec<(String, String)> {
+    let a = augmentation_of(dl);
     let mut chips = Vec::new();
     if a.rotate {
         chips.push(("Rotate".to_string(), "90°".to_string()));
@@ -550,12 +606,30 @@ pub(super) fn augment_chips(use_reference: bool, max_shift: i32) -> Vec<(String,
     if a.flip {
         chips.push(("Mirror".to_string(), String::new()));
     }
-    chips.push((
-        "Brightness".to_string(),
-        format!("×{}–{}", a.brightness_low, a.brightness_high),
-    ));
-    if use_reference {
-        chips.push(("Reference shift".to_string(), format!("≤ {max_shift} px")));
+    if a.brightness_low != 1.0 || a.brightness_high != 1.0 {
+        chips.push((
+            "Brightness".to_string(),
+            if dl.aug_custom {
+                format!("±{} %", dl.aug_brightness)
+            } else {
+                format!("×{}–{}", a.brightness_low, a.brightness_high)
+            },
+        ));
+    }
+    if a.contrast > 0.0 {
+        chips.push(("Contrast".to_string(), format!("±{} %", dl.aug_contrast)));
+    }
+    if a.zoom > 0.0 {
+        chips.push(("Zoom".to_string(), format!("±{} %", dl.aug_zoom)));
+    }
+    if a.noise > 0.0 {
+        chips.push(("Noise".to_string(), format!("σ {}", a.noise)));
+    }
+    if dl.use_reference && a.max_channel_shift > 0 {
+        chips.push((
+            "Reference shift".to_string(),
+            format!("≤ {} px", a.max_channel_shift),
+        ));
     }
     chips
 }
@@ -608,20 +682,7 @@ pub(super) fn settings_of(
         training: NetworkTrainingSettings {
             epochs: dl.epochs.max(1) as usize,
             patch_size: dl.patch_size.max(32) as usize,
-            augmentation: if dl.augment {
-                AugmentationSettings {
-                    max_channel_shift: dl.max_shift.max(0) as usize,
-                    ..AugmentationSettings::default()
-                }
-            } else {
-                AugmentationSettings {
-                    rotate: false,
-                    flip: false,
-                    brightness_low: 1.0,
-                    brightness_high: 1.0,
-                    max_channel_shift: dl.max_shift.max(0) as usize,
-                }
-            },
+            augmentation: augmentation_of(dl),
             validation: match dl.validation {
                 1 => ValidationSettings::Areas,
                 2 => ValidationSettings::Off,
@@ -1084,7 +1145,7 @@ impl AiLearningController {
             state.set_learn_note(note.into());
             state.set_learn_empty(false);
             state.set_dl_chips(ModelRc::new(VecModel::from(super::chip_row_models(
-                &augment_chips(dl.use_reference, dl.max_shift),
+                &augment_chips(&dl),
             ))));
             state.set_dl_sets_warning(sets_warning(&counts, &sets, &labels).into());
             state.set_dl_objects_text(objects.into());
@@ -1466,9 +1527,64 @@ mod tests {
             patience: 20,
             seed: 1,
             augment: true,
+            aug_custom: false,
+            aug_rotate: true,
+            aug_flip: true,
+            aug_brightness_on: true,
+            aug_brightness: 40,
+            aug_contrast_on: false,
+            aug_contrast: 10,
+            aug_zoom_on: false,
+            aug_zoom: 20,
+            aug_noise_on: false,
+            aug_noise: 0.02,
             max_shift: 3,
             gpu: true,
         }
+    }
+
+    #[test]
+    fn recommended_trains_as_before_and_custom_as_set() {
+        let recommended = augmentation_of(&dl());
+        assert_eq!(
+            recommended,
+            AugmentationSettings {
+                max_channel_shift: 3,
+                ..AugmentationSettings::default()
+            }
+        );
+        let mut off = dl();
+        off.augment = false;
+        let none = augmentation_of(&off);
+        assert!(!none.rotate && !none.flip && none.brightness_low == 1.0 && none.zoom == 0.0);
+        let mut custom = dl();
+        custom.aug_custom = true;
+        custom.aug_flip = false;
+        custom.aug_brightness = 20;
+        custom.aug_zoom_on = true;
+        custom.aug_noise_on = true;
+        let set = augmentation_of(&custom);
+        assert!(set.rotate && !set.flip);
+        assert!(
+            (set.brightness_high - 1.2).abs() < 1e-6
+                && (set.brightness_low - 1.0 / 1.2).abs() < 1e-6
+        );
+        assert!((set.zoom - 0.2).abs() < 1e-6);
+        assert_eq!(set.contrast, 0.0, "contrast stays off");
+        assert!((set.noise - 0.02).abs() < 1e-6);
+        let chips: Vec<String> = augment_chips(&custom)
+            .into_iter()
+            .map(|(n, d)| format!("{n} {d}").trim().to_string())
+            .collect();
+        assert_eq!(
+            chips,
+            [
+                "Rotate 90°",
+                "Brightness ±20 %",
+                "Zoom ±20 %",
+                "Noise σ 0.02"
+            ]
+        );
     }
 
     /// One set: class 0 (SPOT) on channel 0.

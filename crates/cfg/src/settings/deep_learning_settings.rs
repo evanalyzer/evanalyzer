@@ -179,6 +179,13 @@ pub struct AugmentationSettings {
     /// Every channel but the first moved by up to this many px against it
     /// (0 = off) - channels a few pixels apart.
     pub max_channel_shift: usize,
+    /// Crops magnified or shrunk by up to `1 + zoom` (0 = off).
+    pub zoom: f32,
+    /// Every channel's contrast changed by up to `1 + contrast` (0 = off).
+    pub contrast: f32,
+    /// Gaussian noise of up to this standard deviation on the normalised
+    /// image (0 = off).
+    pub noise: f32,
 }
 
 impl Default for AugmentationSettings {
@@ -189,6 +196,9 @@ impl Default for AugmentationSettings {
             brightness_low: 0.7,
             brightness_high: 1.4,
             max_channel_shift: 3,
+            zoom: 0.0,
+            contrast: 0.0,
+            noise: 0.0,
         }
     }
 }

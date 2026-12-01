@@ -8,7 +8,7 @@
 
 import { InkBanner, InkButton, InkButtonKind, InkCaption, InkIconButton, InkIcons, InkHint, InkSegmented, InkSelect, InkNumberField, InkTone } from "../../ink/ink.slint";
 import { Ink } from "../../ink/palette.slint";
-import { AiLearningState } from "../../api/ai_learning.slint";
+import { AiLearningState, DeepLearningSlint } from "../../api/ai_learning.slint";
 import { CheckBox } from "../../ink/std_compat.slint";
 
 // A form row's label.
@@ -500,23 +500,116 @@ component DlChip inherits Rectangle {
     }
 }
 
-// FEATURES: the network learns its own - only how the crops vary: Off or
-// Recommended, and what that is in short.
+// A crop variation of the Custom table: ticked or not, what it does, its
+// strength (greyed while unticked); `changed`: differs from Recommended
+// (a blue ring).
+component AugRow inherits Rectangle {
+    in property <bool> checked;
+    in property <string> label;
+    in property <bool> has-strength: false;
+    in property <float> value;
+    in property <float> min: 0;
+    in property <float> max: 100;
+    in property <float> step: 5;
+    in property <string> unit;
+    in property <bool> changed: false;
+    callback toggled(bool);
+    callback edited(string);
+    height: 34px;
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: Ink.border-soft;
+    }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 4px;
+        spacing: 10px;
+        Rectangle {
+            width: 22px;
+            if root.changed: Rectangle {
+                width: 22px;
+                height: 22px;
+                border-radius: 5px;
+                border-width: 2px;
+                border-color: Ink.focus;
+            }
+            CheckBox {
+                width: 14px;
+                checked: root.checked;
+                enabled: !AiLearningState.training_in_progress;
+                toggled => {
+                    root.toggled(self.checked);
+                }
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.label;
+            font-size: Ink.fs-body;
+            color: root.checked ? Ink.text : Ink.text-mute;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.has-strength: VerticalLayout {
+            alignment: center;
+            InkNumberField {
+                width: 130px;
+                label: root.label + " strength";
+                value: root.value;
+                min: root.min;
+                max: root.max;
+                step: root.step;
+                unit: root.unit;
+                enabled: root.checked && !AiLearningState.training_in_progress;
+                changed(v) => {
+                    root.edited(v);
+                }
+            }
+        }
+        if !root.has-strength: Text {
+            width: 130px;
+            text: "–";
+            font-size: Ink.fs-secondary;
+            color: Ink.text-faint;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// FEATURES: the network learns its own - only how the crops vary: Off,
+// Recommended (the chips say what), or Custom - each variation and its
+// strength, what differs from Recommended in blue, with Reset.
 export component DlFeatures inherits VerticalLayout {
+    property <DeepLearningSlint> dl: AiLearningState.dl;
+    // How many settings differ from Recommended (rotate, mirror, brightness
+    // ±40 %; contrast, zoom and noise off).
+    property <int> changes: (root.dl.aug_rotate ? 0 : 1) + (root.dl.aug_flip ? 0 : 1)
+        + (root.dl.aug_brightness_on ? 0 : 1) + (root.dl.aug_brightness_on && root.dl.aug_brightness != 40 ? 1 : 0)
+        + (root.dl.aug_contrast_on ? 1 : 0) + (root.dl.aug_zoom_on ? 1 : 0) + (root.dl.aug_noise_on ? 1 : 0);
+    function int-of(text: string, fallback: int) -> int {
+        text.is-float() ? round(text.to-float()) : fallback
+    }
     spacing: 10px;
     InkSegmented {
         label: "Crop variations";
-        model: ["Off", "Recommended"];
+        model: ["Off", "Recommended", "Custom"];
         equal: true;
-        selected: AiLearningState.dl.augment ? 1 : 0;
+        selected: !root.dl.augment ? 0 : root.dl.aug_custom ? 2 : 1;
         enabled: !AiLearningState.training_in_progress;
-        tips: ["Every crop as it is", "Rotated, mirrored and brighter or dimmer crops – the network learns that a spot stays a spot"];
+        tips: [
+            "Every crop as it is",
+            "Rotated, mirrored and brighter or dimmer crops – the network learns that a spot stays a spot",
+            "Each variation and its strength - also contrast, zoom and noise"
+        ];
         picked(i) => {
-            AiLearningState.dl.augment = i == 1;
+            AiLearningState.dl.augment = i > 0;
+            AiLearningState.dl.aug_custom = i == 2;
             AiLearningState.dl_changed();
         }
     }
-    if AiLearningState.dl.augment: VerticalLayout {
+    if root.dl.augment && !root.dl.aug_custom: VerticalLayout {
         spacing: 6px;
         for chip-row in AiLearningState.dl_chips: HorizontalLayout {
             spacing: 6px;
@@ -526,6 +619,203 @@ export component DlFeatures inherits VerticalLayout {
                 detail: chip.detail;
             }
         }
+    }
+    if root.dl.augment && !root.dl.aug_custom: HorizontalLayout {
+        alignment: start;
+        Text {
+            text: "Customize – each variation and its strength ›";
+            font-size: Ink.fs-secondary;
+            color: customize-ta.has-hover ? Ink.text : Ink.focus;
+            accessible-role: button;
+            accessible-label: self.text;
+            accessible-action-default => {
+                AiLearningState.dl.aug_custom = true;
+                AiLearningState.dl_changed();
+            }
+            customize-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    AiLearningState.dl.aug_custom = true;
+                    AiLearningState.dl_changed();
+                }
+            }
+        }
+    }
+    // -- Custom (board C4) --
+    if root.dl.augment && root.dl.aug_custom: Rectangle {
+        height: table.preferred-height;
+        Rectangle {
+            border-width: 1px;
+            border-color: Ink.border;
+            border-radius: Ink.radius-md;
+        }
+        table := VerticalLayout {
+            padding: 1px;
+            HorizontalLayout {
+                height: 28px;
+                padding-left: 40px;
+                padding-right: 4px;
+                spacing: 10px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: "Variation";
+                    font-size: Ink.fs-secondary;
+                    color: Ink.text-dim;
+                    vertical-alignment: center;
+                }
+                Text {
+                    width: 130px;
+                    text: "Strength";
+                    font-size: Ink.fs-secondary;
+                    color: Ink.text-dim;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            AugRow {
+                checked: root.dl.aug_rotate;
+                label: "Rotate by 90°, 180°, 270°";
+                changed: !root.dl.aug_rotate;
+                toggled(on) => {
+                    AiLearningState.dl.aug_rotate = on;
+                    AiLearningState.dl_changed();
+                }
+            }
+            AugRow {
+                checked: root.dl.aug_flip;
+                label: "Mirror left–right and up–down";
+                changed: !root.dl.aug_flip;
+                toggled(on) => {
+                    AiLearningState.dl.aug_flip = on;
+                    AiLearningState.dl_changed();
+                }
+            }
+            AugRow {
+                checked: root.dl.aug_brightness_on;
+                label: "Brightness";
+                has-strength: true;
+                value: root.dl.aug_brightness;
+                min: 5;
+                max: 200;
+                unit: "%";
+                changed: !root.dl.aug_brightness_on || root.dl.aug_brightness != 40;
+                toggled(on) => {
+                    AiLearningState.dl.aug_brightness_on = on;
+                    AiLearningState.dl_changed();
+                }
+                edited(v) => {
+                    AiLearningState.dl.aug_brightness = root.int-of(v, AiLearningState.dl.aug_brightness);
+                    AiLearningState.dl_changed();
+                }
+            }
+            AugRow {
+                checked: root.dl.aug_contrast_on;
+                label: "Contrast";
+                has-strength: true;
+                value: root.dl.aug_contrast;
+                min: 5;
+                max: 100;
+                unit: "%";
+                changed: root.dl.aug_contrast_on;
+                toggled(on) => {
+                    AiLearningState.dl.aug_contrast_on = on;
+                    AiLearningState.dl_changed();
+                }
+                edited(v) => {
+                    AiLearningState.dl.aug_contrast = root.int-of(v, AiLearningState.dl.aug_contrast);
+                    AiLearningState.dl_changed();
+                }
+            }
+            AugRow {
+                checked: root.dl.aug_zoom_on;
+                label: "Zoom";
+                has-strength: true;
+                value: root.dl.aug_zoom;
+                min: 5;
+                max: 100;
+                unit: "%";
+                changed: root.dl.aug_zoom_on;
+                toggled(on) => {
+                    AiLearningState.dl.aug_zoom_on = on;
+                    AiLearningState.dl_changed();
+                }
+                edited(v) => {
+                    AiLearningState.dl.aug_zoom = root.int-of(v, AiLearningState.dl.aug_zoom);
+                    AiLearningState.dl_changed();
+                }
+            }
+            AugRow {
+                checked: root.dl.aug_noise_on;
+                label: "Noise";
+                has-strength: true;
+                value: root.dl.aug_noise;
+                min: 0.005;
+                max: 0.5;
+                step: 0.005;
+                changed: root.dl.aug_noise_on;
+                toggled(on) => {
+                    AiLearningState.dl.aug_noise_on = on;
+                    AiLearningState.dl_changed();
+                }
+                edited(v) => {
+                    if v.is-float() && v.to-float() >= 0 {
+                        AiLearningState.dl.aug_noise = v.to-float();
+                        AiLearningState.dl_changed();
+                    }
+                }
+            }
+        }
+    }
+    if root.dl.augment && root.dl.aug_custom: HorizontalLayout {
+        spacing: 10px;
+        if root.changes > 0: HorizontalLayout {
+            spacing: 6px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 10px;
+                    height: 10px;
+                    border-radius: 2px;
+                    background: Ink.focus;
+                }
+            }
+            Text {
+                text: root.changes + (root.changes == 1 ? " change" : " changes") + " from Recommended";
+                font-size: Ink.fs-secondary;
+                color: Ink.text-dim;
+                vertical-alignment: center;
+            }
+            Text {
+                text: "Reset";
+                font-size: Ink.fs-secondary;
+                color: reset-ta.has-hover ? Ink.text : Ink.focus;
+                vertical-alignment: center;
+                accessible-role: button;
+                accessible-label: "Reset to Recommended";
+                reset-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        AiLearningState.dl.aug_rotate = true;
+                        AiLearningState.dl.aug_flip = true;
+                        AiLearningState.dl.aug_brightness_on = true;
+                        AiLearningState.dl.aug_brightness = 40;
+                        AiLearningState.dl.aug_contrast_on = false;
+                        AiLearningState.dl.aug_zoom_on = false;
+                        AiLearningState.dl.aug_noise_on = false;
+                        AiLearningState.dl_changed();
+                    }
+                }
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+    }
+    if root.dl.augment && root.dl.aug_custom && root.dl.aug_noise_on: Text {
+        text: "Noise is a standard deviation on the normalised image, where background is about 0 and a bright spot about 1.";
+        font-size: Ink.fs-secondary;
+        color: Ink.text-mute;
+        wrap: word-wrap;
     }
 }
 

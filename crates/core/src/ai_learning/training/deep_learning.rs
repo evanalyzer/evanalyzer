@@ -502,6 +502,9 @@ fn network_params(training: &NetworkTrainingSettings) -> NetworkTrainParams {
             flip: a.flip,
             brightness: (a.brightness_low, a.brightness_high),
             max_channel_shift: a.max_channel_shift,
+            zoom: a.zoom,
+            contrast: a.contrast,
+            noise: a.noise,
         },
         validation: match training.validation {
             ValidationSettings::Auto { fraction } => Validation::Auto { fraction },

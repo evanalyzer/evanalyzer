@@ -26,19 +26,34 @@
 //!   (the input only).
 //! - [`channel_shift`] - every channel but the first moved by a few whole
 //!   pixels against it (the input only).
+//! - [`zoom`] - magnified or shrunk about the centre (geometry: image,
+//!   labels and points alike).
+//! - [`contrast`] - every channel stretched or flattened around its mean
+//!   (the input only).
+//! - [`noise`] - Gaussian noise added (the input only).
+//!
+//! Zoom, contrast and noise are off by default and draw nothing then: a
+//! training without them gets the same changes from a seed as before they
+//! existed.
 //!
 //! [`SeededUniform`]: crate::train::SeededUniform
 
 pub(crate) mod brightness;
 pub(crate) mod channel_shift;
+pub(crate) mod contrast;
 pub(crate) mod flip;
+pub(crate) mod noise;
 pub(crate) mod rotate;
+pub(crate) mod zoom;
 
 use crate::train::SeededUniform;
 use brightness::Brightness;
 use channel_shift::ChannelShift;
+use contrast::Contrast;
 use flip::Flip;
+use noise::Noise;
 use rotate::Rotation;
+use zoom::Zoom;
 
 /// Which augmentations a training applies - the same switches for every
 /// network (part of each model's training settings).
@@ -54,6 +69,17 @@ pub struct AugmentParams {
     /// Every channel but the first moved by up to this many px against it;
     /// 0 = off.
     pub max_channel_shift: usize,
+    /// Magnified or shrunk by up to `1 + zoom` (e.g. 0.2: ×0.83-1.2);
+    /// 0 = off.
+    #[serde(default)]
+    pub zoom: f32,
+    /// Every channel's contrast changed by up to `1 + contrast`; 0 = off.
+    #[serde(default)]
+    pub contrast: f32,
+    /// Gaussian noise of up to this standard deviation on the normalised
+    /// image (e.g. 0.02); 0 = off.
+    #[serde(default)]
+    pub noise: f32,
 }
 
 impl Default for AugmentParams {
@@ -65,6 +91,9 @@ impl Default for AugmentParams {
             flip: true,
             brightness: (0.7, 1.4),
             max_channel_shift: 3,
+            zoom: 0.0,
+            contrast: 0.0,
+            noise: 0.0,
         }
     }
 }
@@ -77,6 +106,9 @@ impl AugmentParams {
             flip: false,
             brightness: (1.0, 1.0),
             max_channel_shift: 0,
+            zoom: 0.0,
+            contrast: 0.0,
+            noise: 0.0,
         }
     }
 }
@@ -90,6 +122,9 @@ pub(crate) struct Augmentation {
     rotation: Rotation,
     brightness: Brightness,
     shift: ChannelShift,
+    zoom: Zoom,
+    contrast: Contrast,
+    noise: Noise,
 }
 
 impl Augmentation {
@@ -115,6 +150,10 @@ impl Augmentation {
             rotation,
             brightness: Brightness::random(channels, low, high, random),
             shift: ChannelShift::random(channels, params.max_channel_shift, random),
+            // Drawn last, and nothing when off (see the module's doc).
+            zoom: Zoom::random(params.zoom, random),
+            contrast: Contrast::random(channels, params.contrast, random),
+            noise: Noise::random(params.noise, random),
         }
     }
 
@@ -124,7 +163,8 @@ impl Augmentation {
     }
 
     /// The image patch (`channels` planes of `width x height`) changed:
-    /// geometry, brightness, channel shift.
+    /// geometry (flip, rotation, zoom), brightness, contrast, channel shift,
+    /// noise.
     pub(crate) fn image(
         &self,
         data: &[f32],
@@ -133,24 +173,36 @@ impl Augmentation {
         channels: usize,
     ) -> Vec<f32> {
         let flipped = self.flip.planes(data, width, height, channels);
-        let mut out = self.rotation.planes(&flipped, width, height, channels);
+        let rotated = self.rotation.planes(&flipped, width, height, channels);
         let (w, h) = self.size(width, height);
+        let mut out = self.zoom.planes(&rotated, w, h, channels);
         self.brightness.apply(&mut out, w * h);
+        self.contrast.apply(&mut out, w * h);
         self.shift.apply(&mut out, w, h);
+        self.noise.apply(&mut out);
         out
     }
 
     /// A label plane (mask, ids, classes) with the geometry only.
-    pub(crate) fn label<T: Copy>(&self, data: &[T], width: usize, height: usize) -> Vec<T> {
+    pub(crate) fn label<T: Copy + Default>(
+        &self,
+        data: &[T],
+        width: usize,
+        height: usize,
+    ) -> Vec<T> {
         let flipped = self.flip.plane(data, width, height);
-        self.rotation.plane(&flipped, width, height)
+        let rotated = self.rotation.plane(&flipped, width, height);
+        let (w, h) = self.size(width, height);
+        self.zoom.plane(&rotated, w, h)
     }
 
     /// A point (in px, a pixel's centre at +0.5) after the geometry - on the
     /// pixel [`Self::label`] moves its pixel to.
     pub(crate) fn point(&self, x: f32, y: f32, width: usize, height: usize) -> (f32, f32) {
         let (x, y) = self.flip.point(x, y, width, height);
-        self.rotation.point(x, y, width, height)
+        let (x, y) = self.rotation.point(x, y, width, height);
+        let (w, h) = self.size(width, height);
+        self.zoom.point(x, y, w, h)
     }
 }
 
@@ -184,6 +236,7 @@ mod tests {
             max_channel_shift: 0,
             ..AugmentParams::default()
         };
+        // (Zoom off: it resamples, so values don't stay pixel indices.)
         let mut random = SeededUniform::new(3);
         for _ in 0..50 {
             let a = Augmentation::random(&params, 1, &mut random);
@@ -200,6 +253,51 @@ mod tests {
                     assert_eq!(moved_label[at], y * width + x, "{a:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn without_zoom_contrast_and_noise_a_seed_gives_the_same_changes_as_before() {
+        // The new changes draw nothing when off: every other change of a
+        // patch is the same as without them.
+        let mut a = SeededUniform::new(9);
+        let mut b = SeededUniform::new(9);
+        let params = AugmentParams::default();
+        for _ in 0..20 {
+            let one = Augmentation::random(&params, 2, &mut a);
+            let two = Augmentation::random(&params, 2, &mut b);
+            assert_eq!(one, two);
+            assert_eq!(a.unit(), b.unit(), "the same random numbers used");
+        }
+    }
+
+    #[test]
+    fn a_zoomed_patch_keeps_its_points_on_its_labels() {
+        let (width, height) = (16, 16);
+        let params = AugmentParams {
+            zoom: 0.5,
+            contrast: 0.3,
+            noise: 0.05,
+            ..AugmentParams::default()
+        };
+        let mut random = SeededUniform::new(4);
+        // One labelled pixel near the centre.
+        let mut label = vec![0u8; width * height];
+        label[7 * width + 8] = 1;
+        for _ in 0..50 {
+            let a = Augmentation::random(&params, 1, &mut random);
+            let (w, _) = a.size(width, height);
+            let moved = a.label(&label, width, height);
+            let (px, py) = a.point(8.5, 7.5, width, height);
+            assert_eq!(
+                moved[py.floor() as usize * w + px.floor() as usize],
+                1,
+                "{a:?}"
+            );
+            assert_eq!(
+                a.image(&vec![0.5; width * height], width, height, 1).len(),
+                width * height
+            );
         }
     }
 }

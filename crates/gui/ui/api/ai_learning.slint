@@ -197,6 +197,21 @@ export struct DeepLearningSlint {
     patience: int,
     seed: int,
     augment: bool,
+    // Custom crop variations (board C4) instead of Recommended: each one
+    // on or off, with its strength - brightness, contrast and zoom in %
+    // (e.g. 20: ×0.83-1.2), noise a standard deviation on the normalised
+    // image (e.g. 0.02).
+    aug_custom: bool,
+    aug_rotate: bool,
+    aug_flip: bool,
+    aug_brightness_on: bool,
+    aug_brightness: int,
+    aug_contrast_on: bool,
+    aug_contrast: int,
+    aug_zoom_on: bool,
+    aug_zoom: int,
+    aug_noise_on: bool,
+    aug_noise: float,
     // how far the reference channel may lie off, px (0: not trained for)
     max_shift: int,
     // train on the GPU (the CPU when there is none)
@@ -282,6 +297,17 @@ export global AiLearningState {
         patience: 20,
         seed: 1,
         augment: true,
+        aug_custom: false,
+        aug_rotate: true,
+        aug_flip: true,
+        aug_brightness_on: true,
+        aug_brightness: 40,
+        aug_contrast_on: false,
+        aug_contrast: 10,
+        aug_zoom_on: false,
+        aug_zoom: 20,
+        aug_noise_on: false,
+        aug_noise: 0.02,
         max_shift: 3,
         gpu: true,
     };

@@ -290,7 +290,7 @@ export component AiLearningDialog inherits InkDialog {
                                     ? "Measurements per object. Class and position are never used."
                                     : "The network learns its own features from the crops. Varying the crops teaches it that a spot rotated, mirrored or dimmer is still a spot.";
                                 count: root.mode == 2
-                                    ? (AiLearningState.dl.augment ? "learned · varied crops" : "learned")
+                                    ? (!AiLearningState.dl.augment ? "learned" : AiLearningState.dl.aug_custom ? "learned · custom crops" : "learned · varied crops")
                                     : AiLearningState.feature_count;
                             }
                             if root.mode == 0: PixelFeatures {
