@@ -13,9 +13,9 @@ use crate::editor::ai_learning_features::{
     size_label,
 };
 use crate::{
-    AiLearningState, AiTrainingSettingsSlint, AppWindow, BrightnessRowSlint, ChannelChipSlint,
-    ChannelState, ClassSelectionRowSlint, DialogType, FeatureChipRowSlint, FeatureChipSlint,
-    FeatureGridRowSlint, GlobalAppState, ToggleRowSlint, TrainingObjectRowSlint,
+    AiLearningState, AiTrainingSettingsSlint, AppWindow, BrightnessRowSlint, ChannelState,
+    ClassSelectionRowSlint, DialogType, FeatureChipRowSlint, FeatureChipSlint, FeatureGridRowSlint,
+    GlobalAppState, MultiSelectItem, ToggleRowSlint, TrainingObjectRowSlint,
 };
 use evanalyzer_app::jobs::CancelHandle;
 use evanalyzer_app::project::ImageEntryExt;
@@ -400,14 +400,10 @@ impl AiLearningController {
                     .map(|c| c.color)
                     .collect()
             };
-            let chips: Vec<ChannelChipSlint> = channels
+            let chips: Vec<MultiSelectItem> = channels
                 .iter()
                 .enumerate()
-                .map(|(i, (name, on))| ChannelChipSlint {
-                    name: name.clone().into(),
-                    color: colors.get(i).copied().unwrap_or_default(),
-                    selected: *on,
-                })
+                .map(|(i, (name, on))| channel_item(i, name, colors.get(i), *on))
                 .collect();
             let grid: Vec<FeatureGridRowSlint> = pixel
                 .rows
@@ -460,14 +456,10 @@ impl AiLearningController {
                 })
                 .collect();
             // The object classifier's channels: those with a statistic.
-            let object_channels: Vec<ChannelChipSlint> = channels
+            let object_channels: Vec<MultiSelectItem> = channels
                 .iter()
                 .enumerate()
-                .map(|(i, (name, _))| ChannelChipSlint {
-                    name: name.clone().into(),
-                    color: colors.get(i).copied().unwrap_or_default(),
-                    selected: object.channel_used(i),
-                })
+                .map(|(i, (name, _))| channel_item(i, name, colors.get(i), object.channel_used(i)))
                 .collect();
             let selected = channels.iter().filter(|c| c.1).count();
             let per_channel = pixel.count();
@@ -478,6 +470,7 @@ impl AiLearningController {
             } else {
                 format!("{} per object", object.count())
             };
+            state.set_pixel_channels_text(channels_text(&chips).into());
             state.set_pixel_channels(ModelRc::new(VecModel::from(chips)));
             state.set_feature_sizes(ModelRc::new(VecModel::from(sizes)));
             state.set_feature_grid(ModelRc::new(VecModel::from(grid)));
@@ -491,6 +484,7 @@ impl AiLearningController {
             state.set_object_base_preset(preset_index(Some(object_base)));
             state.set_object_changes(object_changes as i32);
             state.set_object_chips(ModelRc::new(VecModel::from(chip_row_models(&object_chips))));
+            state.set_object_channels_text(channels_text(&object_channels).into());
             state.set_object_channels(ModelRc::new(VecModel::from(object_channels)));
             let (shape_on, brightness_on) = object.counts();
             state.set_shape_count(format!("{shape_on} of {}", object.shape.len()).into());
@@ -1523,6 +1517,39 @@ fn chip_rows(chips: &[(String, String)]) -> Vec<usize> {
 }
 
 /// The chips as rows of Slint chips (see [`chip_rows`]).
+/// A channel in a Channels dropdown: its index as the key (the toggle
+/// callbacks take it), its name and colour.
+fn channel_item(
+    index: usize,
+    name: &str,
+    color: Option<&slint::Color>,
+    on: bool,
+) -> MultiSelectItem {
+    MultiSelectItem {
+        key: index.to_string().into(),
+        value: name.into(),
+        color: color.copied().unwrap_or_default(),
+        group: Default::default(),
+        selected: on,
+    }
+}
+
+/// A Channels dropdown's text: the ticked channels by name while two fit,
+/// else how many ("3 of 8 channels").
+fn channels_text(items: &[MultiSelectItem]) -> String {
+    let on: Vec<&str> = items
+        .iter()
+        .filter(|i| i.selected)
+        .map(|i| i.value.as_str())
+        .collect();
+    match on.len() {
+        0 => "No channel".into(),
+        1 | 2 => on.join(", "),
+        n if n == items.len() => format!("All {n} channels"),
+        n => format!("{n} of {} channels", items.len()),
+    }
+}
+
 pub(super) fn chip_row_models(chips: &[(String, String)]) -> Vec<FeatureChipRowSlint> {
     let rows = chip_rows(chips);
     let mut models: Vec<Vec<FeatureChipSlint>> = vec![Vec::new(); rows.last().map_or(0, |r| r + 1)];
@@ -2600,7 +2627,7 @@ mod tests {
         assert_eq!(s.get_channel_names().row_count(), 1);
         // The feature tables: the one channel, read by the pixel classifier;
         // the brightness table has a column for it.
-        let chips: Vec<ChannelChipSlint> = s.get_pixel_channels().iter().collect();
+        let chips: Vec<MultiSelectItem> = s.get_pixel_channels().iter().collect();
         assert_eq!(chips.len(), 1);
         assert!(chips[0].selected);
         assert_eq!(s.get_feature_grid().row_count(), PIXEL_FEATURES.len());
@@ -2789,7 +2816,7 @@ mod tests {
             ])));
         s.invoke_project_changed();
         drain_ui_queue();
-        let chips: Vec<ChannelChipSlint> = s.get_pixel_channels().iter().collect();
+        let chips: Vec<MultiSelectItem> = s.get_pixel_channels().iter().collect();
         assert_eq!(chips.len(), 2);
         assert!(
             chips[0].selected && !chips[1].selected,
@@ -2914,9 +2941,31 @@ mod tests {
             ])));
         s.invoke_project_changed();
         drain_ui_queue();
-        let chips: Vec<ChannelChipSlint> = s.get_pixel_channels().iter().collect();
+        let chips: Vec<MultiSelectItem> = s.get_pixel_channels().iter().collect();
         assert_eq!(chips.iter().filter(|c| c.selected).count(), 1, "{chips:?}");
         assert_eq!(s.get_feature_count(), "10 per pixel");
+    }
+
+    #[test]
+    fn the_channels_dropdown_names_few_channels_and_counts_many() {
+        let items = |on: &[bool]| -> Vec<MultiSelectItem> {
+            on.iter()
+                .enumerate()
+                .map(|(i, on)| channel_item(i, &format!("C{i}"), None, *on))
+                .collect()
+        };
+        assert_eq!(channels_text(&items(&[false, false])), "No channel");
+        assert_eq!(channels_text(&items(&[true, false, true])), "C0, C2");
+        assert_eq!(
+            channels_text(&items(&[true, true, true, false])),
+            "3 of 4 channels"
+        );
+        assert_eq!(channels_text(&items(&[true, true, true])), "All 3 channels");
+        assert_eq!(
+            items(&[false, true])[1].key,
+            "1",
+            "the index for the toggle"
+        );
     }
 
     #[test]

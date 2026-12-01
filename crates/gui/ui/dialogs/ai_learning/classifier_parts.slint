@@ -5,7 +5,7 @@
 // classifier tabs put into the sections of the skeleton (skeleton.slint):
 // the class list, the feature tables, the model settings, the examples.
 
-import { InkBanner, InkButton, InkButtonKind, InkCaption, InkChip, InkIcons, InkHint, InkSegmented, InkSelect, InkTone, InkNumberField, InkTextField, InkCheckbox, InkInfoButton } from "../../ink/ink.slint";
+import { InkBanner, InkButton, InkButtonKind, InkCaption, InkChip, InkIcons, InkHint, InkMultiSelect, InkSegmented, InkSelect, InkTone, InkNumberField, InkTextField, InkCheckbox, InkInfoButton } from "../../ink/ink.slint";
 import { Ink } from "../../ink/palette.slint";
 import { AiLearningState, ClassSelectionRowSlint, FeatureGridRowSlint, BrightnessRowSlint, TrainingObjectRowSlint } from "../../api/ai_learning.slint";
 import { ListView } from "std-widgets.slint";
@@ -575,25 +575,19 @@ export component PixelFeatures inherits VerticalLayout {
     property <[string]> presets: ["Simple", "Recommended", "All"];
 
     spacing: 10px;
-    if AiLearningState.pixel_channels.length > 0: HorizontalLayout {
+    // A dropdown, not a row of chips: many channels never run past the
+    // panel's edge or hide behind a sideways scroll.
+    if AiLearningState.pixel_channels.length > 0: pixel-channel-row := HorizontalLayout {
         spacing: 6px;
         TrainLabel {
             text: "Channels";
         }
-        Flickable {
-            height: 26px;
-            content-width: channel-chips.preferred-width;
-            channel-chips := HorizontalLayout {
-                spacing: 6px;
-                alignment: start;
-                for chip[i] in AiLearningState.pixel_channels: InkChip {
-                    text: chip.name;
-                    swatch: chip.color;
-                    selected: chip.selected;
-                    clicked => {
-                        AiLearningState.toggle_pixel_channel(i);
-                    }
-                }
+        InkMultiSelect {
+            pill-width: pixel-channel-row.width - 110px;
+            items <=> AiLearningState.pixel_channels;
+            summary-text: AiLearningState.pixel_channels_text;
+            item-selected(key) => {
+                AiLearningState.toggle_pixel_channel(key.to-float());
             }
         }
     }
@@ -795,25 +789,17 @@ export component ObjectFeatures inherits VerticalLayout {
 
     spacing: 10px;
     opacity: root.dimmed ? 0.5 : 1;
-    if AiLearningState.object_channels.length > 0: HorizontalLayout {
+    if AiLearningState.object_channels.length > 0: object-channel-row := HorizontalLayout {
         spacing: 6px;
         TrainLabel {
             text: "Channels";
         }
-        Flickable {
-            height: 26px;
-            content-width: object-channel-chips.preferred-width;
-            object-channel-chips := HorizontalLayout {
-                spacing: 6px;
-                alignment: start;
-                for chip[c] in AiLearningState.object_channels: InkChip {
-                    text: chip.name;
-                    swatch: chip.color;
-                    selected: chip.selected;
-                    clicked => {
-                        AiLearningState.toggle_brightness_column(c);
-                    }
-                }
+        InkMultiSelect {
+            pill-width: object-channel-row.width - 110px;
+            items <=> AiLearningState.object_channels;
+            summary-text: AiLearningState.object_channels_text;
+            item-selected(key) => {
+                AiLearningState.toggle_brightness_column(key.to-float());
             }
         }
     }

@@ -4,13 +4,7 @@
 // api/ai_learning.slint — the Rust interface of dialogs/ai_learning_dialog.slint: the state Rust
 // sets, the callbacks it answers.
 
-// An image channel the pixel classifier may read (a chip above the
-// feature table).
-export struct ChannelChipSlint {
-    name: string,
-    color: color,
-    selected: bool,
-}
+import { MultiSelectItem } from "../ink/ink.slint";
 
 // A row of the pixel feature table: what it sees × the size columns
 // (`AiLearningState.feature_sizes`). Built and changed by Rust - every
@@ -428,8 +422,11 @@ export global AiLearningState {
 
     // -- Features (built by Rust; changed through the callbacks below) --
     // The image channels the pixel classifier reads (several: features of
-    // each). Z-stack handling isn't set here - training uses the project's.
-    in property <[ChannelChipSlint]> pixel_channels: [];
+    // each), in the Channels dropdown: key = the channel's index. Z-stack
+    // handling isn't set here - training uses the project's.
+    in-out property <[MultiSelectItem]> pixel_channels: [];
+    // The dropdown's text: the ticked channels ("DAPI, FITC" or "3 of 8").
+    in property <string> pixel_channels_text: "";
     // The size columns, as headers ("1", "2", ...).
     in property <[string]> feature_sizes: [];
     in property <[FeatureGridRowSlint]> feature_grid: [];
@@ -450,8 +447,9 @@ export global AiLearningState {
     in property <int> object_changes: 0;
     in property <[FeatureChipRowSlint]> object_chips: [];
     // The channels the object classifier measures (a statistic ticked on
-    // it); a click ticks or unticks its column.
-    in property <[ChannelChipSlint]> object_channels: [];
+    // it), as `pixel_channels`; a click ticks or unticks its column.
+    in-out property <[MultiSelectItem]> object_channels: [];
+    in property <string> object_channels_text: "";
     // The Custom tables' heads (board B2): "5 of 14" shape values, "7
     // values" of brightness (statistics × channels ticked).
     in property <string> shape_count: "";
