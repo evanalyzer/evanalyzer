@@ -87,7 +87,7 @@ pub use crate::pipeline::pipeline_cache::{channel_pixel_slice, sample_channel_pi
 pub use crate::pipeline::step_roles::{RoleTracker, run_commands, step_roles, tracker_after};
 
 // Job execution
-pub use crate::algos::{HsvBounds, hsv_range_around};
+pub use crate::algos::rgb_to_hsv;
 pub use crate::algos::{
     ParamDecl, ParamKind, ScriptValue, apply_command_param, command_parameters,
     declared_script_params, script_syntax_error,

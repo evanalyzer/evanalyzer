@@ -1,4 +1,4 @@
-//! # viewer
+//! # viewer_memory
 //!
 //! The editor's automatic RAM sizes (Settings › Viewport, "Auto"): the
 //! viewer's tile and overview caches, the preview and breakpoint tiles, the
@@ -12,7 +12,7 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
-use super::analysis::{MAX_TILE_SIZE, estimate_ram_budget};
+use evanalyzer_core::memory::analysis::{MAX_TILE_SIZE, estimate_ram_budget};
 
 const MB: u64 = 1024 * 1024;
 
