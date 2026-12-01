@@ -604,7 +604,10 @@ mod tests {
             assert_eq!(class.right, 6, "an easy split");
             assert_eq!(class.mistaken_for, None);
         }
-        assert_eq!(check.accuracy(), Some(1.0));
+        assert!(
+            check.classes.iter().all(|c| c.right == c.held_back),
+            "every one right"
+        );
         assert!(
             matches!(stats, TrainingStats::RandomForest { n_samples: 48, .. }),
             "trained without the held back: {stats:?}"
@@ -648,7 +651,10 @@ mod tests {
             check.classes.iter().all(|c| c.held_back == 1000),
             "{check:?}"
         );
-        assert_eq!(check.accuracy(), Some(1.0));
+        assert!(
+            check.classes.iter().all(|c| c.right == c.held_back),
+            "every one right"
+        );
     }
 
     #[test]

@@ -98,33 +98,12 @@ pub struct ClassifierCheck {
 
 /// One class of a [`ClassifierCheck`]: its held-back samples (pixels or
 /// objects), how many it got right, and the class (index) it took the
-/// others for most often.
+/// others for most often. Scored by the app's `training::scores`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ClassCheck {
     pub held_back: usize,
     pub right: usize,
     pub mistaken_for: Option<usize>,
-}
-
-impl ClassCheck {
-    /// The share it got right; `None` without held-back samples.
-    pub fn accuracy(&self) -> Option<f32> {
-        (self.held_back > 0).then(|| self.right as f32 / self.held_back as f32)
-    }
-}
-
-impl ClassifierCheck {
-    /// Held-back samples of every class.
-    pub fn held_back(&self) -> usize {
-        self.classes.iter().map(|c| c.held_back).sum()
-    }
-
-    /// The share of all held-back samples it got right; `None` without any.
-    pub fn accuracy(&self) -> Option<f32> {
-        let held_back = self.held_back();
-        (held_back > 0)
-            .then(|| self.classes.iter().map(|c| c.right).sum::<usize>() as f32 / held_back as f32)
-    }
 }
 
 /// Backend-specific summary reported once, alongside `TrainingProgressEvent::Finished`,
@@ -178,45 +157,6 @@ pub struct HeldBackCount {
     pub matched: usize,
 }
 
-impl HeldBackCount {
-    /// Found and wrongly found in one number, 1 = perfect: the harmonic
-    /// mean of precision (1 when nothing was found) and recall (1 when
-    /// nothing is annotated) - as nn scores the check.
-    pub fn f1(&self) -> f32 {
-        let precision = if self.found == 0 {
-            1.0
-        } else {
-            self.matched as f32 / self.found as f32
-        };
-        let recall = if self.annotated == 0 {
-            1.0
-        } else {
-            self.matched as f32 / self.annotated as f32
-        };
-        if precision + recall == 0.0 {
-            0.0
-        } else {
-            2.0 * precision * recall / (precision + recall)
-        }
-    }
-
-    /// The sets' mean F1, the number that picks the best epoch: sets
-    /// without an annotated object held back left out unless all are. 0
-    /// without sets.
-    pub fn mean_f1(sets: &[HeldBackCount]) -> f32 {
-        let annotated: Vec<&HeldBackCount> = sets.iter().filter(|s| s.annotated > 0).collect();
-        let counted: Vec<&HeldBackCount> = if annotated.is_empty() {
-            sets.iter().collect()
-        } else {
-            annotated
-        };
-        if counted.is_empty() {
-            return 0.0;
-        }
-        counted.iter().map(|s| s.f1()).sum::<f32>() / counted.len() as f32
-    }
-}
-
 /// How a network's training was checked on held-back areas.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum NetworkCheck {
@@ -239,37 +179,4 @@ pub enum NetworkCheck {
     /// the ones chosen automatically) have no annotated object - "find
     /// nothing" would have scored best there. The last model is kept.
     NoAnnotations { images: usize },
-}
-
-#[cfg(test)]
-mod tests {
-    use super::HeldBackCount;
-
-    fn count(annotated: usize, found: usize, matched: usize) -> HeldBackCount {
-        HeldBackCount {
-            annotated,
-            found,
-            matched,
-        }
-    }
-
-    #[test]
-    fn f1_is_one_for_a_perfect_check_and_zero_for_nothing_right() {
-        assert_eq!(count(10, 10, 10).f1(), 1.0);
-        assert_eq!(count(10, 5, 0).f1(), 0.0);
-        assert_eq!(count(0, 0, 0).f1(), 1.0);
-    }
-
-    #[test]
-    fn the_mean_f1_weighs_every_set_the_same_and_skips_sets_without_spots() {
-        assert_eq!(
-            HeldBackCount::mean_f1(&[count(100, 100, 100), count(2, 0, 0)]),
-            0.5
-        );
-        assert_eq!(
-            HeldBackCount::mean_f1(&[count(4, 4, 4), count(0, 0, 0)]),
-            1.0
-        );
-        assert_eq!(HeldBackCount::mean_f1(&[]), 0.0);
-    }
 }

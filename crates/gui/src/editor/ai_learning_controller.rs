@@ -20,6 +20,7 @@ use crate::{
 use evanalyzer_app::jobs::CancelHandle;
 use evanalyzer_app::project::ImageEntryExt;
 use evanalyzer_app::project::ImageListExt;
+use evanalyzer_app::training::ClassifierCheckExt;
 use evanalyzer_app::training::PixelTrainingParams;
 use evanalyzer_app::training::TrainingRequest;
 use evanalyzer_cfg::core_types::ObjectClass;

@@ -15,9 +15,12 @@
 pub(crate) mod local;
 mod models;
 pub(crate) mod network;
+mod scores;
 mod summary;
 mod types;
 
 pub use models::*;
+/// The numbers of a training's check (share right, F1) - for front ends.
+pub use scores::{ClassCheckExt, ClassifierCheckExt, HeldBackCountExt};
 pub use summary::describe_training_stats;
 pub use types::*;

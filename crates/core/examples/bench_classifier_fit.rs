@@ -172,7 +172,14 @@ fn main() {
             &cancel,
         )
         .expect("fit");
-        check.and_then(|c| c.accuracy())
+        // The share right over every class (as the training panel shows it).
+        check.and_then(|c| {
+            let (right, held) = c
+                .classes
+                .iter()
+                .fold((0, 0), |(r, h), k| (r + k.right, h + k.held_back));
+            (held > 0).then(|| right as f32 / held as f32)
+        })
     } else {
         fit_classifier(
             &backend,

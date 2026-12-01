@@ -15,6 +15,7 @@
 use crate::args::{TrainDeviceArg, TrainNetworkArgs};
 use evanalyzer_app::backend::Backend;
 use evanalyzer_app::project::load_project;
+use evanalyzer_app::training::HeldBackCountExt;
 use evanalyzer_app::training::{
     NetworkTrainingRequest, StartTrainingError, TrainedArtifact, describe_training_stats,
 };

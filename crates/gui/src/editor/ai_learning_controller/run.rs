@@ -15,6 +15,7 @@
 
 use super::AiLearningController;
 use crate::{AiLearningState, ResultBarSlint, RunStepSlint};
+use evanalyzer_app::training::{ClassCheckExt, ClassifierCheckExt, HeldBackCountExt};
 use evanalyzer_cfg::core_types::{
     ClassifierCheck, HeldBackCount, NetworkCheck, TrainingProgressEvent, TrainingStats,
 };

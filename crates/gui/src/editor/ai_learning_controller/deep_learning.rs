@@ -17,6 +17,7 @@ use crate::{AiLearningState, DeepLearningSlint};
 use evanalyzer_app::annotations::ObjectMetricSettingsExt;
 use evanalyzer_app::project::ImageEntryExt;
 use evanalyzer_app::project::ImageListExt;
+use evanalyzer_app::training::HeldBackCountExt;
 use evanalyzer_app::training::{
     ModelDestination, NetworkTrainingRequest, TrainedArtifact, TrainingImages,
 };
