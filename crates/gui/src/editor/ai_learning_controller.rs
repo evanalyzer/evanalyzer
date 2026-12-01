@@ -491,6 +491,15 @@ impl AiLearningController {
             state.set_object_changes(object_changes as i32);
             state.set_object_chips(ModelRc::new(VecModel::from(chip_row_models(&object_chips))));
             state.set_object_channels(ModelRc::new(VecModel::from(object_channels)));
+            let (shape_on, brightness_on) = object.counts();
+            state.set_shape_count(format!("{shape_on} of {}", object.shape.len()).into());
+            state.set_brightness_count(
+                format!(
+                    "{brightness_on} value{}",
+                    if brightness_on == 1 { "" } else { "s" }
+                )
+                .into(),
+            );
             state.set_ring_in_use(object.to_metrics().iter().any(ObjectMetric::uses_ring));
             state.set_feature_count(count.into());
             let legend: Vec<String> = channels
@@ -2875,6 +2884,12 @@ mod tests {
             .collect();
         assert_eq!(mean, [true]);
         assert_eq!(s.get_feature_count(), "10 per object");
+        // The Custom tables' heads: 7 shape metrics, 3 statistics × 1 channel.
+        assert_eq!(s.get_shape_count(), "7 of 14");
+        assert_eq!(s.get_brightness_count(), "3 values");
+        s.invoke_apply_object_preset(0);
+        drain_ui_queue();
+        assert_eq!(s.get_brightness_count(), "0 values");
     }
 
     /// The channels get other names (another image): none of the chosen

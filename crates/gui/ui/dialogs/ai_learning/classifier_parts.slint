@@ -862,6 +862,12 @@ export component ObjectFeatures inherits VerticalLayout {
         Rectangle {
             horizontal-stretch: 1;
         }
+        Text {
+            text: AiLearningState.shape_count;
+            font-size: Ink.fs-secondary;
+            color: Ink.text-mute;
+            vertical-alignment: center;
+        }
     }
     if root.table-open: VerticalLayout {
         for r in root.shape-rows: HorizontalLayout {
@@ -906,6 +912,12 @@ export component ObjectFeatures inherits VerticalLayout {
         }
         Rectangle {
             horizontal-stretch: 1;
+        }
+        Text {
+            text: AiLearningState.brightness_count;
+            font-size: Ink.fs-secondary;
+            color: Ink.text-mute;
+            vertical-alignment: center;
         }
     }
     // Channel columns share the width; with very many

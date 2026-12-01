@@ -628,6 +628,15 @@ impl ObjectFeatureTable {
         chips
     }
 
+    /// How many shape metrics and how many brightness cells (statistic ×
+    /// channel) are ticked - the tables' heads.
+    pub fn counts(&self) -> (usize, usize) {
+        (
+            self.shape.iter().filter(|on| **on).count(),
+            self.brightness.iter().flatten().filter(|on| **on).count(),
+        )
+    }
+
     /// Whether channel `c` has any statistic ticked.
     pub fn channel_used(&self, c: usize) -> bool {
         self.brightness
@@ -889,5 +898,9 @@ mod tests {
         assert!(table.channel_used(0) && table.channel_used(1));
         let shape_only = ObjectFeatureTable::preset(Preset::Simple, 2);
         assert!(!shape_only.channel_used(0));
+        // Recommended: 7 shape metrics, mean/median/std dev on 2 channels;
+        // plus roundness and ring mean on DAPI.
+        assert_eq!(base.counts(), (7, 6));
+        assert_eq!(table.counts(), (8, 7));
     }
 }

@@ -452,6 +452,10 @@ export global AiLearningState {
     // The channels the object classifier measures (a statistic ticked on
     // it); a click ticks or unticks its column.
     in property <[ChannelChipSlint]> object_channels: [];
+    // The Custom tables' heads (board B2): "5 of 14" shape values, "7
+    // values" of brightness (statistics × channels ticked).
+    in property <string> shape_count: "";
+    in property <string> brightness_count: "";
     // A ring feature is ticked: the ring width setting shows.
     in property <bool> ring_in_use: false;
     // "10 × 2 ch = 20", "16" - the features the model gets.
