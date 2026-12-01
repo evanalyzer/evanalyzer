@@ -1,4 +1,4 @@
-//! # viewer_memory
+//! # viewer
 //!
 //! The editor's automatic RAM sizes (Settings › Viewport, "Auto"): the
 //! viewer's tile and overview caches, the preview and breakpoint tiles, the

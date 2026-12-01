@@ -39,7 +39,7 @@ pub(crate) fn start_preview(request: PreviewRequest) -> Result<RunningJob, Start
         let max = request
             .max_visible_tiles
             .unwrap_or_else(|| {
-                crate::user::viewer_memory::preview_tiles(
+                crate::memory::viewer::preview_tiles(
                     crate::backend::local::system::cpu_ram_diagnostics().1,
                 )
             })

@@ -15,7 +15,6 @@ pub mod folder;
 pub mod recent;
 pub mod settings;
 pub mod trust;
-pub(crate) mod viewer_memory;
 
 pub use folder::USER_FOLDER_NAME;
 pub use recent::{RecentProject, RecentServer};

@@ -399,30 +399,30 @@ pub struct ViewportMemorySettings {
 impl ViewportMemorySettings {
     pub const DEFAULT_TILE_HISTORY_BUDGET_MB: u32 = 512;
     pub const DEFAULT_OBJECT_OVERLAY_MARGIN_PX: u32 = 256;
-    pub const DEFAULT_TILE_CACHE_MB: u32 = super::viewer_memory::TILE_CACHE_MAX_MB;
-    pub const DEFAULT_OVERVIEW_CACHE_MB: u32 = super::viewer_memory::OVERVIEW_CACHE_MAX_MB;
+    pub const DEFAULT_TILE_CACHE_MB: u32 = crate::memory::viewer::TILE_CACHE_MAX_MB;
+    pub const DEFAULT_OVERVIEW_CACHE_MB: u32 = crate::memory::viewer::OVERVIEW_CACHE_MAX_MB;
     /// Below this a cache can't hold even one typical tile/overview.
-    pub const MIN_CACHE_MB: u32 = super::viewer_memory::CACHE_MIN_MB;
+    pub const MIN_CACHE_MB: u32 = crate::memory::viewer::CACHE_MIN_MB;
     pub const DEFAULT_UNDO_HISTORY_MB: u32 = 256;
     /// Undo steps kept whatever they cost.
     pub const MIN_UNDO_STEPS: usize = 10;
 
     /// Cache sizes (tile, overview) in MB for a computer with
-    /// `total_ram_bytes` - see [`super::viewer_memory::cache_mb`].
+    /// `total_ram_bytes` - see [`crate::memory::viewer::cache_mb`].
     pub fn auto_cache_mb(total_ram_bytes: u64) -> (u32, u32) {
-        super::viewer_memory::cache_mb(total_ram_bytes)
+        crate::memory::viewer::cache_mb(total_ram_bytes)
     }
 
     /// Preview tiles a computer with `total_ram_bytes` takes - see
-    /// [`super::viewer_memory::preview_tiles`].
+    /// [`crate::memory::viewer::preview_tiles`].
     pub fn auto_preview_tiles(total_ram_bytes: u64) -> u32 {
-        super::viewer_memory::preview_tiles(total_ram_bytes)
+        crate::memory::viewer::preview_tiles(total_ram_bytes)
     }
 
     /// Breakpoint tiles a computer with `total_ram_bytes` keeps - see
-    /// [`super::viewer_memory::breakpoint_tiles`].
+    /// [`crate::memory::viewer::breakpoint_tiles`].
     pub fn auto_breakpoint_tiles(total_ram_bytes: u64) -> u32 {
-        super::viewer_memory::breakpoint_tiles(total_ram_bytes)
+        crate::memory::viewer::breakpoint_tiles(total_ram_bytes)
     }
 
     /// The preview's tile limit to ask for: `None` lets the computer that
@@ -442,10 +442,10 @@ impl ViewportMemorySettings {
 
     /// The undo history's RAM in MB on a computer with `total_ram_bytes`
     /// and `cores`, with the caches in effect - see
-    /// [`super::viewer_memory::undo_history_mb`].
+    /// [`crate::memory::viewer::undo_history_mb`].
     pub fn auto_undo_history_mb(&self, total_ram_bytes: u64, cores: usize) -> u32 {
         let (tile_cache, overview_cache) = self.effective_cache_mb(total_ram_bytes);
-        super::viewer_memory::undo_history_mb(total_ram_bytes, cores, tile_cache, overview_cache)
+        crate::memory::viewer::undo_history_mb(total_ram_bytes, cores, tile_cache, overview_cache)
     }
 
     /// The undo history's RAM in MB in effect on a computer with
