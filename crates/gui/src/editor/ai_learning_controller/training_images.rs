@@ -59,42 +59,40 @@ fn images(n: usize) -> String {
     format!("{n} image{}", if n == 1 { "" } else { "s" })
 }
 
-/// The section's summary and line for `chosen` with `training` /
-/// `validation` images; `classifier`: the tab trains a classifier (it
-/// leaves validation images out).
+/// The "Marked" choice's label: how many images are marked - learned
+/// from, and (the Deep-Learning tab, `classifier` false) checked on.
+pub(super) fn marked_label(training: usize, validation: usize, classifier: bool) -> String {
+    match (training, validation) {
+        (0, 0) => "Marked".into(),
+        (t, v) if v > 0 && !classifier => format!("Marked · {t} + {v} validation"),
+        (t, _) => format!("Marked · {}", images(t)),
+    }
+}
+
+/// The section's line for `chosen` with `training` / `validation` images;
+/// `classifier`: the tab trains a classifier (it leaves validation images
+/// out).
 pub(super) fn section_texts(
     chosen: Option<&TrainingImages>,
     training: usize,
     validation: usize,
     classifier: bool,
-) -> (String, String) {
+) -> String {
     match chosen {
-        None => (
-            "no image open".into(),
-            "Open an image to train on it.".into(),
+        None => "Open an image to train on it.".into(),
+        Some(TrainingImages::Only(path)) => format!(
+            "Only {} – whatever is marked.",
+            Path::new(path)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
         ),
-        Some(TrainingImages::Only(path)) => (
-            "this image".into(),
-            format!(
-                "Only {} – whatever is marked.",
-                Path::new(path)
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default()
-            ),
-        ),
-        Some(TrainingImages::Marked) if training == 0 && validation == 0 => (
-            "none marked".into(),
+        Some(TrainingImages::Marked) if training == 0 && validation == 0 => {
             "No image is marked for training. Mark images in the images list (image card › Use \
              for training, or a folder’s menu), or train on this image only."
-                .into(),
-        ),
+                .into()
+        }
         Some(TrainingImages::Marked) => {
-            let summary = if validation == 0 {
-                format!("{training} training")
-            } else {
-                format!("{training} training · {validation} validation")
-            };
             let mut text = format!("{} learned from", images(training));
             if validation > 0 {
                 text.push_str(&format!(", {} checked on", images(validation)));
@@ -105,7 +103,7 @@ pub(super) fn section_texts(
                     " A classifier doesn’t check itself: the validation images stay out.",
                 );
             }
-            (summary, text)
+            text
         }
     }
 }
@@ -142,11 +140,12 @@ impl AiLearningController {
             };
             let state = ui.global::<AiLearningState>();
             let chosen = manager.chosen_images();
-            let (training, validation) =
-                role_counts(&manager.app_state.get_project().settings, chosen.as_ref());
+            let project = &manager.app_state.get_project().settings;
+            let (training, validation) = role_counts(project, chosen.as_ref());
+            let (marked, marked_validation) = role_counts(project, Some(&TrainingImages::Marked));
             let classifier = state.get_settings().mode != 2;
-            let (summary, text) = section_texts(chosen.as_ref(), training, validation, classifier);
-            state.set_images_summary(summary.into());
+            let text = section_texts(chosen.as_ref(), training, validation, classifier);
+            state.set_images_summary(marked_label(marked, marked_validation, classifier).into());
             state.set_images_text(text.into());
             if classifier {
                 // The Deep-Learning tab says its own warning.
@@ -208,21 +207,32 @@ mod tests {
         let marked = Some(TrainingImages::Marked);
         assert_eq!(
             section_texts(marked.as_ref(), 6, 2, false),
-            (
-                "6 training · 2 validation".into(),
-                "6 images learned from, 2 images checked on – marked in the images list.".into()
-            )
+            "6 images learned from, 2 images checked on – marked in the images list."
         );
-        let (_, text) = section_texts(marked.as_ref(), 1, 1, true);
+        let text = section_texts(marked.as_ref(), 1, 1, true);
         assert!(text.contains("validation images stay out"), "{text}");
-        let (summary, text) = section_texts(marked.as_ref(), 0, 0, true);
-        assert_eq!(summary, "none marked");
+        let text = section_texts(marked.as_ref(), 0, 0, true);
         assert!(text.starts_with("No image is marked for training."));
         let only = TrainingImages::Only("A/well_1.tif".into());
         assert_eq!(
-            section_texts(Some(&only), 1, 0, true).1,
+            section_texts(Some(&only), 1, 0, true),
             "Only well_1.tif – whatever is marked."
         );
-        assert_eq!(section_texts(None, 0, 0, true).0, "no image open");
+        assert_eq!(
+            section_texts(None, 0, 0, true),
+            "Open an image to train on it."
+        );
+    }
+
+    #[test]
+    fn the_marked_choice_counts_the_marked_images() {
+        assert_eq!(marked_label(0, 0, true), "Marked");
+        assert_eq!(marked_label(4, 0, true), "Marked · 4 images");
+        assert_eq!(
+            marked_label(1, 2, true),
+            "Marked · 1 image",
+            "a classifier leaves them out"
+        );
+        assert_eq!(marked_label(6, 1, false), "Marked · 6 + 1 validation");
     }
 }

@@ -20,7 +20,6 @@ pub use folder::USER_FOLDER_NAME;
 pub use recent::{RecentProject, RecentServer};
 pub use settings::{
     AppSettings, ColorScheme, InterfaceSize, NavigatorMode, PanelSettings, PerformanceSettings,
-    PredictionOverlayPrefs, ResultsSplitSettings, TrailMode, UserInformation,
-    ViewportMemorySettings,
+    ResultsSplitSettings, TrailMode, UserInformation, ViewportMemorySettings,
 };
 pub use trust::{ScriptTrust, TrustCheck, TrustedFolder, TrustedScript};

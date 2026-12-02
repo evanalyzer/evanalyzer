@@ -46,7 +46,6 @@ pub(crate) mod object_render;
 pub mod pipeline_task;
 pub mod pipeline_worker;
 pub mod pipelines_controller;
-pub(crate) mod prediction_overlay;
 pub mod project_controller;
 pub mod project_settings_controller;
 pub mod results_list_controller;
@@ -160,6 +159,8 @@ impl Editor {
             classification_controller.clone(),
         ));
 
+        ai_learning_controller.set_images_list(image_list_controller.clone());
+
         let results_state_controller = Arc::new(ResultsStateController::new(
             ui.clone(),
             app_state.clone(),
@@ -195,7 +196,6 @@ impl Editor {
         let pipelines_controller = Arc::new(pipelines_controller::PipelinesController::new(
             ui.clone(),
             app_state.clone(),
-            object_list_controller.clone(),
             viewport_controller.clone(),
             template_controller.clone(),
             focus_controller.clone(),

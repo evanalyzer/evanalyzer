@@ -99,7 +99,13 @@ use std::sync::Arc;
 // channels) replaces `classes.objects` + `channels`; per-set checks in
 // `TrainingProgressEvent::Epoch::held_back_sets` and
 // `NetworkCheck::Scored::sets`.
-pub const PROTOCOL_VERSION: u32 = 69;
+// 70: the prediction overlay removed: `PreviewRequest::prediction` and the
+// `PredictionReached` / `ObjectPredictionReached` progress events are gone.
+// 71: a classifier training holds examples back to check itself:
+// `PixelTrainingParams::held_back` / `held_back_seed`, and
+// `TrainingProgressEvent::Finished::check`.
+// 72: `TrainingProgressEvent::Checking` (a classifier checks itself).
+pub const PROTOCOL_VERSION: u32 = 72;
 
 pub(crate) const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -413,22 +419,6 @@ pub(crate) enum WireProgressEvent {
         nr_bits: u16,
         channel_idx: Option<i32>,
     },
-    /// No blobs: a few bytes per object.
-    ObjectPredictionReached {
-        /// The model's classes: name and project object class.
-        classes: Vec<(String, evanalyzer_cfg::core_types::ObjectClass)>,
-        /// Each scored object: id, class index, probability (0..=255).
-        objects: Vec<(evanalyzer_cfg::core_types::ObjectId, u8, u8)>,
-    },
-    /// Blobs: the class of each pixel, then its probability (a byte each).
-    PredictionReached {
-        width: usize,
-        height: usize,
-        /// The model's classes: name and project segmentation class.
-        classes: Vec<(String, u32)>,
-        tile_offset_x: usize,
-        tile_offset_y: usize,
-    },
 }
 
 pub(crate) fn event_to_wire(event: ProgressEvent) -> (WireProgressEvent, Vec<Vec<u8>>) {
@@ -494,36 +484,6 @@ pub(crate) fn event_to_wire(event: ProgressEvent) -> (WireProgressEvent, Vec<Vec
                 blobs,
             );
         }
-        ProgressEvent::ObjectPredictionReached { capture } => {
-            WireProgressEvent::ObjectPredictionReached {
-                classes: capture
-                    .classes
-                    .into_iter()
-                    .map(|class| (class.name, class.object_class))
-                    .collect(),
-                objects: capture.objects,
-            }
-        }
-        ProgressEvent::PredictionReached {
-            capture,
-            tile_offset_x,
-            tile_offset_y,
-        } => {
-            return (
-                WireProgressEvent::PredictionReached {
-                    width: capture.width,
-                    height: capture.height,
-                    classes: capture
-                        .classes
-                        .into_iter()
-                        .map(|class| (class.name, class.segmentation_class.as_u32()))
-                        .collect(),
-                    tile_offset_x,
-                    tile_offset_y,
-                },
-                vec![capture.class_of_pixel, capture.probability],
-            );
-        }
     };
     (wire, Vec::new())
 }
@@ -587,59 +547,6 @@ pub(crate) fn event_from_wire(
                 tile_height,
                 nr_bits,
                 channel_idx,
-            }
-        }
-        WireProgressEvent::ObjectPredictionReached { classes, objects } => {
-            ProgressEvent::ObjectPredictionReached {
-                capture: evanalyzer_core::ObjectPredictionCapture {
-                    classes: classes
-                        .into_iter()
-                        .map(
-                            |(name, object_class)| evanalyzer_core::PredictedObjectClass {
-                                name,
-                                object_class,
-                            },
-                        )
-                        .collect(),
-                    objects,
-                },
-            }
-        }
-        WireProgressEvent::PredictionReached {
-            width,
-            height,
-            classes,
-            tile_offset_x,
-            tile_offset_y,
-        } => {
-            let [class_of_pixel, probability]: [Vec<u8>; 2] = blobs.try_into().map_err(|_| {
-                InternalErrors::Internal("a prediction needs its two pixel blobs".into())
-            })?;
-            if class_of_pixel.len() != width * height || probability.len() != width * height {
-                return Err(InternalErrors::Internal(format!(
-                    "a {width}x{height} prediction with {} and {} bytes",
-                    class_of_pixel.len(),
-                    probability.len()
-                )));
-            }
-            ProgressEvent::PredictionReached {
-                capture: evanalyzer_core::PredictionCapture {
-                    width,
-                    height,
-                    classes: classes
-                        .into_iter()
-                        .map(|(name, class)| evanalyzer_core::PredictedClass {
-                            name,
-                            segmentation_class: evanalyzer_cfg::core_types::SegmentationClass(
-                                class,
-                            ),
-                        })
-                        .collect(),
-                    class_of_pixel,
-                    probability,
-                },
-                tile_offset_x,
-                tile_offset_y,
             }
         }
     })
@@ -940,79 +847,6 @@ mod tests {
         };
         assert_eq!(instances.as_slice(), &[0, 1, 1, 2]);
         assert_eq!((tile_offset_x, nr_bits, channel_idx), (256, 12, Some(1)));
-    }
-
-    fn prediction() -> ProgressEvent {
-        ProgressEvent::PredictionReached {
-            capture: evanalyzer_core::PredictionCapture {
-                width: 2,
-                height: 2,
-                classes: vec![
-                    evanalyzer_core::PredictedClass {
-                        name: "Background".into(),
-                        segmentation_class: evanalyzer_cfg::core_types::SegmentationClass(0),
-                    },
-                    evanalyzer_core::PredictedClass {
-                        name: "Nucleus".into(),
-                        segmentation_class: evanalyzer_cfg::core_types::SegmentationClass(7),
-                    },
-                ],
-                class_of_pixel: vec![0, 1, 1, 0],
-                probability: vec![255, 133, 200, 90],
-            },
-            tile_offset_x: 512,
-            tile_offset_y: 1024,
-        }
-    }
-
-    #[test]
-    fn a_prediction_survives_the_wire() {
-        let (wire, blobs) = event_to_wire(prediction());
-        assert_eq!(blobs.len(), 2, "class and probability as blobs");
-        let back = event_from_wire(wire, blobs).unwrap();
-        let (
-            ProgressEvent::PredictionReached {
-                capture,
-                tile_offset_x,
-                tile_offset_y,
-            },
-            ProgressEvent::PredictionReached { capture: sent, .. },
-        ) = (back, prediction())
-        else {
-            panic!("expected a prediction event");
-        };
-        assert_eq!(capture, sent);
-        assert_eq!((tile_offset_x, tile_offset_y), (512, 1024));
-    }
-
-    #[test]
-    fn an_object_prediction_survives_the_wire() {
-        use evanalyzer_cfg::core_types::{ObjectClass, ObjectId};
-        let capture = evanalyzer_core::ObjectPredictionCapture {
-            classes: vec![evanalyzer_core::PredictedObjectClass {
-                name: "Mitotic".into(),
-                object_class: ObjectClass::Global(4),
-            }],
-            objects: vec![(ObjectId(u128::MAX - 3), 0, 131)],
-        };
-        let (wire, blobs) = event_to_wire(ProgressEvent::ObjectPredictionReached {
-            capture: capture.clone(),
-        });
-        assert!(blobs.is_empty());
-        let ProgressEvent::ObjectPredictionReached { capture: back } =
-            event_from_wire(wire, blobs).unwrap()
-        else {
-            panic!("expected an object prediction");
-        };
-        assert_eq!(back, capture);
-    }
-
-    #[test]
-    fn a_prediction_with_missing_or_short_pixels_is_an_error() {
-        let (wire, mut blobs) = event_to_wire(prediction());
-        assert!(event_from_wire(wire.clone(), Vec::new()).is_err());
-        blobs[1].pop();
-        assert!(event_from_wire(wire, blobs).is_err());
     }
 
     #[test]

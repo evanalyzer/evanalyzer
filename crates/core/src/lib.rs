@@ -82,15 +82,12 @@ pub use crate::object::Track;
 pub use crate::object::annotation_plane::ObjectMetricSettingsExt;
 pub use crate::object::intensities::{ChannelTile, IntensityAccumulator, MaskIntensities};
 pub use crate::object::regions::{measure_on_planes, ring_of};
-pub use crate::pipeline::pipeline::{
-    ObjectPredictionCapture, PredictedClass, PredictedObjectClass, PredictionCapture,
-};
 pub use crate::pipeline::pipeline_cache::{AnalysedPlane, GlobalPipelineCache};
 pub use crate::pipeline::pipeline_cache::{channel_pixel_slice, sample_channel_pixel};
 pub use crate::pipeline::step_roles::{RoleTracker, run_commands, step_roles, tracker_after};
 
 // Job execution
-pub use crate::algos::{HsvBounds, hsv_range_around};
+pub use crate::algos::rgb_to_hsv;
 pub use crate::algos::{
     ParamDecl, ParamKind, ScriptValue, apply_command_param, command_parameters,
     declared_script_params, script_syntax_error,

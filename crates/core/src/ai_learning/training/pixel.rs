@@ -301,6 +301,8 @@ pub struct PixelTrainingJob {
     /// drawn on a z-projection are left out; with a z-projection (Max, …)
     /// the projection of its frame, over every plane.
     pub z_stack_handling: ZStackHandling,
+    /// The drawn objects held back to check the model (whole objects).
+    pub held_back: training_job::HeldBack,
 }
 
 /// The labeled annotations by the image they are trained on, `(z, t)`:
@@ -366,6 +368,9 @@ impl PixelTrainingJob {
         // The samples, row-major (`n_features` values each).
         let mut rows: Vec<f32> = Vec::new();
         let mut labels: Vec<u32> = Vec::new();
+        // The drawn object each sample comes from (what is held back).
+        let mut groups: Vec<u32> = Vec::new();
+        let mut next_group: u32 = 0;
         let mut n_features = 0;
         // Channels the recipe wants that an annotated image doesn't have
         // (its tiles are skipped), and whether one of those images is a
@@ -390,6 +395,16 @@ impl PixelTrainingJob {
                 z_projection == ZProjection::None,
                 class_labels,
             );
+
+            // Each drawn object's group, in `plane_groups`' order.
+            let object_groups: BTreeMap<(Option<i32>, i32), Vec<u32>> = plane_groups
+                .iter()
+                .map(|(key, objects)| {
+                    let ids = (next_group..next_group + objects.len() as u32).collect();
+                    next_group += objects.len() as u32;
+                    (*key, ids)
+                })
+                .collect();
 
             if plane_groups.is_empty() {
                 let _ = progress.send(TrainingProgressEvent::ItemCompleted {
@@ -513,12 +528,14 @@ impl PixelTrainingJob {
                     // The same for every image (`training_input_color`).
                     n_features = bank.n_features();
 
-                    for (object, label) in labeled_objects {
+                    let ids = &object_groups[&(z, t)];
+                    for ((object, label), &group) in labeled_objects.iter().zip(ids) {
                         for (x, y) in masked_pixels_in_tile(object, tile) {
                             let local_x = x - tile.offset_x;
                             let local_y = y - tile.offset_y;
                             bank.push_features_at(local_x, local_y, &mut rows);
                             labels.push(*label as u32);
+                            groups.push(group);
                         }
                     }
                 }
@@ -542,16 +559,18 @@ impl PixelTrainingJob {
 
         let _ = progress.send(TrainingProgressEvent::Training);
         let n_classes = class_labels.len();
-        let (classifier, stats) = training_job::fit_classifier(
+        let (classifier, stats, check) = training_job::fit_and_check(
             &self.settings.backend,
-            &rows,
+            &mut rows,
             n_features,
-            &labels,
+            &mut labels,
+            &mut groups,
             n_classes,
+            self.held_back,
             &progress,
             &cancel,
         )?;
-        let _ = progress.send(TrainingProgressEvent::Finished { stats });
+        let _ = progress.send(TrainingProgressEvent::Finished { stats, check });
 
         let mut settings = self.settings.clone();
         if let AiLearningClassifierSettings::Pixel { input_color, .. } = &mut settings.classifier {
@@ -1129,6 +1148,7 @@ mod tests {
             images: vec![],
             channel: 0,
             z_stack_handling: ZStackHandling::SingleStack,
+            held_back: Default::default(),
         }
     }
 
@@ -1506,6 +1526,7 @@ mod tests {
             .find_map(|e| match e {
                 TrainingProgressEvent::Finished {
                     stats: evanalyzer_cfg::core_types::TrainingStats::RandomForest { n_samples, .. },
+                    ..
                 } => Some(*n_samples),
                 _ => None,
             })

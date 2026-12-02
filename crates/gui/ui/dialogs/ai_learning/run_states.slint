@@ -1,0 +1,518 @@
+// Copyright 2026 Joachim Danmayr.
+// Licensed under the PolyForm Noncommercial License 1.0.0.
+
+// dialogs/ai_learning/run_states.slint — the training dialog while a
+// training runs and after it (design canvas "AI Training Dialog", boards
+// D1-D9): the summary card in place of the setup, a classifier's steps,
+// the result card (one big number, a bar per class or set, the weak one),
+// a failed training's card with its fixes. The same for every tab.
+
+import { InkButton, InkButtonKind, InkCaption, InkCaret, InkCaretDir, InkIcons, InkProgressBar, InkTone } from "../../ink/ink.slint";
+import { Ink } from "../../ink/palette.slint";
+import { AiLearningState, ResultBarSlint, RunStepSlint } from "../../api/ai_learning.slint";
+
+// A link ("Show setup", "Show in folder").
+component RunLink inherits Text {
+    callback clicked;
+    font-size: Ink.fs-secondary;
+    color: link-ta.has-hover ? Ink.text : Ink.focus;
+    vertical-alignment: center;
+    accessible-role: button;
+    accessible-label: self.text;
+    accessible-action-default => {
+        root.clicked();
+    }
+    link-ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// What trains, in place of the setup while it runs: the name, what it is,
+// "Show setup" (the setup below, read only).
+export component RunSummaryCard inherits Rectangle {
+    in-out property <bool> setup-shown: false;
+    height: card.preferred-height;
+    face := Rectangle {
+        border-width: 1px;
+        border-color: Ink.border;
+        border-radius: Ink.radius-lg;
+        background: Ink.raised;
+    }
+    card := HorizontalLayout {
+        padding: 12px;
+        padding-left: 14px;
+        spacing: 10px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text {
+                text: AiLearningState.run_title;
+                font-size: Ink.fs-heading;
+                font-weight: 600;
+                color: Ink.text;
+                overflow: elide;
+            }
+            Text {
+                text: AiLearningState.run_subtitle;
+                font-size: Ink.fs-secondary;
+                color: Ink.text-dim;
+                wrap: word-wrap;
+            }
+        }
+        RunLink {
+            text: root.setup-shown ? "Hide setup" : "Show setup";
+            clicked => {
+                root.setup-shown = !root.setup-shown;
+            }
+        }
+    }
+}
+
+// A step of a classifier's training: done (✓), running (●) or to come.
+component RunStep inherits Rectangle {
+    in property <RunStepSlint> data;
+    height: 28px;
+    HorizontalLayout {
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                border-radius: 9px;
+                background: root.data.state == 2 ? Ink.ok : transparent;
+                border-width: root.data.state == 1 ? 2px : root.data.state == 0 ? 1.5px : 0px;
+                border-color: root.data.state == 1 ? Ink.focus : Ink.border;
+                if root.data.state == 2: Image {
+                    source: InkIcons.check;
+                    width: 11px;
+                    colorize: Ink.on-primary;
+                }
+                if root.data.state == 1: Rectangle {
+                    width: 6px;
+                    height: 6px;
+                    border-radius: 3px;
+                    background: Ink.focus;
+                }
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.data.label;
+            font-size: Ink.fs-body;
+            font-weight: root.data.state == 1 ? 600 : 400;
+            color: root.data.state == 0 ? Ink.text-mute : Ink.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.data.detail != "": Text {
+            text: root.data.detail;
+            font-size: Ink.fs-secondary;
+            color: Ink.text-mute;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// A classifier's training while it runs (board D1): the bar, the steps.
+export component ClassifierProgress inherits VerticalLayout {
+    spacing: 12px;
+    HorizontalLayout {
+        spacing: 8px;
+        InkCaption {
+            text: "PROGRESS";
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: AiLearningState.run_eta;
+            font-size: Ink.fs-secondary;
+            color: Ink.text-mute;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+    }
+    InkProgressBar {
+        height: 6px;
+        tone: InkTone.info;
+        value: AiLearningState.run_fraction;
+        indeterminate: AiLearningState.run_fraction < 0;
+    }
+    VerticalLayout {
+        for step in AiLearningState.run_steps: RunStep {
+            data: step;
+        }
+    }
+    Text {
+        text: "Close the dialog and the training goes on – the pill in the top bar shows it on every tab.";
+        font-size: Ink.fs-secondary;
+        color: Ink.text-mute;
+        wrap: word-wrap;
+    }
+}
+
+// A network's progress head (board D4): the epoch, the bar, the time left
+// and the best epoch - above the losses and the check (DlProgress).
+export component NetworkProgressHead inherits VerticalLayout {
+    spacing: 10px;
+    HorizontalLayout {
+        spacing: 8px;
+        InkCaption {
+            text: "PROGRESS";
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: AiLearningState.dl_total_epochs > 0
+                ? "epoch " + AiLearningState.dl_epoch + " / " + AiLearningState.dl_total_epochs
+                : "starting";
+            font-size: Ink.fs-secondary;
+            color: Ink.text-mute;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+    }
+    InkProgressBar {
+        height: 6px;
+        tone: InkTone.info;
+        value: AiLearningState.run_fraction;
+        indeterminate: AiLearningState.dl_total_epochs == 0;
+    }
+    if AiLearningState.run_eta != "": Text {
+        text: AiLearningState.run_eta;
+        font-size: Ink.fs-secondary;
+        color: Ink.text-mute;
+    }
+}
+
+// A bar of the result card: the name, the bar, the number.
+component ResultBar inherits Rectangle {
+    in property <ResultBarSlint> data;
+    height: 24px;
+    HorizontalLayout {
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 9px;
+                height: 9px;
+                border-radius: 2px;
+                background: root.data.color;
+            }
+        }
+        Text {
+            width: 120px;
+            text: root.data.name;
+            font-size: Ink.fs-secondary;
+            color: root.data.weak ? Ink.warn : Ink.text;
+            font-weight: root.data.weak ? 600 : 400;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            InkProgressBar {
+                height: 6px;
+                tone: root.data.weak ? InkTone.warn : InkTone.ok;
+                value: root.data.value;
+            }
+        }
+        Text {
+            width: 34px;
+            text: root.data.text;
+            font-size: Ink.fs-secondary;
+            font-family: Ink.font-mono;
+            color: root.data.weak ? Ink.warn : Ink.text;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// The result (boards D2, D3, D5, D6): name, one big number and what it
+// is, a bar per class or set, the weak one with a hint, Add to pipeline,
+// the file, the setup in one line, back to the setup.
+export component ResultCard inherits VerticalLayout {
+    property <bool> setup-open: false;
+    callback add-to-pipeline();
+    spacing: 14px;
+    VerticalLayout {
+        spacing: 2px;
+        HorizontalLayout {
+            spacing: 8px;
+            // Stopped by the user: a blue mark, else a green one.
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 18px;
+                    height: 18px;
+                    border-radius: 9px;
+                    background: AiLearningState.run_phase == 3 ? Ink.focus : Ink.ok;
+                    Image {
+                        source: AiLearningState.run_phase == 3 ? InkIcons.stop : InkIcons.check;
+                        width: 10px;
+                        colorize: Ink.on-primary;
+                    }
+                }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: AiLearningState.result_title;
+                font-size: Ink.fs-heading;
+                font-weight: 600;
+                color: Ink.text;
+                overflow: elide;
+            }
+        }
+        Text {
+            text: AiLearningState.result_subtitle;
+            font-size: Ink.fs-secondary;
+            color: Ink.text-dim;
+            wrap: word-wrap;
+        }
+    }
+    // The one big number.
+    HorizontalLayout {
+        spacing: 10px;
+        if AiLearningState.result_score != "": Text {
+            text: AiLearningState.result_score;
+            font-size: Ink.fs-display;
+            font-weight: 600;
+            color: Ink.text;
+            vertical-alignment: center;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: AiLearningState.result_score_text;
+            font-size: Ink.fs-secondary;
+            color: AiLearningState.result_score != "" ? Ink.text-dim : Ink.warn;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+    if AiLearningState.result_bars.length > 0: VerticalLayout {
+        for bar in AiLearningState.result_bars: ResultBar {
+            data: bar;
+        }
+    }
+    if AiLearningState.result_hint != "": Rectangle {
+        height: hint.preferred-height;
+        Rectangle {
+            border-radius: Ink.radius-md;
+            background: AiLearningState.run_phase == 3 ? Ink.info-tint : Ink.warn-tint;
+        }
+        hint := HorizontalLayout {
+            padding: 8px;
+            padding-left: 10px;
+            spacing: 8px;
+            Image {
+                source: AiLearningState.run_phase == 3 ? InkIcons.info : InkIcons.warning;
+                width: 14px;
+                height: 14px;
+                colorize: AiLearningState.run_phase == 3 ? Ink.focus : Ink.warn;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: AiLearningState.result_hint;
+                font-size: Ink.fs-secondary;
+                color: Ink.text;
+                wrap: word-wrap;
+            }
+            if AiLearningState.run_phase == 3: VerticalLayout {
+                alignment: center;
+                InkButton {
+                    small: true;
+                    text: "Fine-tune";
+                    clicked => {
+                        AiLearningState.fine_tune_result();
+                    }
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        InkButton {
+            kind: InkButtonKind.primary;
+            icon: InkIcons.add;
+            text: "Add to pipeline";
+            enabled: AiLearningState.can_add_to_pipeline;
+            disabled-reason: "A pipeline uses it already";
+            clicked => {
+                root.add-to-pipeline();
+            }
+        }
+    }
+    if AiLearningState.result_note != "": Text {
+        text: AiLearningState.result_note;
+        font-size: Ink.fs-secondary;
+        color: Ink.text-dim;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        Text {
+            horizontal-stretch: 1;
+            text: "Saved as " + AiLearningState.result_file;
+            font-size: Ink.fs-secondary;
+            color: Ink.text-mute;
+            overflow: elide;
+        }
+        RunLink {
+            text: "Show in folder";
+            clicked => {
+                AiLearningState.show_result_file();
+            }
+        }
+    }
+    // The setup in one line, then back to it.
+    Rectangle {
+        height: 1px;
+        background: Ink.border-soft;
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        InkCaption {
+            text: "SETUP";
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: AiLearningState.result_setup;
+            font-size: Ink.fs-secondary;
+            color: Ink.text;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    HorizontalLayout {
+        alignment: start;
+        RunLink {
+            text: "‹ Change setup and train again";
+            clicked => {
+                AiLearningState.back_to_setup();
+            }
+        }
+    }
+}
+
+// A one-click fix of a failed training.
+component FixCard inherits Rectangle {
+    in property <string> title;
+    in property <string> text;
+    callback clicked;
+    height: fix.preferred-height;
+    accessible-role: button;
+    accessible-label: root.title;
+    accessible-action-default => {
+        root.clicked();
+    }
+    Rectangle {
+        border-width: 1px;
+        border-color: fix-ta.has-hover ? Ink.focus : Ink.border;
+        border-radius: Ink.radius-md;
+        background: fix-ta.has-hover ? Ink.hover : transparent;
+    }
+    fix-ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+    fix := VerticalLayout {
+        padding: 10px;
+        spacing: 2px;
+        Text {
+            text: root.title;
+            font-size: Ink.fs-body;
+            font-weight: 600;
+            color: Ink.text;
+        }
+        Text {
+            text: root.text;
+            font-size: Ink.fs-secondary;
+            color: Ink.text-dim;
+            wrap: word-wrap;
+        }
+    }
+}
+
+// A failed training (board D7): what happened, nothing saved, one-click
+// fixes (out of GPU memory), details for support folded.
+export component FailedCard inherits VerticalLayout {
+    property <bool> details-open: false;
+    spacing: 12px;
+    HorizontalLayout {
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: InkIcons.error;
+                width: 18px;
+                colorize: Ink.err;
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: AiLearningState.fail_title;
+            font-size: Ink.fs-heading;
+            font-weight: 600;
+            color: Ink.text;
+        }
+    }
+    Text {
+        text: AiLearningState.fail_text;
+        font-size: Ink.fs-secondary;
+        color: Ink.text-dim;
+        wrap: word-wrap;
+    }
+    if AiLearningState.fail_out_of_memory && AiLearningState.fail_smaller_crops > 0: FixCard {
+        title: "Train with " + AiLearningState.fail_smaller_crops + " px crops";
+        text: "about a quarter of the memory · recommended";
+        clicked => {
+            AiLearningState.retry_smaller_crops();
+        }
+    }
+    if AiLearningState.fail_out_of_memory: FixCard {
+        title: "Train on the CPU";
+        text: "same crops · about 3× slower · the computer is busy meanwhile";
+        clicked => {
+            AiLearningState.retry_on_cpu();
+        }
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        details-ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.details-open = !root.details-open;
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                InkCaret {
+                    dir: root.details-open ? InkCaretDir.down : InkCaretDir.right;
+                    size: 9px;
+                    tint: Ink.text-mute;
+                }
+                Text {
+                    text: "Details for support";
+                    font-size: Ink.fs-secondary;
+                    color: Ink.text-dim;
+                }
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+    }
+    if root.details-open: Text {
+        text: AiLearningState.fail_details;
+        font-size: Ink.fs-secondary;
+        font-family: Ink.font-mono;
+        color: Ink.text-dim;
+        wrap: word-wrap;
+    }
+}

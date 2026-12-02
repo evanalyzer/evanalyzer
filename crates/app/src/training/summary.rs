@@ -14,6 +14,7 @@
 /// different numbers: what the training panel's banner and the command
 /// line show after a training.
 pub fn describe_training_stats(stats: &evanalyzer_cfg::core_types::TrainingStats) -> String {
+    use super::scores::HeldBackCountExt;
     use evanalyzer_cfg::core_types::TrainingStats;
     match stats {
         TrainingStats::RandomForest { n_trees, n_samples } => {

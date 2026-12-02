@@ -70,6 +70,10 @@ pub(crate) const PIXEL_FEATURES: [(&str, &str, bool, &[&str]); 7] = [
     ),
 ];
 
+/// What a pixel feature is called in the summary above the table, in
+/// [`PIXEL_FEATURES`] order (the rank filter shows its option instead).
+const PIXEL_SHORT: [&str; 7] = ["Raw", "Blur", "Edges", "Spots", "Ridges", "Texture", "Rank"];
+
 /// The raw image: its one checkbox, no sizes.
 const RAW: usize = 0;
 const BRIGHTNESS: usize = 1;
@@ -78,6 +82,15 @@ const SPOTS: usize = 3;
 const RIDGES: usize = 4;
 const TEXTURE: usize = 5;
 const NEIGHBOURHOOD: usize = 6;
+
+/// A size as the chips write it: "4", "1.5".
+fn size_text(size: f32) -> String {
+    if size.fract() == 0.0 {
+        format!("{size:.0}")
+    } else {
+        format!("{size}")
+    }
+}
 
 /// The size columns a new table starts with, in pixels.
 pub(crate) const DEFAULT_SIZES: [f32; 5] = [1.0, 2.0, 4.0, 8.0, 16.0];
@@ -172,6 +185,84 @@ impl PixelFeatureTable {
         [Preset::Simple, Preset::Recommended, Preset::All]
             .into_iter()
             .find(|p| Self::preset(*p) == *self)
+    }
+
+    /// Whether the cell of `row` at `size` is ticked (a size the table
+    /// hasn't: no).
+    fn ticked_at(&self, row: usize, size: f32) -> bool {
+        self.sizes
+            .iter()
+            .position(|s| *s == size)
+            .is_some_and(|col| self.rows[row].cells.get(col).copied().unwrap_or(false))
+    }
+
+    /// What differs from `base` (the preset it was started from): per row
+    /// its "as is" box and each size cell (this table's columns), and how
+    /// many changes - a cell ticked or unticked, a size `base` hasn't
+    /// ticked, an option of a used row - in all.
+    pub fn changes_from(&self, base: &Self) -> (Vec<(bool, Vec<bool>)>, usize) {
+        let mut count = 0;
+        let rows = self
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(r, row)| {
+                let raw = row.raw != base.rows[r].raw;
+                let cells: Vec<bool> = row
+                    .cells
+                    .iter()
+                    .zip(&self.sizes)
+                    .map(|(on, size)| *on != base.ticked_at(r, *size))
+                    .collect();
+                // A ticked cell of `base` at a size this table removed.
+                let gone = base
+                    .sizes
+                    .iter()
+                    .filter(|size| !self.sizes.contains(size) && base.ticked_at(r, **size))
+                    .count();
+                let used = row.raw || row.cells.iter().any(|c| *c);
+                let option = used && row.option != base.rows[r].option;
+                count += usize::from(raw)
+                    + cells.iter().filter(|c| **c).count()
+                    + gone
+                    + usize::from(option);
+                (raw, cells)
+            })
+            .collect();
+        (rows, count)
+    }
+
+    /// The ticked features in short, as the chips above the table show
+    /// them: ("Blur", "1 4 16") - the raw image with no sizes, the rank
+    /// filter by its option ("Median").
+    pub fn chips(&self) -> Vec<(String, String)> {
+        self.rows
+            .iter()
+            .enumerate()
+            .filter_map(|(r, row)| {
+                let sizes: Vec<String> = row
+                    .cells
+                    .iter()
+                    .zip(&self.sizes)
+                    .filter(|(on, _)| **on)
+                    .map(|(_, size)| size_text(*size))
+                    .collect();
+                if !row.raw && sizes.is_empty() {
+                    return None;
+                }
+                let name = match PIXEL_FEATURES[r].3.get(row.option) {
+                    Some(option) if r == NEIGHBOURHOOD => {
+                        let mut chars = option.chars();
+                        chars
+                            .next()
+                            .map(|c| c.to_uppercase().chain(chars).collect())
+                            .unwrap_or_default()
+                    }
+                    _ => PIXEL_SHORT[r].to_string(),
+                };
+                Some((name, sizes.join(" ")))
+            })
+            .collect()
     }
 
     /// Adds a size column (sorted in; nothing if it's there already or out
@@ -472,6 +563,87 @@ impl ObjectFeatureTable {
             .find(|p| Self::preset(*p, channels) == *self)
     }
 
+    /// What differs from `base` (the preset it was started from): per
+    /// shape metric, per brightness cell, and how many in all.
+    pub fn changes_from(&self, base: &Self) -> (Vec<bool>, Vec<Vec<bool>>, usize) {
+        let shape: Vec<bool> = self
+            .shape
+            .iter()
+            .zip(&base.shape)
+            .map(|(a, b)| a != b)
+            .collect();
+        let brightness: Vec<Vec<bool>> = self
+            .brightness
+            .iter()
+            .enumerate()
+            .map(|(r, row)| {
+                row.iter()
+                    .enumerate()
+                    .map(|(c, on)| {
+                        *on != base
+                            .brightness
+                            .get(r)
+                            .and_then(|b| b.get(c))
+                            .copied()
+                            .unwrap_or(false)
+                    })
+                    .collect()
+            })
+            .collect();
+        let count = shape.iter().filter(|c| **c).count()
+            + brightness.iter().flatten().filter(|c| **c).count();
+        (shape, brightness, count)
+    }
+
+    /// The ticked features in short, as the chips above the table show
+    /// them: each shape metric, each statistic with the channels it is on
+    /// ("Ring mean", "DAPI") - none named when it is on every channel.
+    pub fn chips(&self, channel_names: &[String]) -> Vec<(String, String)> {
+        let mut chips: Vec<(String, String)> = SHAPE_METRICS
+            .iter()
+            .zip(&self.shape)
+            .filter(|(_, on)| **on)
+            .map(|((name, _), _)| (name.to_string(), String::new()))
+            .collect();
+        for ((name, _, _), row) in BRIGHTNESS_STATS.iter().zip(&self.brightness) {
+            let on: Vec<usize> = (0..row.len()).filter(|c| row[*c]).collect();
+            if on.is_empty() {
+                continue;
+            }
+            let detail = if on.len() == row.len() {
+                String::new()
+            } else {
+                on.iter()
+                    .map(|c| {
+                        channel_names
+                            .get(*c)
+                            .cloned()
+                            .unwrap_or_else(|| c.to_string())
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            };
+            chips.push((name.to_string(), detail));
+        }
+        chips
+    }
+
+    /// How many shape metrics and how many brightness cells (statistic ×
+    /// channel) are ticked - the tables' heads.
+    pub fn counts(&self) -> (usize, usize) {
+        (
+            self.shape.iter().filter(|on| **on).count(),
+            self.brightness.iter().flatten().filter(|on| **on).count(),
+        )
+    }
+
+    /// Whether channel `c` has any statistic ticked.
+    pub fn channel_used(&self, c: usize) -> bool {
+        self.brightness
+            .iter()
+            .any(|row| row.get(c).copied().unwrap_or(false))
+    }
+
     /// The same ticks for `channels` channels (new ones as the first
     /// channel, if any, else unticked).
     pub fn with_channels(&self, channels: usize) -> Self {
@@ -646,5 +818,89 @@ mod tests {
                 .any(ObjectMetric::uses_ring),
             "Recommended stays without the ring"
         );
+    }
+
+    #[test]
+    fn a_preset_has_no_changes_from_itself() {
+        let table = PixelFeatureTable::preset(Preset::Recommended);
+        let (rows, count) = table.changes_from(&table);
+        assert_eq!(count, 0);
+        assert!(
+            rows.iter()
+                .all(|(raw, cells)| !raw && cells.iter().all(|c| !c))
+        );
+    }
+
+    #[test]
+    fn ticked_cells_and_options_count_as_changes() {
+        let base = PixelFeatureTable::preset(Preset::Recommended);
+        let mut table = base.clone();
+        table.rows[TEXTURE].cells[2] = true; // texture at 4 px
+        table.rows[BRIGHTNESS].cells[0] = false; // no blur at 1 px
+        table.rows[NEIGHBOURHOOD].option = 1; // mean, not median
+        let (rows, count) = table.changes_from(&base);
+        assert_eq!(count, 3);
+        assert!(rows[TEXTURE].1[2]);
+        assert!(rows[BRIGHTNESS].1[0]);
+        assert!(!rows[RIDGES].1.iter().any(|c| *c));
+    }
+
+    #[test]
+    fn a_removed_size_counts_its_ticked_cells() {
+        let base = PixelFeatureTable::preset(Preset::Recommended);
+        let mut table = base.clone();
+        // 16 px: blur only.
+        assert!(table.remove_size(4));
+        assert_eq!(table.changes_from(&base).1, 1);
+        // A new size, nothing ticked at it: no change.
+        assert!(table.add_size(3.0));
+        assert_eq!(table.changes_from(&base).1, 1);
+    }
+
+    #[test]
+    fn the_chips_name_the_ticked_features_and_their_sizes() {
+        let chips = PixelFeatureTable::preset(Preset::Recommended).chips();
+        let chips: Vec<(&str, &str)> = chips
+            .iter()
+            .map(|(n, s)| (n.as_str(), s.as_str()))
+            .collect();
+        assert_eq!(
+            chips,
+            [
+                ("Raw", ""),
+                ("Blur", "1 4 16"),
+                ("Edges", "1 4"),
+                ("Spots", "2 4"),
+                ("Ridges", "2"),
+                ("Median", "4")
+            ]
+        );
+    }
+
+    #[test]
+    fn object_changes_and_chips_follow_the_ticks() {
+        let base = ObjectFeatureTable::preset(Preset::Recommended, 2);
+        let mut table = base.clone();
+        assert_eq!(table.changes_from(&base).2, 0);
+        table.shape[5] = true; // roundness
+        table.brightness[7][0] = true; // ring mean on the first channel
+        let (shape, brightness, count) = table.changes_from(&base);
+        assert_eq!(count, 2);
+        assert!(shape[5] && brightness[7][0] && !brightness[7][1]);
+        let names = ["DAPI".to_string(), "FITC".to_string()];
+        let chips = table.chips(&names);
+        assert!(chips.contains(&("Roundness".into(), String::new())));
+        assert!(
+            chips.contains(&("Mean".into(), String::new())),
+            "on every channel"
+        );
+        assert!(chips.contains(&("Ring mean".into(), "DAPI".into())));
+        assert!(table.channel_used(0) && table.channel_used(1));
+        let shape_only = ObjectFeatureTable::preset(Preset::Simple, 2);
+        assert!(!shape_only.channel_used(0));
+        // Recommended: 7 shape metrics, mean/median/std dev on 2 channels;
+        // plus roundness and ring mean on DAPI.
+        assert_eq!(base.counts(), (7, 6));
+        assert_eq!(table.counts(), (8, 7));
     }
 }

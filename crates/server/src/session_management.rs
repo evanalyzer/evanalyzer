@@ -481,13 +481,26 @@ pub(crate) mod tests {
     /// listens on the port.
     pub(crate) fn fake_worker(dir: &Path) -> PathBuf {
         let path = dir.join("fake-worker");
-        fs::write(
+        write_script(
             &path,
             "#!/bin/sh\nexec python3 -m http.server \"${3##*:}\" --bind 127.0.0.1 >/dev/null 2>&1\n",
-        )
-        .unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        );
         path
+    }
+
+    /// Writes an executable script without this process ever holding it
+    /// open for writing. A test thread that writes it itself races with
+    /// the other threads' spawns: a child forked meanwhile inherits the
+    /// write handle until its exec, and running the script then fails
+    /// with "Text file busy". So the text goes to a file that is never
+    /// run, and `cp` (another process) makes the script from it.
+    fn write_script(path: &Path, content: &str) {
+        let text = path.with_extension("txt");
+        fs::write(&text, content).unwrap();
+        let copied = Command::new("cp").arg(&text).arg(path).status().unwrap();
+        assert!(copied.success(), "cp {} failed", path.display());
+        // By name, no handle opened.
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
     }
 
     fn user(name: &str) -> User {
@@ -505,14 +518,12 @@ pub(crate) mod tests {
     fn recording_worker(dir: &Path) -> PathBuf {
         let path = dir.join("recording-worker");
         let record = dir.display();
-        fs::write(
+        write_script(
             &path,
-            format!(
+            &format!(
                 "#!/bin/sh\nprintf '%s\\n' \"$@\" > {record}/args.txt\n/usr/bin/env > {record}/env.txt\nexec python3 -m http.server \"${{3##*:}}\" --bind 127.0.0.1 >/dev/null 2>&1\n"
             ),
-        )
-        .unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        );
         path
     }
 

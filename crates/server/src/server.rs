@@ -1360,26 +1360,37 @@ mod tests {
         fn connections_that_never_log_in_are_capped() {
             let dir = tempfile::tempdir().unwrap();
             let (url, _) = start_server_limited(dir.path(), None, None, 2);
-            // The start-up probe may still count for a moment.
+            // The start-up probe may still count for a moment, so a try can
+            // be refused. A refusal waits for the client to speak first: a
+            // try that only reads would wait up to the login timeout, long
+            // enough for the first idle connection's own deadline to pass
+            // (the server drops it, and the "refused" one below gets its
+            // place). So each try waits briefly for the greeting.
             let mut idle = Vec::new();
-            for _ in 0..200 {
+            let started = Instant::now();
+            while idle.len() < 2 && started.elapsed() < Duration::from_secs(5) {
                 let mut client = connect_any(&url);
-                // Refused (or reset before the refusal is read, under
-                // load): try again.
+                if let MaybeTlsStream::Plain(stream) = client.get_ref() {
+                    stream
+                        .set_read_timeout(Some(Duration::from_millis(500)))
+                        .unwrap();
+                }
+                // Refused, reset or no greeting in time: try again.
                 if client
                     .read()
                     .ok()
                     .and_then(|m| m.into_text().ok())
                     .is_some_and(|t| t.starts_with("Welcome"))
                 {
-                    idle.push(client);
-                    if idle.len() == 2 {
-                        break;
+                    if let MaybeTlsStream::Plain(stream) = client.get_ref() {
+                        stream.set_read_timeout(None).unwrap();
                     }
+                    idle.push(client);
                 } else {
                     thread::sleep(Duration::from_millis(10));
                 }
             }
+            assert_eq!(idle.len(), 2, "both places taken");
             let mut refused = connect_any(&url);
             refused.send(text(LOGIN)).unwrap();
             let reply = refused.read().unwrap().into_text().unwrap();

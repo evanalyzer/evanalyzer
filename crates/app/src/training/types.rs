@@ -52,6 +52,11 @@ impl TrainingImages {
 pub struct PixelTrainingParams {
     pub channel: i32,
     pub z_stack_handling: ZStackHandling,
+    /// The share of each class's examples held back to check the model
+    /// (whole drawn objects, objects) - 0: none, no check.
+    pub held_back: f32,
+    /// Picks the held-back examples (the same seed, the same ones).
+    pub held_back_seed: u64,
 }
 
 impl Default for PixelTrainingParams {
@@ -59,6 +64,8 @@ impl Default for PixelTrainingParams {
         Self {
             channel: 0,
             z_stack_handling: ZStackHandling::SingleStack,
+            held_back: 0.0,
+            held_back_seed: 0,
         }
     }
 }

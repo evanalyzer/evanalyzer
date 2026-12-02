@@ -51,6 +51,9 @@ pub enum TrainingProgressEvent {
         reason: String,
     },
     Training,
+    /// A classifier is trained and classifies the examples it held back
+    /// (its check) - sent only when it holds some back.
+    Checking,
     /// One MLP training epoch finished. Only ever sent by the `Mlp` backend
     /// (core's `fit_mlp`) — `RandomForest`/`Knn` fit in one blocking
     /// smartcore call with no per-iteration hook to report from, so they
@@ -78,7 +81,29 @@ pub enum TrainingProgressEvent {
     },
     Finished {
         stats: TrainingStats,
+        /// A classifier's check on the examples it held back - `None`
+        /// without held-back examples (nothing held back, a class with a
+        /// single example only) and for the networks (`stats` has theirs).
+        #[serde(default)]
+        check: Option<ClassifierCheck>,
     },
+}
+
+/// A classifier's check on the examples it held back (never trained on):
+/// per class, in the model's class order.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ClassifierCheck {
+    pub classes: Vec<ClassCheck>,
+}
+
+/// One class of a [`ClassifierCheck`]: its held-back samples (pixels or
+/// objects), how many it got right, and the class (index) it took the
+/// others for most often. Scored by the app's `training::scores`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ClassCheck {
+    pub held_back: usize,
+    pub right: usize,
+    pub mistaken_for: Option<usize>,
 }
 
 /// Backend-specific summary reported once, alongside `TrainingProgressEvent::Finished`,
@@ -132,45 +157,6 @@ pub struct HeldBackCount {
     pub matched: usize,
 }
 
-impl HeldBackCount {
-    /// Found and wrongly found in one number, 1 = perfect: the harmonic
-    /// mean of precision (1 when nothing was found) and recall (1 when
-    /// nothing is annotated) - as nn scores the check.
-    pub fn f1(&self) -> f32 {
-        let precision = if self.found == 0 {
-            1.0
-        } else {
-            self.matched as f32 / self.found as f32
-        };
-        let recall = if self.annotated == 0 {
-            1.0
-        } else {
-            self.matched as f32 / self.annotated as f32
-        };
-        if precision + recall == 0.0 {
-            0.0
-        } else {
-            2.0 * precision * recall / (precision + recall)
-        }
-    }
-
-    /// The sets' mean F1, the number that picks the best epoch: sets
-    /// without an annotated object held back left out unless all are. 0
-    /// without sets.
-    pub fn mean_f1(sets: &[HeldBackCount]) -> f32 {
-        let annotated: Vec<&HeldBackCount> = sets.iter().filter(|s| s.annotated > 0).collect();
-        let counted: Vec<&HeldBackCount> = if annotated.is_empty() {
-            sets.iter().collect()
-        } else {
-            annotated
-        };
-        if counted.is_empty() {
-            return 0.0;
-        }
-        counted.iter().map(|s| s.f1()).sum::<f32>() / counted.len() as f32
-    }
-}
-
 /// How a network's training was checked on held-back areas.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum NetworkCheck {
@@ -193,37 +179,4 @@ pub enum NetworkCheck {
     /// the ones chosen automatically) have no annotated object - "find
     /// nothing" would have scored best there. The last model is kept.
     NoAnnotations { images: usize },
-}
-
-#[cfg(test)]
-mod tests {
-    use super::HeldBackCount;
-
-    fn count(annotated: usize, found: usize, matched: usize) -> HeldBackCount {
-        HeldBackCount {
-            annotated,
-            found,
-            matched,
-        }
-    }
-
-    #[test]
-    fn f1_is_one_for_a_perfect_check_and_zero_for_nothing_right() {
-        assert_eq!(count(10, 10, 10).f1(), 1.0);
-        assert_eq!(count(10, 5, 0).f1(), 0.0);
-        assert_eq!(count(0, 0, 0).f1(), 1.0);
-    }
-
-    #[test]
-    fn the_mean_f1_weighs_every_set_the_same_and_skips_sets_without_spots() {
-        assert_eq!(
-            HeldBackCount::mean_f1(&[count(100, 100, 100), count(2, 0, 0)]),
-            0.5
-        );
-        assert_eq!(
-            HeldBackCount::mean_f1(&[count(4, 4, 4), count(0, 0, 0)]),
-            1.0
-        );
-        assert_eq!(HeldBackCount::mean_f1(&[]), 0.0);
-    }
 }

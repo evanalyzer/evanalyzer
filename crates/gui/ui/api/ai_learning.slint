@@ -4,13 +4,7 @@
 // api/ai_learning.slint — the Rust interface of dialogs/ai_learning_dialog.slint: the state Rust
 // sets, the callbacks it answers.
 
-// An image channel the pixel classifier may read (a chip above the
-// feature table).
-export struct ChannelChipSlint {
-    name: string,
-    color: color,
-    selected: bool,
-}
+import { MultiSelectItem } from "../ink/ink.slint";
 
 // A row of the pixel feature table: what it sees × the size columns
 // (`AiLearningState.feature_sizes`). Built and changed by Rust - every
@@ -25,12 +19,29 @@ export struct FeatureGridRowSlint {
     // The row's choices (e.g. "median", "mean"); empty: none.
     options: [string],
     option: int,
+    // Differs from the preset it was started from (blue): the "as is"
+    // box, each size cell.
+    raw_changed: bool,
+    changed: [bool],
+}
+
+// A chip of the features summary: "Blur" and its sizes "1 4 16".
+export struct FeatureChipSlint {
+    name: string,
+    detail: string,
+}
+
+// A row of chips: they wrap like words (Rust lays them out).
+export struct FeatureChipRowSlint {
+    chips: [FeatureChipSlint],
 }
 
 // A checkbox in a list (shape metrics).
 export struct ToggleRowSlint {
     label: string,
     selected: bool,
+    // Differs from the preset (blue).
+    changed: bool,
 }
 
 // A row of the brightness table: a statistic × the channels.
@@ -38,6 +49,8 @@ export struct BrightnessRowSlint {
     label: string,
     hint: string,
     cells: [bool],
+    // Per cell: differs from the preset (blue).
+    changed: [bool],
 }
 
 // One manually-annotated (painted) object available as a training sample.
@@ -55,6 +68,9 @@ export struct TrainingObjectRowSlint {
     // only its use as a training sample is skipped. Persists on the
     // project's `ObjectMetricSettings::exclude_from_training`.
     excluded: bool,
+    // Its area (px²), and whether that is far from the class' others.
+    area: int,
+    unusual: bool,
 }
 
 // One of the project's classification classes, offered as a checkbox for
@@ -70,8 +86,10 @@ export struct ClassSelectionRowSlint {
     name: string,
     selected: bool,
     color: color,
-    // Hand-drawn objects of this class, in all images.
+    // Hand-drawn objects of this class on the training images (the ones
+    // not left out), and their pixels.
     count: int,
+    pixels: int,
 }
 
 export struct AiTrainingSettingsSlint {
@@ -100,6 +118,8 @@ export struct AiTrainingSettingsSlint {
     knn_minkowski_p: int, // order of the Minkowski norm - only shown/used when knn_distance == 2
     knn_search_algorithm: int, // 0 = Linear Search, 1 = Cover Tree
     knn_weight: int, // 0 = Uniform, 1 = Distance-weighted
+    // k-NN itself has no randomness: picks only what is held back.
+    knn_seed: int,
 
     // -- Neural Network (MLP) --
     mlp_hidden_layers: string, // comma-separated node counts, e.g. "64, 32"
@@ -111,9 +131,6 @@ export struct AiTrainingSettingsSlint {
     mlp_seed: int,
 
     // -- Shared training options --
-    // Off for Random Forest (scale-insensitive); should default on for KNN/MLP.
-    normalize_features: bool,
-    balance_classes: bool,
     validation_split: float, // fraction (0..1) held out to report accuracy
 
     // -- Object features --
@@ -137,6 +154,8 @@ export struct DlSetSlint {
     // its marked spots ("812"; Rust) and whether that's too few
     count: string,
     weak: bool,
+    // a class but no marked spot: Train is off (red)
+    empty: bool,
 }
 
 // A set's check on its held-back areas (board B, Rust).
@@ -172,24 +191,46 @@ export struct DeepLearningSlint {
     patience: int,
     seed: int,
     augment: bool,
+    // Custom crop variations (board C4) instead of Recommended: each one
+    // on or off, with its strength - brightness, contrast and zoom in %
+    // (e.g. 20: ×0.83-1.2), noise a standard deviation on the normalised
+    // image (e.g. 0.02).
+    aug_custom: bool,
+    aug_rotate: bool,
+    aug_flip: bool,
+    aug_brightness_on: bool,
+    aug_brightness: int,
+    aug_contrast_on: bool,
+    aug_contrast: int,
+    aug_zoom_on: bool,
+    aug_zoom: int,
+    aug_noise_on: bool,
+    aug_noise: float,
     // how far the reference channel may lie off, px (0: not trained for)
     max_shift: int,
     // train on the GPU (the CPU when there is none)
     gpu: bool,
 }
 
-// A class of the prediction overlay's legend: its name and colour.
-export struct PredictionClassSlint {
+// A bar of the result card: a class's (set's) share right / F1.
+export struct ResultBarSlint {
     name: string,
     color: color,
+    // 0..1
+    value: float,
+    // "0.97"
+    text: string,
+    // the weak one: amber
+    weak: bool,
 }
 
-// An object the object classifier is unsure of (the "Most unsure" list).
-export struct PredictionUnsureSlint {
-    id: string,
-    class: string,
-    color: color,
-    percent: int,
+// A step of a classifier's training (board D1).
+export struct RunStepSlint {
+    label: string,
+    // "4 / 4 images", "epoch 12 / 300"; "" none
+    detail: string,
+    // 0 to come, 1 running, 2 done
+    state: int,
 }
 
 export global AiLearningState {
@@ -220,6 +261,7 @@ export global AiLearningState {
         knn_minkowski_p: 3,
         knn_search_algorithm: 1,
         knn_weight: 1,
+        knn_seed: 1,
         mlp_hidden_layers: "64, 32",
         mlp_activation: 0,
         mlp_max_iterations: 200,
@@ -230,9 +272,7 @@ export global AiLearningState {
         mlp_learning_rate: 0.001,
         mlp_batch_size: 32,
         mlp_seed: 0,
-        normalize_features: true,
         ring_width: 5,
-        balance_classes: true,
         validation_split: 0.2,
     };
 
@@ -251,6 +291,17 @@ export global AiLearningState {
         patience: 20,
         seed: 1,
         augment: true,
+        aug_custom: false,
+        aug_rotate: true,
+        aug_flip: true,
+        aug_brightness_on: true,
+        aug_brightness: 40,
+        aug_contrast_on: false,
+        aug_contrast: 10,
+        aug_zoom_on: false,
+        aug_zoom: 20,
+        aug_noise_on: false,
+        aug_noise: 0.02,
         max_shift: 3,
         gpu: true,
     };
@@ -258,15 +309,16 @@ export global AiLearningState {
     // the tab is shown.
     in property <string> dl_gpu_name: "";
     // The LEARN FROM list (Rust keeps it; rows are edited here, then
-    // `dl_changed`), "3 sets · 2 976 spots", the text under it and a
-    // warning (e.g. one set has far fewer spots; "" none).
+    // `dl_changed`), the text under it and a warning (e.g. one set has
+    // far fewer spots; "" none). Its head count is `learn_count`.
     in-out property <[DlSetSlint]> dl_sets: [];
-    in property <string> dl_sets_summary: "";
     in property <string> dl_objects_text: "";
     in property <string> dl_sets_warning: "";
     // "9 areas on 6 images · 12 spots outside are left out".
     in property <string> dl_area_text: "";
     in property <string> dl_validation_text: "";
+    // The crop variations "Recommended" trains with, in short (FEATURES).
+    in property <[FeatureChipRowSlint]> dl_chips: [];
     // Which images every training uses: the marked ones, or only the image
     // looked at; what they are ("6 training · 2 validation"), a line about
     // them and a warning (empty: none). Rust fills them.
@@ -300,19 +352,108 @@ export global AiLearningState {
     in property <bool> dl_can_stop: false;
     in property <bool> dl_stopping: false;
 
+    // -- The footer and the MODEL section (Rust) --
+    // "Replaces nuclei.evamodel – rename to keep both." while the name in
+    // "Save as" is an existing model file of the tab's kind; "" none.
+    in property <string> name_warning: "";
+    // The classifier file started from (Load a file): its name and what it
+    // is ("50 trees · 2 classes · 10 features on DAPI"). Cleared by "New".
+    in-out property <string> loaded_model_name: "";
+    in-out property <string> loaded_model_summary: "";
+    // The network file fine-tuned: its name and what it is.
+    in property <string> dl_start_name: "";
+    in property <string> dl_start_summary: "";
+
+    // -- The run (boards D1-D9): while a training runs and after it --
+    // 0 the setup, 1 training, 2 trained, 3 stopped by the user (the best
+    // epoch kept), 4 failed.
+    in property <int> run_phase: 0;
+    // The summary card: the name and what trains ("Random forest · 50
+    // trees · 2 classes · 10 features on DAPI").
+    in property <string> run_title: "";
+    in property <string> run_subtitle: "";
+    // A classifier's steps; a network shows the epochs (dl_*) instead.
+    in property <[RunStepSlint]> run_steps: [];
+    // How far (0..1; < 0: no count - fitting), "~4 s left" / "".
+    in property <float> run_fraction: -1;
+    in property <string> run_eta: "";
+    // The pill in the top bar: "epoch 64 / 200 · F1 0.89 · ~6 min".
+    in property <string> pill_text: "";
+    // An amber line in the footer after a cancel ("Training cancelled –
+    // nothing was saved."); cleared by the next change or training.
+    in-out property <string> cancel_note: "";
+    // -- The result card --
+    // "nuclei-pixels is trained" / "is saved", "random forest · 50 trees ·
+    // 698 pixels · 3 s".
+    in property <string> result_title: "";
+    in property <string> result_subtitle: "";
+    // The one big number ("0.95"; "" no check) and what it is.
+    in property <string> result_score: "";
+    in property <string> result_score_text: "";
+    in property <[ResultBarSlint]> result_bars: [];
+    // The weak class (set) and what to do (amber); "" none.
+    in property <string> result_hint: "";
+    // A line under Add to pipeline ("Adds 3 pipelines – one per channel").
+    in property <string> result_note: "";
+    // The saved file.
+    in property <string> result_file: "";
+    // The setup in one line.
+    in property <string> result_setup: "";
+    // -- A failed training (board D7) --
+    in property <string> fail_title: "";
+    in property <string> fail_text: "";
+    in property <string> fail_details: "";
+    // The GPU ran out of memory: one-click fixes - smaller crops (their
+    // size, 0: none smaller) and the CPU.
+    in property <bool> fail_out_of_memory: false;
+    in property <int> fail_smaller_crops: 0;
+    // The training's toast in the window when it ends with the dialog
+    // closed ("nuclei-pixels trained · accuracy 0.95").
+    in-out property <string> done_toast: "";
+    // "Show in folder" of the result.
+    callback show_result_file();
+    // "Change setup and train again" / "Back to setup".
+    callback back_to_setup();
+    // "Fine-tune" of a stopped network: the setup with that file.
+    callback fine_tune_result();
+    // The fixes of D7: smaller crops, the CPU - train again.
+    callback retry_smaller_crops();
+    callback retry_on_cpu();
+
     // -- Features (built by Rust; changed through the callbacks below) --
     // The image channels the pixel classifier reads (several: features of
-    // each). Z-stack handling isn't set here - training uses the project's.
-    in property <[ChannelChipSlint]> pixel_channels: [];
+    // each), in the Channels dropdown: key = the channel's index. Z-stack
+    // handling isn't set here - training uses the project's.
+    in-out property <[MultiSelectItem]> pixel_channels: [];
+    // The dropdown's text: the ticked channels ("DAPI, FITC" or "3 of 8").
+    in property <string> pixel_channels_text: "";
     // The size columns, as headers ("1", "2", ...).
     in property <[string]> feature_sizes: [];
     in property <[FeatureGridRowSlint]> feature_grid: [];
-    // 0 Simple, 1 Recommended, 2 All, -1 none (edited by hand).
+    // 0 Simple, 1 Recommended, 2 All, -1 none (edited by hand: Custom).
     in property <int> pixel_preset: 1;
+    // The preset the table was started from (its changes count against
+    // it, Reset goes back to it) and how many changes.
+    in property <int> pixel_base_preset: 1;
+    in property <int> pixel_changes: 0;
+    // The ticked features in short, above the table.
+    in property <[FeatureChipRowSlint]> pixel_chips: [];
     in property <[ToggleRowSlint]> shape_metrics: [];
     in property <[BrightnessRowSlint]> brightness_rows: [];
     // 0 Shape only, 1 Recommended, 2 All, -1 none.
     in property <int> object_preset: 1;
+    // As `pixel_base_preset` / `pixel_changes` / `pixel_chips`.
+    in property <int> object_base_preset: 1;
+    in property <int> object_changes: 0;
+    in property <[FeatureChipRowSlint]> object_chips: [];
+    // The channels the object classifier measures (a statistic ticked on
+    // it), as `pixel_channels`; a click ticks or unticks its column.
+    in-out property <[MultiSelectItem]> object_channels: [];
+    in property <string> object_channels_text: "";
+    // The Custom tables' heads (board B2): "5 of 14" shape values, "7
+    // values" of brightness (statistics × channels ticked).
+    in property <string> shape_count: "";
+    in property <string> brightness_count: "";
     // A ring feature is ticked: the ring width setting shows.
     in property <bool> ring_in_use: false;
     // "10 × 2 ch = 20", "16" - the features the model gets.
@@ -322,8 +463,16 @@ export global AiLearningState {
     in property <string> channel_legend: "";
 
     // -- What the panel tells about the examples (Rust) --
-    // "This image + 2 more · 94"
-    in property <string> examples_summary: "";
+    // LEARN FROM: "2 classes · 698 px" - red with `learn_problem`
+    // ("1 class with examples") - and a note at the list on what to fix.
+    in property <string> learn_count: "";
+    in property <bool> learn_problem: false;
+    in property <string> learn_note: "";
+    // No examples at all: the list shows how to start.
+    in property <bool> learn_empty: false;
+    // Objects on the images a training learns from, with a class or not
+    // (none: the object classifier has nothing to sort).
+    in property <int> objects_on_images: 0;
     // The footer's hint: 0 not yet (Train off), 1 trains but weak, 2 ready.
     in property <string> readiness_text: "";
     in property <int> readiness_tone: 0;
@@ -332,9 +481,6 @@ export global AiLearningState {
     // Which project classes to train on - see `ClassSelectionRowSlint`'s doc
     // comment. Shared by both pixel- and object-classifier training.
     in-out property <[ClassSelectionRowSlint]> class_selection: [];
-    // The images a training learns from that have hand-drawn objects of a
-    // class.
-    in property <int> annotated-image-count: 0;
     // Project's ObjectClass names, used as the label picker's options for
     // each training object row.
     in property <[string]> class_names: [];
@@ -369,24 +515,6 @@ export global AiLearningState {
     // offers "Add to pipeline".
     in property <bool> can_add_to_pipeline: false;
 
-    // -- The prediction overlay (design canvas "AI Training Dialog", U6):
-    // each pixel in its predicted class's colour, the stronger the more
-    // probable. Changes go to Rust through `prediction_changed`. --
-    in-out property <bool> prediction_on: false;
-    in-out property <float> prediction_opacity: 0.7;
-    in-out property <bool> prediction_background: true;
-    // The class and its probability under the cursor (the pixel info).
-    in-out property <bool> prediction_values: true;
-    // The legend: the classes of the last prediction (Rust).
-    in property <[PredictionClassSlint]> prediction_classes: [];
-    // Why nothing is shown (no pipeline applies the model yet), else "".
-    in property <string> prediction_hint: "";
-    // Of an object classifier: the objects it is least sure of (Rust).
-    in property <[PredictionUnsureSlint]> prediction_unsure: [];
-    callback prediction_changed();
-    // An object of `prediction_unsure` clicked: select it, fly to it.
-    callback prediction_object_clicked(string);
-
     // Fired by the toolbar button, before the dialog is shown, so Rust can
     // refresh class_names/object_metrics/training_images/training_objects
     // from the current project rather than showing stale data from the
@@ -416,6 +544,8 @@ export global AiLearningState {
     callback class_selection_changed();
     callback assign_object_class(int, int); // (training_objects index, class_names index)
     callback toggle_object_excluded(int); // training_objects index
+    // "Show": opens the example's image, pointing at it.
+    callback show_training_object(int); // training_objects index
     // The features come from the tables above (Rust has them).
     callback train_clicked(AiTrainingSettingsSlint, [ClassSelectionRowSlint]);
     // A Deep-Learning choice changed: Rust recounts and says if it's ready.
@@ -429,6 +559,9 @@ export global AiLearningState {
     callback dl_stop_clicked();
     // "Marked for training" / "Only this image" picked.
     callback images_choice_changed();
+    // The "Save as" name changed (typed, or the tab): Rust checks whether
+    // it would replace a model file (`name_warning`).
+    callback model_name_edited(string);
 
     public function trigger_train() {
         train_clicked(root.settings, root.class_selection);

@@ -213,9 +213,7 @@ fn apply_progress_event(event: ProgressEvent, total: &mut usize, failed: &mut us
         | ProgressEvent::ImageStarted { .. }
         | ProgressEvent::TileCompleted { .. }
         | ProgressEvent::WholeImagePhaseCompleted { .. }
-        | ProgressEvent::BreakpointReached { .. }
-        | ProgressEvent::PredictionReached { .. }
-        | ProgressEvent::ObjectPredictionReached { .. } => {}
+        | ProgressEvent::BreakpointReached { .. } => {}
     }
 }
 

@@ -17,6 +17,7 @@ use crate::{AiLearningState, DeepLearningSlint};
 use evanalyzer_app::annotations::ObjectMetricSettingsExt;
 use evanalyzer_app::project::ImageEntryExt;
 use evanalyzer_app::project::ImageListExt;
+use evanalyzer_app::training::HeldBackCountExt;
 use evanalyzer_app::training::{
     ModelDestination, NetworkTrainingRequest, TrainedArtifact, TrainingImages,
 };
@@ -379,42 +380,46 @@ pub(super) fn sets_summary(counts: &DlCounts) -> String {
 }
 
 /// The footer's hint: the text and 0 can't train, 1 trains but weak, 2
-/// ready.
+/// ready. `labels`: each set's name; `gpu`: it trains on a GPU (chosen and
+/// found).
 pub(super) fn readiness(
     counts: &DlCounts,
     dl: &DeepLearningSlint,
     sets: &[DlSet],
+    labels: &[String],
+    gpu: bool,
 ) -> (String, i32) {
+    let not_ready = |why: &str| (format!("Not ready – {why}"), 0);
     let several = sets.len() > 1;
     if sets.is_empty() || sets.iter().any(|s| s.class < 0) {
-        let text = if several {
-            "Choose the class of every set."
+        return not_ready(if several {
+            "choose the class of every set."
         } else {
-            "Choose the spot class to learn."
-        };
-        return (text.into(), 0);
+            "choose the spot class to learn."
+        });
     }
     if counts.training_images == 0 {
-        return (
-            "No image to learn from – mark images for training.".into(),
-            0,
-        );
+        return not_ready("no image to learn from: mark images for training.");
     }
     if counts.spots == 0 {
-        return ("No spots to learn from yet.".into(), 0);
+        return not_ready("no marked spots to learn from yet.");
     }
     if let Some(i) = counts.sets.iter().position(|c| c.spots == 0) {
-        return (format!("Set {} has no spots yet.", i + 1), 0);
+        let name = labels
+            .get(i)
+            .cloned()
+            .unwrap_or_else(|| format!("Set {}", i + 1));
+        return not_ready(&format!("{name} has no marked spots."));
     }
     if dl.start == 1 && dl.start_file.is_empty() {
-        return ("Choose the model file to fine-tune.".into(), 0);
+        return not_ready("choose the model file to fine-tune.");
     }
     if dl.use_reference {
         if sets.iter().any(|s| s.reference < 0) {
-            return ("Choose the reference channel of every set.".into(), 0);
+            return not_ready("choose the reference channel of every set.");
         }
         if sets.iter().any(|s| s.reference == s.channel) {
-            return ("The reference channel must be another channel.".into(), 0);
+            return not_ready("the reference channel must be another channel.");
         }
     }
     let key = |s: &DlSet| {
@@ -426,21 +431,18 @@ pub(super) fn readiness(
     };
     for (i, set) in sets.iter().enumerate() {
         if let Some(j) = sets[..i].iter().position(|other| key(other) == key(set)) {
-            return (format!("Set {} is the same as set {}.", i + 1, j + 1), 0);
+            return not_ready(&format!("set {} is the same as set {}.", i + 1, j + 1));
         }
     }
     if dl.validation == 1 && counts.validation_areas == 0 && counts.validation_images == 0 {
-        return ("No validation areas or images to check on.".into(), 0);
+        return not_ready("no validation areas or images to check on.");
     }
     let areas: Vec<i32> = [dl.area_class, dl.validation_class]
         .into_iter()
         .filter(|&c| c >= 0)
         .collect();
     if (areas.len() == 2 && areas[0] == areas[1]) || sets.iter().any(|s| areas.contains(&s.class)) {
-        return (
-            "Spots, training areas and validation areas need different classes.".into(),
-            0,
-        );
+        return not_ready("spots, training areas and validation areas need different classes.");
     }
     if let Some((i, few)) = counts
         .sets
@@ -456,10 +458,37 @@ pub(super) fn readiness(
         };
         return (
             format!(
-                "Few spots{which} ({few}) – the network may learn little; 100 or more are better."
+                "Ready – but few spots{which} ({few}): the network may learn little; 100 or more are better."
             ),
             1,
         );
+    }
+    // Trains, but slower, or without knowing how well.
+    let unchecked = dl.validation == 2;
+    match (gpu, unchecked) {
+        (false, true) => {
+            return (
+                "Ready – on the CPU (about 3× slower) and without a check: no F1, the last epoch \
+                 is kept."
+                    .into(),
+                1,
+            );
+        }
+        (false, false) => {
+            return (
+                "Ready – on the CPU: about 3× slower than on a GPU, and the computer is busy \
+                 meanwhile."
+                    .into(),
+                1,
+            );
+        }
+        (true, true) => {
+            return (
+                "Ready – without a check: no F1, the last epoch is kept.".into(),
+                1,
+            );
+        }
+        (true, false) => {}
     }
     let used = counts.spots - counts.spots_outside;
     let where_ = if dl.area_class >= 0 && counts.areas > 0 {
@@ -474,6 +503,136 @@ pub(super) fn readiness(
         );
     }
     (format!("Ready – {used} spots {where_}."), 2)
+}
+
+/// LEARN FROM's head and note: "3 sets · 2976 spots", or - a set with a
+/// class but no marked spot - "3 sets · 1 empty" (red) and what to do
+/// about it. `channels`: each set's spot channel name.
+pub(super) fn learn_head(
+    counts: &DlCounts,
+    sets: &[DlSet],
+    labels: &[String],
+    channels: &[String],
+) -> (String, bool, String) {
+    let empty: Vec<usize> = counts
+        .sets
+        .iter()
+        .enumerate()
+        .filter(|&(i, c)| c.spots == 0 && sets.get(i).is_some_and(|s| s.class >= 0))
+        .map(|(i, _)| i)
+        .collect();
+    let Some(&first) = empty.first() else {
+        return (sets_summary(counts), false, String::new());
+    };
+    let name = labels.get(first).cloned().unwrap_or_default();
+    let channel = channels.get(first).cloned().unwrap_or_default();
+    (
+        format!(
+            "{} · {} empty",
+            plural(sets.len(), "set", "sets"),
+            empty.len()
+        ),
+        true,
+        format!(
+            "{name} has no marked spots on {channel}. Mark some with the Spot tool (X), or remove \
+             the set."
+        ),
+    )
+}
+
+/// A strength in % as a factor range: 20 → ×0.83-1.2 (a halving as likely
+/// as a doubling).
+fn percent_range(percent: i32) -> (f32, f32) {
+    let high = 1.0 + percent.max(0) as f32 / 100.0;
+    (1.0 / high, high)
+}
+
+/// The crop variations the tab's choice trains with: none (Off), the
+/// training's own (Recommended - exactly as before Custom existed), or each
+/// as set (Custom). The reference shift in every case.
+pub(super) fn augmentation_of(dl: &DeepLearningSlint) -> AugmentationSettings {
+    let max_channel_shift = dl.max_shift.max(0) as usize;
+    if !dl.augment {
+        return AugmentationSettings {
+            rotate: false,
+            flip: false,
+            brightness_low: 1.0,
+            brightness_high: 1.0,
+            max_channel_shift,
+            ..AugmentationSettings::default()
+        };
+    }
+    if !dl.aug_custom {
+        return AugmentationSettings {
+            max_channel_shift,
+            ..AugmentationSettings::default()
+        };
+    }
+    let (brightness_low, brightness_high) = if dl.aug_brightness_on {
+        percent_range(dl.aug_brightness)
+    } else {
+        (1.0, 1.0)
+    };
+    let strength = |on: bool, percent: i32| {
+        if on {
+            percent.max(0) as f32 / 100.0
+        } else {
+            0.0
+        }
+    };
+    AugmentationSettings {
+        rotate: dl.aug_rotate,
+        flip: dl.aug_flip,
+        brightness_low,
+        brightness_high,
+        max_channel_shift,
+        zoom: strength(dl.aug_zoom_on, dl.aug_zoom),
+        contrast: strength(dl.aug_contrast_on, dl.aug_contrast),
+        noise: if dl.aug_noise_on {
+            dl.aug_noise.max(0.0)
+        } else {
+            0.0
+        },
+    }
+}
+
+/// The crop variations it trains with, in short: the chips under FEATURES
+/// (the reference shift only with a reference channel).
+pub(super) fn augment_chips(dl: &DeepLearningSlint) -> Vec<(String, String)> {
+    let a = augmentation_of(dl);
+    let mut chips = Vec::new();
+    if a.rotate {
+        chips.push(("Rotate".to_string(), "90°".to_string()));
+    }
+    if a.flip {
+        chips.push(("Mirror".to_string(), String::new()));
+    }
+    if a.brightness_low != 1.0 || a.brightness_high != 1.0 {
+        chips.push((
+            "Brightness".to_string(),
+            if dl.aug_custom {
+                format!("±{} %", dl.aug_brightness)
+            } else {
+                format!("×{}–{}", a.brightness_low, a.brightness_high)
+            },
+        ));
+    }
+    if a.contrast > 0.0 {
+        chips.push(("Contrast".to_string(), format!("±{} %", dl.aug_contrast)));
+    }
+    if a.zoom > 0.0 {
+        chips.push(("Zoom".to_string(), format!("±{} %", dl.aug_zoom)));
+    }
+    if a.noise > 0.0 {
+        chips.push(("Noise".to_string(), format!("σ {}", a.noise)));
+    }
+    if dl.use_reference && a.max_channel_shift > 0 {
+        chips.push((
+            "Reference shift".to_string(),
+            format!("≤ {} px", a.max_channel_shift),
+        ));
+    }
+    chips
 }
 
 /// The tab's choices as the training's settings; `classes`: the project's
@@ -524,20 +683,7 @@ pub(super) fn settings_of(
         training: NetworkTrainingSettings {
             epochs: dl.epochs.max(1) as usize,
             patch_size: dl.patch_size.max(32) as usize,
-            augmentation: if dl.augment {
-                AugmentationSettings {
-                    max_channel_shift: dl.max_shift.max(0) as usize,
-                    ..AugmentationSettings::default()
-                }
-            } else {
-                AugmentationSettings {
-                    rotate: false,
-                    flip: false,
-                    brightness_low: 1.0,
-                    brightness_high: 1.0,
-                    max_channel_shift: dl.max_shift.max(0) as usize,
-                }
-            },
+            augmentation: augmentation_of(dl),
             validation: match dl.validation {
                 1 => ValidationSettings::Areas,
                 2 => ValidationSettings::Off,
@@ -557,13 +703,6 @@ pub(super) fn settings_of(
     }
 }
 
-/// The result line of a network's training.
-pub(super) fn result_line(stats: Option<&TrainingStats>) -> String {
-    stats
-        .map(evanalyzer_app::training::describe_training_stats)
-        .unwrap_or_default()
-}
-
 /// A new LEARN FROM row: no class yet, on `channel`.
 fn new_set_row(channel: i32) -> crate::DlSetSlint {
     crate::DlSetSlint {
@@ -572,6 +711,7 @@ fn new_set_row(channel: i32) -> crate::DlSetSlint {
         reference: -1,
         count: "".into(),
         weak: false,
+        empty: false,
     }
 }
 
@@ -763,6 +903,8 @@ impl AiLearningController {
     fn stop_training(self: &Arc<Self>) {
         if let Some(stop) = self.training_stop.lock().unwrap().as_ref() {
             stop.cancel();
+            self.stop_requested
+                .store(true, std::sync::atomic::Ordering::Relaxed);
         }
         if let Some(ui) = self.ui.upgrade() {
             ui.global::<AiLearningState>().set_dl_stopping(true);
@@ -773,6 +915,7 @@ impl AiLearningController {
     pub(super) fn attach_deep_learning_callbacks(self: &Arc<Self>, ui: &crate::AppWindow) {
         let manager = self.clone();
         ui.global::<AiLearningState>().on_dl_changed(move || {
+            manager.clear_cancel_note();
             manager.sync_deep_learning_to_slint();
         });
         let manager = self.clone();
@@ -842,6 +985,35 @@ impl AiLearningController {
         });
     }
 
+    /// What the network file `path` is, in one line, from its header (the
+    /// model card of an AI step): "SpotNet · its description"; why not,
+    /// when it can't be read or is no SpotNet.
+    fn network_file_summary(&self, path: &std::path::Path) -> String {
+        use evanalyzer_app::ai::model_file::{self, ModelFileNote, ModelKind};
+        let backend = self.app_state.backend();
+        let files = backend.files();
+        let read = |len: usize| files.read_file_start(path, len).map_err(|e| e.to_string());
+        let start =
+            read(model_file::FIRST_READ).and_then(|start| match model_file::header_size(&start) {
+                Ok(size) if size > start.len() && start.len() == model_file::FIRST_READ => {
+                    read(size)
+                }
+                _ => Ok(start),
+            });
+        match model_file::model_file_note(
+            ModelKind::SpotNet,
+            path,
+            start.as_deref().map_err(Clone::clone),
+        ) {
+            ModelFileNote::Fits(card) => [card.kind.to_string(), card.description, card.details]
+                .into_iter()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · "),
+            ModelFileNote::WrongKind(problem) | ModelFileNote::Unusable(problem) => problem.message,
+        }
+    }
+
     /// The model file a fine-tuning starts from.
     fn browse_start_model(self: &Arc<Self>) {
         let request = crate::FileRequest::open_file("Fine-tune a model file")
@@ -857,7 +1029,26 @@ impl AiLearningController {
             let state = ui.global::<AiLearningState>();
             let mut dl = state.get_dl();
             dl.start_file = path.display().to_string().into();
+            dl.start = 1;
             state.set_dl(dl);
+            state.set_dl_start_name(
+                path.file_name()
+                    .map(|f| f.to_string_lossy().to_string())
+                    .unwrap_or_default()
+                    .into(),
+            );
+            state.set_dl_start_summary(this.network_file_summary(&path).into());
+            // Saved under a new name, so the file fine-tuned stays.
+            let stem = path
+                .file_stem()
+                .map(|f| f.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let mut settings = state.get_settings();
+            if settings.model_name.trim().is_empty() || settings.model_name.trim() == stem {
+                settings.model_name = format!("{stem}-v2").into();
+                state.set_settings(settings);
+            }
+            this.refresh_name_warning();
             this.sync_deep_learning_to_slint();
         });
     }
@@ -927,16 +1118,36 @@ impl AiLearningController {
                     c.spots.to_string().into()
                 };
                 let weak = row.class >= 0 && (c.used() < FEW_SPOTS || small == Some(i));
-                if row.count != text || row.weak != weak {
+                let empty = row.class >= 0 && c.spots == 0;
+                if row.count != text || row.weak != weak || row.empty != empty {
                     row.count = text;
                     row.weak = weak;
+                    row.empty = empty;
                     rows.set_row_data(i, row);
                 }
             }
             state.set_images_warning(empty_warning(&counts).into());
             let (objects, area, validation) = texts(&counts, &dl, &sets);
-            let (ready, tone) = readiness(&counts, &dl, &sets);
-            state.set_dl_sets_summary(sets_summary(&counts).into());
+            let gpu = dl.gpu && !state.get_dl_gpu_name().is_empty();
+            let (ready, tone) = readiness(&counts, &dl, &sets, &labels, gpu);
+            let channel_names = state.get_channel_names();
+            let set_channels: Vec<String> = sets
+                .iter()
+                .map(|s| {
+                    channel_names
+                        .row_data(s.channel.max(0) as usize)
+                        .map(|c| c.to_string())
+                        .unwrap_or_default()
+                })
+                .collect();
+            let (count_text, problem, note) = learn_head(&counts, &sets, &labels, &set_channels);
+            state.set_learn_count(count_text.into());
+            state.set_learn_problem(problem);
+            state.set_learn_note(note.into());
+            state.set_learn_empty(false);
+            state.set_dl_chips(ModelRc::new(VecModel::from(super::chip_row_models(
+                &augment_chips(&dl),
+            ))));
             state.set_dl_sets_warning(sets_warning(&counts, &sets, &labels).into());
             state.set_dl_objects_text(objects.into());
             state.set_dl_area_text(area.into());
@@ -1032,12 +1243,48 @@ impl AiLearningController {
         };
         info!("Starting network training ('{model_name}')");
         self.set_can_add_to_pipeline(false);
-        self.set_training_status("Training started...", false);
+        self.set_training_status("", false);
+        self.clear_cancel_note();
         self.set_training_in_progress(true);
+        self.stop_requested
+            .store(false, std::sync::atomic::Ordering::Relaxed);
         *self.training_cancel_flag.lock().unwrap() = Some(training.cancel_handle());
         *self.training_stop.lock().unwrap() = training.stop_handle();
         *self.last_network.lock().unwrap() = None;
         self.reset_progress(training.stop_handle().is_some());
+        // The summary card: "SpotNet · new model · 3 sets (CY5, CY7, FITC) · GPU".
+        let set_channels: Vec<String> = named
+            .iter()
+            .map(|(label, _)| label.rsplit(" · ").next().unwrap_or_default().to_string())
+            .collect();
+        let subtitle = format!(
+            "SpotNet · {} · {} ({}) · {}",
+            if dl.start == 1 {
+                "fine-tuned"
+            } else {
+                "new model"
+            },
+            plural(sets.len(), "set", "sets"),
+            set_channels.join(", "),
+            if dl.gpu { "GPU" } else { "CPU" }
+        );
+        let setup = format!(
+            "SpotNet · {} · {} epochs · crops {} px · {}",
+            plural(sets.len(), "set", "sets"),
+            dl.epochs,
+            dl.patch_size,
+            if dl.gpu { "GPU" } else { "CPU" }
+        );
+        let crop = dl.patch_size;
+        let start = std::time::Instant::now();
+        self.show_run(super::run::RunView {
+            phase: 1,
+            title: model_name.clone(),
+            subtitle: subtitle.clone(),
+            fraction: 0.0,
+            pill: "starting".into(),
+            ..Default::default()
+        });
         let trained = TrainedSpotNet {
             model: PathBuf::new(),
             sets: sets
@@ -1058,8 +1305,11 @@ impl AiLearningController {
         crate::helper::ui_thread::spawn(move || {
             let mut stats = None;
             let mut points: Vec<EpochPoint> = Vec::new();
+            // The best epoch's check so far (its mean F1 picks it).
+            let mut best: Option<(usize, f32)> = None;
+            let mut last_epoch = 0;
             for event in training.events() {
-                if let TrainingProgressEvent::Finished { stats: s } = event {
+                if let TrainingProgressEvent::Finished { stats: s, .. } = event {
                     if let TrainingStats::Network {
                         check: evanalyzer_cfg::core_types::NetworkCheck::Scored { sets, .. },
                         ..
@@ -1079,77 +1329,137 @@ impl AiLearningController {
                     held_back_sets,
                 } = &event
                 {
+                    last_epoch = epoch + 1;
                     points.push(EpochPoint {
                         train: *train_loss,
                         held_back: *val_loss,
                     });
                     manager.push_progress(*epoch, *total_epochs, &points, *held_back);
-                    manager.push_set_scores(held_back_sets, &named, false);
+                    let score = if held_back_sets.is_empty() {
+                        held_back.map(|h| h.f1())
+                    } else {
+                        Some(HeldBackCount::mean_f1(held_back_sets))
+                    };
+                    if let Some(score) = score
+                        && best.is_none_or(|(_, b)| score > b)
+                    {
+                        best = Some((epoch + 1, score));
+                        manager.push_set_scores(held_back_sets, &named, false);
+                    }
+                    let done = epoch + 1;
+                    let left = if done < *total_epochs {
+                        let per = start.elapsed().as_secs_f64() / done as f64;
+                        format!(
+                            "~{} left",
+                            super::run::duration_text(std::time::Duration::from_secs_f64(
+                                per * (*total_epochs - done) as f64
+                            ))
+                        )
+                    } else {
+                        String::new()
+                    };
+                    let mut pill = format!("epoch {done} / {total_epochs}");
+                    if let Some((_, b)) = best {
+                        pill.push_str(&format!(" · F1 {b:.2}"));
+                    }
+                    if !left.is_empty() {
+                        pill.push_str(&format!(" · {}", left.trim_end_matches(" left")));
+                    }
+                    manager.show_run(super::run::RunView {
+                        phase: 1,
+                        title: model_name.clone(),
+                        subtitle: subtitle.clone(),
+                        fraction: done as f32 / (*total_epochs).max(1) as f32,
+                        eta: match best {
+                            Some((e, _)) if left.is_empty() => format!("best: epoch {e}"),
+                            Some((e, _)) => format!("{left} · best: epoch {e}"),
+                            None => left,
+                        },
+                        pill,
+                        ..Default::default()
+                    });
                 }
                 if let Some(line) = super::describe_training_progress(&event) {
-                    manager.set_training_status(&line, false);
+                    log::debug!("{line}");
                 }
             }
             *manager.training_stop.lock().unwrap() = None;
-            let (message, is_error) = match training.wait() {
-                Ok(network) => {
-                    let line = result_line(stats.as_ref());
-                    match network.save(
-                        manager.app_state.backend().files(),
-                        &project_dir,
-                        &model_name,
-                    ) {
-                        Ok(path) => {
-                            info!("Network training completed: {}", path.display());
-                            manager.app_state.model_saved();
-                            let used = evanalyzer_app::ai::learning::model_is_used(
-                                &manager.app_state.get_project().settings,
-                                &path,
-                            );
-                            *manager.last_network.lock().unwrap() = Some(TrainedSpotNet {
-                                model: path.clone(),
-                                ..trained
-                            });
-                            manager.set_can_add_to_pipeline(!used);
-                            (
-                                format!(
-                                    "Training complete. {line} Model saved to {}.{}",
-                                    path.display(),
-                                    if used {
-                                        " The preview shows it with auto preview on."
-                                    } else {
-                                        " No pipeline uses it yet - \"Add to pipeline\" adds one \
-                                         per set with the step \"AI SpotNet Spot Detection\"."
-                                    }
-                                ),
-                                false,
-                            )
+            let stopped = manager
+                .stop_requested
+                .swap(false, std::sync::atomic::Ordering::Relaxed);
+            match training.wait() {
+                Ok(network) => match network.save(
+                    manager.app_state.backend().files(),
+                    &project_dir,
+                    &model_name,
+                ) {
+                    Ok(path) => {
+                        info!("Network training completed: {}", path.display());
+                        manager.app_state.model_saved();
+                        let used = evanalyzer_app::ai::learning::model_is_used(
+                            &manager.app_state.get_project().settings,
+                            &path,
+                        );
+                        *manager.last_network.lock().unwrap() = Some(TrainedSpotNet {
+                            model: path.clone(),
+                            ..trained
+                        });
+                        manager.set_can_add_to_pipeline(!used);
+                        let mut view = super::run::network_result(
+                            &model_name,
+                            stats.as_ref(),
+                            &named,
+                            stopped,
+                            start.elapsed(),
+                        );
+                        view.file = path.to_string_lossy().to_string();
+                        view.setup = setup.clone();
+                        if used {
+                            view.note = "A pipeline already uses it – the preview shows it.".into();
                         }
-                        Err(e) => {
-                            warn!("Failed to save the trained network: {e}");
-                            (
-                                format!("Training completed ({line}), but saving failed: {e}"),
-                                true,
-                            )
-                        }
+                        let toast = if view.score.is_empty() {
+                            format!("{model_name} trained")
+                        } else {
+                            format!("{model_name} trained · F1 {}", view.score)
+                        };
+                        manager.show_run(view);
+                        manager.toast_if_closed(toast);
                     }
+                    Err(e) => {
+                        warn!("Failed to save the trained network: {e}");
+                        manager.show_run(super::run::failed(
+                            &format!("It trained, but saving failed: {e}"),
+                            crop,
+                            true,
+                        ));
+                    }
+                },
+                Err(InternalErrors::Cancelled) => {
+                    manager.cancelled(&if last_epoch > 0 {
+                        format!(
+                            "Training cancelled at epoch {last_epoch} – nothing was saved. The setup is as you left it."
+                        )
+                    } else {
+                        "Training cancelled – nothing was saved. The setup is as you left it."
+                            .to_string()
+                    });
                 }
-                Err(InternalErrors::Cancelled) => ("Training cancelled.".to_string(), false),
                 Err(e) => {
                     warn!("Network training failed: {e}");
-                    (format!("Training failed: {e}"), true)
+                    let mut view = super::run::failed(&e.to_string(), crop, true);
+                    if view.out_of_memory && last_epoch == 0 {
+                        view.fail_text = view.fail_text.replacen(
+                            "The GPU ran out of memory",
+                            "The GPU ran out of memory in epoch 1",
+                            1,
+                        );
+                    }
+                    manager.show_run(view);
                 }
-            };
-            // A network trained without a check: shown, but as a warning.
-            let unchecked = matches!(
-                stats,
-                Some(TrainingStats::Network {
-                    check: evanalyzer_cfg::core_types::NetworkCheck::NoAnnotations { .. },
-                    ..
-                })
-            );
-            manager.set_training_status_marked(&message, is_error, unchecked && !is_error);
+            }
             manager.set_training_in_progress(false);
+            // The model file exists now: training again would replace it.
+            manager.refresh_name_warning();
         });
     }
 }
@@ -1218,9 +1528,64 @@ mod tests {
             patience: 20,
             seed: 1,
             augment: true,
+            aug_custom: false,
+            aug_rotate: true,
+            aug_flip: true,
+            aug_brightness_on: true,
+            aug_brightness: 40,
+            aug_contrast_on: false,
+            aug_contrast: 10,
+            aug_zoom_on: false,
+            aug_zoom: 20,
+            aug_noise_on: false,
+            aug_noise: 0.02,
             max_shift: 3,
             gpu: true,
         }
+    }
+
+    #[test]
+    fn recommended_trains_as_before_and_custom_as_set() {
+        let recommended = augmentation_of(&dl());
+        assert_eq!(
+            recommended,
+            AugmentationSettings {
+                max_channel_shift: 3,
+                ..AugmentationSettings::default()
+            }
+        );
+        let mut off = dl();
+        off.augment = false;
+        let none = augmentation_of(&off);
+        assert!(!none.rotate && !none.flip && none.brightness_low == 1.0 && none.zoom == 0.0);
+        let mut custom = dl();
+        custom.aug_custom = true;
+        custom.aug_flip = false;
+        custom.aug_brightness = 20;
+        custom.aug_zoom_on = true;
+        custom.aug_noise_on = true;
+        let set = augmentation_of(&custom);
+        assert!(set.rotate && !set.flip);
+        assert!(
+            (set.brightness_high - 1.2).abs() < 1e-6
+                && (set.brightness_low - 1.0 / 1.2).abs() < 1e-6
+        );
+        assert!((set.zoom - 0.2).abs() < 1e-6);
+        assert_eq!(set.contrast, 0.0, "contrast stays off");
+        assert!((set.noise - 0.02).abs() < 1e-6);
+        let chips: Vec<String> = augment_chips(&custom)
+            .into_iter()
+            .map(|(n, d)| format!("{n} {d}").trim().to_string())
+            .collect();
+        assert_eq!(
+            chips,
+            [
+                "Rotate 90°",
+                "Brightness ±20 %",
+                "Zoom ±20 %",
+                "Noise σ 0.02"
+            ]
+        );
     }
 
     /// One set: class 0 (SPOT) on channel 0.
@@ -1372,18 +1737,20 @@ mod tests {
         let mut checked = dl();
         checked.validation = 1; // only drawn areas / validation images
         assert_ne!(
-            readiness(&counts, &checked, &one()).0,
-            "No validation areas or images to check on.",
+            readiness(&counts, &checked, &one(), &[], true).0,
+            "Not ready – no validation areas or images to check on.",
             "a validation image is one"
         );
         assert_eq!(
             readiness(
                 &count(&project, &[Some(SPOT)], Some(AREA), None, None),
                 &dl(),
-                &one()
+                &one(),
+                &[],
+                true
             )
             .0,
-            "No image to learn from – mark images for training."
+            "Not ready – no image to learn from: mark images for training."
         );
     }
 
@@ -1464,23 +1831,27 @@ mod tests {
     fn the_footer_says_when_it_can_train() {
         let ready = counted(&[spots(150)]);
         assert_eq!(
-            readiness(&ready, &dl(), &one()),
+            readiness(&ready, &dl(), &one(), &[], true),
             ("Ready – 150 spots in 4 areas.".into(), 2)
         );
         let few = counted(&[spots(8)]);
-        assert_eq!(readiness(&few, &dl(), &one()).1, 1);
+        assert_eq!(readiness(&few, &dl(), &one(), &[], true).1, 1);
         let unset = [DlSet {
             class: -1,
             ..one()[0]
         }];
-        assert_eq!(readiness(&ready, &dl(), &unset).1, 0);
+        assert_eq!(readiness(&ready, &dl(), &unset, &[], true).1, 0);
         let mut fine_tune = dl();
         fine_tune.start = 1;
-        assert_eq!(readiness(&ready, &fine_tune, &one()).1, 0, "no file chosen");
+        assert_eq!(
+            readiness(&ready, &fine_tune, &one(), &[], true).1,
+            0,
+            "no file chosen"
+        );
         let mut same = dl();
         same.area_class = 0;
         assert_eq!(
-            readiness(&ready, &same, &one()).1,
+            readiness(&ready, &same, &one(), &[], true).1,
             0,
             "the spot class as area class"
         );
@@ -1491,16 +1862,16 @@ mod tests {
             ..one()[0]
         }];
         assert_eq!(
-            readiness(&ready, &reference, &on_itself).1,
+            readiness(&ready, &reference, &on_itself, &[], true).1,
             0,
             "the spot channel as reference"
         );
         assert_eq!(
-            readiness(&ready, &reference, &one()).0,
-            "Choose the reference channel of every set."
+            readiness(&ready, &reference, &one(), &[], true).0,
+            "Not ready – choose the reference channel of every set."
         );
         assert_eq!(
-            readiness(&DlCounts::default(), &dl(), &one()).1,
+            readiness(&DlCounts::default(), &dl(), &one(), &[], true).1,
             0,
             "no image"
         );
@@ -1510,9 +1881,62 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            readiness(&no_spots, &dl(), &one()).0,
-            "No spots to learn from yet."
+            readiness(&no_spots, &dl(), &one(), &[], true).0,
+            "Not ready – no marked spots to learn from yet."
         );
+    }
+
+    #[test]
+    fn an_empty_set_is_red_with_what_to_do() {
+        let sets = [
+            DlSet {
+                class: 1,
+                channel: 0,
+                reference: -1,
+            },
+            DlSet {
+                class: 2,
+                channel: 1,
+                reference: -1,
+            },
+        ];
+        let labels = ["Spots CY5".to_string(), "Spots CY7".to_string()];
+        let channels = ["CY5".to_string(), "CY7".to_string()];
+        let empty = counted(&[spots(812), spots(0)]);
+        let (count, problem, note) = learn_head(&empty, &sets, &labels, &channels);
+        assert_eq!(count, "2 sets · 1 empty");
+        assert!(problem);
+        assert!(
+            note.starts_with("Spots CY7 has no marked spots on CY7."),
+            "{note}"
+        );
+        assert_eq!(
+            readiness(&empty, &dl(), &sets, &labels, true).0,
+            "Not ready – Spots CY7 has no marked spots."
+        );
+        let full = counted(&[spots(812), spots(204)]);
+        let (count, problem, note) = learn_head(&full, &sets, &labels, &channels);
+        assert_eq!(
+            (count.as_str(), problem, note.as_str()),
+            ("2 sets · 1016 spots", false, "")
+        );
+    }
+
+    #[test]
+    fn the_cpu_and_no_check_are_warned_of() {
+        let ready = counted(&[spots(500)]);
+        let (text, tone) = readiness(&ready, &dl(), &one(), &[], false);
+        assert_eq!(tone, 1);
+        assert!(text.starts_with("Ready – on the CPU"), "{text}");
+        let mut unchecked = dl();
+        unchecked.validation = 2;
+        let (text, tone) = readiness(&ready, &unchecked, &one(), &[], true);
+        assert_eq!(
+            (text.as_str(), tone),
+            ("Ready – without a check: no F1, the last epoch is kept.", 1)
+        );
+        let (text, _) = readiness(&ready, &unchecked, &one(), &[], false);
+        assert!(text.contains("CPU") && text.contains("no F1"), "{text}");
     }
 
     #[test]
@@ -1529,29 +1953,29 @@ mod tests {
         };
         let ready = counted(&[spots(150), spots(60)]);
         assert_eq!(
-            readiness(&ready, &dl(), &[a, b]),
+            readiness(&ready, &dl(), &[a, b], &[], true),
             ("Ready – 210 spots of 2 sets in 4 areas.".into(), 2)
         );
         let empty = counted(&[spots(150), spots(0)]);
         assert_eq!(
-            readiness(&empty, &dl(), &[a, b]).0,
-            "Set 2 has no spots yet."
+            readiness(&empty, &dl(), &[a, b], &[], true).0,
+            "Not ready – Set 2 has no marked spots."
         );
         let few = counted(&[spots(150), spots(8)]);
         assert!(
-            readiness(&few, &dl(), &[a, b])
+            readiness(&few, &dl(), &[a, b], &[], true)
                 .0
-                .starts_with("Few spots in set 2 (8)"),
+                .starts_with("Ready – but few spots in set 2 (8)"),
             "{:?}",
-            readiness(&few, &dl(), &[a, b])
+            readiness(&few, &dl(), &[a, b], &[], true)
         );
         assert_eq!(
-            readiness(&ready, &dl(), &[a, a]).0,
-            "Set 2 is the same as set 1."
+            readiness(&ready, &dl(), &[a, a], &[], true).0,
+            "Not ready – set 2 is the same as set 1."
         );
         // The same class on another channel is another set.
         let a_on_1 = DlSet { channel: 1, ..a };
-        assert_eq!(readiness(&ready, &dl(), &[a, a_on_1]).1, 2);
+        assert_eq!(readiness(&ready, &dl(), &[a, a_on_1], &[], true).1, 2);
     }
 
     #[test]

@@ -1,0 +1,346 @@
+// Copyright 2026 Joachim Danmayr.
+// Licensed under the PolyForm Noncommercial License 1.0.0.
+
+// dialogs/ai_learning/skeleton.slint — the parts every tab of the training
+// dialog is built from, so the three tabs can't drift apart (design canvas
+// "AI Training Dialog", page "Hi-fi spec"): one order on every tab,
+// 1 MODEL · 2 IMAGES · 3 LEARN FROM · 4 FEATURES · 5 SETTINGS (folded),
+// then the footer (status, Save as, Train).
+
+import { InkButton, InkButtonKind, InkBanner, InkCaption, InkIcons, InkInfoButton, InkSegmented, InkSelect, InkTextField, InkTone } from "../../ink/ink.slint";
+import { Ink } from "../../ink/palette.slint";
+
+// A form row's label: as wide on every tab, so the fields line up.
+export component TrainLabel inherits Text {
+    width: 104px;
+    font-size: Ink.fs-secondary;
+    color: Ink.text-dim;
+    vertical-alignment: center;
+}
+
+// A section's number: a dark disc.
+component TrainBadge inherits Rectangle {
+    in property <int> number;
+    width: 18px;
+    height: 18px;
+    disc := Rectangle {
+        border-radius: 9px;
+        background: Ink.primary;
+        Text {
+            text: root.number;
+            font-size: 11px;
+            font-weight: 600;
+            color: Ink.on-primary;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// A section's head: its number, the caption, ⓘ (what the section is for),
+// and on the right a count ("2 classes · 698 px"; red with `problem`) or a
+// link ("Show in the list"). The full-width line above it is the
+// dialog's (`InkDivider`), so the head lines up with the content.
+export component TrainSectionHead inherits Rectangle {
+    in property <int> number;
+    in property <string> title;
+    in property <string> info;
+    in property <string> count;
+    // The count says why Train is off (e.g. "1 class with examples").
+    in property <bool> problem: false;
+    in property <string> link;
+    callback link-clicked;
+
+    height: 22px;
+    HorizontalLayout {
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            TrainBadge {
+                number: root.number;
+            }
+        }
+        InkCaption {
+            text: root.title;
+        }
+        if root.info != "": InkInfoButton {
+            title: root.title;
+            text: root.info;
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        if root.count != "": Text {
+            text: root.count;
+            font-size: Ink.fs-secondary;
+            font-weight: root.problem ? 600 : 400;
+            color: root.problem ? Ink.err : Ink.text-mute;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.link != "": Text {
+            text: root.link;
+            font-size: Ink.fs-secondary;
+            color: link-ta.has-hover ? Ink.text : Ink.focus;
+            vertical-alignment: center;
+            accessible-role: button;
+            accessible-label: root.link;
+            accessible-action-default => {
+                root.link-clicked();
+            }
+            link-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.link-clicked();
+                }
+            }
+        }
+    }
+}
+
+// Section 5: folded by default, the settings in one line on the right; a
+// click opens them. Lines above and below run across the whole dialog.
+export component TrainSettingsHead inherits Rectangle {
+    in property <string> summary;
+    in-out property <bool> open: false;
+
+    height: 54px;
+    accessible-role: button;
+    accessible-label: "Settings";
+    accessible-value: root.summary;
+    accessible-expandable: true;
+    accessible-expanded: root.open;
+    accessible-action-default => {
+        root.open = !root.open;
+    }
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: Ink.border;
+    }
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Ink.border;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.open = !root.open;
+        }
+    }
+    HorizontalLayout {
+        padding-left: 20px;
+        padding-right: 20px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            TrainBadge {
+                number: 5;
+            }
+        }
+        InkCaption {
+            text: "SETTINGS";
+        }
+        Image {
+            source: root.open ? InkIcons.caret-down : InkIcons.caret-right;
+            width: 9px;
+            colorize: Ink.text-mute;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.summary;
+            font-size: Ink.fs-secondary;
+            color: root.open ? Ink.text-mute : (ta.has-hover ? Ink.focus : Ink.text);
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+// Section 1 on every tab: what learns (Type / Network), and where it
+// starts - new, or a model file (its card, Change). Started from a file,
+// the type is the file's and can't be changed here.
+export component TrainModelBlock inherits VerticalLayout {
+    in property <string> type-label: "Type";
+    in property <[string]> types;
+    // A line per type, what it is good for (the open list).
+    in property <[string]> type-details;
+    in property <int> type-index;
+    in property <bool> type-locked: false;
+    // "Load a file" (classifiers) / "Fine-tune a file" (networks).
+    in property <string> file-choice: "Load a file";
+    // 0 new, 1 from `file-name`.
+    in property <int> start-index;
+    in property <string> file-name;
+    in property <string> file-summary;
+    in property <bool> enabled: true;
+    callback type-picked(int);
+    callback start-picked(int);
+    callback change-file();
+
+    spacing: 8px;
+    HorizontalLayout {
+        spacing: 10px;
+        TrainLabel {
+            text: root.type-label;
+        }
+        InkSelect {
+            label: root.type-label;
+            model: root.types;
+            details: root.type-details;
+            selected: root.type-index;
+            note: root.type-locked ? "from the file" : "";
+            enabled: root.enabled && !root.type-locked;
+            picked(i) => {
+                root.type-picked(i);
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        TrainLabel {
+            text: "Start from";
+        }
+        InkSegmented {
+            label: "Start from";
+            model: ["New", root.file-choice];
+            equal: true;
+            selected: root.start-index;
+            enabled: root.enabled;
+            picked(i) => {
+                root.start-picked(i);
+            }
+        }
+    }
+    if root.start-index == 1 && root.file-name != "": Rectangle {
+        height: card.preferred-height;
+        face := Rectangle {
+            border-width: 1px;
+            border-color: Ink.border;
+            border-radius: Ink.radius-md;
+            background: Ink.raised;
+        }
+        card := HorizontalLayout {
+            padding-top: 8px;
+            padding-bottom: 8px;
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 10px;
+            Image {
+                source: InkIcons.note;
+                width: 16px;
+                colorize: Ink.text-dim;
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 1px;
+                Text {
+                    text: root.file-name;
+                    font-size: Ink.fs-body;
+                    font-weight: 600;
+                    color: Ink.text;
+                    overflow: elide;
+                }
+                if root.file-summary != "": Text {
+                    text: root.file-summary;
+                    font-size: Ink.fs-secondary;
+                    color: Ink.text-dim;
+                    overflow: elide;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                InkButton {
+                    small: true;
+                    text: "Change";
+                    enabled: root.enabled;
+                    clicked => {
+                        root.change-file();
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The footer of every tab: is it ready (and if not, why), the name it is
+// saved as, Train. While a training runs: Cancel in place of Train.
+export component TrainFooter inherits VerticalLayout {
+    in property <string> status;
+    in property <InkTone> tone: InkTone.ok;
+    // A link at the status' right ("Show"); "" none.
+    in property <string> status-action;
+    in-out property <string> name;
+    // The name would replace a file ("Replaces … – rename to keep both").
+    in property <string> name-warning;
+    in property <bool> can-train;
+    in property <string> disabled-reason;
+    in property <bool> busy: false;
+    callback train();
+    callback cancel();
+    callback name-edited(string);
+    callback status-action-clicked();
+
+    padding-top: 12px;
+    padding-bottom: 16px;
+    padding-left: 20px;
+    padding-right: 20px;
+    spacing: 8px;
+    if root.status != "": InkBanner {
+        tone: root.tone;
+        text: root.status;
+        action: root.status-action;
+        action-clicked => {
+            root.status-action-clicked();
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        Text {
+            width: 46px;
+            text: "Save as";
+            font-size: Ink.fs-secondary;
+            color: Ink.text-dim;
+            vertical-alignment: center;
+        }
+        InkTextField {
+            label: "Save as";
+            placeholder: "model name";
+            text <=> root.name;
+            problem: root.name-warning != "" ? 1 : 0;
+            enabled: !root.busy;
+            edited(v) => {
+                root.name-edited(v);
+            }
+        }
+        if !root.busy: InkButton {
+            kind: InkButtonKind.primary;
+            text: "Train";
+            enabled: root.can-train;
+            disabled-reason: root.disabled-reason;
+            clicked => {
+                root.train();
+            }
+        }
+        if root.busy: InkButton {
+            kind: InkButtonKind.danger;
+            text: "Cancel";
+            clicked => {
+                root.cancel();
+            }
+        }
+    }
+    // Under the field, past the "Save as" label.
+    if root.name-warning != "": HorizontalLayout {
+        padding-left: 54px;
+        Text {
+            text: root.name-warning;
+            font-size: Ink.fs-secondary;
+            color: Ink.warn;
+            wrap: word-wrap;
+        }
+    }
+}

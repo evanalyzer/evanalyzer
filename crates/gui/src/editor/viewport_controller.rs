@@ -11,9 +11,6 @@ use crate::ViewportState as ViewportSlintState;
 use crate::editor::object_render::{
     CHILD_RGB, DIMMED_RGB, ObjectDrawInstance, PARENT_RGB, SELECTED_RGB, ZOrder, draw_objects,
 };
-use crate::editor::prediction_overlay::{
-    PredictionOverlay, PredictionTile, ScreenTransform, class_rgb,
-};
 use crate::editor::results_overlay::{ResultsOverlay, draw_results_overlay};
 use crate::editor::viewport_cache::{ViewportCache, effective_cache_mb};
 use crate::editor::viewport_task::{DrawingTask, TaskDispatch};
@@ -355,9 +352,6 @@ pub struct ViewportController {
     /// freed when the breakpoint is cleared, an analysis starts or another
     /// image opens (see [`Self::clear_breakpoint`]).
     pub(crate) breakpoint_tiles: Arc<RwLock<Vec<BreakpointChannelData>>>,
-    /// The prediction overlay of the AI training panel: its settings and
-    /// the last preview's tiles, drawn under the objects.
-    pub(crate) prediction: Arc<PredictionOverlay>,
     /// Bumped whenever the compared picture changes (its tiles, histogram
     /// window, view mode, log scale, compare switched on): the worker
     /// renders it again only then - a pan or zoom just moves it.
@@ -417,20 +411,6 @@ pub struct ViewportController {
     pub(crate) volume: Mutex<Option<(crate::editor::viewport_volume::Camera, bool)>>,
 }
 
-/// Posts `t` into the worker's single-slot task queue, merging it with
-/// whatever's already there instead of overwriting it.
-///
-/// The slot holds at most one pending task (see `wait_for_task`'s
-/// `task_slot.take()` in `viewport_worker.rs`), so a second dispatch that
-/// lands before the worker consumes the first would otherwise silently drop
-/// its flags - e.g. a debounced pan/zoom redraw (a plain default task)
-/// landing right after opening a new image would erase that task's
-/// `is_new_image`/`auto_adjust_if_not_set` flags, skipping histogram
-/// computation and rendering the image black.
-/// How many of the objects an object classifier is least sure of the
-/// training panel lists.
-const UNSURE_OBJECTS_LISTED: usize = 5;
-
 /// Most lines drawn from the selected object to its children and parents:
 /// each costs 0.04-0.1 ms a redraw, and 100,000 of them (a region all cells
 /// are related to) took 4-10 s per pan or zoom - and only filled the screen.
@@ -459,6 +439,16 @@ fn family_links(
     in_view.into_iter().map(|centre| (centre, to)).collect()
 }
 
+/// Posts `t` into the worker's single-slot task queue, merging it with
+/// whatever's already there instead of overwriting it.
+///
+/// The slot holds at most one pending task (see `wait_for_task`'s
+/// `task_slot.take()` in `viewport_worker.rs`), so a second dispatch that
+/// lands before the worker consumes the first would otherwise silently drop
+/// its flags - e.g. a debounced pan/zoom redraw (a plain default task)
+/// landing right after opening a new image would erase that task's
+/// `is_new_image`/`auto_adjust_if_not_set` flags, skipping histogram
+/// computation and rendering the image black.
 fn merge_into_slot(pair: &(Mutex<Option<DrawingTask>>, Condvar), t: DrawingTask) {
     let (lock, cvar) = pair;
     let mut slot = lock.lock().unwrap();
@@ -514,7 +504,6 @@ impl ViewportController {
             })),
             drawing_tasks,
             breakpoint_tiles: Arc::new(RwLock::new(Vec::new())),
-            prediction: Arc::new(PredictionOverlay::default()),
             compare_epoch: AtomicU64::new(0),
             compare_renders: AtomicU64::new(0),
             breakpoint_view_mode: Arc::new(AtomicU8::new(BreakpointViewMode::default() as u8)),
@@ -864,8 +853,6 @@ impl ViewportController {
     }
 
     pub fn trigger_new_image_redraw(&self) {
-        // Another image: the last one's prediction doesn't belong to it.
-        self.prediction.clear();
         // Read anew (also the same file again); the workers then keep what
         // either of them reads for this opening.
         self.viewport_cache.clear_tiles();
@@ -885,7 +872,6 @@ impl ViewportController {
     }
 
     pub fn trigger_new_series_redraw(&self) {
-        self.prediction.clear();
         self.bump_content_generation();
         self.reset_high_res_barrier();
         self.start_opening();
@@ -1194,71 +1180,6 @@ impl ViewportController {
     /// A tile's breakpoint image from a preview: `first` (the run's first)
     /// drops the last run's tiles, else it replaces the tile at the same
     /// place or joins them.
-    /// A preview tile's prediction (the `first` of a preview replaces the
-    /// last preview's), drawn at once.
-    pub fn add_prediction_tile(&self, tile: PredictionTile, first: bool) {
-        self.prediction.add_tile(tile, first);
-        if first {
-            self.post_prediction_legend();
-        }
-        self.trigger_image_redraw_objects();
-    }
-
-    /// An object classifier's prediction (replaces the last prediction),
-    /// drawn at once.
-    pub fn set_object_prediction(&self, capture: evanalyzer_app::jobs::ObjectPredictionCapture) {
-        self.prediction.set_objects(capture);
-        self.post_prediction_legend();
-        self.trigger_image_redraw_objects();
-    }
-
-    /// The prediction overlay's legend in the viewport: the classes of the
-    /// prediction shown, in their colours - and, of an object classifier,
-    /// the objects it is least sure of for the training panel.
-    fn post_prediction_legend(&self) {
-        let legend = self.prediction.legend(&self.app_state.get_project());
-        let unsure = self.prediction.most_unsure_objects(UNSURE_OBJECTS_LISTED);
-        let ui_weak = self.ui.clone();
-        crate::helper::ui_thread::invoke_from_event_loop(move || {
-            if let Some(ui) = ui_weak.upgrade() {
-                let colour = |[r, g, b]: [u8; 3]| slint::Color::from_rgb_u8(r, g, b);
-                let unsure: Vec<crate::PredictionUnsureSlint> = unsure
-                    .into_iter()
-                    .filter_map(|(id, class, percent)| {
-                        let (name, rgb) = legend.get(class)?;
-                        Some(crate::PredictionUnsureSlint {
-                            id: id.0.to_string().into(),
-                            class: name.into(),
-                            color: colour(*rgb),
-                            percent: i32::from(percent),
-                        })
-                    })
-                    .collect();
-                let classes: Vec<crate::PredictionClassSlint> = legend
-                    .into_iter()
-                    .map(|(name, rgb)| crate::PredictionClassSlint {
-                        name: name.into(),
-                        color: colour(rgb),
-                    })
-                    .collect();
-                let state = ui.global::<crate::AiLearningState>();
-                state.set_prediction_classes(Rc::new(VecModel::from(classes)).into());
-                state.set_prediction_unsure(Rc::new(VecModel::from(unsure)).into());
-            }
-        })
-        .ok();
-    }
-
-    /// No prediction to show any more (a preview ran without one): the
-    /// last one's tiles go.
-    pub fn clear_prediction(&self) {
-        if self.prediction.has_prediction() {
-            self.prediction.clear();
-            self.post_prediction_legend();
-            self.trigger_image_redraw_objects();
-        }
-    }
-
     pub fn add_breakpoint_tile(&self, tile: BreakpointChannelData, first: bool) {
         {
             let mut tiles = self.breakpoint_tiles.write().unwrap();
@@ -1349,7 +1270,6 @@ impl ViewportController {
         self.bump_content_generation();
         self.opening_done(self.content_generation());
         *self.breakpoint_tiles.write().unwrap() = Vec::new();
-        self.prediction.clear();
         self.bump_compare();
         *self.breakpoint_histogram.write().unwrap() = None;
         self.compare.store(false, Ordering::Relaxed);
@@ -1762,7 +1682,6 @@ impl ViewportController {
         let mut keyed: Vec<(u32, ObjectDrawInstance)> =
             Vec::with_capacity(objects.len() + auto_objects.len());
 
-        let prediction_alphas = self.prediction.object_alphas();
         for object in objects.iter().chain(auto_objects.iter()) {
             // Only what reaches the buffer (the view and its margin): the
             // rest wouldn't draw a pixel, but was coloured and sorted.
@@ -1788,18 +1707,12 @@ impl ViewportController {
                     argb(object_transparency / 3, DIMMED_RGB)
                 }
             });
-            // The prediction overlay of an object classifier: as opaque as
-            // the model is sure of the object's class.
-            let alpha = prediction_alphas
-                .as_ref()
-                .and_then(|alphas| alphas.get(&object.id))
-                .map_or(object_transparency, |a| (a * 255.0).round() as u8);
             let color = if is_selected {
                 argb(object_transparency, SELECTED_RGB)
             } else if let Some(color) = relative {
                 color
             } else {
-                get_colors_from_class(&project, alpha, &object.object_class)
+                get_colors_from_class(&project, object_transparency, &object.object_class)
             };
 
             keyed.push((
@@ -1817,23 +1730,9 @@ impl ViewportController {
             ));
         }
 
-        drop(prediction_alphas);
-
         // Composited straight into the buffer handed to Slint (starts out
-        // transparent) - no second overlay-sized copy. The prediction
-        // overlay first, so the objects lie on it.
+        // transparent) - no second overlay-sized copy.
         let mut buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(buf_w, buf_h);
-        self.prediction.draw(
-            buffer.make_mut_slice(),
-            ScreenTransform {
-                width: buf_w,
-                height: buf_h,
-                zoom,
-                off_x: off_x + margin,
-                off_y: off_y + margin,
-            },
-            |class| class_rgb(&project, class),
-        );
         let links = family.as_ref().map_or(&[][..], |(_, _, links)| &links[..]);
         draw_objects(
             buffer.make_mut_slice(),

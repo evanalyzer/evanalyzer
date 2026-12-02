@@ -30,11 +30,7 @@ use crate::{
         ExecutionScope, ImageAlgorithm, ai_segmentation::classifier_cache::load_cached_classifier,
     },
     object::{Intensity, Object, ObjectInit, regions::ring_mask},
-    pipeline::{
-        pipeline::{ObjectPredictionCapture, PredictedObjectClass, PredictionRequest},
-        pipeline_cache::GlobalPipelineCache,
-        pipeline_context::PipelineContext,
-    },
+    pipeline::{pipeline_cache::GlobalPipelineCache, pipeline_context::PipelineContext},
 };
 
 /// Maps one class the model was trained to predict to a class ID meaningful
@@ -184,21 +180,12 @@ impl ImageAlgorithm for AiObjectClassifier {
             return Ok(());
         }
 
-        // The prediction overlay wants every scored object's class as
-        // predicted (the minimum certainty is applied after it) and how
-        // probable it is.
-        let wants_prediction = ctx.prediction == PredictionRequest::Asked;
-        let predicted = if self.min_certainty > 0.0 || wants_prediction {
+        let predicted = if self.min_certainty > 0.0 {
             let prediction = saved
                 .classifier
                 .predict(&rows, n_features)
                 .map_err(nn_error)?;
             let (mut predicted, certainty) = (prediction.classes, prediction.certainty);
-            check_prediction_count_matches(ids.len(), predicted.len())?;
-            if wants_prediction {
-                ctx.prediction =
-                    object_prediction(&ids, &predicted, &certainty, class_labels, &mapping);
-            }
             // Below the minimum certainty: left as it is (skipped below).
             for (class, certainty) in predicted.iter_mut().zip(certainty) {
                 if certainty < self.min_certainty {
@@ -254,50 +241,6 @@ impl ImageAlgorithm for AiObjectClassifier {
     fn execution_scope(&self) -> ExecutionScope {
         ExecutionScope::WholeImage
     }
-}
-
-/// The prediction overlay's capture: each scored object's class as
-/// predicted (an index into the model's `class_labels`) and its
-/// probability as a byte, the classes with the project class each maps to.
-/// `None` for a model with more classes than a byte holds.
-fn object_prediction(
-    ids: &[ObjectId],
-    predicted: &[u32],
-    certainty: &[f32],
-    class_labels: &[evanalyzer_cfg::settings::ai_learning_settings::ObjectClassLabel],
-    mapping: &HashMap<ObjectClass, ObjectClass>,
-) -> PredictionRequest {
-    if class_labels.len() > usize::from(u8::MAX) {
-        log::warn!(
-            "prediction overlay: {} classes don't fit a byte - not shown",
-            class_labels.len()
-        );
-        return PredictionRequest::None;
-    }
-    PredictionRequest::CapturedObjects(ObjectPredictionCapture {
-        classes: class_labels
-            .iter()
-            .map(|label| PredictedObjectClass {
-                name: label.name.clone(),
-                object_class: mapping
-                    .get(&label.class)
-                    .copied()
-                    .unwrap_or(ObjectClass::Unset),
-            })
-            .collect(),
-        objects: ids
-            .iter()
-            .zip(predicted)
-            .zip(certainty)
-            .map(|((id, &class), &p)| {
-                (
-                    id.clone(),
-                    class as u8,
-                    (p.clamp(0.0, 1.0) * 255.0).round() as u8,
-                )
-            })
-            .collect(),
-    })
 }
 
 /// The feature rows of `objects` (of an image of `size`), as in training:
@@ -701,57 +644,6 @@ mod tests {
         let [small, middle] = run(1.0);
         assert!(small, "a sure object is classified");
         assert!(!middle, "an unsure one keeps its classes");
-    }
-
-    /// Asked for its prediction, the step captures every scored object's
-    /// class as predicted (also below the minimum certainty) with its
-    /// probability, and the model's classes with the project class each
-    /// gets (Unset where not mapped). Not asked, nothing.
-    #[test]
-    fn the_object_prediction_is_captured_only_when_asked() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("model.evamodel");
-        save_to_file(&saved_object_classifier(labels()), &path).unwrap();
-        let cache = || {
-            let mut cache = GlobalPipelineCache::default();
-            for (id, area) in [(SMALL_ID, 1), (LARGE_ID, 100)] {
-                let object = make_object(id, area, SegmentationClass(1));
-                cache.object_cache.insert(object.id.clone(), object);
-            }
-            cache
-        };
-
-        let mut ctx = make_ctx();
-        classify_all(&path, 0.0)
-            .execute(&mut ctx, &mut cache())
-            .unwrap();
-        assert_eq!(ctx.prediction, PredictionRequest::None);
-
-        let mut ctx = make_ctx();
-        ctx.prediction = PredictionRequest::Asked;
-        classify_all(&path, 1.0)
-            .execute(&mut ctx, &mut cache())
-            .unwrap();
-        let PredictionRequest::CapturedObjects(mut capture) = ctx.prediction else {
-            panic!("captured")
-        };
-        capture.objects.sort_by_key(|(id, _, _)| id.0);
-        assert_eq!(
-            capture,
-            ObjectPredictionCapture {
-                classes: vec![
-                    PredictedObjectClass {
-                        name: "Small".into(),
-                        object_class: ObjectClass::Global(41),
-                    },
-                    PredictedObjectClass {
-                        name: "Large".into(),
-                        object_class: ObjectClass::Unset,
-                    },
-                ],
-                objects: vec![(ObjectId(SMALL_ID), 0, 255), (ObjectId(LARGE_ID), 1, 255)],
-            }
-        );
     }
 
     #[test]

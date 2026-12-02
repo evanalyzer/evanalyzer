@@ -13,6 +13,7 @@ import { Viewport } from "../editor/viewport.slint";
 import { PreviewRendering } from "../dialogs/preview_rendering_dialog.slint";
 import { PipelinesPanel, TuningPanel } from "../editor/pipelines_panel.slint";
 import { PipelinesPanelState } from "../api/pipelines.slint";
+import { AiLearningState } from "../api/ai_learning.slint";
 import { ImagesListPanel } from "../editor/images_list_panel.slint";
 import { ImageMetaPanel } from "../editor/image_meta_panel.slint";
 import { ClassificationPanel } from "../editor/classification_panel.slint";
@@ -521,6 +522,28 @@ export component Workspace inherits Rectangle {
     // note as an analysis', in the same place - gone after a few seconds
     // when all went well, kept on a problem (an analysis' own exports are
     // in its note) --
+    // -- A training ended with its dialog closed (design canvas, H5) --
+    if AiLearningState.done_toast != "": InkToast {
+        x: (parent.width - self.width) / 2;
+        y: Float.gap + (LayoutState.annotate ? 52px : 0px) + (LayoutState.panels-hidden && root.on-image ? 42px : 0px);
+        tone: InkTone.ok;
+        auto-close: 8s;
+        text: AiLearningState.done_toast;
+        closed => {
+            AiLearningState.done_toast = "";
+        }
+        VerticalLayout {
+            alignment: center;
+            InkButton {
+                small: true;
+                text: "Open";
+                clicked => {
+                    AiLearningState.done_toast = "";
+                    AiLearningState.open_requested();
+                }
+            }
+        }
+    }
     if ExportsState.after-shown: InkToast {
         x: (parent.width - self.width) / 2;
         y: Float.gap + (LayoutState.annotate ? 52px : 0px) + (LayoutState.panels-hidden && root.on-image ? 42px : 0px);

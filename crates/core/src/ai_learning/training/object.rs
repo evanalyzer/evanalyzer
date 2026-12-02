@@ -100,6 +100,8 @@ pub struct ObjectTrainingJob {
     /// (objects drawn on a z-projection are skipped), with a z-projection
     /// that projection of its frame.
     pub z_stack_handling: ZStackHandling,
+    /// The objects held back to check the model.
+    pub held_back: training_job::HeldBack,
 }
 
 impl ObjectTrainingJob {
@@ -205,16 +207,20 @@ impl ObjectTrainingJob {
 
         let _ = progress.send(TrainingProgressEvent::Training);
         let n_classes = class_labels.len();
-        let (classifier, stats) = training_job::fit_classifier(
+        // Every object is an example of its own.
+        let mut groups: Vec<u32> = (0..labels.len() as u32).collect();
+        let (classifier, stats, check) = training_job::fit_and_check(
             &self.settings.backend,
-            &rows,
+            &mut rows,
             n_features,
-            &labels,
+            &mut labels,
+            &mut groups,
             n_classes,
+            self.held_back,
             &progress,
             &cancel,
         )?;
-        let _ = progress.send(TrainingProgressEvent::Finished { stats });
+        let _ = progress.send(TrainingProgressEvent::Finished { stats, check });
 
         Ok(training_job::finish(self.settings.clone(), classifier))
     }
@@ -446,6 +452,7 @@ mod tests {
                 labeled_objects: objects,
             }],
             z_stack_handling: ZStackHandling::SingleStack,
+            held_back: Default::default(),
         }
     }
 

@@ -24,7 +24,8 @@ export component CopyToManualDialog inherits InkDialog {
     property <bool> one-class: false;
     property <int> target-class: -1;
     close => {
-        GlobalAppState.active_dialog = DialogType.none;
+        GlobalAppState.active_dialog = GlobalAppState.return-dialog;
+                GlobalAppState.return-dialog = DialogType.none;
     }
 
     VerticalLayout {
@@ -97,7 +98,8 @@ export component CopyToManualDialog inherits InkDialog {
             text: "Cancel";
             kind: InkButtonKind.quiet;
             clicked => {
-                GlobalAppState.active_dialog = DialogType.none;
+                GlobalAppState.active_dialog = GlobalAppState.return-dialog;
+                GlobalAppState.return-dialog = DialogType.none;
             }
         }
         InkButton {
@@ -106,7 +108,8 @@ export component CopyToManualDialog inherits InkDialog {
             enabled: (AnnotationState.copy-single >= 0 || AnnotationState.pipeline-classes.length > 0) && (!root.one-class || root.target-class >= 0);
             disabled-reason: "Nothing to copy - pick the objects and a class";
             clicked => {
-                GlobalAppState.active_dialog = DialogType.none;
+                GlobalAppState.active_dialog = GlobalAppState.return-dialog;
+                GlobalAppState.return-dialog = DialogType.none;
                 AnnotationState.copy-all-to-manual(root.one-class ? root.target-class : -1);
             }
         }

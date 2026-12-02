@@ -90,11 +90,6 @@ pub struct AppSettings {
     #[serde(default)]
     pub viewport: ViewportMemorySettings,
 
-    /// How the AI training panel's prediction overlay looks (whether it is
-    /// on isn't kept: it starts off).
-    #[serde(default)]
-    pub prediction_overlay: PredictionOverlayPrefs,
-
     /// How much of this computer EVAnalyzer may use (Settings ›
     /// Performance) - read at startup; `--max-threads` / `--max-ram` win.
     #[serde(default)]
@@ -180,28 +175,6 @@ impl PerformanceSettings {
         evanalyzer_core::memory::ResourceLimits {
             max_threads: max_threads.or(self.max_threads.map(|n| n as usize)),
             max_ram_mb: max_ram_mb.or(self.max_ram_mb.map(u64::from)),
-        }
-    }
-}
-
-/// The prediction overlay's look, kept between sessions.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct PredictionOverlayPrefs {
-    /// 0..=1, of a pixel the model is sure of.
-    pub opacity: f32,
-    /// The background class in its colour too, else left clear.
-    pub show_background: bool,
-    /// The class and its probability under the cursor (the pixel info).
-    pub show_values: bool,
-}
-
-impl Default for PredictionOverlayPrefs {
-    fn default() -> Self {
-        Self {
-            opacity: 0.7,
-            show_background: true,
-            show_values: true,
         }
     }
 }
@@ -426,31 +399,30 @@ pub struct ViewportMemorySettings {
 impl ViewportMemorySettings {
     pub const DEFAULT_TILE_HISTORY_BUDGET_MB: u32 = 512;
     pub const DEFAULT_OBJECT_OVERLAY_MARGIN_PX: u32 = 256;
-    pub const DEFAULT_TILE_CACHE_MB: u32 = evanalyzer_core::memory::viewer::TILE_CACHE_MAX_MB;
-    pub const DEFAULT_OVERVIEW_CACHE_MB: u32 =
-        evanalyzer_core::memory::viewer::OVERVIEW_CACHE_MAX_MB;
+    pub const DEFAULT_TILE_CACHE_MB: u32 = crate::memory::viewer::TILE_CACHE_MAX_MB;
+    pub const DEFAULT_OVERVIEW_CACHE_MB: u32 = crate::memory::viewer::OVERVIEW_CACHE_MAX_MB;
     /// Below this a cache can't hold even one typical tile/overview.
-    pub const MIN_CACHE_MB: u32 = evanalyzer_core::memory::viewer::CACHE_MIN_MB;
+    pub const MIN_CACHE_MB: u32 = crate::memory::viewer::CACHE_MIN_MB;
     pub const DEFAULT_UNDO_HISTORY_MB: u32 = 256;
     /// Undo steps kept whatever they cost.
     pub const MIN_UNDO_STEPS: usize = 10;
 
     /// Cache sizes (tile, overview) in MB for a computer with
-    /// `total_ram_bytes` - see [`evanalyzer_core::memory::viewer::cache_mb`].
+    /// `total_ram_bytes` - see [`crate::memory::viewer::cache_mb`].
     pub fn auto_cache_mb(total_ram_bytes: u64) -> (u32, u32) {
-        evanalyzer_core::memory::viewer::cache_mb(total_ram_bytes)
+        crate::memory::viewer::cache_mb(total_ram_bytes)
     }
 
     /// Preview tiles a computer with `total_ram_bytes` takes - see
-    /// [`evanalyzer_core::memory::viewer::preview_tiles`].
+    /// [`crate::memory::viewer::preview_tiles`].
     pub fn auto_preview_tiles(total_ram_bytes: u64) -> u32 {
-        evanalyzer_core::memory::viewer::preview_tiles(total_ram_bytes)
+        crate::memory::viewer::preview_tiles(total_ram_bytes)
     }
 
     /// Breakpoint tiles a computer with `total_ram_bytes` keeps - see
-    /// [`evanalyzer_core::memory::viewer::breakpoint_tiles`].
+    /// [`crate::memory::viewer::breakpoint_tiles`].
     pub fn auto_breakpoint_tiles(total_ram_bytes: u64) -> u32 {
-        evanalyzer_core::memory::viewer::breakpoint_tiles(total_ram_bytes)
+        crate::memory::viewer::breakpoint_tiles(total_ram_bytes)
     }
 
     /// The preview's tile limit to ask for: `None` lets the computer that
@@ -470,15 +442,10 @@ impl ViewportMemorySettings {
 
     /// The undo history's RAM in MB on a computer with `total_ram_bytes`
     /// and `cores`, with the caches in effect - see
-    /// [`evanalyzer_core::memory::viewer::undo_history_mb`].
+    /// [`crate::memory::viewer::undo_history_mb`].
     pub fn auto_undo_history_mb(&self, total_ram_bytes: u64, cores: usize) -> u32 {
         let (tile_cache, overview_cache) = self.effective_cache_mb(total_ram_bytes);
-        evanalyzer_core::memory::viewer::undo_history_mb(
-            total_ram_bytes,
-            cores,
-            tile_cache,
-            overview_cache,
-        )
+        crate::memory::viewer::undo_history_mb(total_ram_bytes, cores, tile_cache, overview_cache)
     }
 
     /// The undo history's RAM in MB in effect on a computer with

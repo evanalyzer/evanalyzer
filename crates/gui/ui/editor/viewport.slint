@@ -13,8 +13,6 @@ import { ResultsState } from "../api/results.slint";
 
 import { Navigator } from "viewport_navigator.slint";
 import { StackBar, StackSteps } from "viewport_stack_bar.slint";
-import { PredictionLegend } from "viewport_prediction_legend.slint";
-import { AiLearningState } from "../api/ai_learning.slint";
 
 export component Viewport inherits Rectangle {
     property <length> last_mouse_x: 0;
@@ -915,12 +913,6 @@ export component Viewport inherits Rectangle {
     // then the scale bar moves up out of the line.
     property <bool> scale-on-line: scale-row.visible && !root.ortho-on && !root.split-mode;
     property <bool> scale-beside: root.scale-on-line && stack-bar.need-w <= root.bar-line-w - scale-row.width - 12px;
-
-    // The prediction overlay's legend: top left, beside the panels.
-    if AiLearningState.prediction_on && ImageMetaData.image_name != "" && !root.volume-on && !root.split-mode: PredictionLegend {
-        x: root.edge-left;
-        y: root.margin;
-    }
 
     // Above the image's touch area: clicks in it move the view. Top right,
     // on the right panels' edge (the results' split pane: bottom right, its

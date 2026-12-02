@@ -8,9 +8,6 @@
 //!   starts.
 //! - [`storage`]: the results database (DuckDB's memory limit per open
 //!   results file) - from the total RAM.
-//! - [`viewer`]: the editor's automatic sizes (tile and overview caches,
-//!   preview and breakpoint tiles, undo history) - from the total RAM; the
-//!   user can set each by hand (Settings › Viewport).
 //!
 //! - [`accounting`]: what the process really has allocated in large blocks
 //!   (the application's global allocator counts them).
@@ -33,7 +30,6 @@ pub mod accounting;
 pub mod analysis;
 pub mod command_ram;
 pub mod storage;
-pub mod viewer;
 
 use std::sync::OnceLock;
 use sysinfo::System;

@@ -39,7 +39,7 @@ pub(crate) fn start_preview(request: PreviewRequest) -> Result<RunningJob, Start
         let max = request
             .max_visible_tiles
             .unwrap_or_else(|| {
-                evanalyzer_core::memory::viewer::preview_tiles(
+                crate::memory::viewer::preview_tiles(
                     crate::backend::local::system::cpu_ram_diagnostics().1,
                 )
             })
@@ -57,7 +57,6 @@ pub(crate) fn start_preview(request: PreviewRequest) -> Result<RunningJob, Start
     }
 
     job.breakpoint = request.breakpoint;
-    job.prediction = request.prediction;
     job.breakpoint_tiles = request.breakpoint_tiles.max(1) as usize;
 
     let parallelism = job.recommended_parallelism();
