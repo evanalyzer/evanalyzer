@@ -454,3 +454,66 @@ fn the_engine_runs_pre_infer_and_post() {
     CellposeSam::post(answer, plan, &params, &mut expected).unwrap();
     assert_eq!(out, expected);
 }
+
+/// Cellpose 4.2.1's flows and cell probability (core's fixture):
+/// `(width, height, flow_y, flow_x, cell_prob)`.
+fn cellpose_fixture() -> (usize, usize, Vec<f32>, Vec<f32>, Vec<f32>) {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/cellpose_postprocessing.json");
+    let fixture: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let f32s = |key: &str| -> Vec<f32> {
+        fixture[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_f64().unwrap() as f32)
+            .collect()
+    };
+    let cell_prob = f32s("cellprob_logit")
+        .iter()
+        .map(|l| 1.0 / (1.0 + (-l).exp()))
+        .collect();
+    (
+        fixture["width"].as_u64().unwrap() as usize,
+        fixture["height"].as_u64().unwrap() as usize,
+        f32s("flow_y"),
+        f32s("flow_x"),
+        cell_prob,
+    )
+}
+
+/// The dynamics on `device` against the CPU loop on Cellpose's fixture
+/// (core's test checks the CPU loop's masks against Cellpose's): `(end
+/// points that differ, mask pixels that differ)`.
+fn dynamics_on_device_vs_cpu(device: &Device) -> (usize, usize) {
+    let (w, h, fy, fx, prob) = cellpose_fixture();
+    let cells = post::cell_pixels(&prob, 0.5);
+    let cpu = post::follow_flows_interpolated(&fy, &fx, &cells, w, h, 200);
+    let ours = super::dynamics_gpu::follow_flows_interpolated(device, &fy, &fx, &cells, w, h, 200)
+        .unwrap();
+    let ends = cpu.iter().zip(&ours).filter(|(a, b)| a != b).count();
+    let cpu_masks = post::masks_from_seeds(&cpu, &cells, w, h);
+    let masks = post::masks_from_seeds(&ours, &cells, w, h);
+    (
+        ends,
+        cpu_masks.iter().zip(&masks).filter(|(a, b)| a != b).count(),
+    )
+}
+
+#[test]
+fn dynamics_as_tensor_ops_give_the_cpu_loops_masks() {
+    let (ends, masks) = dynamics_on_device_vs_cpu(&Device::flex());
+    println!("flex: {ends} end points, {masks} mask pixels differ");
+    assert_eq!(masks, 0);
+}
+
+#[test]
+#[ignore = "needs a discrete GPU"]
+fn dynamics_on_the_gpu_give_the_cpu_loops_masks() {
+    crate::configure_gpu(None);
+    let device = Device::wgpu(burn::tensor::DeviceKind::DiscreteGpu(0));
+    let (ends, masks) = dynamics_on_device_vs_cpu(&device);
+    println!("gpu: {ends} end points, {masks} mask pixels differ");
+    assert_eq!(masks, 0);
+}

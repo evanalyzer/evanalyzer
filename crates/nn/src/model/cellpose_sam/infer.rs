@@ -88,6 +88,7 @@ pub(super) fn in_tiles(
         flow_y: plane(0, |v| v),
         flow_x: plane(1, |v| v),
         cell_prob: plane(2, |v| 1.0 / (1.0 + (-v).exp())),
+        flow_ends: None,
     })
 }
 

@@ -381,6 +381,7 @@ mod tests {
                 flow_y: floats("flow_y"),
                 flow_x: floats("flow_x"),
                 cell_prob: cell_prob.clone(),
+                flow_ends: None,
             };
             let plan = CellposeSamPlan {
                 image: (width, height),
