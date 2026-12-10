@@ -477,7 +477,7 @@ fn transposed_is_for_the_row_per_tables() {
         _ => panic!("a table"),
     };
     assert!(transposed(&ui_state));
-    only(&state, "WELLS");
+    only(&state, "GROUPS");
     assert!(state.get_can_transpose());
     assert!(entries(&ui)[0].subtitle.contains("side by side"));
     // Only coloc pairs: nothing to transpose - the setting stays, not

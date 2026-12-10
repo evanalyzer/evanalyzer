@@ -87,6 +87,7 @@ fn main() {
                     scripts: ScriptPermission::Skip,
                     interpreters: Default::default(),
                     drawing: None,
+                    grouping: Default::default(),
                 },
                 &cancel,
                 &mut |_, _, _| steps += 1,

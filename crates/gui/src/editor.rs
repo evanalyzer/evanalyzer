@@ -388,6 +388,16 @@ pub(crate) fn link_plate_settings(
             project_settings.sync_project_settings_to_slint();
         }
     });
+    // The images panel's grouping popover: the dialog shows it, and through
+    // the dialog's listener the list and the results.
+    if let Some(images) = images {
+        let project_settings_weak = Arc::downgrade(project_settings);
+        images.on_grouping_written(move || {
+            if let Some(project_settings) = project_settings_weak.upgrade() {
+                project_settings.sync_project_settings_to_slint();
+            }
+        });
+    }
 }
 
 #[cfg(test)]

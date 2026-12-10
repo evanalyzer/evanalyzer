@@ -2405,6 +2405,7 @@ pub(crate) mod tests {
                 ..Default::default()
             },
             classification: Default::default(),
+            grouping: Default::default(),
             plate: Default::default(),
             pipelines,
             modules: Vec::new(),

@@ -380,6 +380,7 @@ mod tests {
                 scripts: ScriptPermission::Skip,
                 interpreters: Default::default(),
                 drawing,
+                grouping: Default::default(),
             },
             &AtomicBool::new(false),
             &mut |_, _, _| {},

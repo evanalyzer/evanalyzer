@@ -185,7 +185,7 @@ pub fn default_columns(rows: crate::exports::jobs::TableRows) -> Vec<crate::resu
     use crate::exports::jobs::TableRows;
     match rows {
         TableRows::Object | TableRows::ColocPair => local::table::DEFAULT_OBJECT_COLUMNS.to_vec(),
-        TableRows::Image | TableRows::Well | TableRows::Folder => {
+        TableRows::Image | TableRows::Group | TableRows::Folder => {
             local::table::DEFAULT_GROUPED_COLUMNS.to_vec()
         }
         // A time course sums up values (not the count) per time point.
@@ -259,6 +259,7 @@ pub fn prepare_run(
         scripts,
         interpreters: settings.script_interpreters.clone(),
         drawing: Some(drawing(project, backend.files(), database, &results_images)),
+        grouping: crate::results::Grouping::of(&project.grouping),
     };
     Ok((results, run))
 }

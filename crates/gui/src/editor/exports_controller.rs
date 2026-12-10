@@ -55,7 +55,7 @@ fn output_tip(output: DataOutput) -> &'static str {
     match output {
         DataOutput::Objects => "A row per object",
         DataOutput::Images => "A row per image and class",
-        DataOutput::Wells => {
+        DataOutput::Groups => {
             "A row per well and class - the wells from the image names (the project's plate grouping)"
         }
         DataOutput::Folders => "A row per folder of images and class",
@@ -69,7 +69,7 @@ fn output_tip(output: DataOutput) -> &'static str {
 const OUTPUTS: [(DataOutput, &str, &str, &str); 13] = [
     (DataOutput::Objects, "OBJECTS", "Objects", "A ROW PER"),
     (DataOutput::Images, "IMAGES", "Images", "A ROW PER"),
-    (DataOutput::Wells, "WELLS", "Wells", "A ROW PER"),
+    (DataOutput::Groups, "GROUPS", "Groups", "A ROW PER"),
     (DataOutput::Folders, "FOLDERS", "Folders", "A ROW PER"),
     (
         DataOutput::ColocPairs,
@@ -139,7 +139,7 @@ const COLORS: [HeatmapColors; 11] = [
 const TIME_LINES: [TimeCourseLineKind; 4] = [
     TimeCourseLineKind::Class,
     TimeCourseLineKind::Image,
-    TimeCourseLineKind::Well,
+    TimeCourseLineKind::Group,
     TimeCourseLineKind::Track,
 ];
 const TIME_LAYOUTS: [TimeCourseTableLayout; 3] = [
@@ -150,13 +150,13 @@ const TIME_LAYOUTS: [TimeCourseTableLayout; 3] = [
 const PROFILE_LINES: [ProfileLineKind; 4] = [
     ProfileLineKind::Class,
     ProfileLineKind::Image,
-    ProfileLineKind::Well,
+    ProfileLineKind::Group,
     ProfileLineKind::All,
 ];
 const SPLITS: [TableSplit; 5] = [
     TableSplit::None,
     TableSplit::Image,
-    TableSplit::Well,
+    TableSplit::Group,
     TableSplit::Folder,
     TableSplit::Class,
 ];
@@ -375,7 +375,7 @@ fn stand_in(data: &DataExport) -> TableExport {
     });
     let mut table = first.unwrap_or_else(|| {
         let mut table: TableExport =
-            serde_json::from_value(serde_json::json!({ "rows": "WELL" })).expect("a table");
+            serde_json::from_value(serde_json::json!({ "rows": "GROUP" })).expect("a table");
         table.columns = Some(
             data.columns
                 .clone()
@@ -448,7 +448,7 @@ fn grouping(data: &DataExport) -> (bool, bool) {
     let empty = data.outputs.iter().any(|o| {
         matches!(
             o,
-            DataOutput::Images | DataOutput::Wells | DataOutput::Folders
+            DataOutput::Images | DataOutput::Groups | DataOutput::Folders
         )
     });
     (values, empty)
@@ -2382,7 +2382,7 @@ impl ExportsController {
                         o,
                         DataOutput::Objects
                             | DataOutput::Images
-                            | DataOutput::Wells
+                            | DataOutput::Groups
                             | DataOutput::Folders
                     )
                 }));
@@ -2769,7 +2769,7 @@ fn lock_fixed(mut section: SectionUi, offered: &[ColumnEntry], classes: &[Class]
 fn push_picker(state: &ExportsState, table: &TableExport, shown: &Shown) {
     state.set_picker_grouped(matches!(
         table.rows,
-        TableRows::Image | TableRows::Well | TableRows::Folder
+        TableRows::Image | TableRows::Group | TableRows::Folder
     ));
     state.set_picker_filter(shown.column_filter.as_str().into());
     state.set_columns_default(table.columns.is_none());
@@ -3503,7 +3503,7 @@ fn entry_row(export: &ExportSettings, entry: &ExportEntry) -> ExportEntryRow {
                         o,
                         DataOutput::Objects
                             | DataOutput::Images
-                            | DataOutput::Wells
+                            | DataOutput::Groups
                             | DataOutput::Folders
                     )
                 })

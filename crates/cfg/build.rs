@@ -142,6 +142,13 @@ mod settings {
     }
     // Only the types are needed for the schema, not their helpers.
     #[allow(dead_code)]
+    pub mod grouping_settings {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src/settings/grouping_settings.rs"
+        ));
+    }
+    #[allow(dead_code)]
     pub mod plate_settings {
         include!(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -198,6 +205,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/settings/parameter_def.rs");
     println!("cargo:rerun-if-changed=src/settings/pipeline_settings.rs");
     println!("cargo:rerun-if-changed=src/settings/modules.rs");
+    println!("cargo:rerun-if-changed=src/settings/grouping_settings.rs");
     println!("cargo:rerun-if-changed=src/settings/plate_settings.rs");
     println!("cargo:rerun-if-changed=src/settings/project_settings.rs");
     println!("cargo:rerun-if-changed=src/settings/meta_data.rs");

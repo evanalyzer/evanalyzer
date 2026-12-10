@@ -94,9 +94,15 @@ pub(crate) fn run_export(
                 report.status = EntryStatus::Skipped(crate::exports::NEEDS_NEWER.into());
                 Ok(())
             }
-            ExportEntry::Data(data) => {
-                data_export(results, export, data, &output, &mut report, cancel)
-            }
+            ExportEntry::Data(data) => data_export(
+                results,
+                export,
+                data,
+                &run.grouping,
+                &output,
+                &mut report,
+                cancel,
+            ),
             ExportEntry::DrawnImages(drawn) => match &run.drawing {
                 Some(drawing) => reused::drawn_images(
                     results,
@@ -132,6 +138,7 @@ fn data_export(
     results: &dyn ResultsSource,
     export: &evanalyzer_cfg::settings::export_settings::ExportSettings,
     data: &evanalyzer_cfg::settings::export_settings::DataExport,
+    grouping: &crate::results::Grouping,
     output: &Output,
     report: &mut EntryReport,
     cancel: &AtomicBool,
@@ -146,10 +153,10 @@ fn data_export(
         let notes_before = report.notes.len();
         let result = match &job {
             crate::exports::jobs::Job::Table(table) => {
-                table::write(results, export, table, output, report, cancel)
+                table::write(results, export, table, grouping, output, report, cancel)
             }
             crate::exports::jobs::Job::PlateLayout(plate) => {
-                reused::plate_layout(results, export, plate, output, report, cancel)
+                reused::plate_layout(results, export, plate, grouping, output, report, cancel)
             }
         };
         for note in &mut report.notes[notes_before..] {
@@ -244,11 +251,14 @@ pub(crate) fn in_planes(
 }
 
 /// How the images' wells are found: by `group_regex`'s first capture
-/// group where given, else as the results group them.
-pub(crate) fn wells(group_regex: &Option<String>) -> crate::results::Grouping {
+/// group where given, else by the project's `grouping`.
+pub(crate) fn wells(
+    group_regex: &Option<String>,
+    grouping: &crate::results::Grouping,
+) -> crate::results::Grouping {
     match group_regex {
         Some(regex) if !regex.is_empty() => crate::results::Grouping::Regex(regex.clone()),
-        _ => crate::results::Grouping::Auto,
+        _ => grouping.clone(),
     }
 }
 

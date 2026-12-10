@@ -29,6 +29,14 @@ pub(crate) const AUTO_GROUPING_PATTERNS: [&str; 4] = [
     r"^.*[_\- ](([A-Za-z]{1,2})([0-9]{1,3}))()\.[A-Za-z0-9.]+$",
 ];
 
+/// `Grouping::Auto` when none of [`AUTO_GROUPING_PATTERNS`] matches any
+/// image name: the text before the last `_` is the group, the number after
+/// it the image number (`sample_a_01.tif` -> group `sample_a`, image 1).
+/// Groups without a well position (rows and columns empty). Only a fallback:
+/// competing with the well patterns, it would win against a plate whose
+/// folder also holds a few other files and take its plate away.
+pub(crate) const AUTO_FALLBACK_PATTERN: &str = r"^(.*)_()()([0-9]+)\.[A-Za-z0-9.]+$";
+
 /// `Grouping::Folder`, on `image_rel_path` (`/` or `\` separated): the
 /// folder an image is in is its well, with a row and column when the folder
 /// is named like a well (`B03`); the image number is the last number in the

@@ -23,6 +23,14 @@
         "$ref": "#/$defs/ExportSettings"
       }
     },
+    "grouping": {
+      "description": "How the images are grouped (wells, or groups by name) - for the\nimages list, the results and the exports.",
+      "$ref": "#/$defs/GroupingSettings",
+      "default": {
+        "mode": "AUTO",
+        "regex": ""
+      }
+    },
     "images": {
       "description": "The collection of images and their associated processing states.",
       "$ref": "#/$defs/ImageSettings"
@@ -1067,9 +1075,9 @@
           "const": "IMAGES"
         },
         {
-          "description": "A row per well and class: `wells`.",
+          "description": "A row per group of images (`GroupingSettings`) and class: `groups`.",
           "type": "string",
-          "const": "WELLS"
+          "const": "GROUPS"
         },
         {
           "description": "A row per image folder and class: `folders`.",
@@ -1536,7 +1544,7 @@
           "description": "The table format the files are written in - pinned, so a newer app\nkeeps writing it until the user changes it.",
           "type": "integer",
           "format": "uint32",
-          "default": 1,
+          "default": 2,
           "minimum": 0
         }
       },
@@ -2168,23 +2176,40 @@
       ]
     },
     "GroupingMode": {
-      "description": "How images are grouped into wells.",
+      "description": "How images are grouped.",
       "oneOf": [
         {
-          "description": "The well-name pattern is detected from the image names (e.g.\n`A01_01.tif`, `Exp_B3_s2.tif`).",
+          "description": "The name pattern is detected from the image names (e.g.\n`A01_01.tif`, `Exp_B3_s2.tif`, else `sample_01.tif`).",
           "type": "string",
           "const": "AUTO"
         },
         {
-          "description": "`PlateSettings::grouping_regex` on the image name.",
+          "description": "`GroupingSettings::regex` on the image name.",
           "type": "string",
           "const": "CUSTOM"
         },
         {
-          "description": "One well per image folder - placed on the plate when the folder is\nnamed like a well (`B03/`).",
+          "description": "One group per image folder - placed on the plate when the folder is\nnamed like a well (`B03/`).",
           "type": "string",
           "const": "FOLDER"
         }
+      ]
+    },
+    "GroupingSettings": {
+      "description": "The project's grouping of its images.",
+      "type": "object",
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/GroupingMode"
+        },
+        "regex": {
+          "description": "The regex for `GroupingMode::Custom`, kept while another mode is\nselected. Its groups: 1 the group (`B03`, `sample`), 2 the plate row\n(`B`), 3 the plate column (`03`) - both empty for a group that isn't\na well - and 4 the image number in the group (`01`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "mode",
+        "regex"
       ]
     },
     "GrowRegionsSettings": {
@@ -6608,13 +6633,6 @@
     "PlateSettings": {
       "type": "object",
       "properties": {
-        "groupingMode": {
-          "$ref": "#/$defs/GroupingMode"
-        },
-        "groupingRegex": {
-          "description": "The regex for `GroupingMode::Custom`, kept while another mode is\nselected. Its groups: 1 the well (`B03`), 2 the plate row (`B`), 3\nthe plate column (`03`), 4 the image number in the well (`01`).",
-          "type": "string"
-        },
         "plateSize": {
           "$ref": "#/$defs/PlateSize"
         },
@@ -6632,8 +6650,6 @@
         }
       },
       "required": [
-        "groupingMode",
-        "groupingRegex",
         "plateSize",
         "wellLayout",
         "wellImageOrder"
@@ -6674,9 +6690,13 @@
           "type": "string",
           "enum": [
             "CLASS",
-            "IMAGE",
-            "WELL"
+            "IMAGE"
           ]
+        },
+        {
+          "description": "The images of a group.",
+          "type": "string",
+          "const": "GROUP"
         },
         {
           "description": "All objects one line.",
@@ -7916,13 +7936,21 @@
     },
     "TableSplit": {
       "description": "See [`DataExport::split`].",
-      "type": "string",
-      "enum": [
-        "NONE",
-        "IMAGE",
-        "WELL",
-        "FOLDER",
-        "CLASS"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "NONE",
+            "IMAGE",
+            "FOLDER",
+            "CLASS"
+          ]
+        },
+        {
+          "description": "A file per group of images.",
+          "type": "string",
+          "const": "GROUP"
+        }
       ]
     },
     "ThresholdEntrySettings": {
@@ -8044,9 +8072,9 @@
           "const": "CLASS"
         },
         {
-          "description": "The images of a well - see [`DataExport::group_regex`].",
+          "description": "The images of a group - see [`DataExport::group_regex`].",
           "type": "string",
-          "const": "WELL"
+          "const": "GROUP"
         },
         {
           "description": "The images of a folder.",

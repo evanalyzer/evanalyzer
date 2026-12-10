@@ -77,6 +77,7 @@ impl TimeCourseRows {
         results: &dyn ResultsSource,
         export: &ExportSettings,
         table: &TableExport,
+        grouping: &Grouping,
         notes: &mut Vec<String>,
     ) -> Result<Self, InternalErrors> {
         let db_classes = results.get_object_classes()?;
@@ -135,7 +136,7 @@ impl TimeCourseRows {
             options,
             several_z: results.get_nr_of_z_stacks() > 1,
             planes: table.planes,
-            wells: super::wells(&table.group_regex),
+            wells: super::wells(&table.group_regex, grouping),
         })
     }
 
@@ -148,8 +149,8 @@ impl TimeCourseRows {
             lines: match self.options.lines {
                 TimeCourseLineKind::Class => TimeCourseLines::Class,
                 TimeCourseLineKind::Image => TimeCourseLines::Image,
-                TimeCourseLineKind::Well => TimeCourseLines::Well,
-                TimeCourseLineKind::Folder => TimeCourseLines::Group,
+                TimeCourseLineKind::Group => TimeCourseLines::Group,
+                TimeCourseLineKind::Folder => TimeCourseLines::Folder,
                 TimeCourseLineKind::Track => TimeCourseLines::Track,
             },
             grouping: match self.options.lines {
@@ -181,7 +182,7 @@ impl TimeCourseRows {
         let mut columns = match self.options.lines {
             TimeCourseLineKind::Class => vec![],
             TimeCourseLineKind::Image => vec![("image", "Image (relative path)")],
-            TimeCourseLineKind::Well => vec![("well", "Well")],
+            TimeCourseLineKind::Group => vec![("group", "Group")],
             TimeCourseLineKind::Folder => vec![("folder", "Image folder")],
             TimeCourseLineKind::Track => {
                 vec![("track_id", "Track"), ("image", "Image (relative path)")]
@@ -209,7 +210,7 @@ impl TimeCourseRows {
         match self.options.lines {
             TimeCourseLineKind::Class => {}
             TimeCourseLineKind::Image => out.push(text(&point.image)),
-            TimeCourseLineKind::Well | TimeCourseLineKind::Folder => out.push(text(&point.line)),
+            TimeCourseLineKind::Group | TimeCourseLineKind::Folder => out.push(text(&point.line)),
             TimeCourseLineKind::Track => {
                 out.push(
                     point
@@ -449,15 +450,19 @@ pub(super) struct ProfileRows {
     content: ProfileContent,
     /// The class names per id - an object's value names its class.
     class_names: Vec<(u32, String)>,
+    /// How the images' wells are found (`ProfileLineKind::Group`).
+    wells: Grouping,
 }
 
 impl ProfileRows {
     pub(super) fn new(
         results: &dyn ResultsSource,
         table: &TableExport,
+        grouping: &Grouping,
     ) -> Result<Self, InternalErrors> {
         let options = table.profile.clone().unwrap_or_default();
         Ok(Self {
+            wells: super::wells(&table.group_regex, grouping),
             images: scope_images(results, table.images, table.only_images.as_deref())?,
             classes: classes_of(table),
             key: options.key,
@@ -485,7 +490,7 @@ impl ProfileRows {
                 let mut columns = match self.lines {
                     ProfileLineKind::Class => vec![("class", "Class")],
                     ProfileLineKind::Image => vec![("image", "Image (relative path)")],
-                    ProfileLineKind::Well => vec![("well", "Well")],
+                    ProfileLineKind::Group => vec![("group", "Group")],
                     ProfileLineKind::All => vec![],
                 };
                 columns.extend([
@@ -536,10 +541,10 @@ impl Rows for ProfileRows {
                     lines: match self.lines {
                         ProfileLineKind::Class => ProfileLines::Class,
                         ProfileLineKind::Image => ProfileLines::Image,
-                        ProfileLineKind::Well => ProfileLines::Well,
+                        ProfileLineKind::Group => ProfileLines::Group,
                         ProfileLineKind::All => ProfileLines::All,
                     },
-                    grouping: Grouping::Auto,
+                    grouping: self.wells.clone(),
                     images: Some(part.images.clone()),
                     object_classes: part.classes.clone(),
                     max_lines: usize::MAX,
@@ -547,7 +552,7 @@ impl Rows for ProfileRows {
                 for point in result.points {
                     let mut row = match self.lines {
                         ProfileLineKind::Class => vec![Out::Text(point.class_name.clone())],
-                        ProfileLineKind::Image | ProfileLineKind::Well => {
+                        ProfileLineKind::Image | ProfileLineKind::Group => {
                             vec![Out::Text(point.line.replace('\\', "/"))]
                         }
                         ProfileLineKind::All => vec![],

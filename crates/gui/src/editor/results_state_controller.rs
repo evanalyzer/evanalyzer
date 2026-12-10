@@ -57,8 +57,9 @@ use evanalyzer_app::results::{
 };
 use evanalyzer_cfg::core_types::ObjectClass;
 use evanalyzer_cfg::settings::classification_settings::Class;
+use evanalyzer_cfg::settings::grouping_settings::{GroupingMode, GroupingSettings};
 use evanalyzer_cfg::settings::images_settings::{ImageMarker, LeaveOutReason};
-use evanalyzer_cfg::settings::plate_settings::{GroupingMode, PlateSettings, WellLayout};
+use evanalyzer_cfg::settings::plate_settings::{PlateSettings, WellLayout};
 use log::{error, info, warn};
 use slint::{Color, ComponentHandle, Model, ModelRc, VecModel};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -154,17 +155,18 @@ enum ListGroupBy {
     #[default]
     Objects,
     Images,
-    /// A row per well (the project's plate grouping on the image names).
-    Wells,
+    /// A row per group of images (the project's grouping).
+    Groups,
     /// A row per folder of images.
     Folders,
 }
 
 impl ListGroupBy {
-    /// The grouping of the images into rows of several images, if any.
-    fn grouping(self) -> Option<evanalyzer_app::results::Grouping> {
+    /// The grouping of the images into rows of several images, if any:
+    /// wells as the project's `grouping` settings group them.
+    fn grouping(self, grouping: &GroupingSettings) -> Option<evanalyzer_app::results::Grouping> {
         match self {
-            ListGroupBy::Wells => Some(evanalyzer_app::results::Grouping::Auto),
+            ListGroupBy::Groups => Some(grouping_of(grouping)),
             ListGroupBy::Folders => Some(evanalyzer_app::results::Grouping::Folder),
             ListGroupBy::Objects | ListGroupBy::Images => None,
         }
@@ -345,7 +347,7 @@ impl Default for ChartFilter {
 fn profile_lines_of(index: i32) -> ProfileLines {
     match index {
         1 => ProfileLines::Image,
-        2 => ProfileLines::Well,
+        2 => ProfileLines::Group,
         3 => ProfileLines::All,
         _ => ProfileLines::Class,
     }
@@ -355,7 +357,7 @@ fn profile_lines_index(lines: ProfileLines) -> i32 {
     match lines {
         ProfileLines::Class => 0,
         ProfileLines::Image => 1,
-        ProfileLines::Well => 2,
+        ProfileLines::Group => 2,
         ProfileLines::All => 3,
     }
 }
@@ -380,7 +382,7 @@ fn profile_index(columns: &[MeasurementColumn], key: &str) -> i32 {
 fn time_lines_of(index: i32) -> TimeCourseLines {
     match index {
         1 => TimeCourseLines::Image,
-        2 => TimeCourseLines::Well,
+        2 => TimeCourseLines::Group,
         3 => TimeCourseLines::Track,
         _ => TimeCourseLines::Class,
     }
@@ -389,7 +391,7 @@ fn time_lines_of(index: i32) -> TimeCourseLines {
 fn time_lines_index(lines: TimeCourseLines) -> i32 {
     match lines {
         TimeCourseLines::Image => 1,
-        TimeCourseLines::Well | TimeCourseLines::Group => 2,
+        TimeCourseLines::Group | TimeCourseLines::Folder => 2,
         TimeCourseLines::Track => 3,
         TimeCourseLines::Class => 0,
     }
@@ -551,9 +553,10 @@ struct MatrixFilter {
     pub aggregation: Aggregation,
     pub color_schema: ColorSchema,
     pub color_scale: ColorScale,
-    // Grouping, plate size and well layout: the project's plate settings,
-    // kept in sync both ways (see `edit_plate_settings`/
+    // Grouping, plate size and well layout: the project's grouping and
+    // plate settings, kept in sync both ways (see `edit_plate_settings`/
     // `apply_project_plate_settings`).
+    pub grouping: GroupingSettings,
     pub plate: PlateSettings,
     // The image heatmap's tile size - `None` keeps its default.
     pub square_size: Option<usize>,
@@ -1156,7 +1159,7 @@ impl ResultsStateController {
                 .on_list_group_by_selected(move |key| {
                     let group_by = match key.as_str() {
                         "images" => ListGroupBy::Images,
-                        "wells" => ListGroupBy::Wells,
+                        "groups" => ListGroupBy::Groups,
                         "folders" => ListGroupBy::Folders,
                         _ => ListGroupBy::Objects,
                     };
@@ -1471,11 +1474,11 @@ impl ResultsStateController {
                     // Switching to a custom regex starts from the pattern
                     // in use, rather than from nothing.
                     let in_use = manager.effective_grouping_regex();
-                    manager.edit_plate_settings(|plate| {
-                        if *mode == GroupingMode::Custom && plate.grouping_regex.trim().is_empty() {
-                            plate.grouping_regex = in_use.unwrap_or_default();
+                    manager.edit_plate_settings(|grouping, _| {
+                        if *mode == GroupingMode::Custom && grouping.regex.trim().is_empty() {
+                            grouping.regex = in_use.unwrap_or_default();
                         }
-                        plate.grouping_mode = *mode;
+                        grouping.mode = *mode;
                     });
                 });
 
@@ -1500,9 +1503,9 @@ impl ResultsStateController {
             let manager = self.clone();
             ui.global::<ResultsState>()
                 .on_matrix_regex_changed(move |regex| {
-                    manager.edit_plate_settings(|plate| {
-                        plate.grouping_mode = GroupingMode::Custom;
-                        plate.grouping_regex = regex.to_string();
+                    manager.edit_plate_settings(|grouping, _| {
+                        grouping.mode = GroupingMode::Custom;
+                        grouping.regex = regex.to_string();
                     });
                 });
 
@@ -1561,7 +1564,7 @@ impl ResultsStateController {
                         warn!("Unknown plate size selected: {key}");
                         return;
                     };
-                    manager.edit_plate_settings(|plate| plate.plate_size = size);
+                    manager.edit_plate_settings(|_, plate| plate.plate_size = size);
                 });
 
             let manager = self.clone();
@@ -1585,7 +1588,7 @@ impl ResultsStateController {
                             cols: cols.max(1) as u32,
                         }
                     };
-                    manager.edit_plate_settings(|plate| {
+                    manager.edit_plate_settings(|_, plate| {
                         if !matches!(
                             (plate.well_layout, layout),
                             (WellLayout::Fixed { .. }, WellLayout::Fixed { .. })
@@ -1602,7 +1605,7 @@ impl ResultsStateController {
                         warn!("Invalid well rows value: {value}");
                         return;
                     };
-                    manager.edit_plate_settings(|plate| {
+                    manager.edit_plate_settings(|_, plate| {
                         let cols = match plate.well_layout {
                             WellLayout::Fixed { cols, .. } => cols,
                             WellLayout::Auto => 4,
@@ -1621,7 +1624,7 @@ impl ResultsStateController {
                         warn!("Invalid well cols value: {value}");
                         return;
                     };
-                    manager.edit_plate_settings(|plate| {
+                    manager.edit_plate_settings(|_, plate| {
                         let rows = match plate.well_layout {
                             WellLayout::Fixed { rows, .. } => rows,
                             WellLayout::Auto => 4,
@@ -2176,7 +2179,7 @@ impl ResultsStateController {
                 .on_chart_group_selected(move |group| {
                     manager.chart_filter.lock().expect("Poisened").group_by = match group {
                         1 => BoxplotGroup::Image,
-                        2 => BoxplotGroup::Well,
+                        2 => BoxplotGroup::Group,
                         3 => BoxplotGroup::WellRow,
                         4 => BoxplotGroup::WellColumn,
                         _ => BoxplotGroup::Class,
@@ -2261,10 +2264,18 @@ impl ResultsStateController {
         }
     }
 
+    /// The grouping the views use: the project's, as last synced.
+    fn current_grouping_settings(&self) -> GroupingSettings {
+        match self.matrix_filter.lock().expect("Poisoned").as_ref() {
+            Some(filter) => filter.grouping.clone(),
+            None => self._app_state.get_project().grouping.clone(),
+        }
+    }
+
     /// The regex the current grouping uses on the open database - for Auto
     /// the pattern detected.
     fn effective_grouping_regex(&self) -> Option<String> {
-        let grouping = grouping_of(&self.current_plate_settings());
+        let grouping = grouping_of(&self.current_grouping_settings());
         let guard = self.result_generator.lock().expect("Poisoned");
         let db = guard.as_ref()?;
         db.grouping_regex(&grouping)
@@ -2272,23 +2283,27 @@ impl ResultsStateController {
             .ok()
     }
 
-    /// Changes the plate settings from the results' plate view: in the Matrix
-    /// view, in the project (marked unsaved, and shown in the project
-    /// settings) and on screen.
-    fn edit_plate_settings(self: &Arc<Self>, edit: impl FnOnce(&mut PlateSettings)) {
-        let plate = {
+    /// Changes the grouping and plate settings from the results' plate
+    /// view: in the Matrix view, in the project (marked unsaved, and shown
+    /// in the project settings) and on screen.
+    fn edit_plate_settings(
+        self: &Arc<Self>,
+        edit: impl FnOnce(&mut GroupingSettings, &mut PlateSettings),
+    ) {
+        let (grouping, plate) = {
             let mut guard = self.matrix_filter.lock().expect("Poisoned");
             let filter = guard.get_or_insert_with(MatrixFilter::default);
-            let before = filter.plate.clone();
-            edit(&mut filter.plate);
-            if filter.plate == before {
+            let before = (filter.grouping.clone(), filter.plate.clone());
+            edit(&mut filter.grouping, &mut filter.plate);
+            if (&filter.grouping, &filter.plate) == (&before.0, &before.1) {
                 return;
             }
-            filter.plate.clone()
+            (filter.grouping.clone(), filter.plate.clone())
         };
         let changed_project = {
             let mut project = self._app_state.get_project_write();
-            let changed = project.plate != plate;
+            let changed = project.plate != plate || project.grouping != grouping;
+            project.grouping = grouping;
             project.plate = plate;
             changed
         };
@@ -2304,7 +2319,17 @@ impl ResultsStateController {
             }
         }
         self.push_plate_settings_in_slint();
+        self.refresh_grouped_views();
+    }
+
+    /// The views that group images by the plate settings' grouping: the
+    /// plate view, the list's rows per well and the charts.
+    fn refresh_grouped_views(self: &Arc<Self>) {
         self.refresh_active_matrix_view();
+        if self.list_filter.lock().expect("Poisoned").group_by == ListGroupBy::Groups {
+            self.refresh_list();
+        }
+        self.refresh_charts();
     }
 
     /// Drag and drop in the well view: the images at grid positions `from`
@@ -2315,7 +2340,7 @@ impl ResultsStateController {
         if from == to {
             return;
         }
-        self.edit_plate_settings(|plate| {
+        self.edit_plate_settings(|_, plate| {
             if plate.well_layout == WellLayout::Auto {
                 let (rows, cols) = shown;
                 plate.well_image_order = PlateSettings::default_image_order(rows, cols);
@@ -2331,9 +2356,13 @@ impl ResultsStateController {
     /// The project's plate settings changed elsewhere (project settings
     /// dialog, undo, another project): show and use them.
     pub fn apply_project_plate_settings(self: &Arc<Self>) {
-        let plate = self._app_state.get_project().plate.clone();
+        let (grouping, plate) = {
+            let project = self._app_state.get_project();
+            (project.grouping.clone(), project.plate.clone())
+        };
         let changed = match self.matrix_filter.lock().expect("Poisoned").as_mut() {
-            Some(filter) if filter.plate != plate => {
+            Some(filter) if filter.plate != plate || filter.grouping != grouping => {
+                filter.grouping = grouping;
                 filter.plate = plate;
                 true
             }
@@ -2341,7 +2370,7 @@ impl ResultsStateController {
         };
         if changed {
             self.push_plate_settings_in_slint();
-            self.refresh_active_matrix_view();
+            self.refresh_grouped_views();
         }
     }
 
@@ -2349,6 +2378,7 @@ impl ResultsStateController {
     /// (with the regex in use), plate size and well size.
     fn push_plate_settings_in_slint(&self) {
         let plate = self.current_plate_settings();
+        let grouping_settings = self.current_grouping_settings();
         let in_use = self.effective_grouping_regex().unwrap_or_default();
         let ui_weak = self.ui.clone();
         crate::helper::ui_thread::invoke_from_event_loop(move || {
@@ -2363,12 +2393,12 @@ impl ResultsStateController {
                     .map(|item| item.value.clone())
                     .unwrap_or_default()
             };
-            let grouping = grouping_items(plate.grouping_mode);
+            let grouping = grouping_items(grouping_settings.mode);
             state.set_matrix_grouping_summary(summary(&grouping));
             state.set_matrix_grouping_items(ModelRc::from(Rc::new(VecModel::from(grouping))));
-            state.set_matrix_group_regex_custom(plate.grouping_mode == GroupingMode::Custom);
-            if state.get_matrix_group_regex() != plate.grouping_regex.as_str() {
-                state.set_matrix_group_regex(plate.grouping_regex.as_str().into());
+            state.set_matrix_group_regex_custom(grouping_settings.mode == GroupingMode::Custom);
+            if state.get_matrix_group_regex() != grouping_settings.regex.as_str() {
+                state.set_matrix_group_regex(grouping_settings.regex.as_str().into());
             }
             state.set_matrix_group_regex_in_use(in_use.into());
 
@@ -3092,6 +3122,7 @@ impl ResultsStateController {
                 // project's plate settings.
                 *self.matrix_filter.lock().expect("Poisned") = Some(MatrixFilter {
                     column: default_matrix_column.clone(),
+                    grouping: self._app_state.get_project().grouping.clone(),
                     plate: self._app_state.get_project().plate.clone(),
                     ..MatrixFilter::default()
                 });
@@ -3972,7 +4003,7 @@ impl ResultsStateController {
             .lock()
             .expect("Poisned")
             .as_ref()
-            .map(|filter| grouping_of(&filter.plate))
+            .map(|filter| grouping_of(&filter.grouping))
             .unwrap_or_default()
     }
 
@@ -4036,7 +4067,7 @@ impl ResultsStateController {
                     .collect();
                 let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
                 let part = match group {
-                    BoxplotGroup::Well => 1,
+                    BoxplotGroup::Group => 1,
                     BoxplotGroup::WellRow => 2,
                     _ => 3,
                 };
@@ -4564,7 +4595,7 @@ impl ResultsStateController {
                     },
                     // Classes as columns: per image, well and folder.
                     transpond_table,
-                    grouping: group_by.grouping(),
+                    grouping: group_by.grouping(&self.current_grouping_settings()),
                     empty_classes,
                     sort,
                 })
@@ -4796,7 +4827,7 @@ impl ResultsStateController {
 
         let group_filter = evanalyzer_app::results::PlateFilter {
             plane,
-            grouping: grouping_of(&matrix_filter.plate),
+            grouping: grouping_of(&matrix_filter.grouping),
             aggregation: matrix_filter.aggregation.clone(),
             object_class: matrix_filter.object_classe,
             column: matrix_filter.column.clone(),
@@ -4918,7 +4949,7 @@ impl ResultsStateController {
         let well_filter = WellFilter {
             plane,
             group_name: well_id.to_string(),
-            grouping: grouping_of(&matrix_filter.plate),
+            grouping: grouping_of(&matrix_filter.grouping),
             aggregation: matrix_filter.aggregation.clone(),
             object_class: matrix_filter.object_classe,
             column: matrix_filter.column.clone(),
@@ -5866,7 +5897,7 @@ fn group_by_items(selected: &str, pairs: bool) -> Vec<MultiSelectItem> {
     let mut items = vec![
         item("objects", "Objects"),
         item("images", "Images"),
-        item("wells", "Wells"),
+        item("groups", "Groups"),
         item("folders", "Folders"),
     ];
     if pairs {
@@ -5994,12 +6025,8 @@ fn color_schema_from_key(key: &str) -> Option<ColorSchema> {
 }
 
 /// How the results queries group images for `plate`.
-fn grouping_of(plate: &PlateSettings) -> Grouping {
-    match plate.grouping_mode {
-        GroupingMode::Auto => Grouping::Auto,
-        GroupingMode::Custom => Grouping::Regex(plate.grouping_regex.clone()),
-        GroupingMode::Folder => Grouping::Folder,
-    }
+fn grouping_of(grouping: &GroupingSettings) -> Grouping {
+    Grouping::of(grouping)
 }
 
 /// The well grid for `plate` - `None` lets the query fit it (Auto).
@@ -8732,11 +8759,22 @@ pub(crate) mod tests {
         Opened,
         Arc<crate::editor::project_settings_controller::ProjectSettingsController>,
     ) {
+        opened_with(GroupingSettings::default(), plate)
+    }
+
+    fn opened_with(
+        grouping: GroupingSettings,
+        plate: PlateSettings,
+    ) -> (
+        Opened,
+        Arc<crate::editor::project_settings_controller::ProjectSettingsController>,
+    ) {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("results.evadb");
         seed_test_db(&path);
         let ui = test_ui_window();
         let ui_state = ui_state_with_window(&ui, Default::default());
+        ui_state.get_project_write().grouping = grouping;
         ui_state.get_project_write().plate = plate;
         let controller = make_controller_with_state(ui.as_weak(), ui_state.clone());
         let project_settings = Arc::new(
@@ -8773,13 +8811,15 @@ pub(crate) mod tests {
     #[test]
     fn opening_results_uses_the_projects_plate_settings() {
         let plate = PlateSettings {
-            grouping_mode: GroupingMode::Folder,
             plate_size: PlateSize::Plate8x12,
             well_layout: WellLayout::Fixed { rows: 3, cols: 3 },
             well_image_order: (1..=9).rev().collect(),
-            ..PlateSettings::default()
         };
-        let (o, _project_settings) = opened_with_plate(plate.clone());
+        let grouping = GroupingSettings {
+            mode: GroupingMode::Folder,
+            ..Default::default()
+        };
+        let (o, _project_settings) = opened_with(grouping, plate.clone());
         let s = o.state();
 
         assert_eq!(matrix_plate(&o), plate);
@@ -8837,9 +8877,11 @@ pub(crate) mod tests {
         let ui_state = o.controller._app_state.clone();
 
         // As the project settings dialog's Apply does.
+        ui_state.get_project_write().grouping = GroupingSettings {
+            mode: GroupingMode::Custom,
+            regex: r"^(([A-H])([0-9]+))_([0-9]+)".into(),
+        };
         ui_state.get_project_write().plate = PlateSettings {
-            grouping_mode: GroupingMode::Custom,
-            grouping_regex: r"^(([A-H])([0-9]+))_([0-9]+)".into(),
             plate_size: PlateSize::Plate4x6,
             ..PlateSettings::default()
         };
@@ -8866,16 +8908,13 @@ pub(crate) mod tests {
         drain_ui_queue();
         assert!(s.get_matrix_group_regex_custom());
         assert_eq!(s.get_matrix_group_regex(), detected);
-        let project = o.controller._app_state.get_project().plate.clone();
-        assert_eq!(project.grouping_mode, GroupingMode::Custom);
-        assert_eq!(project.grouping_regex, detected.as_str());
+        let project = o.controller._app_state.get_project().grouping.clone();
+        assert_eq!(project.mode, GroupingMode::Custom);
+        assert_eq!(project.regex, detected.as_str());
 
         s.invoke_matrix_regex_changed("^(x)".into());
         drain_ui_queue();
-        assert_eq!(
-            o.controller._app_state.get_project().plate.grouping_regex,
-            "^(x)"
-        );
+        assert_eq!(o.controller._app_state.get_project().grouping.regex, "^(x)");
         assert_eq!(s.get_matrix_group_regex_in_use(), "^(x)");
     }
 
@@ -10330,7 +10369,7 @@ pub(crate) mod tests {
         let o = opened();
         let s = o.state();
         s.invoke_rail_mode_selected(ResultsRailMode::List);
-        for rows in ["wells", "folders"] {
+        for rows in ["groups", "folders"] {
             s.invoke_list_transpond_changed(false);
             s.invoke_list_group_by_selected(rows.into());
             drain_ui_queue();
@@ -10516,10 +10555,10 @@ pub(crate) mod tests {
         state.invoke_matrix_class_selected("No such class".into(), true);
         assert_eq!(matrix_filter_value(&o, |f| f.object_classe), class);
 
-        let mode = matrix_filter_value(&o, |f| f.plate.grouping_mode);
+        let mode = matrix_filter_value(&o, |f| f.grouping.mode);
         state.invoke_matrix_grouping_selected("Folder".into(), false);
         state.invoke_matrix_grouping_selected("By color".into(), true);
-        assert_eq!(matrix_filter_value(&o, |f| f.plate.grouping_mode), mode);
+        assert_eq!(matrix_filter_value(&o, |f| f.grouping.mode), mode);
 
         state.invoke_matrix_color_schema_selected("Viridis".into(), false);
         state.invoke_matrix_color_schema_selected("No such schema".into(), true);

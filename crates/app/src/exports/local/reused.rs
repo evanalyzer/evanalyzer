@@ -32,6 +32,7 @@ pub(super) fn plate_layout(
     results: &dyn ResultsSource,
     export: &ExportSettings,
     plate: &PlateLayoutExport,
+    grouping: &crate::results::Grouping,
     output: &Output,
     report: &mut EntryReport,
     cancel: &AtomicBool,
@@ -74,7 +75,7 @@ pub(super) fn plate_layout(
         with_plate_view_heatmap: plate.grid == PlateGrid::Plate,
         with_well_view_heatmap: plate.grid == PlateGrid::Well,
         with_well_view_list: plate.grid == PlateGrid::WellList,
-        grouping: super::wells(&plate.group_regex),
+        grouping: super::wells(&plate.group_regex, grouping),
         ..Default::default()
     };
     job.write(results, cancel)?;

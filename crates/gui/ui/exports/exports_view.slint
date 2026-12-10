@@ -438,7 +438,7 @@ component EntrySettings inherits VerticalLayout {
                     label: "A line per";
                     InkSegmented {
                         label: "A line per";
-                        model: ["Class", "Image", "Well", "Track"];
+                        model: ["Class", "Image", "Group", "Track"];
                         selected: ExportsState.time-lines;
                         picked(i) => {
                             ExportsState.set-entry-field("time-lines", i);
@@ -501,7 +501,7 @@ component EntrySettings inherits VerticalLayout {
                     label: "A line per";
                     InkSegmented {
                         label: "A line per";
-                        model: ["Class", "Image", "Well", "All"];
+                        model: ["Class", "Image", "Group", "All"];
                         selected: ExportsState.profile-lines;
                         picked(i) => {
                             ExportsState.set-entry-field("profile-lines", i);
@@ -565,7 +565,7 @@ component EntrySettings inherits VerticalLayout {
                     label: "One file per";
                     InkSelect {
                         label: "One file per";
-                        model: ["(one file)", "Image", "Well", "Folder", "Class"];
+                        model: ["(one file)", "Image", "Group", "Folder", "Class"];
                         selected: ExportsState.split;
                         picked(i) => {
                             ExportsState.set-entry-field("split", i);

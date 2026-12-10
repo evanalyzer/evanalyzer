@@ -30,7 +30,7 @@ pub use file_extensions::*;
 /// of `.evaproj` files written by an older version of the app - e.g. a
 /// renamed field/enum variant that isn't just an additive
 /// `#[serde(default)]` field.
-pub const CURRENT_PROJECT_SCHEMA_VERSION: u32 = 5;
+pub const CURRENT_PROJECT_SCHEMA_VERSION: u32 = 6;
 
 /// Current on-disk format version for
 /// [`settings::ai_learning_settings::AiLearningSettings`] - both the
@@ -46,7 +46,7 @@ pub const CURRENT_AI_LEARNING_SETTINGS_SCHEMA_VERSION: u32 = 4;
 /// `ProjectSettings`/`AiLearningSettings`, nothing loads templates through a
 /// version-checked/migrated path: breaking changes to templates are allowed,
 /// old templates are updated by hand. The number only marks the format.
-pub const CURRENT_PROJECT_TEMPLATE_SCHEMA_VERSION: u32 = 4;
+pub const CURRENT_PROJECT_TEMPLATE_SCHEMA_VERSION: u32 = 5;
 
 /// Current on-disk format version for
 /// [`settings::templates::ModuleTemplate`] (`.evamodule` files). See

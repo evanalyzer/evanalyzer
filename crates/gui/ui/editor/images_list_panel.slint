@@ -6,11 +6,11 @@
 // under a head per folder or per group (the project's "Grouping") - a
 // virtual list: only the rows in view exist. Selecting one opens it.
 
-import { ImageItemData, ImagesListState, WellState } from "../api/images_list.slint";
+import { GroupingStart, GroupPreviewRow, ImageItemData, ImagesListState, WellState } from "../api/images_list.slint";
 import { ImageReviewState } from "../api/image_review.slint";
 import { ImageReviewPopover, MarkerFilterRow } from "image_review_card.slint";
 import { ListView } from "std-widgets.slint";
-import { Ink, InkIcons, InkCheckbox, InkSearchField, InkBusy, InkButton, InkButtonKind, InkIconButton, InkHint, InkSegmented, InkTipZone, InkCaption, InkDivider } from "../ink/ink.slint";
+import { Ink, InkIcons, InkCheckbox, InkSearchField, InkBusy, InkButton, InkButtonKind, InkIconButton, InkHint, InkSegmented, InkTipZone, InkCaption, InkDivider, InkTextField } from "../ink/ink.slint";
 import { InkPopupSurface } from "../ink/ink.slint";
 
 // How far an image is, as a dot: analysed filled, preview an amber ring,
@@ -347,38 +347,17 @@ component FolderRow inherits Rectangle {
 
 // The head's formats popover (design B): which formats found in the image
 // folder the scan adds, and the folders it never scans.
-component ImageFormatsPopover inherits InkPopupSurface {
-    min-width: 320px;
-    max-width: 320px;
-    min-height: body.preferred-height;
-    max-height: body.preferred-height;
-
-    // Clicks on the card stay in it (the popup closes on clicks outside).
-    TouchArea { }
-
-    body := VerticalLayout {
-        padding: 12px;
-        padding-left: 14px;
-        padding-right: 14px;
-        spacing: 4px;
-        HorizontalLayout {
-            padding-bottom: 4px;
-            Text {
-                text: "Image formats";
-                font-size: Ink.fs-body;
-                font-weight: 600;
-                color: Ink.text;
-            }
-            Rectangle {
-                horizontal-stretch: 1;
-            }
-            Text {
-                text: "found in this folder";
-                font-size: Ink.fs-caption;
-                color: Ink.text-mute;
-                vertical-alignment: center;
-            }
-        }
+// The settings popover's Filter tab: the formats found in the folder,
+// each added or left out, and the folders never scanned.
+component ImageFormatsSection inherits VerticalLayout {
+    spacing: 4px;
+    // The formats are found once, when they are first looked at.
+    init => {
+        ImagesListState.formats-opened();
+    }
+    InkCaption {
+        text: "Found in this folder · ticked ones are added";
+    }
         if ImagesListState.formats.length == 0: InkHint {
             text: "No image files found.";
         }
@@ -461,7 +440,6 @@ component ImageFormatsPopover inherits InkPopupSurface {
                 text: "Saved in the project: a rescan and the command line add the same images.";
             }
         }
-    }
 }
 
 // A folder's / group's ⋯ popover: what every one of its images is used for
@@ -469,7 +447,10 @@ component ImageFormatsPopover inherits InkPopupSurface {
 component FolderTrainingPopover inherits InkPopupSurface {
     in property <string> name;
     in property <int> count;
+    // The "No group" head: a way to the grouping that left them out.
+    in property <bool> set-grouping-shown;
     callback picked(int);
+    callback set-grouping;
     callback close;
 
     min-width: 300px;
@@ -519,11 +500,260 @@ component FolderTrainingPopover inherits InkPopupSurface {
                 }
             }
         }
+        if root.set-grouping-shown: HorizontalLayout {
+            alignment: start;
+            InkButton {
+                text: "Set grouping…";
+                kind: InkButtonKind.quiet;
+                clicked => {
+                    root.close();
+                    root.set-grouping();
+                }
+            }
+        }
+    }
+}
+
+// The settings popover's Grouping tab: the project's grouping - its mode,
+// the regex, a check and the groups it gives, live - and the way to all
+// its settings. One setting with the project settings dialog and the
+// results.
+component GroupingSection inherits VerticalLayout {
+    callback close;
+    spacing: 10px;
+    // Listed by folders the groups aren't kept up to date: now they are.
+    init => {
+        ImagesListState.grouping-shown();
+    }
+    InkCaption {
+        text: "This project · the Groups tab, results and exports";
+    }
+        InkSegmented {
+            equal: true;
+            label: "Group the images by";
+            model: ["Auto", "Custom regex", "Folder"];
+            selected: ImagesListState.grouping-mode;
+            tips: ["Detected from the file names (A01_01.tif, Exp_B3_s2.tif, else name_01.tif)", "Your regex on the file name", "One group per image folder"];
+            picked(i) => {
+                ImagesListState.grouping-mode-picked(i);
+            }
+        }
+        if ImagesListState.grouping-mode == 1: VerticalLayout {
+            spacing: 4px;
+            InkCaption {
+                text: "Regex · group 1 is the group, 4 the image number";
+            }
+            regex-field := InkTextField {
+                mono: true;
+                label: "Grouping regex";
+                placeholder: "^(.*)_()()([0-9]+)\\.[A-Za-z0-9.]+$";
+                text: ImagesListState.grouping-regex;
+                autofocus: true;
+                problem: ImagesListState.grouping-check == 2 ? 2 : 0;
+                edited(text) => {
+                    ImagesListState.grouping-regex-edited(text);
+                }
+            }
+            if ImagesListState.grouping-check != 0: Text {
+                text: ImagesListState.grouping-check-text;
+                font-size: Ink.fs-caption;
+                color: ImagesListState.grouping-check == 1 ? Ink.ok : ImagesListState.grouping-check == 2 ? Ink.err : Ink.text-mute;
+                wrap: word-wrap;
+            }
+            // Auto's patterns to start from, with how many images each
+            // groups - a click puts it into the field.
+            VerticalLayout {
+                padding-top: 4px;
+                spacing: 0px;
+                InkCaption {
+                    text: "START FROM · images it groups";
+                }
+                for start in ImagesListState.grouping-starts: start-row := Rectangle {
+                    height: 22px;
+                    border-radius: Ink.radius-sm;
+                    property <bool> current: start.regex == ImagesListState.grouping-regex;
+                    background: start-ta.has-hover ? Ink.hover : transparent;
+                    accessible-role: button;
+                    accessible-label: "Start from " + start.label + ", like " + start.example + ", groups " + start.matches + " images";
+                    accessible-action-default => {
+                        regex-field.text = start.regex;
+                        ImagesListState.grouping-regex-edited(start.regex);
+                    }
+                    start-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            regex-field.text = start.regex;
+                            ImagesListState.grouping-regex-edited(start.regex);
+                        }
+                    }
+                    HorizontalLayout {
+                        padding-left: 4px;
+                        padding-right: 4px;
+                        spacing: 8px;
+                        Text {
+                            width: 10px;
+                            text: start-row.current ? "✓" : "";
+                            font-size: Ink.fs-caption;
+                            color: Ink.ok;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: start.label;
+                            font-size: Ink.fs-caption;
+                            color: Ink.text;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: start.example;
+                            font-size: Ink.fs-caption;
+                            font-family: Ink.font-mono;
+                            color: Ink.text-mute;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: start.matches;
+                            font-size: Ink.fs-caption;
+                            font-family: Ink.font-mono;
+                            color: start.matches > 0 ? Ink.text-dim : Ink.text-faint;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+        // The groups it gives, live.
+        Rectangle {
+            border-radius: Ink.radius-md;
+            background: Ink.tray;
+            preview := VerticalLayout {
+                padding: 8px;
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 2px;
+                InkCaption {
+                    text: "PREVIEW · " + ImagesListState.group-count + (ImagesListState.group-count == 1 ? " GROUP" : " GROUPS");
+                }
+                if ImagesListState.grouping-preview.length == 0: Text {
+                    text: "No group found.";
+                    font-size: Ink.fs-caption;
+                    color: Ink.text-mute;
+                }
+                for row in ImagesListState.grouping-preview: HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: row.name;
+                        font-size: Ink.fs-caption;
+                        font-family: Ink.font-mono;
+                        color: Ink.text;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: row.count;
+                        font-size: Ink.fs-caption;
+                        font-family: Ink.font-mono;
+                        color: Ink.text-dim;
+                    }
+                }
+                if ImagesListState.grouping-preview-more > 0: Text {
+                    text: "… " + ImagesListState.grouping-preview-more + " more";
+                    font-size: Ink.fs-caption;
+                    color: Ink.text-mute;
+                }
+                if ImagesListState.ungrouped-count > 0: HorizontalLayout {
+                    padding-top: 4px;
+                    spacing: 8px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: ImagesListState.ungrouped-names == "" ? "No group" : "No group: " + ImagesListState.ungrouped-names;
+                        font-size: Ink.fs-caption;
+                        color: Ink.left-out;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: ImagesListState.ungrouped-count;
+                        font-size: Ink.fs-caption;
+                        font-family: Ink.font-mono;
+                        color: Ink.left-out;
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            InkButton {
+                text: "All grouping settings…";
+                kind: InkButtonKind.quiet;
+                clicked => {
+                    root.close();
+                    ImagesListState.grouping-settings-clicked();
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: "unsaved · Ctrl Z undoes";
+                font-size: Ink.fs-caption;
+                color: Ink.text-mute;
+                vertical-alignment: center;
+            }
+        }
+}
+
+// The head's settings popover (design B): what the list holds (the filter:
+// the image formats the scan adds) and how Groups groups it, as two tabs.
+component ListSettingsPopover inherits InkPopupSurface {
+    // 0 Filter, 1 Grouping.
+    in-out property <int> tab: 0;
+    callback close;
+
+    min-width: 340px;
+    max-width: 340px;
+    min-height: body.preferred-height;
+    max-height: body.preferred-height;
+
+    // Clicks on the card stay in it (the popup closes on clicks outside).
+    TouchArea { }
+
+    body := VerticalLayout {
+        padding: 14px;
+        spacing: 10px;
+        Text {
+            text: "List settings";
+            font-size: Ink.fs-body;
+            font-weight: 600;
+            color: Ink.text;
+        }
+        InkSegmented {
+            equal: true;
+            label: "Settings of";
+            model: ["Filter", "Grouping"];
+            selected: root.tab;
+            picked(i) => {
+                root.tab = i;
+            }
+        }
+        if root.tab == 0: ImageFormatsSection { }
+        if root.tab == 1: GroupingSection {
+            close => {
+                root.close();
+            }
+        }
     }
 }
 
 export component ImagesListPanel inherits Rectangle {
     property <length> row-h: 30px;
+    // The settings popover's tab when it opens.
+    property <int> settings-tab: 0;
+
+    function open-settings(tab: int) {
+        root.settings-tab = tab;
+        settings-popup.show();
+    }
 
     // Ctrl+F: the search field.
     property <int> focus-search-mirror: ImagesListState.focus_search_requested;
@@ -571,15 +801,15 @@ export component ImagesListPanel inherits Rectangle {
             }
             VerticalLayout {
                 alignment: center;
-                formats-button := InkIconButton {
+                InkIconButton {
                     icon: InkIcons.filter;
-                    label: "Image formats the scan adds";
+                    label: "List settings: filter and grouping";
                     clicked => {
-                        ImagesListState.formats-opened();
-                        formats-popup.show();
+                        root.open-settings(ImagesListState.by-groups ? 1 : 0);
                     }
-                    // A format found is left out.
-                    if ImagesListState.formats-off-text != "": Rectangle {
+                    // A filter set (other formats left out than by default), or
+                    // images in no group.
+                    if ImagesListState.filter-active || (ImagesListState.by-groups && ImagesListState.ungrouped-count > 0): Rectangle {
                         x: parent.width - 9px;
                         y: 4px;
                         width: 6px;
@@ -590,27 +820,97 @@ export component ImagesListPanel inherits Rectangle {
                         border-color: Ink.panel;
                     }
                 }
-                formats-popup := PopupWindow {
-                    // Right of the panel, like the list's popovers.
-                    x: root.absolute-position.x + root.width + 10px - formats-button.absolute-position.x;
-                    y: 0px;
-                    close-policy: close-on-click-outside;
-                    ImageFormatsPopover { }
+            }
+        }
+        settings-popup := PopupWindow {
+            // Right of the panel, like the list's popovers.
+            x: root.width + 10px;
+            y: 0px;
+            close-policy: close-on-click-outside;
+            ListSettingsPopover {
+                tab <=> root.settings-tab;
+                close => {
+                    settings-popup.close();
                 }
             }
-            VerticalLayout {
-                alignment: center;
-                InkIconButton {
-                    icon: InkIcons.open;
-                    label: "Select the images folder";
+        }
+
+        // The folder's line (design B), the folder's own controls: its path
+        // - its start cut when too long, its last folder whole, the whole
+        // path in a tip; a click picks another folder -, what the scan left
+        // out (a click: the formats) and ⟳. No folder yet: the way to one.
+        if ImagesListState.act_image_root_dir != "": HorizontalLayout {
+            height: 22px;
+            padding-left: Ink.pad-panel;
+            padding-right: 6px;
+            spacing: 6px;
+            Rectangle {
+                horizontal-stretch: 1;
+                min-width: 40px;
+                path-row := HorizontalLayout {
+                    // Placed: the path's width is its parent's, never the other way.
+                    x: 0px;
+                    width: parent.width;
+                    height: parent.height;
+                    spacing: 0px;
+                    Text {
+                        horizontal-stretch: 1;
+                        min-width: 24px;
+                        text: ImagesListState.folder_parent(ImagesListState.act_image_root_dir);
+                        font-size: Ink.fs-caption;
+                        font-family: Ink.font-mono;
+                        color: path-ta.has-hover ? Ink.text-dim : Ink.text-mute;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Text {
+                        horizontal-stretch: 0;
+                        max-width: path-row.width * 0.7;
+                        text: ImagesListState.folder_name(ImagesListState.act_image_root_dir);
+                        font-size: Ink.fs-caption;
+                        font-family: Ink.font-mono;
+                        color: path-ta.has-hover ? Ink.text : Ink.text-dim;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Rectangle {
+                        horizontal-stretch: 0;
+                    }
+                }
+                path-ta := TouchArea {
+                    mouse-cursor: pointer;
                     clicked => {
                         ImagesListState.open_images_folder_clicked();
+                    }
+                }
+                InkTipZone {
+                    wanted: path-ta.has-hover;
+                    text: ImagesListState.act_image_root_dir;
+                    sub: "Click to pick another images folder";
+                }
+            }
+            // A format found is left out: say so, click for the formats.
+            if ImagesListState.formats-off-text != "": Text {
+                text: ImagesListState.formats-off-text;
+                font-size: Ink.fs-caption;
+                color: off-ta.has-hover ? Ink.text : Ink.left-out;
+                vertical-alignment: center;
+                accessible-role: button;
+                accessible-label: ImagesListState.formats-off-text + " - show the filter";
+                accessible-action-default => {
+                    root.open-settings(0);
+                }
+                off-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.open-settings(0);
                     }
                 }
             }
             VerticalLayout {
                 alignment: center;
                 InkIconButton {
+                    size: 22px;
                     icon: InkIcons.refresh;
                     label: "Refresh the image list";
                     clicked => {
@@ -619,91 +919,28 @@ export component ImagesListPanel inherits Rectangle {
                 }
             }
         }
-
-        // The folder, on a line of its own (it needs the width): its start,
-        // cut when too long, and its last folder whole; the whole path in a
-        // tip. Another folder: the head's folder button.
-        if ImagesListState.act_image_root_dir != "": Rectangle {
-          height: 20px;
-          off-measure := Text {
-              visible: false;
-              text: ImagesListState.formats-off-text;
-              font-size: Ink.fs-caption;
-          }
-          path-row := HorizontalLayout {
-            // Room for the "3 PNG not added" at the right.
-            property <length> off-w: ImagesListState.formats-off-text == "" ? 0px : off-measure.preferred-width + 10px;
+        if ImagesListState.act_image_root_dir == "": HorizontalLayout {
+            height: 22px;
             padding-left: Ink.pad-panel;
-            padding-right: Ink.pad-panel + self.off-w;
-            spacing: 6px;
-            Image {
-                y: (parent.height - self.height) / 2;
-                source: InkIcons.open;
-                width: 12px;
-                height: 12px;
-                colorize: Ink.text-mute;
-            }
-            HorizontalLayout {
-                horizontal-stretch: 1;
-                spacing: 0px;
-                Text {
-                    horizontal-stretch: 1;
-                    min-width: 24px;
-                    text: ImagesListState.folder_parent(ImagesListState.act_image_root_dir);
-                    font-size: Ink.fs-caption;
-                    font-family: Ink.font-mono;
-                    color: Ink.text-mute;
-                    vertical-alignment: center;
-                    overflow: elide;
+            padding-right: Ink.pad-panel;
+            alignment: start;
+            Text {
+                text: "Select the images folder…";
+                font-size: Ink.fs-caption;
+                color: pick-ta.has-hover ? Ink.text : Ink.primary;
+                vertical-alignment: center;
+                accessible-role: button;
+                accessible-label: "Select the images folder";
+                accessible-action-default => {
+                    ImagesListState.open_images_folder_clicked();
                 }
-                Text {
-                    horizontal-stretch: 0;
-                    max-width: path-row.width * 0.7;
-                    text: ImagesListState.folder_name(ImagesListState.act_image_root_dir);
-                    font-size: Ink.fs-caption;
-                    font-family: Ink.font-mono;
-                    color: Ink.text-dim;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-                Rectangle {
-                    horizontal-stretch: 0;
+                pick-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        ImagesListState.open_images_folder_clicked();
+                    }
                 }
             }
-          }
-          path-ta := TouchArea {
-              width: parent.width - path-row.off-w;
-              x: 0px;
-          }
-          InkTipZone {
-              width: path-ta.width;
-              x: 0px;
-              height: 100%;
-              wanted: path-ta.has-hover;
-              text: ImagesListState.act_image_root_dir;
-          }
-          // A format found is left out: say so, click for the formats.
-          // Above the path's tip, so the click reaches it.
-          if ImagesListState.formats-off-text != "": Text {
-              x: parent.width - Ink.pad-panel - self.width;
-              width: self.preferred-width;
-              height: parent.height;
-              text: ImagesListState.formats-off-text;
-              font-size: Ink.fs-caption;
-              color: off-ta.has-hover ? Ink.text : Ink.left-out;
-              vertical-alignment: center;
-              accessible-role: button;
-              accessible-label: ImagesListState.formats-off-text + " - show the image formats";
-              accessible-action-default => {
-                  formats-popup.show();
-              }
-              off-ta := TouchArea {
-                  mouse-cursor: pointer;
-                  clicked => {
-                      formats-popup.show();
-                  }
-              }
-          }
         }
 
         VerticalLayout {
@@ -811,8 +1048,12 @@ export component ImagesListPanel inherits Rectangle {
                 FolderTrainingPopover {
                     name: list-box.folder-name;
                     count: list-box.folder-count;
+                    set-grouping-shown: ImagesListState.by-groups && list-box.folder-path == "group:No group";
                     picked(role) => {
                         ImagesListState.folder_training(list-box.folder-path, role);
+                    }
+                    set-grouping => {
+                        root.open-settings(1);
                     }
                     close => {
                         folder-popup.close();
@@ -939,7 +1180,41 @@ export component ImagesListPanel inherits Rectangle {
                 }
             }
 
-            if ImagesListState.images_list.length == 0 && !ImagesListState.is_scanning: VerticalLayout {
+            // A folder without images (a search finding none lists nothing
+            // too, but says so in its count): why, and the ways on.
+            if ImagesListState.total-images == 0 && ImagesListState.act_image_root_dir != "" && !ImagesListState.is_scanning: VerticalLayout {
+                padding: 20px;
+                spacing: 10px;
+                alignment: start;
+                Text {
+                    text: "No images in this folder";
+                    font-size: Ink.fs-dialog-title;
+                    font-weight: 600;
+                    color: Ink.text;
+                    horizontal-alignment: center;
+                }
+                InkHint {
+                    text: ImagesListState.formats-off-text != "" ? ImagesListState.formats-off-text + " - left out by the image formats." : "No image files found in it or its subfolders.";
+                    horizontal-alignment: center;
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    InkButton {
+                        text: "Filter…";
+                        clicked => {
+                            root.open-settings(0);
+                        }
+                    }
+                    InkButton {
+                        text: "Other folder…";
+                        clicked => {
+                            ImagesListState.open_images_folder_clicked();
+                        }
+                    }
+                }
+            }
+            if ImagesListState.images_list.length == 0 && ImagesListState.act_image_root_dir == "" && !ImagesListState.is_scanning: VerticalLayout {
                 padding: 20px;
                 spacing: 10px;
                 alignment: start;

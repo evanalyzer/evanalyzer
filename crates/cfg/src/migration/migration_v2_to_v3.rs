@@ -104,35 +104,42 @@ pub fn migrate_from_v2_to_v3(raw: &mut Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::plate_settings::{GroupingMode, PlateSettings, PlateSize, WellLayout};
+    use crate::settings::grouping_settings::{GroupingMode, GroupingSettings};
+    use crate::settings::plate_settings::{PlateSettings, PlateSize, WellLayout};
 
-    fn migrated(plate: Value) -> PlateSettings {
+    /// The plate migrated to version 3, read with its grouping as the
+    /// current version keeps it (moved out of the plate in version 6).
+    fn migrated(plate: Value) -> (GroupingSettings, PlateSettings) {
         let mut raw = json!({ "plate": plate });
         migrate_from_v2_to_v3(&mut raw);
-        serde_json::from_value(raw["plate"].clone()).expect("a valid v3 plate")
+        crate::migration::migration_v5_to_v6::move_grouping(&mut raw);
+        (
+            serde_json::from_value(raw["grouping"].clone()).expect("a valid grouping"),
+            serde_json::from_value(raw["plate"].clone()).expect("a valid v3 plate"),
+        )
     }
 
     #[test]
     fn the_old_defaults_become_auto() {
-        let plate = migrated(json!({
+        let (grouping, plate) = migrated(json!({
             "groupingMode": "NO_GROUPING", "groupingRegex": "",
             "plateCols": 1, "plateRows": 1, "wellCols": 4, "wellRows": 4,
             "wellImageOrder": (1..=16).collect::<Vec<u32>>(),
         }));
-        assert_eq!(plate.grouping_mode, GroupingMode::Auto);
+        assert_eq!(grouping.mode, GroupingMode::Auto);
         assert_eq!(plate.plate_size, PlateSize::Auto);
         assert_eq!(plate.well_layout, WellLayout::Auto);
     }
 
     #[test]
     fn chosen_values_are_kept() {
-        let plate = migrated(json!({
+        let (grouping, plate) = migrated(json!({
             "groupingMode": "FILE_NAME", "groupingRegex": "^(([A-H])([0-9]+))-([0-9]+)",
             "plateCols": 12, "plateRows": 8, "wellCols": 3, "wellRows": 2,
             "wellImageOrder": [3, 2, 1, -1, 6, 5, 4],
         }));
-        assert_eq!(plate.grouping_mode, GroupingMode::Custom);
-        assert_eq!(plate.grouping_regex, "^(([A-H])([0-9]+))-([0-9]+)");
+        assert_eq!(grouping.mode, GroupingMode::Custom);
+        assert_eq!(grouping.regex, "^(([A-H])([0-9]+))-([0-9]+)");
         assert_eq!(plate.plate_size, PlateSize::Plate8x12);
         assert_eq!(plate.well_layout, WellLayout::Fixed { rows: 2, cols: 3 });
         assert_eq!(plate.well_image_order, vec![3, 2, 1, 6, 5, 4]);
@@ -140,11 +147,12 @@ mod tests {
 
     #[test]
     fn folders_and_the_old_file_name_presets_map_to_the_new_modes() {
-        let folder = migrated(json!({ "groupingMode": "FOLDER_NAME", "groupingRegex": "" }));
-        assert_eq!(folder.grouping_mode, GroupingMode::Folder);
+        let (folder, _) = migrated(json!({ "groupingMode": "FOLDER_NAME", "groupingRegex": "" }));
+        assert_eq!(folder.mode, GroupingMode::Folder);
         for preset in OLD_FILE_NAME_PRESETS {
-            let plate = migrated(json!({ "groupingMode": "FILE_NAME", "groupingRegex": preset }));
-            assert_eq!(plate.grouping_mode, GroupingMode::Auto, "{preset}");
+            let (grouping, _) =
+                migrated(json!({ "groupingMode": "FILE_NAME", "groupingRegex": preset }));
+            assert_eq!(grouping.mode, GroupingMode::Auto, "{preset}");
         }
     }
 }

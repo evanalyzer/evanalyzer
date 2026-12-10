@@ -597,7 +597,7 @@ component ChartsPanel inherits ViewPanel {
         spacing: 12px;
         IndexChoiceList {
             title: root.kind == ResultsChartKind2.bar ? "A BAR PER" : "A BOX PER";
-            model: ["Class", "Image", "Well", "Plate row", "Plate column"];
+            model: ["Class", "Image", "Group", "Plate row", "Plate column"];
             current: ResultsState.chart-group;
             picked(i) => {
                 ResultsState.chart-group = i;
@@ -634,7 +634,7 @@ component ChartsPanel inherits ViewPanel {
         }
     }
     if root.current == "Groups" && root.kind == ResultsChartKind2.over-time: IndexChoiceList {
-        model: ["Class", "Image", "Well", "Track"];
+        model: ["Class", "Image", "Group", "Track"];
         current: ResultsState.chart-time-lines;
         picked(i) => {
             ResultsState.chart-time-lines = i;
@@ -642,7 +642,7 @@ component ChartsPanel inherits ViewPanel {
         }
     }
     if root.current == "Groups" && root.kind == ResultsChartKind2.profile: IndexChoiceList {
-        model: ["Class", "Image", "Well", "Plate"];
+        model: ["Class", "Image", "Group", "Plate"];
         current: ResultsState.chart-profile-lines;
         picked(i) => {
             ResultsState.chart-profile-lines = i;

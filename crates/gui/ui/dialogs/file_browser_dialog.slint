@@ -145,6 +145,9 @@ export component FileBrowserDialog inherits InkDialog {
     card-width: 980px;
     card-height: 640px;
     content-padding: 0px;
+    // A question the window waits for (which file, which folder): blocks
+    // the window behind a dimmed backdrop, like the confirmations.
+    modal: true;
 
     // The places the open project brings (`PROJECT_PLACE`, `IMAGES_PLACE`,
     // `TEMPLATES_PLACE` in file_browser.rs).

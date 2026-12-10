@@ -52,7 +52,7 @@ fn job_of(data: &DataExport, output: DataOutput) -> Job {
     let rows = match output {
         DataOutput::Objects => Some(TableRows::Object),
         DataOutput::Images => Some(TableRows::Image),
-        DataOutput::Wells => Some(TableRows::Well),
+        DataOutput::Groups => Some(TableRows::Group),
         DataOutput::Folders => Some(TableRows::Folder),
         DataOutput::ColocPairs => Some(TableRows::ColocPair),
         DataOutput::Measurements => Some(TableRows::Measurement),
@@ -74,11 +74,14 @@ fn job_of(data: &DataExport, output: DataOutput) -> Job {
             only_images: data.only_images.clone(),
             group_regex: data.group_regex.clone(),
             empty_classes: data.empty_classes
-                && matches!(rows, TableRows::Image | TableRows::Well | TableRows::Folder),
+                && matches!(
+                    rows,
+                    TableRows::Image | TableRows::Group | TableRows::Folder
+                ),
             transposed: data.transposed
                 && matches!(
                     rows,
-                    TableRows::Object | TableRows::Image | TableRows::Well | TableRows::Folder
+                    TableRows::Object | TableRows::Image | TableRows::Group | TableRows::Folder
                 ),
             children: data
                 .children
@@ -209,8 +212,8 @@ pub enum TableRows {
     Object,
     /// An image and class.
     Image,
-    /// A well and class.
-    Well,
+    /// A group of images and class.
+    Group,
     /// An image folder and class.
     Folder,
     /// A pair of overlapping objects (Colocalize Objects' partners).

@@ -1,4 +1,4 @@
-# Exports: project file and table format 1
+# Exports: project file and table format 2
 
 Status: specification, agreed 2026-11-24. Not built yet.
 
@@ -10,9 +10,9 @@ working.
 
 This document is the contract for two audiences:
 
-- **The project file** (`exports` in `ProjectSettings`, project schema 5):
+- **The project file** (`exports` in `ProjectSettings`, project schema 6):
   what the app reads and writes, and must keep reading.
-- **The files written** (table format 1): what a script can rely on.
+- **The files written** (table format 2): what a script can rely on.
 
 Anything not listed here (how the exporter works inside, the UI) may change
 freely.
@@ -34,7 +34,7 @@ SCREAMING_SNAKE_CASE, like the rest of the project file.
     "lengthUnit": "UM",
     "output": { "location": "RESULTS_FOLDER", "folder": "", "ifExists": "OVERWRITE" },
     "runAfterAnalysis": true,
-    "tableFormat": 1,
+    "tableFormat": 2,
     "entries": [
       { "kind": "DATA", "outputs": ["OBJECTS", "IMAGES", "PLATE"],
         "format": "CSV", "classes": [3, 5],
@@ -57,7 +57,7 @@ SCREAMING_SNAKE_CASE, like the rest of the project file.
 | `lengthUnit` | `"UM"` \| `"NM"` | `"UM"` | Unit of lengths, areas and volumes in the tables. Shows in the column names (§3.3). |
 | `output` | object | see 1.2 | Where the files go. |
 | `runAfterAnalysis` | bool | `false` | Run the export as the last step of every analysis ("Run after analysis" in the app). The run dialog can switch it off for one run. |
-| `tableFormat` | integer | `1` | The table format the files are written in (§3). Pinned: a newer app keeps writing this format until the user changes it. |
+| `tableFormat` | integer | `2` | The table format the files are written in (§3). Pinned: a newer app keeps writing this format until the user changes it. |
 | `entries` | list | `[]` | What to write, in this order. A script entry sees everything written by the entries before it. |
 
 ### 1.2 `output`
@@ -89,17 +89,17 @@ for different outputs: a second `data` entry.
 | `format` | `"CSV"` \| `"XLSX"` | `"CSV"` | The tables' format; heatmaps are always `xlsx`. |
 | `classes` | list of class ids | all classes | |
 | `columns` | list of column keys | each output's default columns | The value columns, by the column keys the results views use (`count`, `area_nm2`, `intensity_mean_gray_ch1`, `measurement:<key>`, `coloc:…`). The keys name the value; the unit in the written file follows `lengthUnit`. Measurements take only measurement columns, the time course only values (not the count). |
-| `aggregations` | list of `"AVG"`, `"MEDIAN"`, `"STDDEV"`, `"SUM"`, `"MIN"`, `"MAX"`, `"SKEWNESS"`, `"Q1"`, `"Q3"` | `["AVG"]` | Where rows group objects: per image, well, folder, track, time point, heatmap cell (a sheet each). The time course and tracks have no skewness; the quartiles are for them only. |
+| `aggregations` | list of `"AVG"`, `"MEDIAN"`, `"STDDEV"`, `"SUM"`, `"MIN"`, `"MAX"`, `"SKEWNESS"`, `"Q1"`, `"Q3"` | `["AVG"]` | Where rows group objects: per image, group, folder, track, time point, heatmap cell (a sheet each). The time course and tracks have no skewness; the quartiles are for them only. |
 | `images` | `"ALL"` \| `"INCLUDED"` \| `"LEFT_OUT"` | `"INCLUDED"` | Which images of the run. |
 | `onlyImages` | list of relative paths (`/`) | all of `images` | Of `images`, only these (the command line's `--image`). |
-| `groupRegex` | regex | the results' plate grouping | The wells by this regex's first capture group on the image name - rows per well, a time course's well lines, the tracks' well. |
+| `groupRegex` | regex | the project's grouping (`grouping`) | The groups by this regex's first capture group on the image name - rows per group, a time course's and a profile's group lines, the tracks' group. Left out, the export groups as the project does. |
 | `planes` | `{ "z": { "from": 0, "to": 4 }, "t": { "from": 0, "to": 10 } }` | all | Which z-planes and time points (both ends included, from 0). Not for tracks and profiles (they span them). |
-| `emptyClasses` | bool | `false` | Per image, well, folder: a row also for classes without objects. |
-| `transposed` | bool | `false` | Objects, images, wells and folders: the classes side by side (§3.2). |
-| `children` | list of `{ "parent": <class id>, "child": <class id> }` | none | The children linked to each object (Relate Objects), as the Results List shows them: per link their count and each `childAggregations` value of each column. Objects, per image, well, folder, coloc pairs. |
+| `emptyClasses` | bool | `false` | Per image, group, folder: a row also for classes without objects. |
+| `transposed` | bool | `false` | Objects, images, groups and folders: the classes side by side (§3.2). |
+| `children` | list of `{ "parent": <class id>, "child": <class id> }` | none | The children linked to each object (Relate Objects), as the Results List shows them: per link their count and each `childAggregations` value of each column. Objects, per image, group, folder, coloc pairs. |
 | `childAggregations` | list of aggregations | none | How the children's values are summed up, besides their count. |
 | `parents` | list of class ids | none | The linked objects (parents): their id and each column. |
-| `split` | `"NONE"` \| `"IMAGE"` \| `"WELL"` \| `"FOLDER"` \| `"CLASS"` | `"NONE"` | One file (or sheet) per image, well, folder or class - for the tables. |
+| `split` | `"NONE"` \| `"IMAGE"` \| `"GROUP"` \| `"FOLDER"` \| `"CLASS"` | `"NONE"` | One file (or sheet) per image, group, folder or class - for the tables. |
 | `splitInto` | `"FILES"` \| `"SHEETS"` | `"FILES"` | `sheets`: one workbook, a sheet each. `xlsx` only. |
 | `tracks` | object | see below | The `TRACKS` output. |
 | `timeCourse` | object | see below | The `TIME_COURSE` output. |
@@ -112,7 +112,7 @@ for different outputs: a second `data` entry.
 |---|---|
 | `OBJECTS` | `objects`: a row per object |
 | `IMAGES` | `images`: a row per image and class |
-| `WELLS` | `wells`: a row per well and class (the plate as a list) |
+| `GROUPS` | `groups`: a row per group of images and class (wells of a plate, or groups by name) |
 | `FOLDERS` | `folders`: a row per image folder and class |
 | `COLOC_PAIRS` | `coloc_pairs`: a row per pair of overlapping objects (Colocalize Objects' partners) |
 | `MEASUREMENTS` | `measurements`: a row per measurement value (image, plane, object or region, step, measurement, value, unit) |
@@ -128,7 +128,7 @@ for different outputs: a second `data` entry.
 `noEdge` (bool, `false`), `speedUnit` (`"PX_FRAME"` \| `"UM_MIN"` \| `"UM_S"`,
 default `"UM_MIN"`).
 
-`timeCourse`: `lines` (`"CLASS"` \| `"IMAGE"` \| `"WELL"` \| `"FOLDER"` \| `"TRACK"`,
+`timeCourse`: `lines` (`"CLASS"` \| `"IMAGE"` \| `"GROUP"` \| `"FOLDER"` \| `"TRACK"`,
 default `"CLASS"`), `layout` (`"LONG"` \| `"WIDE"` \| `"BOTH"`, default
 `"LONG"`; wide: a table per value - a row per time point, a column per line
 - in `<name>_wide.xlsx` or `<name>_wide_<value>.csv`; not per track, not
@@ -137,7 +137,7 @@ point with objects), `withParents` (bool, `false`: track lines with their
 parents' history).
 
 `profile`: `key` (the profile measurement, e.g.
-`"sholl_01/intersections"`), `lines` (`"CLASS"` \| `"IMAGE"` \| `"WELL"` \|
+`"sholl_01/intersections"`), `lines` (`"CLASS"` \| `"IMAGE"` \| `"GROUP"` \|
 `"ALL"`, default `"CLASS"`), `content` (`"LINES"` \| `"OBJECTS"`, default
 `"LINES"`: per line and position n, mean, SD, median, Q1, Q3 - an object
 without a value at a position counts 0; objects: each object's value per
@@ -211,7 +211,7 @@ Errors:
   several outputs is said once, naming them.
 - Outputs that sum values up without any `aggregations`; `splitInto:
   "SHEETS"` with `"CSV"`; a `split` finer than an output's rows
-  (`"IMAGE"` for wells or folders, `"WELL"` for folders and back,
+  (`"IMAGE"` for groups or folders, `"GROUP"` for folders and back,
   `"CLASS"` for measurements).
 - `PROFILE` without `profile.key`; a wide time course per track or split;
   a plane range whose `from` is after its `to`.
@@ -325,7 +325,7 @@ else becomes `_`.
 
 | Entry | Name |
 |---|---|
-| `data` | per output: `objects`, `images`, `wells`, `folders`, `coloc_pairs`, `measurements`, `tracks`, `time_course`, `profile`, `plate`, `well`, `well_list`, `heatmap_<image>` |
+| `data` | per output: `objects`, `images`, `groups`, `folders`, `coloc_pairs`, `measurements`, `tracks`, `time_course`, `profile`, `plate`, `well`, `well_list`, `heatmap_<image>` |
 | `drawnImages` | `drawn_images` |
 | `script` | (its `output` folder) |
 
@@ -333,7 +333,7 @@ With a `prefix`: `{prefix}_{name}`. A `data` entry's `name` goes in front
 of its automatic names (`{prefix}_{name}_objects`); drawn images' `name`
 replaces theirs. The extension follows the format: `.csv`, `.xlsx`, `.png`.
 
-### 2.3 One file per image, well, folder or class
+### 2.3 One file per image, group, folder or class
 
 Flat, in the output folder: `{name}_{part}.{ext}`, e.g.
 `exp1_objects_A1_img.csv`.
@@ -346,7 +346,7 @@ Flat, in the output folder: `{name}_{part}.{ext}`, e.g.
   image's relative path are added. The names depend only on which images
   are in the run, not on their order. Every per-image file also has the
   `image` column with the full relative path.
-- **Well** - the well, e.g. `A01`.
+- **Group** - the group, e.g. `A01` or `sample`.
 - **Folder** - the image folder, sanitized; `_root_` for the images directly
   in the image root (the folder `(root)` in the tables - see the README's
   "How results are grouped and summed up").
@@ -363,10 +363,10 @@ named by the same parts, shortened and made unique to Excel's limits.
 
 ---
 
-## 3. Table format 1
+## 3. Table format 2
 
 What a script can rely on. Written by every table of a `data` entry with
-`tableFormat: 1`. There is no separate metadata file: the column names say
+`tableFormat: 2`. There is no separate metadata file: the column names say
 what a column is and in which unit.
 
 ### 3.1 CSV
@@ -378,8 +378,8 @@ separators.
 
 ### 3.2 Columns, in this order
 
-1. Where the row belongs: `image` (relative path; not in `well` and
-   `folder` rows), `well` and `folder` where the rows are grouped by them,
+1. Where the row belongs: `image` (relative path; not in `group` and
+   `folder` rows), `group` and `folder` where the rows are grouped by them,
    `class` (the class name; left out in a file split by class), `object_id`
    for objects, `track_id` for tracks - and for objects too when the column
    `track_id` is picked. `image`, `class` and `object_id` are always
@@ -395,7 +395,7 @@ separators.
 order of their ids, each with all value columns. The classes are those
 picked, else every class but Background - a class without objects
 included (`emptyClasses` doesn't take it out), so every file has the same
-columns. An `image` (`well`, `folder`) row holds an image's (well's,
+columns. An `image` (`group`, `folder`) row holds an image's (group's,
 folder's) values of every class; an `object` row the n-th object of each
 class of an image (`object_id` per class; a class with fewer objects is
 empty in the rows past its last).
@@ -412,12 +412,12 @@ Made for scripts: lower case, only `a-z`, `0-9` and `_`.
   `_gray`.
 - Grouped rows add the aggregation: `area_um2_avg`, `area_um2_median`.
   The count of objects is `count`.
-- A time course: `class`, the line (`image`, `well`, or `track_id` and
+- A time course: `class`, the line (`image`, `group`, or `track_id` and
   `image`), `t`, `z` (several planes), `time_s` (empty without a frame
   interval), `n_images`, `n_objects`, `n_tracks`, then per column and
   aggregation `area_um2_avg`, … (`…_pct` with `relative`). Always the same
   columns, so a script needn't check for them.
-- A profile: the line (`class`, `image` or `well`), `position`,
+- A profile: the line (`class`, `image` or `group`), `position`,
   `n_objects`, `mean`, `sd`, `median`, `q1`, `q3`; of objects: `image`,
   `class`, `object_id`, `position`, `value`.
 - Colocalization by its classes' names (name parts as above, with the
@@ -443,9 +443,14 @@ and unit.
 
 ### 3.5 Stability
 
-Within table format 1 the column names, their order rules and the file
+Within table format 2 the column names, their order rules and the file
 names above don't change. New columns appear only for values that are new
 to the app (a new measurement type) and only where an export asks for them;
 existing columns keep their names and order - a script reading columns by
-name keeps working. Anything else becomes table format 2, which an export
-only uses when the user switches it.
+name keeps working. Anything else becomes table format 3.
+
+Table format 2 differs from 1 only in the names for a group of images:
+the file `groups` (was `wells`), the column `group` (was `well`) in rows
+per group, a time course's and a profile's group lines and the tracks.
+Project schema 6 moves existing exports to it (the project's grouping
+moved out of `plate` into `grouping` at the same time).

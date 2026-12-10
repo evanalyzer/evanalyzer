@@ -214,12 +214,12 @@ component ListBar inherits ViewBar {
         InkSegmented {
             horizontal-stretch: 0;
             label: "A row per";
-            model: root.has-pairs ? ["Objects", "Images", "Wells", "Folders", "Coloc pairs"] : ["Objects", "Images", "Wells", "Folders"];
-            selected: root.rows == "Images" ? 1 : root.rows == "Wells" ? 2 : root.rows == "Folders" ? 3 : root.rows == "Coloc pairs" ? 4 : 0;
-            tips: ["A row per object", "A row per image and class", "A row per well and class - the wells from the image names (the project's plate grouping)", "A row per folder of images and class", "A row per pair of overlapping objects"];
+            model: root.has-pairs ? ["Objects", "Images", "Groups", "Folders", "Coloc pairs"] : ["Objects", "Images", "Groups", "Folders"];
+            selected: root.rows == "Images" ? 1 : root.rows == "Groups" ? 2 : root.rows == "Folders" ? 3 : root.rows == "Coloc pairs" ? 4 : 0;
+            tips: ["A row per object", "A row per image and class", "A row per group of images and class - the groups from the project's grouping", "A row per folder of images and class", "A row per pair of overlapping objects"];
             picked(i) => {
-                ResultsState.list-group-by-summary = i == 1 ? "Images" : i == 2 ? "Wells" : i == 3 ? "Folders" : i == 4 ? "Coloc pairs" : "Objects";
-                ResultsState.list-group-by-selected(i == 1 ? "images" : i == 2 ? "wells" : i == 3 ? "folders" : i == 4 ? "pairs" : "objects");
+                ResultsState.list-group-by-summary = i == 1 ? "Images" : i == 2 ? "Groups" : i == 3 ? "Folders" : i == 4 ? "Coloc pairs" : "Objects";
+                ResultsState.list-group-by-selected(i == 1 ? "images" : i == 2 ? "groups" : i == 3 ? "folders" : i == 4 ? "pairs" : "objects");
             }
         }
     }
@@ -266,7 +266,7 @@ export component ResultsListView inherits Rectangle {
 
     property <string> row-per: ResultsState.list-group-by-summary;
     // Rows of several objects: aggregated.
-    property <bool> grouped: root.row-per == "Images" || root.row-per == "Wells" || root.row-per == "Folders";
+    property <bool> grouped: root.row-per == "Images" || root.row-per == "Groups" || root.row-per == "Folders";
     property <bool> panel-open: !ResultsState.split && ResultsState.list-panel-open;
 
     // Panels on the ground: what is shown on the left (a chip opens it),
@@ -507,7 +507,7 @@ export component ResultsListView inherits Rectangle {
                                     InkCheckbox {
                                         // A well or folder has no one image to leave out.
 
-                                        visible: ResultsState.list-group-by-summary != "Wells" && ResultsState.list-group-by-summary != "Folders";
+                                        visible: ResultsState.list-group-by-summary != "Groups" && ResultsState.list-group-by-summary != "Folders";
                                         y: (parent.height - self.height) / 2;
                                         checked: ResultsState.list-page-checked;
                                         text: "";
@@ -669,7 +669,7 @@ export component ResultsListView inherits Rectangle {
                                         InkCheckbox {
                                             // A well or folder has no one image to leave out.
 
-                                            visible: ResultsState.list-group-by-summary != "Wells" && ResultsState.list-group-by-summary != "Folders";
+                                            visible: ResultsState.list-group-by-summary != "Groups" && ResultsState.list-group-by-summary != "Folders";
                                             y: (parent.height - self.height) / 2;
                                             checked: row.checked;
                                             text: "";

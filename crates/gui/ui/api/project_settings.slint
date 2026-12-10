@@ -94,6 +94,10 @@ export global ProjectSettingsState {
 
     // Every plate size choice, set from Rust (`PlateSize::label`).
     in property <[string]> plate-size-labels: ["Auto"];
+    // The dialog opens on the grouping (only that section open, the regex
+    // field focused) - set before showing it, e.g. from the images list's
+    // grouping popover; the dialog clears it.
+    in-out property <bool> focus-grouping: false;
     // The project file's name ("Liver study.evaproj"; "": not saved yet)
     // - the settings dialog says the project's settings are saved in it.
     in property <string> project-file;

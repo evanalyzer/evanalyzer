@@ -157,14 +157,16 @@ impl ResultsGenerator {
     }
 
     /// The first of [`AUTO_GROUPING_PATTERNS`] that matches the most image
-    /// names (the first one if none matches any). Cached: the images of a
-    /// results database don't change.
+    /// names; if none matches any, the [`AUTO_FALLBACK_PATTERN`] if that
+    /// matches one, else the first pattern. Cached: the images of a results
+    /// database don't change.
     fn detect_grouping_regex(&self) -> Result<String, InternalErrors> {
         if let Some(cached) = self.auto_grouping_cache.borrow().as_ref() {
             return Ok(cached.clone());
         }
         let counts = AUTO_GROUPING_PATTERNS
             .iter()
+            .chain([&AUTO_FALLBACK_PATTERN])
             .map(|pattern| {
                 format!(
                     "count(*) FILTER (WHERE regexp_matches(image_name, '{}'))",
@@ -176,18 +178,23 @@ impl ResultsGenerator {
         let matches: Vec<i64> = self
             .database
             .query_row(&format!("SELECT {counts} FROM images"), [], |row| {
-                (0..AUTO_GROUPING_PATTERNS.len())
+                (0..=AUTO_GROUPING_PATTERNS.len())
                     .map(|i| row.get::<_, i64>(i))
                     .collect()
             })
             .map_err(|e| InternalErrors::Io(e.to_string()))?;
+        let (wells, fallback) = matches.split_at(AUTO_GROUPING_PATTERNS.len());
         let mut best = 0;
-        for (i, count) in matches.iter().enumerate() {
-            if *count > matches[best] {
+        for (i, count) in wells.iter().enumerate() {
+            if *count > wells[best] {
                 best = i;
             }
         }
-        let regex = AUTO_GROUPING_PATTERNS[best].to_string();
+        let regex = match wells[best] == 0 && fallback[0] > 0 {
+            true => AUTO_FALLBACK_PATTERN,
+            false => AUTO_GROUPING_PATTERNS[best],
+        }
+        .to_string();
         *self.auto_grouping_cache.borrow_mut() = Some(regex.clone());
         Ok(regex)
     }

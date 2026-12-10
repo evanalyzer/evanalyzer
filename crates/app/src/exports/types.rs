@@ -38,6 +38,11 @@ pub struct ExportRun {
     /// How the project draws its images (root, channel colours, display) -
     /// for drawn images entries; `None`: such entries are skipped.
     pub drawing: Option<DrawnImages>,
+    /// The project's grouping of the images into wells (its plate
+    /// settings): rows per well, well lines and well splits use it unless
+    /// the export has a `group_regex` of its own.
+    #[serde(default)]
+    pub grouping: crate::results::Grouping,
 }
 
 /// Whether an export's scripts run.

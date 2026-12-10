@@ -49,6 +49,7 @@ pub(super) fn write(
     results: &dyn ResultsSource,
     export: &ExportSettings,
     table: &TableExport,
+    grouping: &Grouping,
     output: &Output,
     report: &mut EntryReport,
     cancel: &AtomicBool,
@@ -58,6 +59,7 @@ pub(super) fn write(
             results,
             export,
             table,
+            grouping,
             &mut report.notes,
         )?),
         TableRows::Measurement => Box::new(super::measurements::MeasurementTable::new(
@@ -65,10 +67,17 @@ pub(super) fn write(
             table,
             &mut report.notes,
         )?),
-        TableRows::ProfilePosition => Box::new(super::series::ProfileRows::new(results, table)?),
+        TableRows::ProfilePosition => {
+            Box::new(super::series::ProfileRows::new(results, table, grouping)?)
+        }
         TableRows::TimePoint => {
-            let rows =
-                super::series::TimeCourseRows::new(results, export, table, &mut report.notes)?;
+            let rows = super::series::TimeCourseRows::new(
+                results,
+                export,
+                table,
+                grouping,
+                &mut report.notes,
+            )?;
             let name = naming::with_prefix(export, &naming::table_name(table));
             let layout = rows.layout();
             if layout != TimeCourseTableLayout::Long {
@@ -79,10 +88,16 @@ pub(super) fn write(
             }
             Box::new(rows)
         }
-        _ => Box::new(Plan::new(results, export, table, &mut report.notes)?),
+        _ => Box::new(Plan::new(
+            results,
+            export,
+            table,
+            grouping,
+            &mut report.notes,
+        )?),
     };
     let name = naming::with_prefix(export, &naming::table_name(table));
-    let parts = parts(results, table, rows.images(), rows.classes())?;
+    let parts = parts(results, table, grouping, rows.images(), rows.classes())?;
 
     match (table.format, table.split_into) {
         (TableFileFormat::Csv, _) => {
@@ -160,6 +175,7 @@ impl Part {
 fn parts(
     results: &dyn ResultsSource,
     table: &TableExport,
+    grouping: &Grouping,
     images: &[String],
     classes: Option<Vec<ObjectClass>>,
 ) -> Result<Vec<Part>, InternalErrors> {
@@ -220,10 +236,10 @@ fn parts(
                 })
                 .collect()
         }
-        TableSplit::Well => {
+        TableSplit::Group => {
             // The well as the results group their images: the grouping's
             // pattern on the image's name (its first capture group).
-            let pattern = results.grouping_regex(&super::wells(&table.group_regex))?;
+            let pattern = results.grouping_regex(&super::wells(&table.group_regex, grouping))?;
             let regex = regex::Regex::new(&pattern).map_err(|e| {
                 InternalErrors::Internal(format!("the well pattern “{pattern}” doesn't work: {e}"))
             })?;
@@ -299,12 +315,13 @@ impl Plan {
         results: &dyn ResultsSource,
         export: &ExportSettings,
         table: &TableExport,
+        grouping: &Grouping,
         notes: &mut Vec<String>,
     ) -> Result<Self, InternalErrors> {
         let db_classes = results.get_object_classes()?;
         let grouped = matches!(
             table.rows,
-            TableRows::Image | TableRows::Well | TableRows::Folder
+            TableRows::Image | TableRows::Group | TableRows::Folder
         );
         let mut values: Vec<Column> = match &table.columns {
             None if grouped => DEFAULT_GROUPED_COLUMNS.to_vec(),
@@ -381,7 +398,7 @@ impl Plan {
             images,
             scope: table.images,
             listed: table.only_images.is_some(),
-            wells: super::wells(&table.group_regex),
+            wells: super::wells(&table.group_regex, grouping),
             planes,
             several_z: results.get_nr_of_z_stacks() > 1,
             several_t: results.get_nr_of_t_stacks() > 1,
@@ -389,7 +406,7 @@ impl Plan {
             transposed: table.transposed
                 && matches!(
                     table.rows,
-                    TableRows::Object | TableRows::Image | TableRows::Well | TableRows::Folder
+                    TableRows::Object | TableRows::Image | TableRows::Group | TableRows::Folder
                 ),
             track_id,
             reviews: match table.rows {
@@ -529,7 +546,7 @@ impl Plan {
     fn transposed_leading_header(&self) -> Vec<String> {
         let mut header = vec![
             match self.rows {
-                TableRows::Well => "well",
+                TableRows::Group => "group",
                 TableRows::Folder => "folder",
                 _ => "image",
             }
@@ -726,7 +743,7 @@ impl Plan {
     /// How well and folder rows are grouped (none for the others).
     fn grouping(&self) -> Option<Grouping> {
         match self.rows {
-            TableRows::Well => Some(self.wells.clone()),
+            TableRows::Group => Some(self.wells.clone()),
             TableRows::Folder => Some(Grouping::Folder),
             _ => None,
         }
@@ -735,7 +752,7 @@ impl Plan {
     fn grouped(&self) -> bool {
         matches!(
             self.rows,
-            TableRows::Image | TableRows::Well | TableRows::Folder
+            TableRows::Image | TableRows::Group | TableRows::Folder
         )
     }
 
@@ -743,7 +760,7 @@ impl Plan {
     fn leading_header(&self) -> Vec<String> {
         let mut header: Vec<String> = match self.rows {
             TableRows::Image => vec!["image".into(), "class".into()],
-            TableRows::Well => vec!["well".into(), "class".into()],
+            TableRows::Group => vec!["group".into(), "class".into()],
             TableRows::Folder => vec!["folder".into(), "class".into()],
             _ if self.track_id => vec![
                 "image".into(),
@@ -1002,7 +1019,7 @@ impl Plan {
                 "class" => "Class",
                 "object_id" => "Object",
                 "track_id" => "Track",
-                "well" => "Well",
+                "group" => "Group",
                 "folder" => "Folder",
                 "t" => "Time point (from 0)",
                 "z" => "Z-plane (from 0)",

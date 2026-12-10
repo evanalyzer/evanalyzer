@@ -99,6 +99,7 @@ impl ProjectWithRuntime {
             schema_version: CURRENT_PROJECT_TEMPLATE_SCHEMA_VERSION,
             meta,
             classification: self.classification.clone(),
+            grouping: self.grouping.clone(),
             plate: self.plate.clone(),
             pipelines: self.pipelines.clone(),
             modules: self.modules.clone(),
@@ -143,6 +144,7 @@ impl ProjectWithRuntime {
     /// with the ones from `template`. The image list and project path are kept.
     pub fn apply_project_template(&mut self, template: &ProjectTemplate) {
         self.classification = template.classification.clone();
+        self.grouping = template.grouping.clone();
         self.plate = template.plate.clone();
         self.pipelines = template
             .pipelines

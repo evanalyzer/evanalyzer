@@ -57,6 +57,10 @@ pub struct ProjectTemplate {
     /// Defined classes, labels, names and measurements
     pub classification: ClassificationSettings,
 
+    /// How the images are grouped.
+    #[serde(default)]
+    pub grouping: crate::settings::grouping_settings::GroupingSettings,
+
     /// Plate settings
     pub plate: PlateSettings,
 
