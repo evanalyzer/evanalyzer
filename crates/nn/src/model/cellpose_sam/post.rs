@@ -22,7 +22,7 @@ use crate::errors::NnError;
 /// Cellpose scales the training flows by `5`, so the predicted flows are
 /// divided by the same factor before integration to keep each Euler step
 /// near one pixel.
-const FLOW_SCALE: f32 = 5.0;
+pub(super) const FLOW_SCALE: f32 = 5.0;
 
 /// `out` holds one label per pixel of the image (`(width, height)`).
 pub(super) fn check_size(out: &[u32], (width, height): (usize, usize)) -> Result<(), NnError> {
@@ -42,8 +42,8 @@ pub(super) fn cell_pixels(cell_prob: &[f32], threshold: f32) -> Vec<bool> {
 }
 
 /// The masks at the network's size (`(width, height)`, `0` = background):
-/// with `cellpose_dynamics` Cellpose's interpolated dynamics and its mask
-/// building from seeds, else the integer dynamics and one object per sink.
+/// with `cellpose_dynamics` Cellpose's interpolated dynamics (or where they
+/// ended on the GPU, `flow_ends`) and its mask building from seeds, else the integer dynamics and one object per sink.
 pub(super) fn masks(
     raw: &CellposeSamRaw,
     cells: &[bool],
@@ -52,6 +52,9 @@ pub(super) fn masks(
 ) -> Vec<u32> {
     let (fy, fx) = (&raw.flow_y, &raw.flow_x);
     if params.cellpose_dynamics {
+        if let Some(ends) = &raw.flow_ends {
+            return masks_from_seeds(ends, cells, width, height);
+        }
         let ends = follow_flows_interpolated(fy, fx, cells, width, height, params.flow_iterations);
         masks_from_seeds(&ends, cells, width, height)
     } else {
@@ -133,6 +136,8 @@ pub(super) fn remove_small_and_renumber(labels: &mut [u32], min_size: usize) -> 
 /// coordinates: position `p` samples pixel `p * L / (L - 1) - 0.5`,
 /// pixels outside the image count as zero. Returns each pixel's final
 /// `(y, x)`, truncated to whole pixels (non-cell pixels keep their own).
+/// With AVX2 8 pixels at once (`dynamics_avx2`, bit-identical), else
+/// [`follow_flows_scalar`].
 pub(super) fn follow_flows_interpolated(
     flow_y: &[f32],
     flow_x: &[f32],
@@ -141,15 +146,51 @@ pub(super) fn follow_flows_interpolated(
     height: usize,
     flow_iterations: usize,
 ) -> Vec<(usize, usize)> {
-    use rayon::prelude::*;
     let niter = flow_iterations.max(1);
-    let masked = |flow: &[f32]| -> Vec<f32> {
-        flow.iter()
-            .zip(is_cell)
-            .map(|(&f, &c)| if c { f / FLOW_SCALE } else { 0.0 })
-            .collect()
-    };
-    let (fy, fx) = (masked(flow_y), masked(flow_x));
+    // Both flows of a pixel side by side: one lookup reads both, so a step
+    // touches 4 cache lines instead of 8.
+    let flows: Vec<[f32; 2]> = flow_y
+        .iter()
+        .zip(flow_x)
+        .zip(is_cell)
+        .map(|((&fy, &fx), &c)| {
+            if c {
+                [fy / FLOW_SCALE, fx / FLOW_SCALE]
+            } else {
+                [0.0; 2]
+            }
+        })
+        .collect();
+    #[cfg(target_arch = "x86_64")]
+    if std::arch::is_x86_feature_detected!("avx2")
+        && width >= 2
+        && height >= 2
+        && 2 * width * height <= i32::MAX as usize
+    {
+        let mut ends: Vec<(usize, usize)> = (0..width * height)
+            .map(|i| (i / width, i % width))
+            .collect();
+        // SAFETY: AVX2 is present; sizes checked above.
+        unsafe {
+            super::dynamics_avx2::follow_flows_interpolated(
+                &flows, is_cell, width, height, niter, &mut ends,
+            );
+        }
+        return ends;
+    }
+    follow_flows_scalar(&flows, is_cell, width, height, niter)
+}
+
+/// [`follow_flows_interpolated`]'s scalar loop (no AVX2, other CPUs):
+/// `flows` holds `(dy, dx)` per pixel, masked and divided by
+/// `FLOW_SCALE`.
+pub(super) fn follow_flows_scalar(
+    flows: &[[f32; 2]],
+    is_cell: &[bool],
+    width: usize,
+    height: usize,
+    niter: usize,
+) -> Vec<(usize, usize)> {
     // Sampling coordinate of position `p` along an axis of length `len`.
     let to_sample = |p: f32, len: usize| -> f32 {
         if len < 2 {
@@ -158,23 +199,42 @@ pub(super) fn follow_flows_interpolated(
             p * len as f32 / (len - 1) as f32 - 0.5
         }
     };
-    let bilinear = |field: &[f32], uy: f32, ux: f32| -> f32 {
+    // Both flows at `(uy, ux)`, the corner weights computed once. Inside
+    // the image all four corners at once; at the border corners outside
+    // add nothing. Same summation order either way (bit-identical).
+    let bilinear = |uy: f32, ux: f32| -> (f32, f32) {
         let (y0, x0) = (uy.floor(), ux.floor());
         let (ty, tx) = (uy - y0, ux - x0);
-        let mut value = 0.0;
-        for (dy, wy) in [(0, 1.0 - ty), (1, ty)] {
-            for (dx, wx) in [(0, 1.0 - tx), (1, tx)] {
-                let (yy, xx) = (y0 as i64 + dy, x0 as i64 + dx);
-                if yy >= 0 && xx >= 0 && (yy as usize) < height && (xx as usize) < width {
-                    value += wy * wx * field[yy as usize * width + xx as usize];
+        let (wy, wx) = ([1.0 - ty, ty], [1.0 - tx, tx]);
+        let (yi, xi) = (y0 as i64, x0 as i64);
+        let (mut vy, mut vx) = (0.0f32, 0.0f32);
+        if yi >= 0 && xi >= 0 && (yi as usize) + 1 < height && (xi as usize) + 1 < width {
+            let base = yi as usize * width + xi as usize;
+            for (dy, row) in [base, base + width].into_iter().enumerate() {
+                for dx in 0..2 {
+                    let w = wy[dy] * wx[dx];
+                    let [fy, fx] = flows[row + dx];
+                    vy += w * fy;
+                    vx += w * fx;
+                }
+            }
+        } else {
+            for dy in 0..2 {
+                for dx in 0..2 {
+                    let (yy, xx) = (yi + dy as i64, xi + dx as i64);
+                    if yy >= 0 && xx >= 0 && (yy as usize) < height && (xx as usize) < width {
+                        let w = wy[dy] * wx[dx];
+                        let [fy, fx] = flows[yy as usize * width + xx as usize];
+                        vy += w * fy;
+                        vx += w * fx;
+                    }
                 }
             }
         }
-        value
+        (vy, vx)
     };
     let (max_y, max_x) = ((height - 1) as f32, (width - 1) as f32);
     (0..width * height)
-        .into_par_iter()
         .map(|idx| {
             let (y, x) = (idx / width, idx % width);
             if !is_cell[idx] {
@@ -183,8 +243,7 @@ pub(super) fn follow_flows_interpolated(
             let (mut py, mut px) = (y as f32, x as f32);
             for _ in 0..niter {
                 let (uy, ux) = (to_sample(py, height), to_sample(px, width));
-                let step_y = bilinear(&fy, uy, ux);
-                let step_x = bilinear(&fx, uy, ux);
+                let (step_y, step_x) = bilinear(uy, ux);
                 py = (py + step_y).clamp(0.0, max_y);
                 px = (px + step_x).clamp(0.0, max_x);
             }
@@ -342,7 +401,6 @@ fn remove_bad_flows(
 /// quirks) so the flow error matches Cellpose's. Background pixels get
 /// `0`. Labels must be `1..=n` without gaps.
 pub(super) fn masks_to_flows(labels: &[u32], width: usize, height: usize) -> (Vec<f64>, Vec<f64>) {
-    use rayon::prelude::*;
     let n_labels = labels.iter().copied().max().unwrap_or(0) as usize;
     let mut flow_y = vec![0f64; width * height];
     let mut flow_x = vec![0f64; width * height];
@@ -410,75 +468,80 @@ pub(super) fn masks_to_flows(labels: &[u32], width: usize, height: usize) -> (Ve
         max_ext = max_ext.max((y1 - y0 + 1) + (x1 - x0 + 1) + 2);
     }
 
-    // Mask pixels with their 9 neighbors (center, up, down, left, right,
-    // then the diagonals) and which of those belong to the same object.
-    const OFFSETS: [(isize, isize); 9] = [
-        (0, 0),
-        (-1, 0),
-        (1, 0),
-        (0, -1),
-        (0, 1),
-        (-1, -1),
-        (-1, 1),
-        (1, -1),
-        (1, 1),
-    ];
-    let label_at = |y: isize, x: isize| -> u32 {
-        if y < 0 || x < 0 || y >= height as isize || x >= width as isize {
-            0
-        } else {
-            labels[y as usize * width + x as usize]
-        }
-    };
-    let mut pixels: Vec<(usize, usize)> = Vec::new();
-    let mut neighbors: Vec<[usize; 9]> = Vec::new();
-    let mut same: Vec<[bool; 9]> = Vec::new();
-    for y in 0..height {
-        for x in 0..width {
-            let l = labels[y * width + x];
-            if l == 0 {
-                continue;
-            }
-            let mut nb = [0usize; 9];
-            let mut sm = [false; 9];
-            for (k, (dy, dx)) in OFFSETS.iter().enumerate() {
-                let (ny, nx) = (y as isize + dy, x as isize + dx);
-                nb[k] = ((ny + 1) as usize) * pw + (nx + 1) as usize;
-                sm[k] = label_at(ny, nx) == l;
-            }
-            pixels.push((y, x));
-            neighbors.push(nb);
-            same.push(sm);
-        }
-    }
-
     // Diffusion from the centers: every step adds 1 at each center, then
     // replaces each pixel by the sum of its same-object neighbors / 9.
+    // An object only reads its own pixels, so each one diffuses alone in
+    // its box (in cache), all for the same steps. Its other pixels stay
+    // exactly 0, so summing all 9 neighbors (center, up, down, left,
+    // right, then the diagonals) adds only exact zeros to the same-object
+    // sum: bit-identical to Cellpose's masked sum.
     let mut heat = vec![0f64; pw * (height + 2)];
-    let mut next = vec![0f64; pixels.len()];
-    for _ in 0..2 * max_ext {
-        for &c in &centers[1..] {
-            heat[c] += 1.0;
+    let (mut cur, mut next, mut inside) = (Vec::new(), Vec::new(), Vec::new());
+    for l in 1..=n_labels {
+        let [y0, x0, y1, x1] = bbox[l];
+        if y0 == usize::MAX {
+            continue;
         }
-        next.par_iter_mut().enumerate().for_each(|(i, v)| {
-            let nb = &neighbors[i];
-            let sm = &same[i];
-            *v = (0..9).filter(|&k| sm[k]).map(|k| heat[nb[k]]).sum::<f64>() / 9.0;
-        });
-        for (i, nb) in neighbors.iter().enumerate() {
-            heat[nb[0]] = next[i];
+        // The box padded by one pixel; `inside` 1 on the object's pixels.
+        let (bh, bw) = (y1 - y0 + 3, x1 - x0 + 3);
+        cur.clear();
+        cur.resize(bh * bw, 0f64);
+        next.clear();
+        next.resize(bh * bw, 0f64);
+        inside.clear();
+        inside.resize(bh * bw, 0f64);
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                if labels[y * width + x] as usize == l {
+                    inside[(y - y0 + 1) * bw + (x - x0 + 1)] = 1.0;
+                }
+            }
+        }
+        let (cy, cx) = (centers[l] / pw - 1, centers[l] % pw - 1);
+        let center = (cy - y0 + 1) * bw + (cx - x0 + 1);
+        for _ in 0..2 * max_ext {
+            cur[center] += 1.0;
+            for y in 1..bh - 1 {
+                let row = y * bw;
+                let (up, down) = (row - bw, row + bw);
+                for x in 1..bw - 1 {
+                    let sum = cur[row + x]
+                        + cur[up + x]
+                        + cur[down + x]
+                        + cur[row + x - 1]
+                        + cur[row + x + 1]
+                        + cur[up + x - 1]
+                        + cur[up + x + 1]
+                        + cur[down + x - 1]
+                        + cur[down + x + 1];
+                    next[row + x] = sum / 9.0 * inside[row + x];
+                }
+            }
+            std::mem::swap(&mut cur, &mut next);
+        }
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                if labels[y * width + x] as usize == l {
+                    heat[padded(y, x)] = cur[(y - y0 + 1) * bw + (x - x0 + 1)];
+                }
+            }
         }
     }
 
     // Normalized gradient. Like Cellpose, it reads the raw neighbor
     // values, also those of a touching object.
-    for (i, &(y, x)) in pixels.iter().enumerate() {
-        let nb = &neighbors[i];
-        let dy = heat[nb[2]] - heat[nb[1]];
-        let dx = heat[nb[4]] - heat[nb[3]];
-        let norm = 1e-60 + (dy * dy + dx * dx).sqrt();
-        flow_y[y * width + x] = dy / norm;
-        flow_x[y * width + x] = dx / norm;
+    for y in 0..height {
+        for x in 0..width {
+            if labels[y * width + x] == 0 {
+                continue;
+            }
+            let c = padded(y, x);
+            let dy = heat[c + pw] - heat[c - pw];
+            let dx = heat[c + 1] - heat[c - 1];
+            let norm = 1e-60 + (dy * dy + dx * dx).sqrt();
+            flow_y[y * width + x] = dy / norm;
+            flow_x[y * width + x] = dx / norm;
+        }
     }
     (flow_y, flow_x)
 }
@@ -813,5 +876,42 @@ mod tests {
         let mut empty = vec![0u32; 4];
         assert_eq!(remove_small_and_renumber(&mut empty, 0), 0);
         assert_eq!(empty, vec![0; 4]);
+    }
+
+    #[test]
+    #[cfg(target_arch = "x86_64")]
+    fn avx2_dynamics_equal_the_scalar_loop() {
+        if !std::arch::is_x86_feature_detected!("avx2") {
+            return;
+        }
+        let mut seed = 7u64;
+        let mut rand = || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 40) as f32 / (1u64 << 23) as f32 - 1.0
+        };
+        for (w, h) in [(2, 2), (3, 5), (17, 9), (64, 48), (101, 77)] {
+            // Steps up to 4 pixels: many trajectories hit the border.
+            let is_cell: Vec<bool> = (0..w * h).map(|i| i % 7 != 3).collect();
+            let flows: Vec<[f32; 2]> = is_cell
+                .iter()
+                .map(|&c| {
+                    let f = [rand() * 4.0, rand() * 4.0];
+                    if c { f } else { [0.0; 2] }
+                })
+                .collect();
+            for niter in [1, 3, 200] {
+                let scalar = follow_flows_scalar(&flows, &is_cell, w, h, niter);
+                let mut ends: Vec<(usize, usize)> = (0..w * h).map(|i| (i / w, i % w)).collect();
+                // SAFETY: AVX2 checked above; tiny sizes.
+                unsafe {
+                    super::super::dynamics_avx2::follow_flows_interpolated(
+                        &flows, &is_cell, w, h, niter, &mut ends,
+                    );
+                }
+                assert_eq!(ends, scalar, "{w}x{h}, {niter} steps");
+            }
+        }
     }
 }

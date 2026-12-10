@@ -38,6 +38,9 @@ use std::borrow::Cow;
 use std::path::Path;
 
 mod config;
+#[cfg(target_arch = "x86_64")]
+mod dynamics_avx2;
+mod dynamics_gpu;
 mod infer;
 mod network;
 mod post;
@@ -104,6 +107,34 @@ pub struct CellposeSamInput<'a> {
     replicate_gray_channel: bool,
     /// Applied while each tile is filled.
     normalization: Option<pre::Affine>,
+    /// Cellpose's dynamics (`cellpose_dynamics`): `infer` follows the
+    /// flows on a GPU right after the network.
+    dynamics: Option<Dynamics>,
+}
+
+/// What the dynamics need from the params, for `infer`.
+#[derive(Debug, Clone, Copy)]
+struct Dynamics {
+    probability_threshold: f32,
+    flow_iterations: usize,
+}
+
+/// Cellpose's dynamics alone, for the benchmarks (`bench_cellpose_dynamics`):
+/// where each pixel of `raw` (`(width, height)`) ends - on `device` (a
+/// GPU) or, `None`, on the CPU as `post` runs them.
+#[doc(hidden)]
+pub fn flow_ends(
+    raw: &CellposeSamRaw,
+    (w, h): (usize, usize),
+    params: &CellposeSamParams,
+    device: Option<&Device>,
+) -> Result<Vec<(usize, usize)>, NnError> {
+    let cells = post::cell_pixels(&raw.cell_prob, params.probability_threshold);
+    let (fy, fx, n) = (&raw.flow_y, &raw.flow_x, params.flow_iterations);
+    match device {
+        Some(d) => dynamics_gpu::follow_flows_interpolated(d, fy, fx, &cells, w, h, n),
+        None => Ok(post::follow_flows_interpolated(fy, fx, &cells, w, h, n)),
+    }
 }
 
 /// What the network gives back, at the size it ran at.
@@ -114,6 +145,9 @@ pub struct CellposeSamRaw {
     pub flow_x: Vec<f32>,
     /// After the sigmoid.
     pub cell_prob: Vec<f32>,
+    /// Where each pixel ends after Cellpose's dynamics, `(y, x)` - when
+    /// they ran on the GPU in `infer`; `None`: `post` runs them on the CPU.
+    pub flow_ends: Option<Vec<(usize, usize)>>,
 }
 
 /// The image's size and the size the model ran at, for `post`.
@@ -129,6 +163,8 @@ pub struct CellposeSam {
     config: CellposeSamConfig,
     network: network::CellposeSamNet,
     device: Device,
+    /// `device` is a GPU: `infer` runs Cellpose's dynamics on it too.
+    gpu: bool,
 }
 
 impl CellposeSam {
@@ -151,6 +187,7 @@ impl CellposeSam {
             config,
             network,
             device: device.clone(),
+            gpu: false,
         })
     }
 
@@ -220,6 +257,7 @@ impl Model for CellposeSam {
         let bytes = std::fs::read(file)?;
         let mut net = Self::from_bytes(&bytes, device).map_err(in_file(file))?;
         net.set_half(gpu);
+        net.gpu = gpu;
         Ok(net)
     }
 
@@ -240,6 +278,10 @@ impl Model for CellposeSam {
             channels: params.input_channels.clamp(1, header.config.in_channels),
             replicate_gray_channel: params.replicate_gray_channel,
             normalization,
+            dynamics: params.cellpose_dynamics.then_some(Dynamics {
+                probability_threshold: params.probability_threshold,
+                flow_iterations: params.flow_iterations,
+            }),
         };
         let plan = CellposeSamPlan {
             image: (image.width, image.height),
@@ -248,8 +290,24 @@ impl Model for CellposeSam {
         Ok((input, plan))
     }
 
+    /// On a GPU also Cellpose's dynamics: 200 steps of every cell pixel
+    /// are far faster there than on one CPU thread.
     fn infer(&self, input: &CellposeSamInput<'_>) -> Result<CellposeSamRaw, NnError> {
-        infer::in_tiles(self, input)
+        let mut raw = infer::in_tiles(self, input)?;
+        let (w, h) = (input.width, input.height);
+        if let Some(d) = input.dynamics.filter(|_| self.gpu && w >= 2 && h >= 2) {
+            let cells = post::cell_pixels(&raw.cell_prob, d.probability_threshold);
+            raw.flow_ends = Some(dynamics_gpu::follow_flows_interpolated(
+                &self.device,
+                &raw.flow_y,
+                &raw.flow_x,
+                &cells,
+                w,
+                h,
+                d.flow_iterations,
+            )?);
+        }
+        Ok(raw)
     }
 
     fn post(
