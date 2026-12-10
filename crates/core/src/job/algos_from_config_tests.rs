@@ -131,10 +131,17 @@ fn intensity_transform_mode_manual_setting_converts() {
 }
 
 #[test]
-fn kernel_shapes_box_setting_converts() {
+fn kernel_shapes_square_setting_converts() {
     let result: KernelShapes =
-        MorphologyMorphologicalTransformationKernelShapesSettings::Box.into();
-    assert!(matches!(result, KernelShapes::Box));
+        MorphologyMorphologicalTransformationKernelShapesSettings::Square.into();
+    assert!(matches!(result, KernelShapes::Square));
+}
+
+#[test]
+fn kernel_shapes_diagonal_line_setting_converts() {
+    let result: KernelShapes =
+        MorphologyMorphologicalTransformationKernelShapesSettings::LineDiagonal135.into();
+    assert!(matches!(result, KernelShapes::LineDiagonal135));
 }
 
 #[test]
@@ -736,12 +743,21 @@ fn median_subtract_settings_convert_radius() {
 fn morphological_command_settings_convert_all_fields() {
     let settings = MorphologicalCommandSettings {
         op: MorphologyMorphologicalTransformationMorphOpsSettings::Close,
-        kernel_size: 5,
         kernel_shape: MorphologyMorphologicalTransformationKernelShapesSettings::Cross,
+        size: MorphologyMorphologicalTransformationKernelSizingSettings::KernelSize {
+            width: 5,
+            height: 9,
+        },
     };
     let result = MorphologicalCommand::from(settings);
     assert!(matches!(result.op, MorphOps::Close));
-    assert_eq!(result.kernel_size, 5);
+    assert!(matches!(
+        result.size,
+        KernelSizing::KernelSize {
+            width: 5,
+            height: 9
+        }
+    ));
     assert!(matches!(result.kernel_shape, KernelShapes::Cross));
 }
 

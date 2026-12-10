@@ -96,6 +96,7 @@ pub use self::measure::texture::TextureDirections;
 pub use self::morphology::fill_holes::FillHoles;
 pub use self::morphology::fill_object_holes::FillObjectHoles;
 pub use self::morphology::morphological_transformation::KernelShapes;
+pub use self::morphology::morphological_transformation::KernelSizing;
 pub use self::morphology::morphological_transformation::MorphOps;
 pub use self::morphology::morphological_transformation::MorphologicalCommand;
 pub use self::object::ai_object_classifier::AiClassifyMatchHandling;

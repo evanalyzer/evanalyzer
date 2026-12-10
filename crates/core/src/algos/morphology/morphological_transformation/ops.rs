@@ -257,10 +257,20 @@ mod tests {
     use super::*;
     use crate::image::ImageSize;
 
+    /// One rectangle (Square), two (Cross), one per row width (Disk).
     const SHAPES: [KernelShapes; 3] = [
-        KernelShapes::Box,
+        KernelShapes::Square,
         KernelShapes::Cross,
-        KernelShapes::Ellipse,
+        KernelShapes::Disk,
+    ];
+    /// The other ways a kernel is built: rows of other widths (Diamond,
+    /// Octagon, Star) and the diagonal lines.
+    const MORE_SHAPES: [KernelShapes; 5] = [
+        KernelShapes::Diamond,
+        KernelShapes::Octagon,
+        KernelShapes::Star,
+        KernelShapes::LineDiagonal45,
+        KernelShapes::LineDiagonal135,
     ];
     const OPS: [MorphOps; 7] = [
         MorphOps::Dilate,
@@ -325,12 +335,12 @@ mod tests {
         F: Fold<T>,
     {
         let (width, height) = (src.width() as isize, src.height() as isize);
-        let r = kernel.radius() as isize;
+        let (rx, ry) = (kernel.half_width() as isize, kernel.half_height() as isize);
         Image::from_fn(src.size(), |x, y| {
             let center = *src.pixel(x, y);
             let mut acc = center;
-            for dy in -r..=r {
-                for dx in -r..=r {
+            for dy in -ry..=ry {
+                for dx in -rx..=rx {
                     let (px, py) = (x as isize + dx, y as isize + dy);
                     if kernel.contains(dx, dy) && px >= 0 && py >= 0 && px < width && py < height {
                         let p = src.pixel(px as usize, py as usize);
@@ -375,7 +385,7 @@ mod tests {
             let bytes = map.map(|&v| (v % 5) as u8);
             for shape in SHAPES {
                 for kernel_size in KERNEL_SIZES {
-                    let kernel = Kernel::new(shape, kernel_size);
+                    let kernel = Kernel::new(shape, kernel_size / 2, kernel_size / 2);
                     let case = format!("{width}x{height} {shape:?} {kernel_size}");
                     for (got, expected) in [
                         (
@@ -432,11 +442,144 @@ mod tests {
         }
     }
 
+    /// Kernels of a different width and height: lines (the row pass alone,
+    /// the running column pass alone), flat and tall boxes, crosses and
+    /// ellipses - folded like their definition.
+    const RECT_KERNELS: [(usize, usize); 10] = [
+        (1, 3),
+        (3, 1),
+        (1, 61),
+        (61, 1),
+        (3, 61),
+        (61, 3),
+        (5, 9),
+        (9, 5),
+        (7, 15),
+        (21, 3),
+    ];
+
+    #[test]
+    fn every_fold_equals_its_definition_for_kernels_of_a_different_width_and_height() {
+        for (n, &(width, height)) in SIZES.iter().enumerate() {
+            let gray1 = gray::<1>(width, height, 50 + n as u64);
+            let gray3 = gray::<3>(width, height, 60 + n as u64);
+            let map = labels(width, height, 3, 70 + n as u64);
+            for shape in SHAPES {
+                for (kw, kh) in RECT_KERNELS {
+                    let kernel = Kernel::new(shape, kw / 2, kh / 2);
+                    let case = format!("{width}x{height} {shape:?} {kw}x{kh}");
+                    assert_eq!(
+                        folded(&gray1, &kernel, Max).as_slice(),
+                        reference(&gray1, &kernel, Max).as_slice(),
+                        "gray max {case}"
+                    );
+                    assert_eq!(
+                        folded(&gray1, &kernel, Min).as_slice(),
+                        reference(&gray1, &kernel, Min).as_slice(),
+                        "gray min {case}"
+                    );
+                    assert_eq!(
+                        folded(&gray3, &kernel, Max).as_slice(),
+                        reference(&gray3, &kernel, Max).as_slice(),
+                        "colour max {case}"
+                    );
+                    for fold_result in [
+                        (
+                            folded(&map, &kernel, Agree),
+                            reference(&map, &kernel, Agree),
+                        ),
+                        (
+                            folded(&map, &kernel, GrowIntoBackground),
+                            reference(&map, &kernel, GrowIntoBackground),
+                        ),
+                    ] {
+                        assert_eq!(
+                            fold_result.0.as_slice(),
+                            fold_result.1.as_slice(),
+                            "labels {case}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn label_operations_with_kernels_of_a_different_width_and_height_follow_each_class() {
+        let src = labels(45, 37, 3, 81);
+        for shape in SHAPES {
+            for (kw, kh) in RECT_KERNELS {
+                let kernel = Kernel::new(shape, kw / 2, kh / 2);
+                for op in OPS {
+                    assert_eq!(
+                        labels_op(op, &src, &kernel),
+                        per_class_reference(op, &src, &kernel),
+                        "{op:?} {shape:?} {kw}x{kh}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn diamond_octagon_star_and_diagonal_lines_equal_their_definition() {
+        for (n, &(width, height)) in SIZES.iter().enumerate() {
+            let gray3 = gray::<3>(width, height, 90 + n as u64);
+            let map = labels(width, height, 3, 95 + n as u64);
+            for shape in MORE_SHAPES {
+                for radius in [0, 1, 2, 4, 9] {
+                    let kernel = Kernel::new(shape, radius, radius);
+                    let case = format!("{width}x{height} {shape:?} {radius}");
+                    for fold_result in [
+                        (
+                            folded(&gray3, &kernel, Max),
+                            reference(&gray3, &kernel, Max),
+                        ),
+                        (
+                            folded(&gray3, &kernel, Min),
+                            reference(&gray3, &kernel, Min),
+                        ),
+                    ] {
+                        assert_eq!(
+                            fold_result.0.as_slice(),
+                            fold_result.1.as_slice(),
+                            "colour {case}"
+                        );
+                    }
+                    for fold_result in [
+                        (
+                            folded(&map, &kernel, Agree),
+                            reference(&map, &kernel, Agree),
+                        ),
+                        (
+                            folded(&map, &kernel, GrowIntoBackground),
+                            reference(&map, &kernel, GrowIntoBackground),
+                        ),
+                    ] {
+                        assert_eq!(
+                            fold_result.0.as_slice(),
+                            fold_result.1.as_slice(),
+                            "labels {case}"
+                        );
+                    }
+                }
+                for op in OPS {
+                    let kernel = Kernel::new(shape, 3, 3);
+                    assert_eq!(
+                        labels_op(op, &map, &kernel),
+                        per_class_reference(op, &map, &kernel),
+                        "{op:?} {width}x{height} {shape:?}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn the_largest_kernel_equals_its_definition() {
         let src = gray::<1>(130, 117, 5);
         for shape in SHAPES {
-            let kernel = Kernel::new(shape, 101);
+            let kernel = Kernel::new(shape, 50, 50);
             for (got, expected) in [
                 (folded(&src, &kernel, Max), reference(&src, &kernel, Max)),
                 (folded(&src, &kernel, Min), reference(&src, &kernel, Min)),
@@ -452,7 +595,7 @@ mod tests {
             let src = gray::<3>(width, height, 30 + n as u64);
             for shape in SHAPES {
                 for kernel_size in [1, 3, 5, 9] {
-                    let kernel = Kernel::new(shape, kernel_size);
+                    let kernel = Kernel::new(shape, kernel_size / 2, kernel_size / 2);
                     let max = reference(&src, &kernel, Max);
                     let min = reference(&src, &kernel, Min);
                     let opened = reference(&min, &kernel, Max);
@@ -496,7 +639,7 @@ mod tests {
         // from the border (a border of 0 would darken Erode and Close).
         let src = Image::<f32, 1>::filled(size(12, 9), 5.0);
         for shape in SHAPES {
-            let kernel = Kernel::new(shape, 5);
+            let kernel = Kernel::new(shape, 2, 2);
             for op in [
                 MorphOps::Dilate,
                 MorphOps::Erode,
@@ -522,7 +665,7 @@ mod tests {
         // An object filling the map's left half up to the border: eroded
         // from its one inner side only, and kept whole by Close.
         let map = Image::<u32, 1>::from_fn(size(10, 6), |x, _| [if x < 5 { 4 } else { 0 }]);
-        let kernel = Kernel::new(KernelShapes::Box, 3);
+        let kernel = Kernel::new(KernelShapes::Square, 1, 1);
         let eroded = labels_op(MorphOps::Erode, &map, &kernel);
         for y in 0..6 {
             assert_eq!(eroded[y * 10..(y + 1) * 10], [4, 4, 4, 4, 0, 0, 0, 0, 0, 0]);
@@ -573,7 +716,7 @@ mod tests {
                 let src = labels(width, height, classes, 40 + n as u64);
                 for shape in SHAPES {
                     for kernel_size in [1, 3, 5, 9] {
-                        let kernel = Kernel::new(shape, kernel_size);
+                        let kernel = Kernel::new(shape, kernel_size / 2, kernel_size / 2);
                         for op in OPS {
                             assert_eq!(
                                 labels_op(op, &src, &kernel),
@@ -593,7 +736,7 @@ mod tests {
         let as_image = src.map(|&v| v as f32);
         for shape in SHAPES {
             for kernel_size in [3, 7] {
-                let kernel = Kernel::new(shape, kernel_size);
+                let kernel = Kernel::new(shape, kernel_size / 2, kernel_size / 2);
                 for op in OPS {
                     let expected: Vec<u32> = image_op(op, &as_image, &kernel)
                         .iter()
@@ -618,7 +761,7 @@ mod tests {
             4 => 1,
             other => other,
         });
-        let kernel = Kernel::new(KernelShapes::Ellipse, 5);
+        let kernel = Kernel::new(KernelShapes::Disk, 2, 2);
         // Where both classes claim a pixel the higher id wins - that part
         // depends on the numbers by definition, so compare what each class
         // covers on its own: the operations without such ties.
@@ -638,7 +781,7 @@ mod tests {
     #[test]
     fn label_dilation_gives_a_background_pixel_reached_by_two_classes_the_higher_one() {
         let src = Image::new(size(5, 1), vec![1u32, 0, 3, 0, 0]).unwrap();
-        let kernel = Kernel::new(KernelShapes::Box, 3);
+        let kernel = Kernel::new(KernelShapes::Square, 1, 1);
         assert_eq!(labels_op(MorphOps::Dilate, &src, &kernel), [1, 3, 3, 3, 0]);
     }
 
@@ -656,7 +799,7 @@ mod tests {
         // The same with a one-pixel hole in the block.
         let mut holed = solid.clone();
         holed.pixel_mut(4, 4)[0] = 0;
-        let kernel = Kernel::new(KernelShapes::Box, 3);
+        let kernel = Kernel::new(KernelShapes::Square, 1, 1);
         let row = |v: &[u32], y: usize| v[y * 14..(y + 1) * 14].to_vec();
 
         // White top-hat: the single pixel (the block is opened to itself).
@@ -685,7 +828,7 @@ mod tests {
     #[test]
     fn mismatched_sizes_are_an_error() {
         let src = Image::<f32, 1>::filled(size(4, 4), 0.0);
-        let kernel = Kernel::new(KernelShapes::Box, 3);
+        let kernel = Kernel::new(KernelShapes::Square, 1, 1);
         for op in OPS {
             let mut dst = Image::<f32, 1>::filled(size(4, 5), 0.0);
             assert!(matches!(

@@ -37,7 +37,7 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
-use super::kernel::{Kernel, Rect};
+use super::kernel::{Diagonal, Kernel, Rect};
 use crate::image::Image;
 use evanalyzer_cfg::core_types::InternalErrors;
 
@@ -161,15 +161,19 @@ where
     if rows.stride == 0 || rows.height == 0 {
         return Ok(());
     }
-    let radius = kernel.radius();
-    if radius == 0 {
+    if kernel.is_single_pixel() {
         // The window is the pixel itself.
         dst.as_slice_mut().copy_from_slice(rows.data);
         return Ok(());
     }
 
     let out = dst.as_slice_mut();
-    let mut lines = Lines::new(rows.stride, radius * C);
+    if let Some(diagonal) = kernel.diagonal() {
+        rows_diagonal::<T, F, C>(rows, out, diagonal, kernel.half_height(), fold);
+        return Ok(());
+    }
+    // The row pass reaches the kernel's half width to both sides.
+    let mut lines = Lines::new(rows.stride, kernel.half_width() * C);
     match running_window(kernel) {
         Some((flat, tall)) => rows_running::<T, F, C>(rows, out, flat, tall, &mut lines, fold),
         None => rows_one_by_one::<T, F, C>(rows, out, kernel.rects(), &mut lines, fold),
@@ -213,7 +217,7 @@ impl<'a, T> Rows<'a, T> {
 /// The line buffers of the row pass.
 struct Lines<T> {
     /// The line the row pass reads - the result of the column pass - with
-    /// room for the kernel's radius of edge pixels on both sides.
+    /// room for the kernel's half width of edge pixels on both sides.
     padded: Vec<T>,
     /// Window values of the row pass, written in turns.
     even: Vec<T>,
@@ -433,5 +437,52 @@ fn rows_running<T, F, const C: usize>(
             lines.along_row::<F, C>(tall.half_width, out, flat.is_none(), fold);
             finish_row(out, rows.at(y), fold);
         }
+    }
+}
+
+/// A diagonal line of `reach` pixels to both sides of the centre: each
+/// output row is the centre row combined with the rows above and below,
+/// each shifted along the line - one pass over a row per pixel of the line
+/// (no running fold: a diagonal line is rare and short). The parts of a
+/// shifted row outside the image are left out.
+fn rows_diagonal<T, F, const C: usize>(
+    rows: Rows<T>,
+    out: &mut [T],
+    diagonal: Diagonal,
+    reach: usize,
+    fold: F,
+) where
+    T: Copy + Default,
+    F: Fold<T>,
+{
+    let stride = rows.stride;
+    let height = rows.height as isize;
+    for (y, out) in out.chunks_exact_mut(stride).enumerate() {
+        let y = y as isize;
+        let centre = rows.at(y);
+        out.copy_from_slice(centre);
+        for step in 1..=reach as isize {
+            for dy in [-step, step] {
+                let sy = y + dy;
+                if sy < 0 || sy >= height {
+                    continue;
+                }
+                let src = rows.at(sy);
+                // The pixel (x + dx, y + dy) for every output pixel x.
+                let shift = diagonal.dx(dy).unsigned_abs() * C;
+                if shift >= stride {
+                    continue;
+                }
+                let (out_part, src_part) = if diagonal.dx(dy) > 0 {
+                    (&mut out[..stride - shift], &src[shift..])
+                } else {
+                    (&mut out[shift..], &src[..stride - shift])
+                };
+                for (o, &v) in out_part.iter_mut().zip(src_part) {
+                    *o = fold.combine(*o, v);
+                }
+            }
+        }
+        finish_row(out, centre, fold);
     }
 }

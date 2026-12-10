@@ -51,21 +51,127 @@ pub enum MorphOps {
     BlackTopHat,
 }
 
-/// The geometric structure of the kernel (structuring element).
-#[derive(Debug, Clone, Copy)]
+/// The shape of the kernel (structuring element).
+///
+/// Disk and Ellipse are one shape (a disk of `radius`, an ellipse of a
+/// width and height), so are Square and Rectangle. Diamond, Octagon, Star
+/// and the lines have a radius only: in Kernel size mode their width and
+/// height must be the same (the diameter, `2 · radius + 1`; a line's
+/// length).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KernelShapes {
-    /// A square/rectangular kernel. Dilates in all directions equally (8-connectivity).
-    Box,
-    /// A rounded kernel. Best for preserving the natural, circular shape of objects.
+    /// Every pixel within the radius of the centre, `dx² + dy² <= r²` (the
+    /// disk of scikit-image and CellProfiler: radius 1 is a plus of 5
+    /// pixels, radius 2 a diamond of 13). With a width and height: the
+    /// ellipse. Keeps the round shape of objects.
+    Disk,
+    /// The ellipse of the width and height, `(dx/rx)² + (dy/ry)² <= 1`;
+    /// with a radius: the disk.
     Ellipse,
-    /// A cross-shaped kernel. Only considers horizontal and vertical neighbors (4-connectivity).
+    /// The full square of `2 · radius + 1` pixels (8-connectivity); with a
+    /// width and height: the rectangle.
+    Square,
+    /// The full rectangle of the width and height; with a radius: the square.
+    Rectangle,
+    /// Every pixel at most the radius away in steps along rows and columns,
+    /// `|dx| + |dy| <= r` (4-connectivity grown by the radius).
+    Diamond,
+    /// The square with its corners cut at 45°: inside both the square of the
+    /// radius and the square turned by 45° (`|dx| + |dy| <= round(r · √2)`).
+    /// Closer to a disk than the square, cheaper than a large disk.
+    Octagon,
+    /// The square and the square turned by 45° together: eight points,
+    /// reaching `round(r · √2)` up, down and to the sides.
+    Star,
+    /// The centre row and column only (4-connectivity); with a width and
+    /// height arms of different lengths.
     Cross,
+    /// A horizontal line of `2 · radius + 1` pixels (0°): joins or keeps
+    /// structures that run from left to right.
+    LineHorizontal,
+    /// A vertical line (90°): joins or keeps structures that run from top
+    /// to bottom.
+    LineVertical,
+    /// A diagonal line from the lower left to the upper right (45°).
+    LineDiagonal45,
+    /// A diagonal line from the upper left to the lower right (135°).
+    LineDiagonal135,
+}
+
+/// How the size of the kernel is given.
+#[derive(Debug, Clone, Copy, CommandsMeta)]
+pub enum KernelSizing {
+    /// One radius for every direction: the kernel reaches `radius` pixels
+    /// from its centre pixel, `2 · radius + 1` across.
+    Radius {
+        /// How far the kernel reaches from its centre pixel, in pixels.
+        /// 0 is the centre pixel alone.
+        #[cmdsmeta(default = 1, min = 0, max = 250, step = 1)]
+        radius: usize,
+    },
+    /// A width and height of their own (Ellipse, Rectangle, Cross; the
+    /// other shapes need both the same). A Rectangle of 1 x 61 is a
+    /// vertical line, one of 61 x 1 a horizontal one.
+    KernelSize {
+        /// The width in pixels. Must be an odd number (1, 3, 5, ...), so
+        /// the kernel has a centre pixel - an even size would shift objects.
+        #[cmdsmeta(default = 3, min = 1, max = 501, step = 2)]
+        width: usize,
+        /// The height in pixels, an odd number like the width.
+        #[cmdsmeta(default = 3, min = 1, max = 501, step = 2)]
+        height: usize,
+    },
+}
+
+impl KernelSizing {
+    /// How far a kernel of `shape` reaches from its centre: `(half width,
+    /// half height)`.
+    ///
+    /// # Errors
+    ///
+    /// [`InternalErrors::InvalidArgument`] for an even width or height (0
+    /// included) and for a shape with a radius only whose width and height
+    /// differ.
+    pub fn half_extents(&self, shape: KernelShapes) -> Result<(usize, usize), InternalErrors> {
+        match *self {
+            Self::Radius { radius } => Ok((radius, radius)),
+            Self::KernelSize { width, height } => {
+                for (name, size) in [("width", width), ("height", height)] {
+                    if size.is_multiple_of(2) {
+                        return Err(InternalErrors::InvalidArgument(format!(
+                            "Morphological Transform: the kernel {name} must be an odd number (1, 3, 5, ...), got {size}"
+                        )));
+                    }
+                }
+                let radius_only = matches!(
+                    shape,
+                    KernelShapes::Diamond
+                        | KernelShapes::Octagon
+                        | KernelShapes::Star
+                        | KernelShapes::LineHorizontal
+                        | KernelShapes::LineVertical
+                        | KernelShapes::LineDiagonal45
+                        | KernelShapes::LineDiagonal135
+                );
+                if radius_only && width != height {
+                    return Err(InternalErrors::InvalidArgument(format!(
+                        "Morphological Transform: a {shape:?} kernel has one size only - width and height must be the same, got {width} x {height} (or use the Radius)"
+                    )));
+                }
+                Ok((width / 2, height / 2))
+            }
+        }
+    }
 }
 
 /// A filter that applies mathematical morphology to an image.
 ///
 /// Morphological operations use a structuring element (kernel) to probe
-/// and modify the shapes within an image.
+/// and modify the shapes within an image: a disk, ellipse, square,
+/// rectangle, diamond, octagon, star, cross or a line (horizontal,
+/// vertical, diagonal), sized by a radius or by a width and height. E.g. a
+/// Close with a horizontal line joins the bands of a row into one region,
+/// an Open with a vertical one keeps only tall structures.
 ///
 /// Its place in the pipeline decides what it works on: before a
 /// segmentation on the image, after one (e.g. a Threshold) on the
@@ -82,22 +188,13 @@ pub struct MorphologicalCommand {
     /// The transformation type (e.g., Dilate, Erode).
     pub op: MorphOps,
 
-    /// The diameter of the structuring element in pixels.
-    /// Must be an odd number (e.g., 3, 5, 7), so the kernel has a centre
-    /// pixel and is symmetric - an even size would shift objects.
-    #[cmdsmeta(
-        default = 3,
-        min = 3,
-        max = 101,
-        step = 2,
-        display_name = "Kernel size",
-        summary = true
-    )]
-    pub kernel_size: usize,
-
-    /// The geometric profile of the structuring element.
-    #[cmdsmeta(visibility = Advanced)]
+    /// The shape of the structuring element.
+    #[cmdsmeta(summary = true)]
     pub kernel_shape: KernelShapes,
+
+    /// The size of the structuring element: a radius, or a width and height.
+    #[cmdsmeta(summary = true)]
+    pub size: KernelSizing,
 }
 impl ImageAlgorithm for MorphologicalCommand {
     /// Runs the transformation on the image, or - in the Instance
@@ -111,8 +208,8 @@ impl ImageAlgorithm for MorphologicalCommand {
     ///
     /// # Errors
     ///
-    /// Returns [`InternalErrors::InvalidArgument`] for an even `kernel_size`
-    /// (0 included): the kernel would have no centre pixel and shift objects.
+    /// Returns [`InternalErrors::InvalidArgument`] for a size the shape
+    /// can't have (see [`KernelSizing::half_extents`]).
     /// Returns [`InternalErrors::FormatMismatch`] if the image is neither
     /// `F32Gray` nor `F32Rgb`.
     fn execute(
@@ -120,13 +217,8 @@ impl ImageAlgorithm for MorphologicalCommand {
         ctx: &mut PipelineContext,
         _cache: &mut GlobalPipelineCache,
     ) -> Result<(), InternalErrors> {
-        if self.kernel_size.is_multiple_of(2) {
-            return Err(InternalErrors::InvalidArgument(format!(
-                "Morphological Transform: the kernel size must be an odd number (3, 5, 7, ...), got {}",
-                self.kernel_size
-            )));
-        }
-        let kernel = Kernel::new(self.kernel_shape, self.kernel_size);
+        let (half_width, half_height) = self.size.half_extents(self.kernel_shape)?;
+        let kernel = Kernel::new(self.kernel_shape, half_width, half_height);
         // The role the pipeline runs this step in (see `step_roles`): after a
         // segmentation it works on the mask, else on the image.
         if ctx.role == Some(CommandCategory::InstanceSegmentation) {
@@ -158,7 +250,7 @@ impl ImageAlgorithm for MorphologicalCommand {
         "Morphological Transform"
     }
 
-    /// Dilate and Erode hold a few lines only (a box or cross from size 7
+    /// Dilate and Erode hold a few lines only (a box or cross from height 7
     /// on a kernel's height of rows); the other operations one intermediate
     /// plane (4 bytes per pixel of a gray image or a mask). Measured by
     /// `tests::tile_ram` (see the trait method).
@@ -223,6 +315,11 @@ mod tests {
     use super::*;
     use crate::image::{Image, ImageSize};
 
+    /// A width and height (odd) - the old single size was both.
+    fn extent(width: usize, height: usize) -> KernelSizing {
+        KernelSizing::KernelSize { width, height }
+    }
+
     fn gray(ctx: &PipelineContext) -> &Image<f32, 1> {
         match ctx.image.as_ref() {
             ImageContainer::F32Gray(image) => image,
@@ -243,8 +340,8 @@ mod tests {
         // 2. Setup the Command (3x3 Box Dilation)
         let cmd = MorphologicalCommand {
             op: MorphOps::Dilate,
-            kernel_size: 3,
-            kernel_shape: KernelShapes::Box,
+            kernel_shape: KernelShapes::Square,
+            size: extent(3, 3),
         };
 
         // 3. Setup Context
@@ -299,8 +396,8 @@ mod tests {
 
         let cmd = MorphologicalCommand {
             op: MorphOps::Dilate,
-            kernel_size: 3,
-            kernel_shape: KernelShapes::Box,
+            kernel_shape: KernelShapes::Square,
+            size: extent(3, 3),
         };
 
         cmd.execute(&mut ctx, &mut GlobalPipelineCache::default())?;
@@ -333,8 +430,8 @@ mod tests {
             ctx.role = role;
             let cmd = MorphologicalCommand {
                 op: MorphOps::Dilate,
-                kernel_size: 3,
-                kernel_shape: KernelShapes::Box,
+                kernel_shape: KernelShapes::Square,
+                size: extent(3, 3),
             };
             cmd.execute(&mut ctx, &mut GlobalPipelineCache::default())
                 .unwrap();
@@ -371,8 +468,8 @@ mod tests {
         let mut ctx = label_fixture();
         let cmd = MorphologicalCommand {
             op: MorphOps::Erode,
-            kernel_size: 3,
-            kernel_shape: KernelShapes::Box,
+            kernel_shape: KernelShapes::Square,
+            size: extent(3, 3),
         };
         cmd.execute(&mut ctx, &mut GlobalPipelineCache::default())?;
         let labels = ctx.segmentation_map.as_ref().expect("no labels found");
@@ -388,8 +485,8 @@ mod tests {
         let mut ctx = label_fixture();
         let cmd = MorphologicalCommand {
             op: MorphOps::Open,
-            kernel_size: 3,
-            kernel_shape: KernelShapes::Box,
+            kernel_shape: KernelShapes::Square,
+            size: extent(3, 3),
         };
         cmd.execute(&mut ctx, &mut GlobalPipelineCache::default())?;
         let labels = ctx.segmentation_map.as_ref().expect("no labels found");
@@ -405,8 +502,8 @@ mod tests {
         let mut ctx = label_fixture();
         let cmd = MorphologicalCommand {
             op: MorphOps::Close,
-            kernel_size: 3,
-            kernel_shape: KernelShapes::Box,
+            kernel_shape: KernelShapes::Square,
+            size: extent(3, 3),
         };
         cmd.execute(&mut ctx, &mut GlobalPipelineCache::default())?;
         let labels = ctx.segmentation_map.as_ref().expect("no labels found");
@@ -433,8 +530,8 @@ mod tests {
         // 2. Test Cross kernel (4-connectivity)
         let cmd_cross = MorphologicalCommand {
             op: MorphOps::Dilate,
-            kernel_size: 3,
             kernel_shape: KernelShapes::Cross,
+            size: extent(3, 3),
         };
         cmd_cross.execute(&mut ctx, &mut cache)?;
 
@@ -451,8 +548,8 @@ mod tests {
         // 3. Test Ellipse kernel
         let cmd_ellipse = MorphologicalCommand {
             op: MorphOps::Dilate,
-            kernel_size: 3,
             kernel_shape: KernelShapes::Ellipse,
+            size: extent(3, 3),
         };
         cmd_ellipse.execute(&mut ctx, &mut cache)?;
 
@@ -480,8 +577,8 @@ mod tests {
 
         let cmd = MorphologicalCommand {
             op: MorphOps::Dilate,
-            kernel_size: 3,
-            kernel_shape: KernelShapes::Box,
+            kernel_shape: KernelShapes::Square,
+            size: extent(3, 3),
         };
 
         let result = cmd.execute(&mut ctx, &mut cache);
@@ -504,8 +601,8 @@ mod tests {
         let mut ctx = PipelineContext::new_from_image_test(create_spike_image()).unwrap();
         let cmd = MorphologicalCommand {
             op: MorphOps::Erode,
-            kernel_size: 3,
-            kernel_shape: KernelShapes::Box,
+            kernel_shape: KernelShapes::Square,
+            size: extent(3, 3),
         };
         cmd.execute(&mut ctx, &mut GlobalPipelineCache::default())
             .unwrap();
@@ -518,8 +615,8 @@ mod tests {
         let mut ctx = PipelineContext::new_from_image_test(create_spike_image()).unwrap();
         let cmd = MorphologicalCommand {
             op: MorphOps::Open,
-            kernel_size: 3,
-            kernel_shape: KernelShapes::Box,
+            kernel_shape: KernelShapes::Square,
+            size: extent(3, 3),
         };
         cmd.execute(&mut ctx, &mut GlobalPipelineCache::default())
             .unwrap();
@@ -532,8 +629,8 @@ mod tests {
         let mut ctx = PipelineContext::new_from_image_test(create_spike_image()).unwrap();
         let cmd = MorphologicalCommand {
             op: MorphOps::Dilate,
-            kernel_size: 3,
-            kernel_shape: KernelShapes::Box,
+            kernel_shape: KernelShapes::Square,
+            size: extent(3, 3),
         };
         cmd.execute(&mut ctx, &mut GlobalPipelineCache::default())
             .unwrap();
@@ -546,8 +643,8 @@ mod tests {
         let mut ctx = PipelineContext::new_from_image_test(create_spike_image()).unwrap();
         let cmd = MorphologicalCommand {
             op: MorphOps::Close,
-            kernel_size: 3,
-            kernel_shape: KernelShapes::Box,
+            kernel_shape: KernelShapes::Square,
+            size: extent(3, 3),
         };
         cmd.execute(&mut ctx, &mut GlobalPipelineCache::default())
             .unwrap();
@@ -559,8 +656,8 @@ mod tests {
     fn test_morphological_command_name() {
         let cmd = MorphologicalCommand {
             op: MorphOps::Dilate,
-            kernel_size: 3,
-            kernel_shape: KernelShapes::Box,
+            kernel_shape: KernelShapes::Square,
+            size: extent(3, 3),
         };
         assert_eq!(cmd.name(), "Morphological Transform");
     }
@@ -570,16 +667,16 @@ mod tests {
         let ram = |op, kernel_size, kernel_shape| {
             MorphologicalCommand {
                 op,
-                kernel_size,
                 kernel_shape,
+                size: extent(kernel_size, kernel_size),
             }
             .ram_per_tile_pixel()
         };
-        assert_eq!(ram(MorphOps::Dilate, 3, KernelShapes::Box), 0.0);
+        assert_eq!(ram(MorphOps::Dilate, 3, KernelShapes::Square), 0.0);
         assert_eq!(ram(MorphOps::Erode, 101, KernelShapes::Ellipse), 0.0);
-        assert_eq!(ram(MorphOps::Dilate, 101, KernelShapes::Box), 0.0);
+        assert_eq!(ram(MorphOps::Dilate, 101, KernelShapes::Square), 0.0);
         assert_eq!(ram(MorphOps::Open, 5, KernelShapes::Cross), 4.0);
-        assert_eq!(ram(MorphOps::WhiteTopHat, 3, KernelShapes::Box), 4.0);
+        assert_eq!(ram(MorphOps::WhiteTopHat, 3, KernelShapes::Square), 4.0);
     }
 
     // --- Kernel size, and Threshold followed by Morphological -------------
@@ -597,8 +694,8 @@ mod tests {
             let mut ctx = label_fixture();
             let cmd = MorphologicalCommand {
                 op: MorphOps::Dilate,
-                kernel_size: size,
-                kernel_shape: KernelShapes::Box,
+                kernel_shape: KernelShapes::Square,
+                size: extent(size, size),
             };
             let result = cmd.execute(&mut ctx, &mut GlobalPipelineCache::default());
             if ok {
@@ -613,10 +710,220 @@ mod tests {
     }
 
     #[test]
-    fn the_settings_default_kernel_size_is_a_valid_odd_size() {
-        let settings =
-            evanalyzer_cfg::settings::pipeline_command_settings::MorphologicalCommandSettings::default();
-        assert_eq!(settings.kernel_size, 3);
+    fn an_even_width_or_height_alone_is_rejected() {
+        for (kernel_width, kernel_height) in [(4, 3), (3, 4), (1, 0), (0, 1)] {
+            let mut ctx = label_fixture();
+            let cmd = MorphologicalCommand {
+                op: MorphOps::Dilate,
+                kernel_shape: KernelShapes::Square,
+                size: extent(kernel_width, kernel_height),
+            };
+            let result = cmd.execute(&mut ctx, &mut GlobalPipelineCache::default());
+            assert!(
+                matches!(result, Err(InternalErrors::InvalidArgument(_))),
+                "{kernel_width}x{kernel_height}: {result:?}"
+            );
+        }
+    }
+
+    /// Bars 5 px wide and 2 px high: three stacked 4 px apart (a column,
+    /// like a ladder) and three side by side 4 px apart (a row of bands).
+    fn column_and_row_of_bars() -> Image<f32, 1> {
+        let mut img = Image::<f32, 1>::filled(
+            ImageSize {
+                width: 40,
+                height: 30,
+            },
+            0.0,
+        );
+        let mut bar = |x0: usize, y0: usize| {
+            for y in y0..y0 + 2 {
+                for x in x0..x0 + 5 {
+                    img.pixel_mut(x, y)[0] = 1.0;
+                }
+            }
+        };
+        for i in 0..3 {
+            bar(2, 3 + 6 * i); // the column, x 2..7
+            bar(12 + 9 * i, 24); // the row, y 24..26
+        }
+        img
+    }
+
+    #[test]
+    fn a_vertical_line_joins_a_column_of_bars_and_a_horizontal_one_a_row() {
+        let closed = |kernel_width, kernel_height| {
+            let mut ctx = PipelineContext::new_from_image_test(column_and_row_of_bars()).unwrap();
+            MorphologicalCommand {
+                op: MorphOps::Close,
+                kernel_shape: KernelShapes::Square,
+                size: extent(kernel_width, kernel_height),
+            }
+            .execute(&mut ctx, &mut GlobalPipelineCache::default())
+            .unwrap();
+            gray(&ctx).clone()
+        };
+        // Vertical 1 x 9: the gaps of the column (rows 5..9, 11..15) fill,
+        // the gaps of the row (x 17..21, 26..30) stay.
+        let vertical = closed(1, 9);
+        assert!(
+            (3..17).all(|y| vertical.pixel(4, y)[0] == 1.0),
+            "column joined"
+        );
+        assert_eq!(vertical.pixel(19, 24)[0], 0.0, "row not joined");
+        // Horizontal 9 x 1: the other way round.
+        let horizontal = closed(9, 1);
+        assert!(
+            (12..35).all(|x| horizontal.pixel(x, 24)[0] == 1.0),
+            "row joined"
+        );
+        assert_eq!(horizontal.pixel(4, 7)[0], 0.0, "column not joined");
+    }
+
+    #[test]
+    fn a_tall_open_keeps_only_the_joined_column() {
+        // Close 1 x 9 then Open 1 x 13: only structures at least 13 px tall
+        // survive - the joined column (14 px), not the bars of the row.
+        let mut ctx = PipelineContext::new_from_image_test(column_and_row_of_bars()).unwrap();
+        let mut cache = GlobalPipelineCache::default();
+        for (op, kernel_height) in [(MorphOps::Close, 9), (MorphOps::Open, 13)] {
+            MorphologicalCommand {
+                op,
+                kernel_shape: KernelShapes::Rectangle,
+                size: extent(1, kernel_height),
+            }
+            .execute(&mut ctx, &mut cache)
+            .unwrap();
+        }
+        let out = gray(&ctx);
+        assert!((3..17).all(|y| out.pixel(4, y)[0] == 1.0), "column kept");
+        assert!((0..40).all(|x| out.pixel(x, 24)[0] == 0.0), "row removed");
+    }
+
+    fn dilated(img: &Image<f32, 1>, kernel_shape: KernelShapes, size: KernelSizing) -> Vec<f32> {
+        let mut ctx = PipelineContext::new_from_image_test(img.clone()).unwrap();
+        MorphologicalCommand {
+            op: MorphOps::Dilate,
+            kernel_shape,
+            size,
+        }
+        .execute(&mut ctx, &mut GlobalPipelineCache::default())
+        .unwrap();
+        gray(&ctx).as_slice().to_vec()
+    }
+
+    #[test]
+    fn a_radius_is_the_kernel_size_of_its_diameter_for_every_shape() {
+        let img = column_and_row_of_bars();
+        for shape in super::kernel::tests::ALL_SHAPES {
+            for radius in [0usize, 1, 2, 4] {
+                let diameter = 2 * radius + 1;
+                assert_eq!(
+                    dilated(&img, shape, KernelSizing::Radius { radius }),
+                    dilated(&img, shape, extent(diameter, diameter)),
+                    "{shape:?} radius {radius}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_disk_of_radius_one_is_a_plus() {
+        // One bright pixel, dilated by the default kernel (Disk, radius 1):
+        // the pixel and its four neighbours, not the diagonals.
+        let mut img = Image::<f32, 1>::filled(
+            ImageSize {
+                width: 5,
+                height: 5,
+            },
+            0.0,
+        );
+        img.pixel_mut(2, 2)[0] = 1.0;
+        let out = dilated(&img, KernelShapes::Disk, KernelSizing::Radius { radius: 1 });
+        let at = |x: usize, y: usize| out[y * 5 + x];
+        assert_eq!([at(2, 2), at(1, 2), at(3, 2), at(2, 1), at(2, 3)], [1.0; 5]);
+        assert_eq!([at(1, 1), at(3, 1), at(1, 3), at(3, 3)], [0.0; 4]);
+    }
+
+    #[test]
+    fn a_shape_with_a_radius_only_needs_the_same_width_and_height() {
+        let img = column_and_row_of_bars();
+        for shape in [
+            KernelShapes::Diamond,
+            KernelShapes::Octagon,
+            KernelShapes::Star,
+            KernelShapes::LineHorizontal,
+            KernelShapes::LineVertical,
+            KernelShapes::LineDiagonal45,
+            KernelShapes::LineDiagonal135,
+        ] {
+            let mut ctx = PipelineContext::new_from_image_test(img.clone()).unwrap();
+            let result = MorphologicalCommand {
+                op: MorphOps::Dilate,
+                kernel_shape: shape,
+                size: extent(5, 3),
+            }
+            .execute(&mut ctx, &mut GlobalPipelineCache::default());
+            assert!(
+                matches!(result, Err(InternalErrors::InvalidArgument(_))),
+                "{shape:?}: {result:?}"
+            );
+            // The same width and height run.
+            dilated(&img, shape, extent(5, 5));
+        }
+        // Ellipse, Rectangle, Cross (and Disk, Square) take both.
+        for shape in [
+            KernelShapes::Disk,
+            KernelShapes::Ellipse,
+            KernelShapes::Square,
+            KernelShapes::Rectangle,
+            KernelShapes::Cross,
+        ] {
+            dilated(&img, shape, extent(5, 3));
+        }
+    }
+
+    #[test]
+    fn a_diagonal_line_joins_a_diagonal_row_of_dots() {
+        // Dots on the falling diagonal, 2 px apart: Close with a 135° line
+        // of radius 2 fills the gaps; the 45° line doesn't.
+        let mut img = Image::<f32, 1>::filled(
+            ImageSize {
+                width: 12,
+                height: 12,
+            },
+            0.0,
+        );
+        for i in (1..11).step_by(2) {
+            img.pixel_mut(i, i)[0] = 1.0;
+        }
+        let closed = |shape| {
+            let mut ctx = PipelineContext::new_from_image_test(img.clone()).unwrap();
+            MorphologicalCommand {
+                op: MorphOps::Close,
+                kernel_shape: shape,
+                size: KernelSizing::Radius { radius: 2 },
+            }
+            .execute(&mut ctx, &mut GlobalPipelineCache::default())
+            .unwrap();
+            gray(&ctx).clone()
+        };
+        let falling = closed(KernelShapes::LineDiagonal135);
+        assert!((1..10).all(|i| falling.pixel(i, i)[0] == 1.0), "joined");
+        let rising = closed(KernelShapes::LineDiagonal45);
+        assert_eq!(rising.pixel(2, 2)[0], 0.0, "not joined");
+    }
+
+    #[test]
+    fn the_settings_default_is_a_disk_of_radius_one() {
+        use evanalyzer_cfg::settings::pipeline_command_settings::{
+            MorphologicalCommandSettings,
+            MorphologyMorphologicalTransformationKernelShapesSettings as Shape,
+            MorphologyMorphologicalTransformationKernelSizingSettings as Sizing,
+        };
+        let settings = MorphologicalCommandSettings::default();
+        assert_eq!(settings.kernel_shape, Shape::Disk);
+        assert_eq!(settings.size, Sizing::Radius { radius: 1 });
         let cmd = MorphologicalCommand::from(settings);
         let mut ctx = label_fixture();
         cmd.execute(&mut ctx, &mut GlobalPipelineCache::default())
@@ -684,15 +991,15 @@ mod tests {
             MorphOps::Close,
         ] {
             for shape in [
-                KernelShapes::Box,
+                KernelShapes::Square,
                 KernelShapes::Cross,
                 KernelShapes::Ellipse,
             ] {
                 for kernel_size in [3, 5, 7] {
                     let cmd = MorphologicalCommand {
                         op,
-                        kernel_size,
                         kernel_shape: shape,
+                        size: extent(kernel_size, kernel_size),
                     };
                     let out = threshold_then_morph(img.clone(), &[(0.5, 1.0, 1)], &cmd);
                     for y in 0..n {
@@ -740,8 +1047,8 @@ mod tests {
         let run = |op| {
             let cmd = MorphologicalCommand {
                 op,
-                kernel_size: 3,
-                kernel_shape: KernelShapes::Box,
+                kernel_shape: KernelShapes::Square,
+                size: extent(3, 3),
             };
             threshold_then_morph(img.clone(), &ranges, &cmd)
         };
@@ -769,8 +1076,8 @@ mod tests {
             &ranges,
             &MorphologicalCommand {
                 op: MorphOps::Dilate,
-                kernel_size: 1,
-                kernel_shape: KernelShapes::Box,
+                kernel_shape: KernelShapes::Square,
+                size: extent(1, 1),
             },
         );
         assert_eq!(run(MorphOps::Close), threshold_only);

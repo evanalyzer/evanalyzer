@@ -401,11 +401,50 @@ impl From<SpartialTransformTranslateImageInterpolationSettings> for Interpolatio
 impl From<MorphologyMorphologicalTransformationKernelShapesSettings> for KernelShapes {
     fn from(_s: MorphologyMorphologicalTransformationKernelShapesSettings) -> Self {
         match _s {
-            MorphologyMorphologicalTransformationKernelShapesSettings::Box => KernelShapes::Box,
+            MorphologyMorphologicalTransformationKernelShapesSettings::Disk => KernelShapes::Disk,
             MorphologyMorphologicalTransformationKernelShapesSettings::Ellipse => {
                 KernelShapes::Ellipse
             }
+            MorphologyMorphologicalTransformationKernelShapesSettings::Square => {
+                KernelShapes::Square
+            }
+            MorphologyMorphologicalTransformationKernelShapesSettings::Rectangle => {
+                KernelShapes::Rectangle
+            }
+            MorphologyMorphologicalTransformationKernelShapesSettings::Diamond => {
+                KernelShapes::Diamond
+            }
+            MorphologyMorphologicalTransformationKernelShapesSettings::Octagon => {
+                KernelShapes::Octagon
+            }
+            MorphologyMorphologicalTransformationKernelShapesSettings::Star => KernelShapes::Star,
             MorphologyMorphologicalTransformationKernelShapesSettings::Cross => KernelShapes::Cross,
+            MorphologyMorphologicalTransformationKernelShapesSettings::LineHorizontal => {
+                KernelShapes::LineHorizontal
+            }
+            MorphologyMorphologicalTransformationKernelShapesSettings::LineVertical => {
+                KernelShapes::LineVertical
+            }
+            MorphologyMorphologicalTransformationKernelShapesSettings::LineDiagonal45 => {
+                KernelShapes::LineDiagonal45
+            }
+            MorphologyMorphologicalTransformationKernelShapesSettings::LineDiagonal135 => {
+                KernelShapes::LineDiagonal135
+            }
+        }
+    }
+}
+
+impl From<MorphologyMorphologicalTransformationKernelSizingSettings> for KernelSizing {
+    fn from(_s: MorphologyMorphologicalTransformationKernelSizingSettings) -> Self {
+        match _s {
+            MorphologyMorphologicalTransformationKernelSizingSettings::Radius { radius } => {
+                KernelSizing::Radius { radius }
+            }
+            MorphologyMorphologicalTransformationKernelSizingSettings::KernelSize {
+                width,
+                height,
+            } => KernelSizing::KernelSize { width, height },
         }
     }
 }
@@ -1496,8 +1535,8 @@ impl From<MorphologicalCommandSettings> for MorphologicalCommand {
     fn from(_s: MorphologicalCommandSettings) -> Self {
         MorphologicalCommand {
             op: MorphOps::from(_s.op),
-            kernel_size: _s.kernel_size,
             kernel_shape: KernelShapes::from(_s.kernel_shape),
+            size: KernelSizing::from(_s.size),
         }
     }
 }

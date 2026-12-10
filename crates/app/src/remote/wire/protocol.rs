@@ -111,7 +111,11 @@ use std::sync::Arc;
 // groups: `BoxplotGroup::Group`, `ProfileLines::Group`, `TimeCourseLines`
 // `Group` (was `Well`) and `Folder` (was `Group`), `DataOutput::Groups`,
 // `TableRows::Group`.
-pub const PROTOCOL_VERSION: u32 = 74;
+// 75: `MorphologicalCommandSettings::size` (Radius | KernelSize width x
+// height) replaces `kernel_size`; `KernelShapes` Disk, Ellipse, Square,
+// Rectangle, Diamond, Octagon, Star, Cross and four lines (Box is Square)
+// (project schema 6, unreleased).
+pub const PROTOCOL_VERSION: u32 = 75;
 
 pub(crate) const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 

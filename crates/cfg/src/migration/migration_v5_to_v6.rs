@@ -17,6 +17,19 @@
 //!   `chart.groupBy` / `chart.profileLines` `Well` -> `Group`,
 //!   `chart.timeLines` `Group` (a folder) -> `Folder` and `Well` -> `Group`.
 //!
+//! Morphological Transform's structuring element gets more shapes and a
+//! size given as a radius or as a width and height: `kernelSize` (one odd
+//! size) becomes `size` `{ "type": "KERNEL_SIZE", "width": s, "height": s }`
+//! - the same extent as before (not a radius: a module parameter bound to
+//! the size keeps its value). `kernelShape` `BOX` becomes `SQUARE` (a
+//! missing one too: the new default is a disk), `ELLIPSE` and `CROSS`
+//! stay. A module parameter bound to `kernel_size` is bound to
+//! `size.width` and `size.height`; one bound to `kernel_shape` gets "Square"
+//! for "Box" in its default and in every instance's value. The ellipse is
+//! the one of the literature now (`(dx/rx)² + (dy/ry)² <= 1`, before the
+//! half pixel larger `dx² + dy² <= (size/2)²`): its rim can differ by a
+//! pixel.
+//!
 //! **Author:** Joachim Danmayr
 //! **Date:** 2026-12-10
 //!
@@ -24,12 +37,45 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 pub fn migrate_from_v5_to_v6(raw: &mut Value) {
     move_grouping(raw);
     rename_export_wells(raw);
     rename_view_wells(raw);
+    migrate_morphological_kernel(raw);
+}
+
+/// Morphological's `kernelSize` / `kernelShape` -> `size` / the new
+/// shapes in pipelines and modules, and the module parameters bound to them.
+fn migrate_morphological_kernel(raw: &mut Value) {
+    // (module key, parameter key) of the parameters bound to a kernel shape.
+    let mut shape_parameters = Vec::new();
+    if let Some(Value::Array(modules)) = raw.get_mut("modules") {
+        for module in modules.iter_mut() {
+            shape_parameters.extend(migrate_kernel_bindings(module));
+            migrate_kernel_in(module.get_mut("steps"));
+        }
+    }
+    if let Some(Value::Array(pipelines)) = raw.get_mut("pipelines") {
+        for pipeline in pipelines.iter_mut() {
+            migrate_kernel_in(pipeline.get_mut("steps"));
+        }
+    }
+    if shape_parameters.is_empty() {
+        return;
+    }
+    for container in ["pipelines", "modules"] {
+        if let Some(Value::Array(items)) = raw.get_mut(container) {
+            for item in items {
+                if let Some(Value::Array(steps)) = item.get_mut("steps") {
+                    for step in steps {
+                        rename_shape_values(step.get_mut("module"), &shape_parameters);
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Sets `value[key]` to `to` where it is the string `from`.
@@ -115,10 +161,141 @@ pub(crate) fn move_grouping(raw: &mut Value) {
     }
 }
 
+/// Whether `command_type` (any spelling serde accepts) is Morphological.
+fn is_morphological(command_type: &str) -> bool {
+    command_type
+        .replace(['_', '-'], "")
+        .eq_ignore_ascii_case("morphologicalcommand")
+}
+
+fn is_morphological_step(step: &Value) -> bool {
+    step.get("command")
+        .and_then(|c| c.get("type"))
+        .and_then(Value::as_str)
+        .is_some_and(is_morphological)
+}
+
+/// The new name of an old kernel shape (any spelling serde accepted).
+fn new_shape_name(old: &str) -> Option<&'static str> {
+    match old.to_ascii_lowercase().as_str() {
+        "box" => Some("SQUARE"),
+        "ellipse" => Some("ELLIPSE"),
+        "cross" => Some("CROSS"),
+        _ => None,
+    }
+}
+
+/// `kernelSize` -> `size` (a width and height), `kernelShape` -> the new
+/// shape in the Morphological commands of `steps`.
+fn migrate_kernel_in(steps: Option<&mut Value>) {
+    let Some(Value::Array(steps)) = steps else {
+        return;
+    };
+    for step in steps.iter_mut().filter(|s| is_morphological_step(s)) {
+        let Some(Value::Object(command)) = step.get_mut("command") else {
+            continue;
+        };
+        let size = command.remove("kernelSize").unwrap_or(json!(3));
+        command.insert(
+            "size".into(),
+            json!({ "type": "KERNEL_SIZE", "width": size, "height": size }),
+        );
+        let shape = command
+            .get("kernelShape")
+            .and_then(Value::as_str)
+            .map_or(Some("SQUARE"), new_shape_name);
+        if let Some(shape) = shape {
+            command.insert("kernelShape".into(), json!(shape));
+        }
+    }
+}
+
+/// Rebinds `module`'s parameters bound to a Morphological step's
+/// `kernel_size` to its `size.width` and `size.height`, and renames "Box"
+/// in the default of those bound to its `kernel_shape`. Returns the keys
+/// `(module, parameter)` of the latter.
+fn migrate_kernel_bindings(module: &mut Value) -> Vec<(Value, Value)> {
+    let morphological: Vec<Value> = module
+        .get("steps")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|step| is_morphological_step(step))
+        .filter_map(|step| step.get("id").cloned())
+        .collect();
+    let module_key = module.get("key").cloned().unwrap_or(Value::Null);
+    let mut shape_parameters = Vec::new();
+    let Some(Value::Array(parameters)) = module.get_mut("parameters") else {
+        return shape_parameters;
+    };
+    for parameter in parameters {
+        let Some(Value::Array(bindings)) = parameter.get_mut("bindings") else {
+            continue;
+        };
+        let to = |binding: &Value, param: &str| {
+            binding
+                .get("step")
+                .is_some_and(|step| morphological.contains(step))
+                && binding.get("param") == Some(&json!(param))
+        };
+        let binds_shape = bindings.iter().any(|b| to(b, "kernel_shape"));
+        let mut rebound = Vec::with_capacity(bindings.len());
+        for binding in bindings.drain(..) {
+            if to(&binding, "kernel_size") {
+                let step = binding["step"].clone();
+                rebound.push(json!({ "step": step, "param": "size.width" }));
+                rebound.push(json!({ "step": step, "param": "size.height" }));
+            } else {
+                rebound.push(binding);
+            }
+        }
+        *bindings = rebound;
+        if binds_shape {
+            rename_shape_value(parameter.get_mut("default"));
+            if let Some(key) = parameter.get("key") {
+                shape_parameters.push((module_key.clone(), key.clone()));
+            }
+        }
+    }
+    shape_parameters
+}
+
+/// A kernel shape's dropdown value "Box" -> "Square" (the other old shapes
+/// keep their names).
+fn rename_shape_value(value: Option<&mut Value>) {
+    if let Some(value) = value
+        && value
+            .as_str()
+            .is_some_and(|v| v.eq_ignore_ascii_case("box"))
+    {
+        *value = json!("Square");
+    }
+}
+
+/// The values of a module instance for the parameters bound to a kernel
+/// shape.
+fn rename_shape_values(instance: Option<&mut Value>, shape_parameters: &[(Value, Value)]) {
+    let Some(instance) = instance else {
+        return;
+    };
+    let key = instance.get("key").cloned().unwrap_or(Value::Null);
+    let Some(Value::Object(values)) = instance.get_mut("values") else {
+        return;
+    };
+    for (module, parameter) in shape_parameters {
+        if *module == key
+            && let Some(parameter) = parameter.as_str()
+        {
+            rename_shape_value(values.get_mut(parameter));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::load_config::load_project_settings;
     use crate::settings::grouping_settings::GroupingMode;
+    use crate::settings::pipeline_command::PipelineCommand;
     use crate::settings::project_settings::ProjectSettings;
 
     /// A version 5 project's plate grouping is the project's grouping;
@@ -186,5 +363,116 @@ mod tests {
         assert_eq!(views[1]["settings"]["list"]["rowsPerGroup"], "folders");
         assert_eq!(views[1]["settings"]["chart"]["groupBy"], "WellRow");
         assert_eq!(views[1]["settings"]["chart"]["timeLines"], "Folder");
+    }
+
+    /// The kernel size becomes a width and height (the same extent), Box
+    /// becomes Square, in pipelines and modules; other commands stay.
+    #[test]
+    fn the_kernel_size_and_shape_become_the_new_size_and_shapes() {
+        let mut raw = serde_json::json!({
+            "pipelines": [{ "steps": [
+                { "command": { "type": "MORPHOLOGICAL_COMMAND", "op": "CLOSE", "kernelSize": 7, "kernelShape": "BOX" }},
+                { "command": { "type": "morphologicalCommand" }},
+                { "command": { "type": "MORPHOLOGICAL_COMMAND", "kernelSize": 5, "kernelShape": "ELLIPSE" }},
+                { "command": { "type": "BLUR", "kernelSize": 5 }},
+                { "module": { "key": "M", "values": { "shape": "Box", "size": 9 } }},
+                { "module": { "key": "OTHER", "values": { "shape": "Box" } }}
+            ]}],
+            "modules": [{
+                "key": "M",
+                "steps": [
+                    { "id": 1, "command": { "type": "MORPHOLOGICAL_COMMAND", "kernelSize": 9, "kernelShape": "CROSS" }},
+                    { "id": 2, "command": { "type": "BLUR", "kernelSize": 3 }}
+                ],
+                "parameters": [
+                    { "key": "size", "default": 9, "bindings": [
+                        { "step": 1, "param": "kernel_size" },
+                        { "step": 2, "param": "kernel_size" }
+                    ]},
+                    { "key": "shape", "default": "Box", "bindings": [
+                        { "step": 1, "param": "kernel_shape" }
+                    ]}
+                ]
+            }]
+        });
+        super::migrate_from_v5_to_v6(&mut raw);
+        let steps = &raw["pipelines"][0]["steps"];
+        let size = |s: u64| serde_json::json!({ "type": "KERNEL_SIZE", "width": s, "height": s });
+        assert_eq!(
+            steps[0]["command"],
+            serde_json::json!({ "type": "MORPHOLOGICAL_COMMAND", "op": "CLOSE", "size": size(7), "kernelShape": "SQUARE" })
+        );
+        // The old defaults (size 3, Box) written out: the new ones differ.
+        assert_eq!(
+            steps[1]["command"],
+            serde_json::json!({ "type": "morphologicalCommand", "size": size(3), "kernelShape": "SQUARE" })
+        );
+        assert_eq!(steps[2]["command"]["kernelShape"], "ELLIPSE");
+        assert_eq!(steps[2]["command"]["size"], size(5));
+        // Only Morphological's.
+        assert_eq!(
+            steps[3]["command"],
+            serde_json::json!({ "type": "BLUR", "kernelSize": 5 })
+        );
+        // The instance values of the shape parameter, of module M only.
+        assert_eq!(
+            steps[4]["module"]["values"],
+            serde_json::json!({ "shape": "Square", "size": 9 })
+        );
+        assert_eq!(steps[5]["module"]["values"]["shape"], "Box");
+
+        let module = &raw["modules"][0];
+        assert_eq!(module["steps"][0]["command"]["size"], size(9));
+        assert_eq!(module["steps"][0]["command"]["kernelShape"], "CROSS");
+        assert_eq!(module["steps"][1]["command"]["kernelSize"], 3);
+        assert_eq!(
+            module["parameters"][0]["bindings"],
+            serde_json::json!([
+                { "step": 1, "param": "size.width" },
+                { "step": 1, "param": "size.height" },
+                { "step": 2, "param": "kernel_size" }
+            ])
+        );
+        assert_eq!(module["parameters"][0]["default"], 9);
+        assert_eq!(module["parameters"][1]["default"], "Square");
+    }
+
+    /// A version 5 project with a Morphological step loads with the same
+    /// kernel extent and shape as before.
+    #[test]
+    fn a_version_5_project_keeps_its_morphological_kernel() {
+        use crate::settings::pipeline_command_settings::{
+            MorphologyMorphologicalTransformationKernelShapesSettings as Shape,
+            MorphologyMorphologicalTransformationKernelSizingSettings as Sizing,
+        };
+        let mut raw = serde_json::to_value(ProjectSettings::default()).unwrap();
+        raw["schemaVersion"] = serde_json::json!(5);
+        raw["pipelines"] = serde_json::json!([{ "id": 1, "name": "P", "imageSource": "SCRATCHPAD", "enabled": true, "steps": [
+            { "id": 1, "enabled": true,
+              "command": { "type": "MORPHOLOGICAL_COMMAND", "op": "OPEN", "kernelSize": 11, "kernelShape": "BOX" }}
+        ]}]);
+        let settings = load_project_settings(raw).expect("a version 5 project");
+        let Some(PipelineCommand::MorphologicalCommand(morph)) =
+            settings.pipelines[0].steps[0].command()
+        else {
+            panic!(
+                "not Morphological: {:?}",
+                settings.pipelines[0].steps[0].command()
+            );
+        };
+        assert_eq!(morph.kernel_shape, Shape::Square);
+        assert_eq!(
+            morph.size,
+            Sizing::KernelSize {
+                width: 11,
+                height: 11
+            }
+        );
+        let saved = serde_json::to_value(&settings).unwrap();
+        assert!(
+            saved["pipelines"][0]["steps"][0]["command"]
+                .get("kernelSize")
+                .is_none()
+        );
     }
 }

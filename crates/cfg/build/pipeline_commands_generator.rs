@@ -1660,6 +1660,11 @@ fn pascal_to_title_case(s: &str) -> String {
                 result.push(' ');
             }
         }
+        // A number after a word is a word of its own ("Diagonal45" ->
+        // "Diagonal 45").
+        if c.is_ascii_digit() && i > 0 && chars[i - 1].is_lowercase() {
+            result.push(' ');
+        }
         result.push(c);
     }
     result
