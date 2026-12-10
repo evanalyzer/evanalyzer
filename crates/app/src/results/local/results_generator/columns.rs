@@ -175,6 +175,10 @@ impl ResultsGenerator {
             entry(Column::MinorAxis, "Shape"),
             entry(Column::EquivalentDiameter, "Shape"),
             entry(Column::Extent, "Shape"),
+            entry(Column::CentroidXPx, "Position"),
+            entry(Column::CentroidYPx, "Position"),
+            entry(Column::CentroidXNm, "Position"),
+            entry(Column::CentroidYNm, "Position"),
         ];
         // A volume's objects' size - only offered for results with any.
         if self.has_volumes()? {

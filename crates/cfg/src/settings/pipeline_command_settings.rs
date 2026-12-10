@@ -742,20 +742,122 @@ pub enum SpartialTransformTranslateImageInterpolationSettings {
     Cubic,
 }
 
-/// The geometric structure of the kernel (structuring element).
+/// The shape of the kernel (structuring element).
+///
+/// Disk and Ellipse are one shape (a disk of `radius`, an ellipse of a
+/// width and height), so are Square and Rectangle. Diamond, Octagon, Star
+/// and the lines have a radius only: in Kernel size mode their width and
+/// height must be the same (the diameter, `2 · radius + 1`; a line's
+/// length).
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Default)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum MorphologyMorphologicalTransformationKernelShapesSettings {
-    /// A square/rectangular kernel. Dilates in all directions equally (8-connectivity).
+    /// Every pixel within the radius of the centre, `dx² + dy² <= r²` (the
+    /// disk of scikit-image and CellProfiler: radius 1 is a plus of 5
+    /// pixels, radius 2 a diamond of 13). With a width and height: the
+    /// ellipse. Keeps the round shape of objects.
     #[default]
-    #[serde(alias = "box")]
-    Box,
-    /// A rounded kernel. Best for preserving the natural, circular shape of objects.
+    #[serde(alias = "disk")]
+    Disk,
+    /// The ellipse of the width and height, `(dx/rx)² + (dy/ry)² <= 1`;
+    /// with a radius: the disk.
     #[serde(alias = "ellipse")]
     Ellipse,
-    /// A cross-shaped kernel. Only considers horizontal and vertical neighbors (4-connectivity).
+    /// The full square of `2 · radius + 1` pixels (8-connectivity); with a
+    /// width and height: the rectangle.
+    #[serde(alias = "square")]
+    Square,
+    /// The full rectangle of the width and height; with a radius: the square.
+    #[serde(alias = "rectangle")]
+    Rectangle,
+    /// Every pixel at most the radius away in steps along rows and columns,
+    /// `|dx| + |dy| <= r` (4-connectivity grown by the radius).
+    #[serde(alias = "diamond")]
+    Diamond,
+    /// The square with its corners cut at 45°: inside both the square of the
+    /// radius and the square turned by 45° (`|dx| + |dy| <= round(r · √2)`).
+    /// Closer to a disk than the square, cheaper than a large disk.
+    #[serde(alias = "octagon")]
+    Octagon,
+    /// The square and the square turned by 45° together: eight points,
+    /// reaching `round(r · √2)` up, down and to the sides.
+    #[serde(alias = "star")]
+    Star,
+    /// The centre row and column only (4-connectivity); with a width and
+    /// height arms of different lengths.
     #[serde(alias = "cross")]
     Cross,
+    /// A horizontal line of `2 · radius + 1` pixels (0°): joins or keeps
+    /// structures that run from left to right.
+    #[serde(
+        alias = "line-horizontal",
+        alias = "lineHorizontal",
+        alias = "line_horizontal"
+    )]
+    LineHorizontal,
+    /// A vertical line (90°): joins or keeps structures that run from top
+    /// to bottom.
+    #[serde(
+        alias = "line-vertical",
+        alias = "lineVertical",
+        alias = "line_vertical"
+    )]
+    LineVertical,
+    /// A diagonal line from the lower left to the upper right (45°).
+    #[serde(
+        alias = "line-diagonal-45",
+        alias = "lineDiagonal45",
+        alias = "line_diagonal_45"
+    )]
+    LineDiagonal45,
+    /// A diagonal line from the upper left to the lower right (135°).
+    #[serde(
+        alias = "line-diagonal-135",
+        alias = "lineDiagonal135",
+        alias = "line_diagonal_135"
+    )]
+    LineDiagonal135,
+}
+
+/// How the size of the kernel is given.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(tag = "type", rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum MorphologyMorphologicalTransformationKernelSizingSettings {
+    /// One radius for every direction: the kernel reaches `radius` pixels
+    /// from its centre pixel, `2 · radius + 1` across.
+    ///
+    /// At most an analysis tile (4096 px) across: a kernel never sees
+    /// further. Lines, squares, rectangles and crosses take the same time
+    /// at any size; a disk, ellipse, diamond, octagon or star takes a pass
+    /// over the image per row of the kernel, so a large one is slow.
+    #[serde(rename_all = "camelCase")]
+    #[serde(alias = "radius")]
+    Radius {
+        /// How far the kernel reaches from its centre pixel, in pixels.
+        /// 0 is the centre pixel alone.
+        #[schemars(range(min = 0, max = 2048))]
+        radius: usize,
+    },
+    /// A width and height of their own (Ellipse, Rectangle, Cross; the
+    /// other shapes need both the same). A Rectangle of 1 x 61 is a
+    /// vertical line, one of 61 x 1 a horizontal one.
+    #[serde(rename_all = "camelCase")]
+    #[serde(alias = "kernel-size", alias = "kernelSize", alias = "kernel_size")]
+    KernelSize {
+        /// The width in pixels. Must be an odd number (1, 3, 5, ...), so
+        /// the kernel has a centre pixel - an even size would shift objects.
+        #[schemars(range(min = 1, max = 4097))]
+        width: usize,
+        /// The height in pixels, an odd number like the width.
+        #[schemars(range(min = 1, max = 4097))]
+        height: usize,
+    },
+}
+
+impl Default for MorphologyMorphologicalTransformationKernelSizingSettings {
+    fn default() -> Self {
+        Self::Radius { radius: 1usize }
+    }
 }
 
 /// Whether [`Vesselness`] looks for bright or dark lines.
@@ -1348,6 +1450,117 @@ impl Default for FiltersIlluminationCorrectionSmoothingMethodSettings {
     }
 }
 
+/// What [`TransformFunction::Span`] does on a side without an object to reach.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Default)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ObjectTransformObjectsSpanMissingSideSettings {
+    /// The area ends at the object's own outermost pixel on that side.
+    #[default]
+    #[serde(alias = "own-edge", alias = "ownEdge", alias = "own_edge")]
+    OwnEdge,
+    /// The object gives no area (in place: it is removed).
+    #[serde(alias = "remove")]
+    Remove,
+}
+
+/// How many parts [`TransformFunction::Split`] cuts an object into.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(tag = "type", rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ObjectTransformObjectsSplitCountSettings {
+    /// Always this many parts.
+    #[serde(rename_all = "camelCase")]
+    #[serde(alias = "manual")]
+    Manual {
+        #[schemars(range(min = 1, max = 1000))]
+        parts: usize,
+    },
+    /// The number of parts that fits the object's repeating pattern in `channel` best:
+    /// the channel's mean per column (per row for Rows) inside the object is a profile,
+    /// and of `min_parts`..=`max_parts` the count whose part width repeats in it most
+    /// clearly wins (see [`auto_split_count`]). For regular strips with visible gaps
+    /// between them; with empty or touching parts (e.g. many blots) use Manual.
+    #[serde(rename_all = "camelCase")]
+    #[serde(alias = "auto")]
+    Auto {
+        /// The channel whose pattern is looked at
+        channel: ImageChannelIdx,
+        #[schemars(range(min = 2, max = 1000))]
+        min_parts: usize,
+        #[schemars(range(min = 2, max = 1000))]
+        max_parts: usize,
+    },
+}
+
+impl Default for ObjectTransformObjectsSplitCountSettings {
+    fn default() -> Self {
+        Self::Manual { parts: 2usize }
+    }
+}
+
+/// How [`TransformFunction::Split`] cuts an object.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Default)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ObjectTransformObjectsSplitDirectionSettings {
+    /// Strips side by side, cut along x (e.g. vertical lanes).
+    #[default]
+    #[serde(alias = "columns")]
+    Columns,
+    /// Strips one above the other, cut along y.
+    #[serde(alias = "rows")]
+    Rows,
+}
+
+/// Where [`TransformFunction::Split`] puts its cuts.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(tag = "type", rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ObjectTransformObjectsSplitPlacementSettings {
+    /// The parts side by side from the object's edge: the box divided evenly.
+    #[serde(alias = "even")]
+    Even,
+    /// The parts keep their width, the whole row of them is shifted by up to
+    /// half a part to where `channel`'s bright content sits in the middle of
+    /// the parts and the dark gaps at the cuts (see [`fit_split_shift`]) -
+    /// e.g. lanes that don't start right at the area's edge. A part shifted
+    /// over the object's edge is cut there; the strip left over at the other
+    /// edge belongs to no part. A flat channel keeps the even cuts.
+    #[serde(rename_all = "camelCase")]
+    #[serde(
+        alias = "fit-to-channel",
+        alias = "fitToChannel",
+        alias = "fit_to_channel"
+    )]
+    FitToChannel {
+        /// The channel whose pattern the parts are fitted to
+        channel: ImageChannelIdx,
+    },
+}
+
+impl Default for ObjectTransformObjectsSplitPlacementSettings {
+    fn default() -> Self {
+        Self::Even {}
+    }
+}
+
+/// What [`TransformFunction::Split`] divides.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Default)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ObjectTransformObjectsSplitShapeSettings {
+    /// The object's bounding box: the cuts are straight lines across it (along y for
+    /// Columns).
+    #[default]
+    #[serde(alias = "box")]
+    Box,
+    /// The object's four corners - e.g. an area from Span on a tilted blot: the first and
+    /// last edge along the direction (top and bottom for Columns) are divided into equal
+    /// shares, and each cut joins the points the same share along both, so the cuts lean
+    /// from the one side's lean to the other's. The corners are the object's outermost
+    /// pixels towards its four corners; an object that isn't close to four-cornered (its
+    /// area more than 10 % off theirs) is divided as a Box instead. Placement and Auto
+    /// count read the channel along the same leaning strips.
+    #[serde(alias = "four-corners", alias = "fourCorners", alias = "four_corners")]
+    FourCorners,
+}
+
 /// The second input of a [`Spotnet`] model.
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(tag = "type", rename_all = "SCREAMING_SNAKE_CASE")]
@@ -1376,14 +1589,14 @@ impl Default for AiSegmentationSpotnetSpotReferenceSettings {
 pub enum FiltersColorDeconvolutionStainOutputSettings {
     /// Stain 1: Hematoxylin in every preset (nuclei).
     #[default]
-    #[serde(alias = "stain1")]
+    #[serde(alias = "stain-1", alias = "stain1", alias = "stain_1")]
     Stain1,
     /// Stain 2: DAB in H-DAB, Eosin in H&E and H-E-DAB.
-    #[serde(alias = "stain2")]
+    #[serde(alias = "stain-2", alias = "stain2", alias = "stain_2")]
     Stain2,
     /// Stain 3: DAB in H-E-DAB, else the residual - what neither stain
     /// explains (high where the stain vectors don't fit the slide).
-    #[serde(alias = "stain3")]
+    #[serde(alias = "stain-3", alias = "stain3", alias = "stain_3")]
     Stain3,
 }
 
@@ -1791,6 +2004,72 @@ pub enum ObjectTransformObjectsTransformFunctionSettings {
         #[schemars(range(min = 0, max = 65535))]
         margin: f32,
         /// Unit `margin` is expressed in
+        unit: SizeUnits,
+    },
+    /// Replaces the object with its filled bounding box, grown by `margin` on every side
+    /// (clipped to the image) - e.g. a rectangular area around a band or a lane.
+    #[serde(rename_all = "camelCase")]
+    #[serde(alias = "bounding-box", alias = "boundingBox", alias = "bounding_box")]
+    BoundingBox {
+        /// Margin added on every side of the bounding box
+        #[schemars(range(min = 0, max = 65535))]
+        margin: f32,
+        /// Unit `margin` is expressed in
+        unit: SizeUnits,
+    },
+    /// Cuts the object into equal parts side by side - e.g. a blot's lane area into its
+    /// lanes: its bounding box (or its four corners, see `shape`) is divided into `count`
+    /// strips of the same size (the pixels that don't divide evenly go to the later strips),
+    /// and each part is the object's pixels in one strip. A strip without pixels of the
+    /// object gives no part.
+    ///
+    /// Writes no measurements: a part's place comes from its centroid (and from
+    /// Relate Objects to the area it was cut from).
+    #[serde(rename_all = "camelCase")]
+    #[serde(alias = "split")]
+    Split {
+        /// Columns: strips side by side (cut along x); Rows: strips one above the other
+        direction: ObjectTransformObjectsSplitDirectionSettings,
+        /// Box: straight cuts across the bounding box; Four corners: cuts that lean with the object's sides
+        shape: ObjectTransformObjectsSplitShapeSettings,
+        /// How many parts: a fixed number, or found in the image
+        count: ObjectTransformObjectsSplitCountSettings,
+        /// Where the cuts go: evenly from the object's edge, or shifted to fit a channel's pattern
+        placement: ObjectTransformObjectsSplitPlacementSettings,
+    },
+    /// Replaces the object with the four-cornered area from it to the nearest object of
+    /// `reach_class` on either side - e.g. a blot's band row into the area from ladder to
+    /// ladder, following the blot when it is tilted:
+    ///
+    /// - The two short edges are the facing sides of the nearest `reach_class` object on
+    /// each side (one beside the object, within its extent across): a straight line
+    /// fitted to that side over the reached object's whole length, so a leaning ladder
+    /// gives a leaning edge, placed `gap` in front of its pixels.
+    /// - The two long edges are parallel lines square to the reached objects' mean lean
+    /// that hold all of the object's pixels, grown by `margin`. A band row's own outline
+    /// (smears, weak lanes) says little about a tilt, the reached objects do. With no
+    /// object reached, they are the thinnest such strip (within 45°) instead.
+    ///
+    /// A side without such an object takes the object's own outermost pixel there (at the
+    /// other side's lean, else square to the long edges), or removes the object - see
+    /// `missing_side`. An untilted object without objects to reach gives its bounding box
+    /// grown by `margin` across.
+    #[serde(rename_all = "camelCase")]
+    #[serde(alias = "span")]
+    Span {
+        /// Columns: reaches left and right; Rows: reaches up and down
+        direction: ObjectTransformObjectsSplitDirectionSettings,
+        /// The objects the area reaches to (e.g. the ladders)
+        reach_class: ObjectClass,
+        /// A side without an object to reach: the object's own edge, or no area at all
+        missing_side: ObjectTransformObjectsSpanMissingSideSettings,
+        /// Space left free in front of a reached object
+        #[schemars(range(min = 0, max = 65535))]
+        gap: f32,
+        /// Added to both long edges (above and below for Columns)
+        #[schemars(range(min = 0, max = 65535))]
+        margin: f32,
+        /// Unit `gap` and `margin` are expressed in
         unit: SizeUnits,
     },
 }
@@ -2405,7 +2684,11 @@ pub struct MedianSubtractSettings {
 /// A filter that applies mathematical morphology to an image.
 ///
 /// Morphological operations use a structuring element (kernel) to probe
-/// and modify the shapes within an image.
+/// and modify the shapes within an image: a disk, ellipse, square,
+/// rectangle, diamond, octagon, star, cross or a line (horizontal,
+/// vertical, diagonal), sized by a radius or by a width and height. E.g. a
+/// Close with a horizontal line joins the bands of a row into one region,
+/// an Open with a vertical one keeps only tall structures.
 ///
 /// Its place in the pipeline decides what it works on: before a
 /// segmentation on the image, after one (e.g. a Threshold) on the
@@ -2416,29 +2699,15 @@ pub struct MedianSubtractSettings {
 /// Pixels outside the image are ignored: nothing darkens or shrinks from
 /// the image border. Close (and Black top-hat) therefore also fills a gap
 /// between an object and the border that is narrower than half the kernel.
-#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone)]
-#[serde(default)]
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct MorphologicalCommandSettings {
     /// The transformation type (e.g., Dilate, Erode).
     pub op: MorphologyMorphologicalTransformationMorphOpsSettings,
-    /// The diameter of the structuring element in pixels.
-    /// Must be an odd number (e.g., 3, 5, 7), so the kernel has a centre
-    /// pixel and is symmetric - an even size would shift objects.
-    #[schemars(range(min = 3, max = 101))]
-    pub kernel_size: usize,
-    /// The geometric profile of the structuring element.
+    /// The shape of the structuring element.
     pub kernel_shape: MorphologyMorphologicalTransformationKernelShapesSettings,
-}
-
-impl Default for MorphologicalCommandSettings {
-    fn default() -> Self {
-        Self {
-            op: MorphologyMorphologicalTransformationMorphOpsSettings::default(),
-            kernel_size: 3usize,
-            kernel_shape: MorphologyMorphologicalTransformationKernelShapesSettings::default(),
-        }
-    }
+    /// The size of the structuring element: a radius, or a width and height.
+    pub size: MorphologyMorphologicalTransformationKernelSizingSettings,
 }
 
 /// A filter that transforms pixels based on the statistical rank of their neighbors.

@@ -131,10 +131,17 @@ fn intensity_transform_mode_manual_setting_converts() {
 }
 
 #[test]
-fn kernel_shapes_box_setting_converts() {
+fn kernel_shapes_square_setting_converts() {
     let result: KernelShapes =
-        MorphologyMorphologicalTransformationKernelShapesSettings::Box.into();
-    assert!(matches!(result, KernelShapes::Box));
+        MorphologyMorphologicalTransformationKernelShapesSettings::Square.into();
+    assert!(matches!(result, KernelShapes::Square));
+}
+
+#[test]
+fn kernel_shapes_diagonal_line_setting_converts() {
+    let result: KernelShapes =
+        MorphologyMorphologicalTransformationKernelShapesSettings::LineDiagonal135.into();
+    assert!(matches!(result, KernelShapes::LineDiagonal135));
 }
 
 #[test]
@@ -347,6 +354,121 @@ fn transform_function_min_circle_setting_converts() {
         }
         _ => panic!("expected MinCircle variant"),
     }
+}
+
+#[test]
+fn kernel_sizes_up_to_a_tile_across_are_kept() {
+    let radius: KernelSizing =
+        MorphologyMorphologicalTransformationKernelSizingSettings::Radius { radius: 2048 }.into();
+    assert!(matches!(radius, KernelSizing::Radius { radius: 2048 }));
+    let size: KernelSizing =
+        MorphologyMorphologicalTransformationKernelSizingSettings::KernelSize {
+            width: 4097,
+            height: 1,
+        }
+        .into();
+    assert!(matches!(
+        size,
+        KernelSizing::KernelSize {
+            width: 4097,
+            height: 1
+        }
+    ));
+}
+
+#[test]
+fn transform_function_bounding_box_setting_converts_and_carries_unit() {
+    let result: TransformFunction = ObjectTransformObjectsTransformFunctionSettings::BoundingBox {
+        margin: 7.0,
+        unit: SizeUnits::Pixels,
+    }
+    .into();
+    match result {
+        TransformFunction::BoundingBox { margin, unit } => {
+            assert_eq!(margin, 7.0);
+            assert_eq!(unit, SizeUnits::Pixels);
+        }
+        _ => panic!("expected BoundingBox variant"),
+    }
+}
+
+#[test]
+fn transform_function_split_setting_converts_direction_and_count() {
+    let result: TransformFunction = ObjectTransformObjectsTransformFunctionSettings::Split {
+        direction: ObjectTransformObjectsSplitDirectionSettings::Rows,
+        shape: ObjectTransformObjectsSplitShapeSettings::FourCorners,
+        count: ObjectTransformObjectsSplitCountSettings::Auto {
+            channel: evanalyzer_cfg::core_types::ImageChannelIdx(2),
+            min_parts: 3,
+            max_parts: 12,
+        },
+        placement: ObjectTransformObjectsSplitPlacementSettings::FitToChannel {
+            channel: evanalyzer_cfg::core_types::ImageChannelIdx(1),
+        },
+    }
+    .into();
+    match result {
+        TransformFunction::Split {
+            direction,
+            shape,
+            count,
+            placement,
+        } => {
+            assert_eq!(shape, SplitShape::FourCorners);
+            assert_eq!(
+                placement,
+                SplitPlacement::FitToChannel {
+                    channel: evanalyzer_cfg::core_types::ImageChannelIdx(1)
+                }
+            );
+            assert_eq!(direction, SplitDirection::Rows);
+            assert_eq!(
+                count,
+                SplitCount::Auto {
+                    channel: evanalyzer_cfg::core_types::ImageChannelIdx(2),
+                    min_parts: 3,
+                    max_parts: 12,
+                }
+            );
+        }
+        _ => panic!("expected Split variant"),
+    }
+}
+
+#[test]
+fn transform_function_span_setting_converts_every_field() {
+    let result: TransformFunction = ObjectTransformObjectsTransformFunctionSettings::Span {
+        direction: ObjectTransformObjectsSplitDirectionSettings::Rows,
+        reach_class: ObjectClass::Global(6),
+        missing_side: ObjectTransformObjectsSpanMissingSideSettings::Remove,
+        gap: 3.0,
+        margin: 5.0,
+        unit: SizeUnits::Pixels,
+    }
+    .into();
+    match result {
+        TransformFunction::Span {
+            direction,
+            reach_class,
+            missing_side,
+            gap,
+            margin,
+            unit,
+        } => {
+            assert_eq!(direction, SplitDirection::Rows);
+            assert_eq!(reach_class, ObjectClass::Global(6));
+            assert_eq!(missing_side, SpanMissingSide::Remove);
+            assert_eq!((gap, margin), (3.0, 5.0));
+            assert_eq!(unit, SizeUnits::Pixels);
+        }
+        _ => panic!("expected Span variant"),
+    }
+}
+
+#[test]
+fn split_count_defaults_to_two_manual_parts() {
+    let result: SplitCount = ObjectTransformObjectsSplitCountSettings::default().into();
+    assert_eq!(result, SplitCount::Manual { parts: 2 });
 }
 
 #[test]
@@ -736,12 +858,21 @@ fn median_subtract_settings_convert_radius() {
 fn morphological_command_settings_convert_all_fields() {
     let settings = MorphologicalCommandSettings {
         op: MorphologyMorphologicalTransformationMorphOpsSettings::Close,
-        kernel_size: 5,
         kernel_shape: MorphologyMorphologicalTransformationKernelShapesSettings::Cross,
+        size: MorphologyMorphologicalTransformationKernelSizingSettings::KernelSize {
+            width: 5,
+            height: 9,
+        },
     };
     let result = MorphologicalCommand::from(settings);
     assert!(matches!(result.op, MorphOps::Close));
-    assert_eq!(result.kernel_size, 5);
+    assert!(matches!(
+        result.size,
+        KernelSizing::KernelSize {
+            width: 5,
+            height: 9
+        }
+    ));
     assert!(matches!(result.kernel_shape, KernelShapes::Cross));
 }
 

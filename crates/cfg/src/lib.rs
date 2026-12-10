@@ -158,6 +158,8 @@ mod tests {
     /// not just relabel a fixed slot. This is what `pipelines_controller.rs` relies on to
     /// detect a structural change and trigger a full resync instead of patching one row.
     mod rich_enum_settings {
+        use crate::core_types::ObjectClass;
+        use crate::settings::parameter_def::ParamType;
         use crate::settings::pipeline_command::PipelineCommand;
         use crate::settings::pipeline_command_settings::TransformObjectsSettings;
 
@@ -231,6 +233,93 @@ mod tests {
 
             let round_tripped: PipelineCommand = serde_json::from_value(json).unwrap();
             assert_eq!(round_tripped.to_summary(), cmd.to_summary());
+        }
+
+        /// Split nests a rich enum (the count) in a variant: its fields are
+        /// set by their full names and saved as a tagged object in the
+        /// variant.
+        #[test]
+        fn split_sets_its_nested_count_by_name() {
+            let mut cmd = PipelineCommand::TransformObjects(TransformObjectsSettings::default());
+            cmd.apply_param_change("function", "Split");
+            assert_eq!(
+                names(&cmd),
+                vec![
+                    "function",
+                    "function.direction",
+                    "function.shape",
+                    "function.count",
+                    "function.count.parts",
+                    "function.placement",
+                    "input_class",
+                    "output_class"
+                ],
+                "Split starts with 2 Manual parts"
+            );
+            cmd.apply_param_change("function.direction", "Rows");
+            cmd.apply_param_change("function.shape", "Four Corners");
+            cmd.apply_param_change("function.count", "Auto");
+            cmd.apply_param_change("function.count.channel", "3");
+            cmd.apply_param_change("function.count.max_parts", "12");
+            cmd.apply_param_change("function.placement", "Fit To Channel");
+            cmd.apply_param_change("function.placement.channel", "1");
+
+            let json = serde_json::to_value(&cmd).unwrap();
+            assert_eq!(
+                json["function"],
+                serde_json::json!({"type": "SPLIT", "direction": "ROWS", "shape": "FOUR_CORNERS",
+                    "count": {"type": "AUTO", "channel": 3, "minParts": 2, "maxParts": 12},
+                    "placement": {"type": "FIT_TO_CHANNEL", "channel": 1}})
+            );
+            let round_tripped: PipelineCommand = serde_json::from_value(json).unwrap();
+            assert_eq!(
+                round_tripped.to_parameters().len(),
+                cmd.to_parameters().len()
+            );
+        }
+
+        #[test]
+        fn span_sets_its_class_side_and_lengths_by_name() {
+            let mut cmd = PipelineCommand::TransformObjects(TransformObjectsSettings::default());
+            cmd.apply_param_change("function", "Span");
+            assert_eq!(
+                names(&cmd),
+                vec![
+                    "function",
+                    "function.direction",
+                    "function.reach_class",
+                    "function.missing_side",
+                    "function.gap",
+                    "function.margin",
+                    "function.unit",
+                    "input_class",
+                    "output_class"
+                ]
+            );
+            let class = cmd
+                .to_parameters()
+                .into_iter()
+                .find(|p| p.name == "function.reach_class")
+                .unwrap();
+            assert_eq!(class.param_type, ParamType::ObjClass, "a class picker");
+            cmd.apply_param_change("function.reach_class", &ObjectClass::Global(6).to_text());
+            cmd.apply_param_change("function.missing_side", "Remove");
+            cmd.apply_param_change("function.gap", "3");
+            cmd.apply_param_change("function.margin", "5");
+            cmd.apply_param_change("function.unit", "px");
+
+            let json = serde_json::to_value(&cmd).unwrap();
+            assert_eq!(
+                json["function"],
+                serde_json::json!({"type": "SPAN", "direction": "COLUMNS",
+                    "reachClass": {"GLOBAL": 6}, "missingSide": "REMOVE",
+                    "gap": 3.0, "margin": 5.0, "unit": "PIXELS"})
+            );
+            assert_eq!(
+                cmd.object_classes(),
+                vec![ObjectClass::Global(6)],
+                "the reached class counts as read (input and output unset)"
+            );
         }
     }
 }

@@ -1460,6 +1460,70 @@ impl Object {
         })
     }
 
+    /// Builds the geometry of `self`'s bounding box grown by `margin` pixels on every side,
+    /// filled, clipped to `image_size`.
+    ///
+    /// The mask is all pixels of the box and the moments are summed in closed form, so a
+    /// box of a whole slide needs no test per pixel. It touches the edge if `self` does or
+    /// the grown box was clipped.
+    pub fn bounding_box_geometry(&self, margin: u32, image_size: ImageSize) -> TransformedGeometry {
+        if image_size.width == 0 || image_size.height == 0 {
+            return TransformedGeometry {
+                touches_edge: true,
+                ..Default::default()
+            };
+        }
+        let (max_x, max_y) = (
+            (image_size.width - 1) as u64,
+            (image_size.height - 1) as u64,
+        );
+        let [x0, y0, x1, y1] = self.bbox.map(u64::from);
+        let m = u64::from(margin);
+        let (gx0, gy0, gx1, gy1) = (x0.saturating_sub(m), y0.saturating_sub(m), x1 + m, y1 + m);
+        let clipped = x0 < m || y0 < m || gx1 > max_x || gy1 > max_y;
+        let (gx1, gy1) = (gx1.min(max_x), gy1.min(max_y));
+        let (w, h) = (gx1 - gx0 + 1, gy1 - gy0 + 1);
+        // Sum of v and of v² over a..=b.
+        let sum = |a: u64, b: u64| (a + b) * (b - a + 1) / 2;
+        let sum_sq = |a: u64, b: u64| {
+            let upto = |n: u64| n * (n + 1) * (2 * n + 1) / 6;
+            upto(b) - if a == 0 { 0 } else { upto(a - 1) }
+        };
+        let (sx, sy) = (sum(gx0, gx1), sum(gy0, gy1));
+        TransformedGeometry {
+            bbox: [gx0 as u32, gy0 as u32, gx1 as u32, gy1 as u32],
+            mask_data: BitVec::<u64, Lsb0>::repeat(true, (w * h) as usize),
+            area: (w * h) as usize,
+            touches_edge: self.touches_edge || clipped,
+            sum_x: sx * h,
+            sum_y: sy * w,
+            sum_x2: sum_sq(gx0, gx1) * h,
+            sum_y2: sum_sq(gy0, gy1) * w,
+            sum_xy: sx * sy,
+        }
+    }
+
+    /// Builds the geometry of `self`'s pixels in the columns `from..=to` (`columns`) or the
+    /// rows `from..=to`, with a tight box; no pixels there gives an area of 0.
+    pub fn strip_geometry(
+        &self,
+        columns: bool,
+        from: u32,
+        to: u32,
+        image_size: ImageSize,
+    ) -> TransformedGeometry {
+        let [x0, y0, x1, y1] = self.bbox;
+        let bbox_f = if columns {
+            [from.max(x0), y0, to.min(x1), y1]
+        } else {
+            [x0, from.max(y0), x1, to.min(y1)]
+        }
+        .map(|v| v as f32);
+        rasterize_geometry(bbox_f, image_size, self.touches_edge, |gx, gy| {
+            self.is_part_of(gx as u32, gy as u32)
+        })
+    }
+
     /// Builds the rasterized geometry of the ellipse fitted to `self`'s mask moments (see
     /// [`get_ellipse`](Self::get_ellipse)), scaled by `scale` and centered on `self`'s
     /// bounding-box center.
@@ -1643,7 +1707,7 @@ fn disk_hits_mask(object: &Object, px: i64, py: i64, margin: f32, require_all: b
 /// `base_touches_edge` is OR-ed with whatever clipping against `image_size` introduces, so a
 /// shape that already touched the edge before the transform keeps that flag even if the
 /// transformed shape happens to land fully inside the image.
-fn rasterize_geometry(
+pub(crate) fn rasterize_geometry(
     bbox_f: [f32; 4],
     image_size: ImageSize,
     base_touches_edge: bool,

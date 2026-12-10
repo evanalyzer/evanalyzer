@@ -401,11 +401,50 @@ impl From<SpartialTransformTranslateImageInterpolationSettings> for Interpolatio
 impl From<MorphologyMorphologicalTransformationKernelShapesSettings> for KernelShapes {
     fn from(_s: MorphologyMorphologicalTransformationKernelShapesSettings) -> Self {
         match _s {
-            MorphologyMorphologicalTransformationKernelShapesSettings::Box => KernelShapes::Box,
+            MorphologyMorphologicalTransformationKernelShapesSettings::Disk => KernelShapes::Disk,
             MorphologyMorphologicalTransformationKernelShapesSettings::Ellipse => {
                 KernelShapes::Ellipse
             }
+            MorphologyMorphologicalTransformationKernelShapesSettings::Square => {
+                KernelShapes::Square
+            }
+            MorphologyMorphologicalTransformationKernelShapesSettings::Rectangle => {
+                KernelShapes::Rectangle
+            }
+            MorphologyMorphologicalTransformationKernelShapesSettings::Diamond => {
+                KernelShapes::Diamond
+            }
+            MorphologyMorphologicalTransformationKernelShapesSettings::Octagon => {
+                KernelShapes::Octagon
+            }
+            MorphologyMorphologicalTransformationKernelShapesSettings::Star => KernelShapes::Star,
             MorphologyMorphologicalTransformationKernelShapesSettings::Cross => KernelShapes::Cross,
+            MorphologyMorphologicalTransformationKernelShapesSettings::LineHorizontal => {
+                KernelShapes::LineHorizontal
+            }
+            MorphologyMorphologicalTransformationKernelShapesSettings::LineVertical => {
+                KernelShapes::LineVertical
+            }
+            MorphologyMorphologicalTransformationKernelShapesSettings::LineDiagonal45 => {
+                KernelShapes::LineDiagonal45
+            }
+            MorphologyMorphologicalTransformationKernelShapesSettings::LineDiagonal135 => {
+                KernelShapes::LineDiagonal135
+            }
+        }
+    }
+}
+
+impl From<MorphologyMorphologicalTransformationKernelSizingSettings> for KernelSizing {
+    fn from(_s: MorphologyMorphologicalTransformationKernelSizingSettings) -> Self {
+        match _s {
+            MorphologyMorphologicalTransformationKernelSizingSettings::Radius { radius } => {
+                KernelSizing::Radius { radius }
+            }
+            MorphologyMorphologicalTransformationKernelSizingSettings::KernelSize {
+                width,
+                height,
+            } => KernelSizing::KernelSize { width, height },
         }
     }
 }
@@ -689,6 +728,63 @@ impl From<FiltersIlluminationCorrectionSmoothingMethodSettings> for SmoothingMet
     }
 }
 
+impl From<ObjectTransformObjectsSpanMissingSideSettings> for SpanMissingSide {
+    fn from(_s: ObjectTransformObjectsSpanMissingSideSettings) -> Self {
+        match _s {
+            ObjectTransformObjectsSpanMissingSideSettings::OwnEdge => SpanMissingSide::OwnEdge,
+            ObjectTransformObjectsSpanMissingSideSettings::Remove => SpanMissingSide::Remove,
+        }
+    }
+}
+
+impl From<ObjectTransformObjectsSplitCountSettings> for SplitCount {
+    fn from(_s: ObjectTransformObjectsSplitCountSettings) -> Self {
+        match _s {
+            ObjectTransformObjectsSplitCountSettings::Manual { parts } => {
+                SplitCount::Manual { parts }
+            }
+            ObjectTransformObjectsSplitCountSettings::Auto {
+                channel,
+                min_parts,
+                max_parts,
+            } => SplitCount::Auto {
+                channel,
+                min_parts,
+                max_parts,
+            },
+        }
+    }
+}
+
+impl From<ObjectTransformObjectsSplitDirectionSettings> for SplitDirection {
+    fn from(_s: ObjectTransformObjectsSplitDirectionSettings) -> Self {
+        match _s {
+            ObjectTransformObjectsSplitDirectionSettings::Columns => SplitDirection::Columns,
+            ObjectTransformObjectsSplitDirectionSettings::Rows => SplitDirection::Rows,
+        }
+    }
+}
+
+impl From<ObjectTransformObjectsSplitPlacementSettings> for SplitPlacement {
+    fn from(_s: ObjectTransformObjectsSplitPlacementSettings) -> Self {
+        match _s {
+            ObjectTransformObjectsSplitPlacementSettings::Even => SplitPlacement::Even,
+            ObjectTransformObjectsSplitPlacementSettings::FitToChannel { channel } => {
+                SplitPlacement::FitToChannel { channel }
+            }
+        }
+    }
+}
+
+impl From<ObjectTransformObjectsSplitShapeSettings> for SplitShape {
+    fn from(_s: ObjectTransformObjectsSplitShapeSettings) -> Self {
+        match _s {
+            ObjectTransformObjectsSplitShapeSettings::Box => SplitShape::Box,
+            ObjectTransformObjectsSplitShapeSettings::FourCorners => SplitShape::FourCorners,
+        }
+    }
+}
+
 impl From<AiSegmentationSpotnetSpotReferenceSettings> for SpotReference {
     fn from(_s: AiSegmentationSpotnetSpotReferenceSettings) -> Self {
         match _s {
@@ -903,6 +999,38 @@ impl From<ObjectTransformObjectsTransformFunctionSettings> for TransformFunction
                     unit,
                 }
             }
+            ObjectTransformObjectsTransformFunctionSettings::BoundingBox { margin, unit } => {
+                TransformFunction::BoundingBox {
+                    margin: margin.clamp(0.0, 65535.0),
+                    unit,
+                }
+            }
+            ObjectTransformObjectsTransformFunctionSettings::Split {
+                direction,
+                shape,
+                count,
+                placement,
+            } => TransformFunction::Split {
+                direction: SplitDirection::from(direction),
+                shape: SplitShape::from(shape),
+                count: SplitCount::from(count),
+                placement: SplitPlacement::from(placement),
+            },
+            ObjectTransformObjectsTransformFunctionSettings::Span {
+                direction,
+                reach_class,
+                missing_side,
+                gap,
+                margin,
+                unit,
+            } => TransformFunction::Span {
+                direction: SplitDirection::from(direction),
+                reach_class,
+                missing_side: SpanMissingSide::from(missing_side),
+                gap: gap.clamp(0.0, 65535.0),
+                margin: margin.clamp(0.0, 65535.0),
+                unit,
+            },
         }
     }
 }
@@ -1496,8 +1624,8 @@ impl From<MorphologicalCommandSettings> for MorphologicalCommand {
     fn from(_s: MorphologicalCommandSettings) -> Self {
         MorphologicalCommand {
             op: MorphOps::from(_s.op),
-            kernel_size: _s.kernel_size,
             kernel_shape: KernelShapes::from(_s.kernel_shape),
+            size: KernelSizing::from(_s.size),
         }
     }
 }

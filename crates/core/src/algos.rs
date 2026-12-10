@@ -96,6 +96,7 @@ pub use self::measure::texture::TextureDirections;
 pub use self::morphology::fill_holes::FillHoles;
 pub use self::morphology::fill_object_holes::FillObjectHoles;
 pub use self::morphology::morphological_transformation::KernelShapes;
+pub use self::morphology::morphological_transformation::KernelSizing;
 pub use self::morphology::morphological_transformation::MorphOps;
 pub use self::morphology::morphological_transformation::MorphologicalCommand;
 pub use self::object::ai_object_classifier::AiClassifyMatchHandling;
@@ -121,8 +122,10 @@ pub use self::object::relate_objects::{RelateObjects, RelateRule};
 pub use self::object::skeletonize_objects::SkeletonizeObjects;
 pub(crate) use self::object::tile_merge::{Connectivity, TileMerge, touches_tile_edge};
 pub use self::object::trace_filaments::TraceFilaments;
-pub use self::object::transform_objects::TransformFunction;
 pub use self::object::transform_objects::TransformObjects;
+pub use self::object::transform_objects::{
+    SpanMissingSide, SplitCount, SplitDirection, SplitPlacement, SplitShape, TransformFunction,
+};
 pub use self::object::voronoi::Voronoi;
 pub use self::script::script_executor::{
     Script, apply_command_param, command_parameters, declared_script_params, script_syntax_error,

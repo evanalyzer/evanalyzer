@@ -5196,6 +5196,87 @@ fn a_spread_column_is_read_in_every_view() {
     );
 }
 
+/// The centroid columns: each object's stored centroid, in px and nm - so
+/// a table can be ordered by position (e.g. a blot's lanes by x).
+#[test]
+fn centroid_columns_are_read() {
+    let generator = open(&[
+        ObjectSpec::new("A1_01.tif", "ClassA", 1, 60).at_centroid(120.5, 7.0),
+        ObjectSpec::new("A1_01.tif", "ClassA", 1, 30).at_centroid(40.0, 9.25),
+    ]);
+    generator
+        .database
+        .execute_batch(
+            "UPDATE objects SET centroid_x_nm = centroid_x_px * 250, \
+             centroid_y_nm = centroid_y_px * 250",
+        )
+        .unwrap();
+    let columns = vec![
+        Column::AreaSizePx,
+        Column::CentroidXPx,
+        Column::CentroidYPx,
+        Column::CentroidXNm,
+        Column::CentroidYNm,
+    ];
+    for column in &columns {
+        assert_eq!(
+            Column::from_key(&column.as_key(&[]), &[]),
+            Some(column.clone())
+        );
+    }
+    let available = generator.get_available_columns().unwrap();
+    assert!(
+        columns[1..]
+            .iter()
+            .all(|c| available.iter().any(|a| &a.key == c))
+    );
+    let list = generator
+        .get_object_list(&ListFilter {
+            plane: plane(),
+            images: crate::results::ImageSet::All,
+            object_classes: None,
+            columns,
+            with_coloc_details: false,
+            related_to: None,
+            page: no_page(),
+            transpond_table: false,
+            sort: None,
+        })
+        .unwrap();
+    let mut rows: Vec<Vec<Option<f64>>> = list
+        .rows
+        .iter()
+        .map(|row| {
+            let CellValue::Integer(area) = row[0].value else {
+                panic!("area")
+            };
+            std::iter::once(Some(f64::from(area)))
+                .chain(row[1..].iter().map(|cell| rounded(as_float(&cell.value))))
+                .collect()
+        })
+        .collect();
+    rows.sort_by(|a, b| a[0].partial_cmp(&b[0]).unwrap());
+    assert_eq!(
+        rows,
+        [
+            vec![
+                Some(30.0),
+                Some(40.0),
+                Some(9.25),
+                Some(10000.0),
+                Some(2312.5)
+            ],
+            vec![
+                Some(60.0),
+                Some(120.5),
+                Some(7.0),
+                Some(30125.0),
+                Some(1750.0)
+            ],
+        ]
+    );
+}
+
 /// Shape columns: stored ones (max Feret) and computed ones (extent:
 /// area over the bounding box's) - in the list and per image.
 #[test]

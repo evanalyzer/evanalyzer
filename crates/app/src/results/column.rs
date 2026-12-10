@@ -147,6 +147,12 @@ pub enum Column {
     EquivalentDiameter,
     /// The area over the bounding box's.
     Extent,
+    /// The centroid (the mean position of the object's pixels), in pixels
+    /// and in nm from the image's top left - e.g. to order lanes by x.
+    CentroidXPx,
+    CentroidYPx,
+    CentroidXNm,
+    CentroidYNm,
     /// The number of partner objects of a class ("Coloc with Class B").
     ColocCount(ObjectClass),
     /// Colocalization with a combination of classes.
@@ -352,6 +358,10 @@ impl Column {
             Column::MinorAxis => "minor_axis_px".to_string(),
             Column::EquivalentDiameter => "equivalent_diameter_px".to_string(),
             Column::Extent => "extent".to_string(),
+            Column::CentroidXPx => "centroid_x_px".to_string(),
+            Column::CentroidYPx => "centroid_y_px".to_string(),
+            Column::CentroidXNm => "centroid_x_nm".to_string(),
+            Column::CentroidYNm => "centroid_y_nm".to_string(),
             Column::ColocCount(ObjectClass::Global(class_id)) => {
                 let name = classes
                     .iter()
@@ -463,6 +473,10 @@ impl Column {
             Column::MinorAxis => "Minor Axis [px]".to_string(),
             Column::EquivalentDiameter => "Equivalent Diameter [px]".to_string(),
             Column::Extent => "Extent".to_string(),
+            Column::CentroidXPx => "Centroid X [px]".to_string(),
+            Column::CentroidYPx => "Centroid Y [px]".to_string(),
+            Column::CentroidXNm => "Centroid X [nm]".to_string(),
+            Column::CentroidYNm => "Centroid Y [nm]".to_string(),
             // Objects and partners read the same: the view's Count says
             // which (short headers, asked for).
             Column::ColocCount(class_id) => {
@@ -659,6 +673,10 @@ impl Column {
             "minor_axis_px" => Column::MinorAxis,
             "equivalent_diameter_px" => Column::EquivalentDiameter,
             "extent" => Column::Extent,
+            "centroid_x_px" => Column::CentroidXPx,
+            "centroid_y_px" => Column::CentroidYPx,
+            "centroid_x_nm" => Column::CentroidXNm,
+            "centroid_y_nm" => Column::CentroidYNm,
             _ => return None,
         })
     }

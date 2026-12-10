@@ -3118,6 +3118,27 @@ for any floats). The rings hold only the rows in use (kernel 27: 3, 5, 9 and
 12 rows for the lengths 2-16 instead of 28 each) - with 28 each the colour
 case took 25 ms. `ram_per_tile_pixel` stays 0.
 
+## Morphological Transform: kernel shapes and Radius | Kernel Size (2026-12-10)
+
+New kernel settings (Radius or width x height, 12 shapes; diagonal lines on
+their own shifted-row path, every other shape still a union of centred
+rectangles through the same folds). Rect, cross and disk kernels run the same
+loops as before. Release CLI `analyze`, 10 Morphological steps per image
+(Dilate Square 3, Erode Ellipse 5, Open Square 7, Close Cross 3, Dilate
+Square 21, Erode Ellipse 21, Open Ellipse 7, Close Square 3, Dilate Cross 9,
+Gradient Square 5; old build: the same as Box/Ellipse/Cross `kernelSize`),
+synthetic 16-bit noise TIFFs, old (HEAD 5cf6fdaa) and new build alternated
+(new, old, old, new), 10 s pauses.
+
+| Case | Wall, old / new | CPU, old / new | Peak RSS, old / new |
+|---|---|---|---|
+| 100 x 1024², 1 thread | 2.55, 2.38 / 2.66, 2.35 s | 2.38, 2.35 / 2.46, 2.31 s | 97-100 / 97-99 MB |
+| 40 x 2048², 1 thread | 4.93, 4.71 / 5.00, 4.71 s | 4.63, 4.43 / 4.50, 4.41 s | 150-163 / 150-164 MB |
+| Whole slide 60000 x 40000 RGB, default threads | 31.9, 34.7 / 32.1, 33.3 s | 553, 552 / 548, 563 s | 36.2-36.6 / 34.8-35.9 GB |
+
+Same within the scatter. The slide's peak is the planned image cache on this
+60 GB machine (50 GiB capacity), the same for both builds.
+
 ## Image folder scan: `.evaignore` and image formats (2026-11-30)
 
 `cargo build-linux -p evanalyzer_app --example bench_scan`, then

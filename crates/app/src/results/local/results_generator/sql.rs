@@ -339,6 +339,10 @@ pub(in crate::results::local) fn column_aggregate_expr(
         Column::Extent => "area_px / ((bbox_xmax_px - bbox_xmin_px + 1) \
              * (bbox_ymax_px - bbox_ymin_px + 1))::DOUBLE"
             .to_string(),
+        Column::CentroidXPx => "centroid_x_px".to_string(),
+        Column::CentroidYPx => "centroid_y_px".to_string(),
+        Column::CentroidXNm => "centroid_x_nm".to_string(),
+        Column::CentroidYNm => "centroid_y_nm".to_string(),
         Column::ColocCount(class) => unless_own_class(
             std::slice::from_ref(class),
             format!(
