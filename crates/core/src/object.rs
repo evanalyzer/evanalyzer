@@ -1707,7 +1707,7 @@ fn disk_hits_mask(object: &Object, px: i64, py: i64, margin: f32, require_all: b
 /// `base_touches_edge` is OR-ed with whatever clipping against `image_size` introduces, so a
 /// shape that already touched the edge before the transform keeps that flag even if the
 /// transformed shape happens to land fully inside the image.
-fn rasterize_geometry(
+pub(crate) fn rasterize_geometry(
     bbox_f: [f32; 4],
     image_size: ImageSize,
     base_touches_edge: bool,

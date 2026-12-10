@@ -4003,6 +4003,21 @@
         }
       ]
     },
+    "ObjectTransformObjectsSpanMissingSideSettings": {
+      "description": "What [`TransformFunction::Span`] does on a side without an object to reach.",
+      "oneOf": [
+        {
+          "description": "The area ends at the object's own outermost pixel on that side.",
+          "type": "string",
+          "const": "OWN_EDGE"
+        },
+        {
+          "description": "The object gives no area (in place: it is removed).",
+          "type": "string",
+          "const": "REMOVE"
+        }
+      ]
+    },
     "ObjectTransformObjectsSplitCountSettings": {
       "description": "How many parts [`TransformFunction::Split`] cuts an object into.",
       "oneOf": [
@@ -4072,6 +4087,42 @@
           "description": "Strips one above the other, cut along y.",
           "type": "string",
           "const": "ROWS"
+        }
+      ]
+    },
+    "ObjectTransformObjectsSplitPlacementSettings": {
+      "description": "Where [`TransformFunction::Split`] puts its cuts.",
+      "oneOf": [
+        {
+          "description": "The parts side by side from the object's edge: the box divided evenly.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "EVEN"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "The parts keep their width, the whole row of them is shifted by up to\nhalf a part to where `channel`'s bright content sits in the middle of\nthe parts and the dark gaps at the cuts (see [`fit_split_shift`]) -\ne.g. lanes that don't start right at the area's edge. A part shifted\nover the object's edge is cut there; the strip left over at the other\nedge belongs to no part. A flat channel keeps the even cuts.",
+          "type": "object",
+          "properties": {
+            "channel": {
+              "description": "The channel whose pattern the parts are fitted to",
+              "$ref": "#/$defs/ImageChannelIdx"
+            },
+            "type": {
+              "type": "string",
+              "const": "FIT_TO_CHANNEL"
+            }
+          },
+          "required": [
+            "type",
+            "channel"
+          ]
         }
       ]
     },
@@ -4314,6 +4365,10 @@
               "description": "Columns: strips side by side (cut along x); Rows: strips one above the other",
               "$ref": "#/$defs/ObjectTransformObjectsSplitDirectionSettings"
             },
+            "placement": {
+              "description": "Where the cuts go: evenly from the object's edge, or shifted to fit a channel's pattern",
+              "$ref": "#/$defs/ObjectTransformObjectsSplitPlacementSettings"
+            },
             "type": {
               "type": "string",
               "const": "SPLIT"
@@ -4322,7 +4377,57 @@
           "required": [
             "type",
             "direction",
-            "count"
+            "count",
+            "placement"
+          ]
+        },
+        {
+          "description": "Replaces the object with the four-cornered area from it to the nearest object of\n`reach_class` on either side - e.g. a blot's band row into the area from ladder to\nladder, following the blot when it is tilted:\n\n- The two short edges are the facing sides of the nearest `reach_class` object on\neach side (one beside the object, within its extent across): a straight line\nfitted to that side over the reached object's whole length, so a leaning ladder\ngives a leaning edge, placed `gap` in front of its pixels.\n- The two long edges are parallel lines square to the reached objects' mean lean\nthat hold all of the object's pixels, grown by `margin`. A band row's own outline\n(smears, weak lanes) says little about a tilt, the reached objects do. With no\nobject reached, they are the thinnest such strip (within 45°) instead.\n\nA side without such an object takes the object's own outermost pixel there (at the\nother side's lean, else square to the long edges), or removes the object - see\n`missing_side`. An untilted object without objects to reach gives its bounding box\ngrown by `margin` across.",
+          "type": "object",
+          "properties": {
+            "direction": {
+              "description": "Columns: reaches left and right; Rows: reaches up and down",
+              "$ref": "#/$defs/ObjectTransformObjectsSplitDirectionSettings"
+            },
+            "gap": {
+              "description": "Space left free in front of a reached object",
+              "type": "number",
+              "format": "float",
+              "maximum": 65535,
+              "minimum": 0
+            },
+            "margin": {
+              "description": "Added to both long edges (above and below for Columns)",
+              "type": "number",
+              "format": "float",
+              "maximum": 65535,
+              "minimum": 0
+            },
+            "missingSide": {
+              "description": "A side without an object to reach: the object's own edge, or no area at all",
+              "$ref": "#/$defs/ObjectTransformObjectsSpanMissingSideSettings"
+            },
+            "reachClass": {
+              "description": "The objects the area reaches to (e.g. the ladders)",
+              "$ref": "#/$defs/ObjectClass"
+            },
+            "type": {
+              "type": "string",
+              "const": "SPAN"
+            },
+            "unit": {
+              "description": "Unit `gap` and `margin` are expressed in",
+              "$ref": "#/$defs/SizeUnits"
+            }
+          },
+          "required": [
+            "type",
+            "direction",
+            "reachClass",
+            "missingSide",
+            "gap",
+            "margin",
+            "unit"
           ]
         }
       ]

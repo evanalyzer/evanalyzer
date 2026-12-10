@@ -401,10 +401,23 @@ fn transform_function_split_setting_converts_direction_and_count() {
             min_parts: 3,
             max_parts: 12,
         },
+        placement: ObjectTransformObjectsSplitPlacementSettings::FitToChannel {
+            channel: evanalyzer_cfg::core_types::ImageChannelIdx(1),
+        },
     }
     .into();
     match result {
-        TransformFunction::Split { direction, count } => {
+        TransformFunction::Split {
+            direction,
+            count,
+            placement,
+        } => {
+            assert_eq!(
+                placement,
+                SplitPlacement::FitToChannel {
+                    channel: evanalyzer_cfg::core_types::ImageChannelIdx(1)
+                }
+            );
             assert_eq!(direction, SplitDirection::Rows);
             assert_eq!(
                 count,
@@ -416,6 +429,36 @@ fn transform_function_split_setting_converts_direction_and_count() {
             );
         }
         _ => panic!("expected Split variant"),
+    }
+}
+
+#[test]
+fn transform_function_span_setting_converts_every_field() {
+    let result: TransformFunction = ObjectTransformObjectsTransformFunctionSettings::Span {
+        direction: ObjectTransformObjectsSplitDirectionSettings::Rows,
+        reach_class: ObjectClass::Global(6),
+        missing_side: ObjectTransformObjectsSpanMissingSideSettings::Remove,
+        gap: 3.0,
+        margin: 5.0,
+        unit: SizeUnits::Pixels,
+    }
+    .into();
+    match result {
+        TransformFunction::Span {
+            direction,
+            reach_class,
+            missing_side,
+            gap,
+            margin,
+            unit,
+        } => {
+            assert_eq!(direction, SplitDirection::Rows);
+            assert_eq!(reach_class, ObjectClass::Global(6));
+            assert_eq!(missing_side, SpanMissingSide::Remove);
+            assert_eq!((gap, margin), (3.0, 5.0));
+            assert_eq!(unit, SizeUnits::Pixels);
+        }
+        _ => panic!("expected Span variant"),
     }
 }
 

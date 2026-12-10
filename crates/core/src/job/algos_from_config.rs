@@ -728,6 +728,15 @@ impl From<FiltersIlluminationCorrectionSmoothingMethodSettings> for SmoothingMet
     }
 }
 
+impl From<ObjectTransformObjectsSpanMissingSideSettings> for SpanMissingSide {
+    fn from(_s: ObjectTransformObjectsSpanMissingSideSettings) -> Self {
+        match _s {
+            ObjectTransformObjectsSpanMissingSideSettings::OwnEdge => SpanMissingSide::OwnEdge,
+            ObjectTransformObjectsSpanMissingSideSettings::Remove => SpanMissingSide::Remove,
+        }
+    }
+}
+
 impl From<ObjectTransformObjectsSplitCountSettings> for SplitCount {
     fn from(_s: ObjectTransformObjectsSplitCountSettings) -> Self {
         match _s {
@@ -752,6 +761,17 @@ impl From<ObjectTransformObjectsSplitDirectionSettings> for SplitDirection {
         match _s {
             ObjectTransformObjectsSplitDirectionSettings::Columns => SplitDirection::Columns,
             ObjectTransformObjectsSplitDirectionSettings::Rows => SplitDirection::Rows,
+        }
+    }
+}
+
+impl From<ObjectTransformObjectsSplitPlacementSettings> for SplitPlacement {
+    fn from(_s: ObjectTransformObjectsSplitPlacementSettings) -> Self {
+        match _s {
+            ObjectTransformObjectsSplitPlacementSettings::Even => SplitPlacement::Even,
+            ObjectTransformObjectsSplitPlacementSettings::FitToChannel { channel } => {
+                SplitPlacement::FitToChannel { channel }
+            }
         }
     }
 }
@@ -976,12 +996,30 @@ impl From<ObjectTransformObjectsTransformFunctionSettings> for TransformFunction
                     unit,
                 }
             }
-            ObjectTransformObjectsTransformFunctionSettings::Split { direction, count } => {
-                TransformFunction::Split {
-                    direction: SplitDirection::from(direction),
-                    count: SplitCount::from(count),
-                }
-            }
+            ObjectTransformObjectsTransformFunctionSettings::Split {
+                direction,
+                count,
+                placement,
+            } => TransformFunction::Split {
+                direction: SplitDirection::from(direction),
+                count: SplitCount::from(count),
+                placement: SplitPlacement::from(placement),
+            },
+            ObjectTransformObjectsTransformFunctionSettings::Span {
+                direction,
+                reach_class,
+                missing_side,
+                gap,
+                margin,
+                unit,
+            } => TransformFunction::Span {
+                direction: SplitDirection::from(direction),
+                reach_class,
+                missing_side: SpanMissingSide::from(missing_side),
+                gap: gap.clamp(0.0, 65535.0),
+                margin: margin.clamp(0.0, 65535.0),
+                unit,
+            },
         }
     }
 }

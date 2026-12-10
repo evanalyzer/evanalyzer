@@ -1450,6 +1450,19 @@ impl Default for FiltersIlluminationCorrectionSmoothingMethodSettings {
     }
 }
 
+/// What [`TransformFunction::Span`] does on a side without an object to reach.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Default)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ObjectTransformObjectsSpanMissingSideSettings {
+    /// The area ends at the object's own outermost pixel on that side.
+    #[default]
+    #[serde(alias = "own-edge", alias = "ownEdge", alias = "own_edge")]
+    OwnEdge,
+    /// The object gives no area (in place: it is removed).
+    #[serde(alias = "remove")]
+    Remove,
+}
+
 /// How many parts [`TransformFunction::Split`] cuts an object into.
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(tag = "type", rename_all = "SCREAMING_SNAKE_CASE")]
@@ -1495,6 +1508,37 @@ pub enum ObjectTransformObjectsSplitDirectionSettings {
     /// Strips one above the other, cut along y.
     #[serde(alias = "rows")]
     Rows,
+}
+
+/// Where [`TransformFunction::Split`] puts its cuts.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(tag = "type", rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ObjectTransformObjectsSplitPlacementSettings {
+    /// The parts side by side from the object's edge: the box divided evenly.
+    #[serde(alias = "even")]
+    Even,
+    /// The parts keep their width, the whole row of them is shifted by up to
+    /// half a part to where `channel`'s bright content sits in the middle of
+    /// the parts and the dark gaps at the cuts (see [`fit_split_shift`]) -
+    /// e.g. lanes that don't start right at the area's edge. A part shifted
+    /// over the object's edge is cut there; the strip left over at the other
+    /// edge belongs to no part. A flat channel keeps the even cuts.
+    #[serde(rename_all = "camelCase")]
+    #[serde(
+        alias = "fit-to-channel",
+        alias = "fitToChannel",
+        alias = "fit_to_channel"
+    )]
+    FitToChannel {
+        /// The channel whose pattern the parts are fitted to
+        channel: ImageChannelIdx,
+    },
+}
+
+impl Default for ObjectTransformObjectsSplitPlacementSettings {
+    fn default() -> Self {
+        Self::Even {}
+    }
 }
 
 /// The second input of a [`Spotnet`] model.
@@ -1967,6 +2011,43 @@ pub enum ObjectTransformObjectsTransformFunctionSettings {
         direction: ObjectTransformObjectsSplitDirectionSettings,
         /// How many parts: a fixed number, or found in the image
         count: ObjectTransformObjectsSplitCountSettings,
+        /// Where the cuts go: evenly from the object's edge, or shifted to fit a channel's pattern
+        placement: ObjectTransformObjectsSplitPlacementSettings,
+    },
+    /// Replaces the object with the four-cornered area from it to the nearest object of
+    /// `reach_class` on either side - e.g. a blot's band row into the area from ladder to
+    /// ladder, following the blot when it is tilted:
+    ///
+    /// - The two short edges are the facing sides of the nearest `reach_class` object on
+    /// each side (one beside the object, within its extent across): a straight line
+    /// fitted to that side over the reached object's whole length, so a leaning ladder
+    /// gives a leaning edge, placed `gap` in front of its pixels.
+    /// - The two long edges are parallel lines square to the reached objects' mean lean
+    /// that hold all of the object's pixels, grown by `margin`. A band row's own outline
+    /// (smears, weak lanes) says little about a tilt, the reached objects do. With no
+    /// object reached, they are the thinnest such strip (within 45°) instead.
+    ///
+    /// A side without such an object takes the object's own outermost pixel there (at the
+    /// other side's lean, else square to the long edges), or removes the object - see
+    /// `missing_side`. An untilted object without objects to reach gives its bounding box
+    /// grown by `margin` across.
+    #[serde(rename_all = "camelCase")]
+    #[serde(alias = "span")]
+    Span {
+        /// Columns: reaches left and right; Rows: reaches up and down
+        direction: ObjectTransformObjectsSplitDirectionSettings,
+        /// The objects the area reaches to (e.g. the ladders)
+        reach_class: ObjectClass,
+        /// A side without an object to reach: the object's own edge, or no area at all
+        missing_side: ObjectTransformObjectsSpanMissingSideSettings,
+        /// Space left free in front of a reached object
+        #[schemars(range(min = 0, max = 65535))]
+        gap: f32,
+        /// Added to both long edges (above and below for Columns)
+        #[schemars(range(min = 0, max = 65535))]
+        margin: f32,
+        /// Unit `gap` and `margin` are expressed in
+        unit: SizeUnits,
     },
 }
 

@@ -1,8 +1,9 @@
 //! # Object Transform Module
 //!
 //! Provides functionality for reshaping Regions of Interest (ROIs): scaling them, snapping a
-//! circle around them, replacing them with a fitted ellipse or their bounding box, or cutting
-//! them into equal parts.
+//! circle around them, replacing them with a fitted ellipse or their bounding box, cutting
+//! them into equal parts (evenly or fitted to a channel's pattern), or spanning the
+//! four-cornered area from them to the nearest objects of a class on either side.
 //!
 //! **Author:** Joachim Danmayr
 //! **Date:** 2026-05-05
@@ -142,6 +143,71 @@ pub enum TransformFunction {
         direction: SplitDirection,
         /// How many parts: a fixed number, or found in the image
         count: SplitCount,
+        /// Where the cuts go: evenly from the object's edge, or shifted to fit a channel's pattern
+        placement: SplitPlacement,
+    },
+
+    /// Replaces the object with the four-cornered area from it to the nearest object of
+    /// `reach_class` on either side - e.g. a blot's band row into the area from ladder to
+    /// ladder, following the blot when it is tilted:
+    ///
+    /// - The two short edges are the facing sides of the nearest `reach_class` object on
+    ///   each side (one beside the object, within its extent across): a straight line
+    ///   fitted to that side over the reached object's whole length, so a leaning ladder
+    ///   gives a leaning edge, placed `gap` in front of its pixels.
+    /// - The two long edges are parallel lines square to the reached objects' mean lean
+    ///   that hold all of the object's pixels, grown by `margin`. A band row's own outline
+    ///   (smears, weak lanes) says little about a tilt, the reached objects do. With no
+    ///   object reached, they are the thinnest such strip (within 45°) instead.
+    ///
+    /// A side without such an object takes the object's own outermost pixel there (at the
+    /// other side's lean, else square to the long edges), or removes the object - see
+    /// `missing_side`. An untilted object without objects to reach gives its bounding box
+    /// grown by `margin` across.
+    Span {
+        /// Columns: reaches left and right; Rows: reaches up and down
+        #[cmdsmeta(default = SplitDirection::Columns)]
+        direction: SplitDirection,
+        /// The objects the area reaches to (e.g. the ladders)
+        reach_class: ObjectClass,
+        /// A side without an object to reach: the object's own edge, or no area at all
+        #[cmdsmeta(default = SpanMissingSide::OwnEdge)]
+        missing_side: SpanMissingSide,
+        /// Space left free in front of a reached object
+        #[cmdsmeta(default = 0.0, min = 0.0, max = 65535.0, step = 1.0)]
+        gap: f32,
+        /// Added to both long edges (above and below for Columns)
+        #[cmdsmeta(default = 0.0, min = 0.0, max = 65535.0, step = 1.0)]
+        margin: f32,
+        /// Unit `gap` and `margin` are expressed in
+        #[cmdsmeta(default = SizeUnits::NanoMeter)]
+        unit: SizeUnits,
+    },
+}
+
+/// What [`TransformFunction::Span`] does on a side without an object to reach.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpanMissingSide {
+    /// The area ends at the object's own outermost pixel on that side.
+    OwnEdge,
+    /// The object gives no area (in place: it is removed).
+    Remove,
+}
+
+/// Where [`TransformFunction::Split`] puts its cuts.
+#[derive(Debug, Clone, Copy, PartialEq, CommandsMeta)]
+pub enum SplitPlacement {
+    /// The parts side by side from the object's edge: the box divided evenly.
+    Even,
+    /// The parts keep their width, the whole row of them is shifted by up to
+    /// half a part to where `channel`'s bright content sits in the middle of
+    /// the parts and the dark gaps at the cuts (see [`fit_split_shift`]) -
+    /// e.g. lanes that don't start right at the area's edge. A part shifted
+    /// over the object's edge is cut there; the strip left over at the other
+    /// edge belongs to no part. A flat channel keeps the even cuts.
+    FitToChannel {
+        /// The channel whose pattern the parts are fitted to
+        channel: ImageChannelIdx,
     },
 }
 
@@ -252,12 +318,35 @@ impl ImageAlgorithm for TransformObjects {
             _ => std::collections::HashMap::new(),
         };
 
+        // The objects a span may reach, their facing sides worked out once.
+        let reachable: Vec<ReachEdges> = match &self.function {
+            TransformFunction::Span {
+                direction,
+                reach_class,
+                ..
+            } if *reach_class != ObjectClass::Unset => cache
+                .object_cache
+                .iter()
+                .filter(|(_, object)| object.is_of(reach_class, ctx.scope))
+                .filter_map(|(id, object)| {
+                    ReachEdges::of(id, object, *direction == SplitDirection::Columns)
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+
         for id in target_ids {
             let Some(object) = cache.object_cache.get(&id) else {
                 continue;
             };
-            if let TransformFunction::Split { direction, count } = &self.function {
-                let parts = split_geometries(object, *direction, count, cache, image_size);
+            if let TransformFunction::Split {
+                direction,
+                count,
+                placement,
+            } = &self.function
+            {
+                let parts =
+                    split_geometries(object, *direction, count, placement, cache, image_size);
                 let template = object.clone();
                 for geometry in parts {
                     let mut part = if replace_in_place {
@@ -279,9 +368,38 @@ impl ImageAlgorithm for TransformObjects {
                 }
                 continue;
             }
-            let geometry = match grown.remove(&id) {
-                Some(geometry) => geometry,
-                None => self.transform_geometry(object, image_size, &px_sizes),
+            let geometry = match (&self.function, grown.remove(&id)) {
+                (_, Some(geometry)) => geometry,
+                (
+                    TransformFunction::Span {
+                        direction,
+                        missing_side,
+                        gap,
+                        margin,
+                        unit,
+                        ..
+                    },
+                    None,
+                ) => {
+                    let pixel_size_nm = (px_sizes.px_size_x + px_sizes.px_size_y) / 2.0;
+                    let to_px = |v: f32| match unit {
+                        SizeUnits::Pixels => v as f64,
+                        SizeUnits::NanoMeter => (v / pixel_size_nm) as f64,
+                    };
+                    span_geometry(
+                        object,
+                        &id,
+                        *direction == SplitDirection::Columns,
+                        &reachable,
+                        *missing_side,
+                        to_px(*gap),
+                        to_px(*margin),
+                        image_size,
+                    )
+                    // No area: removed like an empty transform.
+                    .unwrap_or_default()
+                }
+                (_, None) => self.transform_geometry(object, image_size, &px_sizes),
             };
             // No pixels left: not an object, so nothing to create or measure.
             if geometry.area == 0 {
@@ -394,6 +512,8 @@ impl TransformObjects {
             }
             // Many parts per object (`split_geometries`), handled in `execute`.
             TransformFunction::Split { .. } => unreachable!("split in execute"),
+            // Needs the objects it reaches (`span_geometry`), handled in `execute`.
+            TransformFunction::Span { .. } => unreachable!("span in execute"),
             // Decided for all objects together (`expand_without_overlap`).
             TransformFunction::ExpandWithoutOverlap { .. } => TransformedGeometry {
                 bbox: object.bbox,
@@ -604,6 +724,7 @@ fn split_geometries(
     object: &Object,
     direction: SplitDirection,
     count: &SplitCount,
+    placement: &SplitPlacement,
     cache: &GlobalPipelineCache,
     image_size: ImageSize,
 ) -> Vec<TransformedGeometry> {
@@ -627,14 +748,360 @@ fn split_geometries(
     }
     // Never more parts than pixels to cut.
     .clamp(1, extent);
-    (0..parts)
-        .map(|k| {
-            let from = start + (k * extent / parts) as u32;
-            let to = start + ((k + 1) * extent / parts) as u32 - 1;
+    let cuts: Vec<usize> = match placement {
+        SplitPlacement::Even => (0..=parts).map(|k| k * extent / parts).collect(),
+        SplitPlacement::FitToChannel { channel } => {
+            let profile = object_profile(object, columns, channel.0 as i32, cache);
+            let shift = fit_split_shift(&profile, parts);
+            let width = extent as f64 / parts as f64;
+            (0..=parts)
+                .map(|k| {
+                    (shift as f64 + k as f64 * width)
+                        .round()
+                        .clamp(0.0, extent as f64) as usize
+                })
+                .collect()
+        }
+    };
+    cuts.windows(2)
+        .filter(|cut| cut[1] > cut[0])
+        .map(|cut| {
+            let (from, to) = (start + cut[0] as u32, start + cut[1] as u32 - 1);
             object.strip_geometry(columns, from, to, image_size)
         })
         .filter(|geometry| geometry.area > 0)
         .collect()
+}
+
+/// For each line of `object` (each column for `per_column`, else each row):
+/// `(line, lo, hi)`, the first and last of its pixels on that line (rows for
+/// a column, columns for a row). Lines without pixels are left out.
+fn line_ranges(object: &Object, per_column: bool) -> Vec<(i64, i64, i64)> {
+    let [x0, y0, x1, y1] = object.bbox;
+    let w = (x1 - x0 + 1) as usize;
+    let lines = if per_column { x1 - x0 + 1 } else { y1 - y0 + 1 } as usize;
+    let mut ranges = vec![(i64::MAX, i64::MIN); lines];
+    for row in 0..=(y1 - y0) as usize {
+        let Some(bits) = object.mask_data.get(row * w..(row + 1) * w) else {
+            break;
+        };
+        let y = y0 as i64 + row as i64;
+        for col in bits.iter_ones() {
+            let x = x0 as i64 + col as i64;
+            let (line, at) = if per_column { (col, y) } else { (row, x) };
+            let range = &mut ranges[line];
+            *range = (range.0.min(at), range.1.max(at));
+        }
+    }
+    let first = if per_column { x0 } else { y0 } as i64;
+    ranges
+        .into_iter()
+        .enumerate()
+        .filter(|(_, (lo, hi))| lo <= hi)
+        .map(|(line, (lo, hi))| (first + line as i64, lo, hi))
+        .collect()
+}
+
+/// The slope `d` of the least-squares line `u = c + d·v` through `points`
+/// (`(v, u)`), at most 1 either way; 0 for points on one `v`.
+fn fitted_slope(points: impl Iterator<Item = (f64, f64)> + Clone) -> f64 {
+    let (mut n, mut sv, mut su) = (0.0f64, 0.0f64, 0.0f64);
+    for (v, u) in points.clone() {
+        n += 1.0;
+        sv += v;
+        su += u;
+    }
+    if n < 2.0 {
+        return 0.0;
+    }
+    let (mv, mu) = (sv / n, su / n);
+    let (mut cov, mut var) = (0.0f64, 0.0f64);
+    for (v, u) in points {
+        cov += (v - mv) * (u - mu);
+        var += (v - mv) * (v - mv);
+    }
+    if var <= 0.0 {
+        0.0
+    } else {
+        (cov / var).clamp(-1.0, 1.0)
+    }
+}
+
+/// The slope `s` (|s| ≤ 1, i.e. within 45°) of the thinnest strip between two
+/// parallel lines `v = t + s·u` that holds all `points` (`(u, v)`): the
+/// strip's height `max(v − s·u) − min(v − s·u)` is convex in `s`, so a
+/// golden-section search finds it. An untilted strip that is as thin keeps
+/// `s = 0` exactly.
+fn thinnest_slope(points: &[(f64, f64)]) -> f64 {
+    let height = |s: f64| {
+        let (lo, hi) = points
+            .iter()
+            .map(|(u, v)| v - s * u)
+            .fold((f64::MAX, f64::MIN), |(lo, hi), t| (lo.min(t), hi.max(t)));
+        hi - lo
+    };
+    let ratio = (5f64.sqrt() - 1.0) / 2.0;
+    let (mut a, mut b) = (-1.0f64, 1.0f64);
+    let (mut c, mut d) = (b - ratio * (b - a), a + ratio * (b - a));
+    let (mut hc, mut hd) = (height(c), height(d));
+    // 1e-12 of the width after ~60 steps.
+    for _ in 0..60 {
+        if hc <= hd {
+            (b, d, hd) = (d, c, hc);
+            c = b - ratio * (b - a);
+            hc = height(c);
+        } else {
+            (a, c, hc) = (c, d, hd);
+            d = a + ratio * (b - a);
+            hd = height(d);
+        }
+    }
+    let s = (a + b) / 2.0;
+    if height(0.0) <= height(s) + 1e-9 {
+        0.0
+    } else {
+        s
+    }
+}
+
+/// An object [`TransformFunction::Span`] may reach: per line across the span
+/// direction (each row for Columns) its first and last pixel along it, and the
+/// lean of each of its two sides (`u = c + d·v`, fitted over its whole length).
+struct ReachEdges {
+    id: ObjectId,
+    /// `(v, lo_u, hi_u)`.
+    lines: Vec<(i64, i64, i64)>,
+    /// Lean of the low side (faces a span on that side, e.g. a ladder's left side).
+    lean_lo: f64,
+    /// Lean of the high side.
+    lean_hi: f64,
+}
+
+impl ReachEdges {
+    fn of(id: &ObjectId, object: &Object, columns: bool) -> Option<Self> {
+        let lines = line_ranges(object, !columns);
+        if lines.is_empty() {
+            return None;
+        }
+        let lean_lo = fitted_slope(lines.iter().map(|&(v, lo, _)| (v as f64, lo as f64)));
+        let lean_hi = fitted_slope(lines.iter().map(|&(v, _, hi)| (v as f64, hi as f64)));
+        Some(Self {
+            id: id.clone(),
+            lines,
+            lean_lo,
+            lean_hi,
+        })
+    }
+}
+
+/// One short edge of a span: the pixels `u − lean·v ≥ offset` (low side) or
+/// `≤ offset` (high side) belong to it.
+#[derive(Clone, Copy)]
+struct SpanEdge {
+    offset: f64,
+    lean: f64,
+}
+
+/// The area of [`TransformFunction::Span`] for `object` (`columns`: reaching
+/// along x), or `None` when a side has nothing to reach and `missing_side` is
+/// `Remove`. Worked in `(u, v)`: `u` along the span, `v` across it.
+#[allow(clippy::too_many_arguments)]
+fn span_geometry(
+    object: &Object,
+    id: &ObjectId,
+    columns: bool,
+    reachable: &[ReachEdges],
+    missing_side: SpanMissingSide,
+    gap: f64,
+    margin: f64,
+    image_size: ImageSize,
+) -> Option<TransformedGeometry> {
+    // Each line along the span: the first and last pixel across it.
+    let ranges = line_ranges(object, columns);
+    if ranges.is_empty() {
+        return Some(TransformedGeometry::default());
+    }
+    let points: Vec<(f64, f64)> = ranges
+        .iter()
+        .flat_map(|&(u, lo, hi)| [(u as f64, lo as f64), (u as f64, hi as f64)])
+        .collect();
+    let [x0, y0, x1, y1] = object.bbox.map(f64::from);
+    let (u_mid, v_mid) = if columns {
+        ((x0 + x1) / 2.0, (y0 + y1) / 2.0)
+    } else {
+        ((y0 + y1) / 2.0, (x0 + x1) / 2.0)
+    };
+    // A reached object's facing side over its lines `v` that pass `keep`:
+    // the offset `c` of `u = c + lean·v` just touching it (its last pixels
+    // for a low-side object, its first for a high-side one).
+    let facing = |reach: &ReachEdges, high_side: bool, keep: &dyn Fn(i64, i64) -> bool| {
+        let lean = if high_side {
+            reach.lean_lo
+        } else {
+            reach.lean_hi
+        };
+        let offsets = reach
+            .lines
+            .iter()
+            .map(|&(v, lo, hi)| (v, if high_side { lo } else { hi }))
+            .filter(|&(v, u)| keep(u, v))
+            .map(|(v, u)| u as f64 - lean * v as f64);
+        let offset = if high_side {
+            offsets.fold(f64::NAN, f64::min)
+        } else {
+            offsets.fold(f64::NAN, f64::max)
+        };
+        (!offset.is_nan()).then_some((offset, lean))
+    };
+
+    // The nearest object on each side among those beside the object (lines
+    // within its extent across): the one whose facing side, at the object's
+    // middle, is closest to it.
+    let (v_first, v_last) = if columns { (y0, y1) } else { (x0, x1) };
+    let beside = |_: i64, v: i64| (v as f64) >= v_first - margin && (v as f64) <= v_last + margin;
+    let (mut low, mut high): (Option<(f64, &ReachEdges)>, Option<(f64, &ReachEdges)>) =
+        (None, None);
+    for reach in reachable.iter().filter(|r| &r.id != id) {
+        if let Some((offset, lean)) = facing(reach, false, &beside) {
+            let at_mid = offset + lean * v_mid;
+            if at_mid < u_mid && low.is_none_or(|(best, _)| at_mid > best) {
+                low = Some((at_mid, reach));
+            }
+        }
+        if let Some((offset, lean)) = facing(reach, true, &beside) {
+            let at_mid = offset + lean * v_mid;
+            if at_mid > u_mid && high.is_none_or(|(best, _)| at_mid < best) {
+                high = Some((at_mid, reach));
+            }
+        }
+    }
+    let (low_reach, high_reach) = (low.map(|(_, r)| r), high.map(|(_, r)| r));
+    if missing_side == SpanMissingSide::Remove && (low_reach.is_none() || high_reach.is_none()) {
+        return None;
+    }
+
+    // The long edges `t_lo ≤ v − s·u ≤ t_hi`: square to the reached objects'
+    // mean lean - the band row's own outline (smears, weak lanes) says
+    // little about the tilt; without objects reached, its thinnest strip.
+    let s = match (low_reach, high_reach) {
+        (Some(l), Some(h)) => -(l.lean_hi + h.lean_lo) / 2.0,
+        (Some(l), None) => -l.lean_hi,
+        (None, Some(h)) => -h.lean_lo,
+        (None, None) => thinnest_slope(&points),
+    };
+    let (t_lo, t_hi) = points
+        .iter()
+        .map(|(u, v)| v - s * u)
+        .fold((f64::MAX, f64::MIN), |(lo, hi), t| (lo.min(t), hi.max(t)));
+    let (t_lo, t_hi) = (t_lo - margin, t_hi + margin);
+    let in_strip = |u: i64, v: i64| {
+        let t = v as f64 - s * u as f64;
+        t >= t_lo - 1e-9 && t <= t_hi + 1e-9
+    };
+    // The short edges touch the reached objects inside the strip (beside
+    // the object if none of their pixels are in it), `gap` in front.
+    let edge_of = |reach: &ReachEdges, high_side: bool| {
+        let (offset, lean) = facing(reach, high_side, &in_strip)
+            .or_else(|| facing(reach, high_side, &beside))
+            .expect("chosen for its lines beside the object");
+        let step = 1.0 + gap;
+        SpanEdge {
+            offset: if high_side {
+                offset - step
+            } else {
+                offset + step
+            },
+            lean,
+        }
+    };
+    let low = low_reach.map(|r| edge_of(r, false));
+    let high = high_reach.map(|r| edge_of(r, true));
+    // A side with nothing to reach: the object's outermost pixel there, at
+    // the other side's lean (else square to the long edges).
+    let own_lean = low.or(high).map_or(-s, |e| e.lean);
+    let own = |high_side: bool| {
+        let offsets = points.iter().map(|(u, v)| u - own_lean * v);
+        SpanEdge {
+            offset: if high_side {
+                offsets.fold(f64::MIN, f64::max)
+            } else {
+                offsets.fold(f64::MAX, f64::min)
+            },
+            lean: own_lean,
+        }
+    };
+    let low = low.unwrap_or_else(|| own(false));
+    let high = high.unwrap_or_else(|| own(true));
+
+    // The corners: where the short edges `u = offset + lean·v` cross the long
+    // ones `v = t + s·u`.
+    let mut corners = Vec::with_capacity(4);
+    for edge in [low, high] {
+        let denominator = 1.0 - edge.lean * s;
+        if denominator.abs() < 1e-6 {
+            return Some(TransformedGeometry::default());
+        }
+        for t in [t_lo, t_hi] {
+            let u = (edge.offset + edge.lean * t) / denominator;
+            corners.push((u, t + s * u));
+        }
+    }
+    let to_xy = |(u, v): (f64, f64)| if columns { (u, v) } else { (v, u) };
+    let (mut bx0, mut by0, mut bx1, mut by1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for corner in corners {
+        let (x, y) = to_xy(corner);
+        (bx0, by0, bx1, by1) = (bx0.min(x), by0.min(y), bx1.max(x), by1.max(y));
+    }
+    let bbox_f = [bx0, by0, bx1, by1].map(|v| v as f32);
+    Some(crate::object::rasterize_geometry(
+        bbox_f,
+        image_size,
+        object.touches_edge,
+        |cx, cy| {
+            // Back from the pixel centre to its index.
+            let (x, y) = (cx as f64 - 0.5, cy as f64 - 0.5);
+            let (u, v) = if columns { (x, y) } else { (y, x) };
+            let t = v - s * u;
+            t >= t_lo - 1e-6
+                && t <= t_hi + 1e-6
+                && u - low.lean * v >= low.offset - 1e-6
+                && u - high.lean * v <= high.offset + 1e-6
+        },
+    ))
+}
+
+/// The shift (in pixels, within half a part either way) of `parts` parts of
+/// width `p = profile.len() / parts` that puts `profile`'s bright content in
+/// the middle of the parts: from the phase of the profile's component that
+/// repeats every `p` (its Fourier coefficient at `parts` repeats over the
+/// profile) - where that component peaks is the middle of the bright content,
+/// every part weighing in. A profile without that component (flat), or one
+/// part, gives 0.
+pub(crate) fn fit_split_shift(profile: &[f64], parts: usize) -> i64 {
+    let len = profile.len();
+    if parts < 2 || len < 2 * parts {
+        return 0;
+    }
+    let width = len as f64 / parts as f64;
+    let mean = profile.iter().sum::<f64>() / len as f64;
+    let (mut sin, mut cos, mut spread) = (0.0f64, 0.0f64, 0.0f64);
+    for (x, v) in profile.iter().enumerate() {
+        // At the pixel's centre.
+        let angle = std::f64::consts::TAU * (x as f64 + 0.5) / width;
+        let v = v - mean;
+        sin += v * angle.sin();
+        cos += v * angle.cos();
+        spread += v.abs();
+    }
+    if sin.hypot(cos) <= 1e-9 * spread.max(f64::MIN_POSITIVE) {
+        return 0;
+    }
+    // Where the component peaks, within the first part; a part's middle is
+    // half a part after its cut.
+    let peak = sin.atan2(cos).rem_euclid(std::f64::consts::TAU) / std::f64::consts::TAU * width;
+    let shift = (peak - width / 2.0).round() as i64;
+    let half = (width / 2.0).floor() as i64;
+    shift.clamp(-half, half)
 }
 
 /// The mean of `channel` per column (`columns`) or row of `object`'s box,
@@ -1703,7 +2170,11 @@ mod tests {
         output_class: ObjectClass,
     ) -> TransformObjects {
         TransformObjects {
-            function: TransformFunction::Split { direction, count },
+            function: TransformFunction::Split {
+                direction,
+                count,
+                placement: SplitPlacement::Even,
+            },
             input_class: CLASS_IN,
             output_class,
         }
@@ -1900,6 +2371,127 @@ mod tests {
         assert!(dim_misses.len() <= 4, "{dim_misses:#?}");
     }
 
+    /// `parts` bright strips of `lane` px with dark gaps of `gap`, starting
+    /// `offset` px into a profile of `parts * (lane + gap)` px (wrapping
+    /// round at its end), plus noise.
+    fn offset_profile(parts: usize, lane: usize, gap: usize, offset: usize, seed: u64) -> Vec<f64> {
+        let pitch = lane + gap;
+        let len = parts * pitch;
+        let mut state = seed.wrapping_add(7);
+        (0..len)
+            .map(|x| {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                let noise = ((state >> 33) as f64 / (1u64 << 31) as f64 - 0.5) * 10.0;
+                // A part is centred on its strip: half the gap before it.
+                let within = (x + len - offset) % pitch;
+                let bright = within >= gap / 2 && within < gap / 2 + lane;
+                if bright { 100.0 + noise } else { 10.0 + noise }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_fit_finds_how_far_the_strips_are_shifted() {
+        for (lane, gap) in [(30, 10), (24, 16), (36, 4)] {
+            let pitch = (lane + gap) as i64;
+            for offset in [0usize, 3, 9, 15, 25, 31, 37] {
+                for parts in [3, 6, 9] {
+                    let profile = offset_profile(parts, lane, gap, offset, offset as u64);
+                    let shift = fit_split_shift(&profile, parts);
+                    // The same grid: the offset, or the offset a part back.
+                    let expected = if offset as i64 > pitch / 2 {
+                        offset as i64 - pitch
+                    } else {
+                        offset as i64
+                    };
+                    assert!(
+                        (shift - expected).abs() <= 1,
+                        "{parts} strips of {lane} + {gap} at {offset}: {shift}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_fit_keeps_even_cuts_without_a_pattern() {
+        assert_eq!(fit_split_shift(&[5.0; 200], 5), 0);
+        assert_eq!(fit_split_shift(&offset_profile(4, 30, 10, 12, 1), 1), 0);
+        assert_eq!(fit_split_shift(&[1.0, 2.0, 3.0], 2), 0);
+    }
+
+    #[test]
+    fn split_fitted_to_a_channel_shifts_the_parts_and_cuts_the_end_one() {
+        // 6 lanes, 24 px bright and 6 dark, the first starting 15 px into a
+        // 180 px wide area (x 20..=199): even cuts go through the lanes.
+        let size = ImageSize {
+            width: 240,
+            height: 40,
+        };
+        let mut cache = GlobalPipelineCache::default();
+        let pixels: Vec<f32> = (0..size.width * size.height)
+            .map(|i| {
+                let x = (i % size.width) as i64 - 20 - 15;
+                if x.rem_euclid(30) >= 3 && x.rem_euclid(30) < 27 {
+                    200.0
+                } else {
+                    20.0
+                }
+            })
+            .collect();
+        let mut ctx = make_ctx(size);
+        cache.add_to_channel_cache(
+            std::sync::Arc::new(ImageContainer::F32Gray(ManagedImage {
+                data: Image::<f32, 1>::new(size, pixels).unwrap(),
+                tile_offset: Point2d { x: 0, y: 0 },
+                plane: None,
+                dimensionality: ImageDimensionality::Planar,
+            })),
+            0,
+            ImageTile {
+                offset_x: 0,
+                offset_y: 0,
+                width: size.width,
+                height: size.height,
+            },
+        );
+        let object = make_box_object(ID_A, 20, 5, 180, 30, CLASS_IN);
+        cache.object_cache.insert(object.id.clone(), object);
+        let cmd = TransformObjects {
+            function: TransformFunction::Split {
+                direction: SplitDirection::Columns,
+                count: SplitCount::Manual { parts: 6 },
+                placement: SplitPlacement::FitToChannel {
+                    channel: ImageChannelIdx(0),
+                },
+            },
+            input_class: CLASS_IN,
+            output_class: CLASS_OUT,
+        };
+
+        cmd.execute(&mut ctx, &mut cache).unwrap();
+
+        let parts: Vec<[u32; 4]> = boxes_of(&cache, CLASS_OUT)
+            .into_iter()
+            .map(|(b, _)| b)
+            .collect();
+        // Shifted by 15: whole parts of 30 from x 35, the last cut at the
+        // area's edge; x 20..=34 belongs to no part.
+        assert_eq!(
+            parts,
+            vec![
+                [35, 5, 64, 34],
+                [65, 5, 94, 34],
+                [95, 5, 124, 34],
+                [125, 5, 154, 34],
+                [155, 5, 184, 34],
+                [185, 5, 199, 34],
+            ]
+        );
+    }
+
     #[test]
     fn auto_split_count_stays_in_its_range() {
         let profile = striped_profile(10, 20, 8, 1, false);
@@ -1974,6 +2566,287 @@ mod tests {
         assert!(
             (mean - (18.0 * 200.0 + 6.0 * 20.0) / 24.0).abs() < 1e-3,
             "mean {mean}"
+        );
+    }
+
+    const CLASS_REACH: ObjectClass = ObjectClass::Global(3);
+
+    fn span(missing_side: SpanMissingSide, gap: f32, margin: f32) -> TransformObjects {
+        TransformObjects {
+            function: TransformFunction::Span {
+                direction: SplitDirection::Columns,
+                reach_class: CLASS_REACH,
+                missing_side,
+                gap,
+                margin,
+                unit: SizeUnits::Pixels,
+            },
+            input_class: CLASS_IN,
+            output_class: CLASS_OUT,
+        }
+    }
+
+    /// Label image of `width`×`height` with each `(label, pixel test)` painted.
+    fn labels_of(
+        width: usize,
+        height: usize,
+        painted: &[(u32, &dyn Fn(usize, usize) -> bool)],
+    ) -> Vec<u32> {
+        let mut labels = vec![0u32; width * height];
+        for (label, inside) in painted {
+            for y in 0..height {
+                for x in 0..width {
+                    if inside(x, y) {
+                        labels[y * width + x] = *label;
+                    }
+                }
+            }
+        }
+        labels
+    }
+
+    /// The objects of `labels`, label 1 as `CLASS_IN`, the others `CLASS_REACH`.
+    fn cache_of(labels: &[u32], width: usize) -> GlobalPipelineCache {
+        let mut cache = GlobalPipelineCache::default();
+        for mut object in objects_from_labels(labels, width) {
+            let class = if object.id == ObjectId(1) {
+                CLASS_IN
+            } else {
+                CLASS_REACH
+            };
+            object.add_object_class(class, Scope::Global).unwrap();
+            cache.object_cache.insert(object.id.clone(), object);
+        }
+        cache
+    }
+
+    /// A band row between two ladders, a third ladder further left.
+    fn straight_blot(right_ladder: bool) -> Vec<u32> {
+        labels_of(
+            100,
+            60,
+            &[
+                (1, &|x, y| (30..=69).contains(&x) && (20..=29).contains(&y)),
+                (2, &|x, y| (10..=14).contains(&x) && (5..=55).contains(&y)),
+                (3, &|x, y| {
+                    right_ladder && (85..=89).contains(&x) && (5..=55).contains(&y)
+                }),
+                (4, &|x, y| x <= 3 && (5..=55).contains(&y)),
+            ],
+        )
+    }
+
+    const BLOT_SIZE: ImageSize = ImageSize {
+        width: 100,
+        height: 60,
+    };
+
+    #[test]
+    fn span_reaches_from_the_nearest_object_to_the_nearest_on_the_other_side() {
+        let mut cache = cache_of(&straight_blot(true), 100);
+
+        run(
+            &span(SpanMissingSide::OwnEdge, 2.0, 3.0),
+            &mut cache,
+            BLOT_SIZE,
+        );
+
+        // From 2 px after the left ladder (x 14) to 2 px before the right one
+        // (x 85), the band's rows 20..=29 grown by 3 - not to the far ladder.
+        assert_eq!(
+            boxes_of(&cache, CLASS_OUT),
+            vec![([17, 17, 82, 32], 66 * 16)]
+        );
+        assert!(
+            cache.object_cache.get(&ObjectId(1)).is_some(),
+            "with an output class the input stays"
+        );
+    }
+
+    #[test]
+    fn span_without_an_object_on_one_side_ends_at_its_own_edge_or_is_removed() {
+        let mut cache = cache_of(&straight_blot(false), 100);
+        run(
+            &span(SpanMissingSide::OwnEdge, 2.0, 3.0),
+            &mut cache,
+            BLOT_SIZE,
+        );
+        // The band's own last column, x 69.
+        assert_eq!(
+            boxes_of(&cache, CLASS_OUT),
+            vec![([17, 17, 69, 32], 53 * 16)]
+        );
+
+        let mut cache = cache_of(&straight_blot(false), 100);
+        run(
+            &span(SpanMissingSide::Remove, 2.0, 3.0),
+            &mut cache,
+            BLOT_SIZE,
+        );
+        assert!(boxes_of(&cache, CLASS_OUT).is_empty());
+    }
+
+    #[test]
+    fn span_without_objects_to_reach_is_the_box_grown_across_in_place() {
+        let mut cache = cache_of(&straight_blot(true), 100);
+        let mut cmd = span(SpanMissingSide::OwnEdge, 2.0, 3.0);
+        if let TransformFunction::Span { reach_class, .. } = &mut cmd.function {
+            *reach_class = ObjectClass::Unset;
+        }
+        cmd.output_class = ObjectClass::Unset;
+
+        run(&cmd, &mut cache, BLOT_SIZE);
+
+        assert_eq!(
+            boxes_of(&cache, CLASS_IN),
+            vec![([30, 17, 69, 32], 40 * 16)]
+        );
+    }
+
+    #[test]
+    fn span_in_rows_reaches_up_and_down() {
+        let labels = labels_of(
+            60,
+            100,
+            &[
+                (1, &|x, y| (20..=29).contains(&x) && (30..=69).contains(&y)),
+                (2, &|x, y| (5..=55).contains(&x) && (10..=14).contains(&y)),
+                (3, &|x, y| (5..=55).contains(&x) && (85..=89).contains(&y)),
+            ],
+        );
+        let mut cache = cache_of(&labels, 60);
+        let mut cmd = span(SpanMissingSide::OwnEdge, 2.0, 3.0);
+        if let TransformFunction::Span { direction, .. } = &mut cmd.function {
+            *direction = SplitDirection::Rows;
+        }
+
+        run(
+            &cmd,
+            &mut cache,
+            ImageSize {
+                width: 60,
+                height: 100,
+            },
+        );
+
+        assert_eq!(
+            boxes_of(&cache, CLASS_OUT),
+            vec![([17, 17, 32, 82], 16 * 66)]
+        );
+    }
+
+    #[test]
+    fn span_between_upright_objects_stays_untilted_whatever_the_band_row_shape() {
+        // The band row falls 1 px every 10 (its outline: smears, weaker
+        // lanes), the ladders stand upright: the long edges go square to
+        // the ladders, not along the outline.
+        let labels = labels_of(
+            100,
+            60,
+            &[
+                (1, &|x, y| {
+                    (30..=69).contains(&x) && (15 + (x - 30) / 10..=25 + (x - 30) / 10).contains(&y)
+                }),
+                (2, &|x, y| (10..=14).contains(&x) && (5..=55).contains(&y)),
+                (3, &|x, y| (85..=89).contains(&x) && (5..=55).contains(&y)),
+            ],
+        );
+        let mut cache = cache_of(&labels, 100);
+
+        run(
+            &span(SpanMissingSide::OwnEdge, 0.0, 0.0),
+            &mut cache,
+            BLOT_SIZE,
+        );
+
+        assert_eq!(
+            boxes_of(&cache, CLASS_OUT),
+            vec![([15, 15, 84, 28], 70 * 14)]
+        );
+    }
+
+    #[test]
+    fn span_follows_a_tilted_band_row_and_leaning_ladders() {
+        // Turned by ~11°: the band row falls 1 px every 5, the ladders lean
+        // 1 px left every 5 down.
+        let band_top = |x: usize| (40.0 + 0.2 * (x as f64 - 50.0)).round() as usize;
+        let left_edge = |y: usize| (30.0 - 0.2 * (y as f64 - 60.0)).round() as usize;
+        let right_edge = |y: usize| (170.0 - 0.2 * (y as f64 - 60.0)).round() as usize;
+        let labels = labels_of(
+            200,
+            120,
+            &[
+                (1, &|x, y| {
+                    (50..=150).contains(&x) && (band_top(x)..=band_top(x) + 11).contains(&y)
+                }),
+                (2, &|x, y| {
+                    (10..=110).contains(&y) && (left_edge(y) - 6..=left_edge(y)).contains(&x)
+                }),
+                (3, &|x, y| {
+                    (10..=110).contains(&y) && (right_edge(y)..=right_edge(y) + 6).contains(&x)
+                }),
+            ],
+        );
+        let mut cache = cache_of(&labels, 200);
+
+        run(
+            &span(SpanMissingSide::OwnEdge, 0.0, 0.0),
+            &mut cache,
+            ImageSize {
+                width: 200,
+                height: 120,
+            },
+        );
+
+        let spans: Vec<&Object> = cache
+            .object_cache
+            .values()
+            .filter(|o| o.is_of(&CLASS_OUT, Scope::Global))
+            .collect();
+        assert_eq!(spans.len(), 1);
+        let area = spans[0];
+        let mut rows: std::collections::BTreeMap<usize, (usize, usize)> = Default::default();
+        let mut tops: std::collections::BTreeMap<usize, usize> = Default::default();
+        for y in 0..120 {
+            for x in 0..200 {
+                if !area.is_part_of(x as u32, y as u32) {
+                    continue;
+                }
+                assert_ne!(labels[y * 200 + x], 2, "({x}, {y}) is on the left ladder");
+                assert_ne!(labels[y * 200 + x], 3, "({x}, {y}) is on the right ladder");
+                let row = rows.entry(y).or_insert((x, x));
+                *row = (row.0.min(x), row.1.max(x));
+                tops.entry(x).or_insert(y);
+            }
+        }
+        for (i, label) in labels.iter().enumerate() {
+            if *label == 1 {
+                assert!(
+                    area.is_part_of((i % 200) as u32, (i / 200) as u32),
+                    "the band row stays inside"
+                );
+            }
+        }
+        // The long edges follow the band row's slope.
+        for x in 50..=150 {
+            let top = tops[&x] as i64;
+            assert!(
+                (top - band_top(x) as i64).abs() <= 1,
+                "column {x}: top {top}, band {}",
+                band_top(x)
+            );
+        }
+        // Right after the left ladder where the strip meets it, right before
+        // the right one.
+        let (left, _) = rows[&41];
+        assert!(
+            (left as i64 - (left_edge(41) + 1) as i64).abs() <= 1,
+            "left {left}"
+        );
+        let (_, right) = rows[&69];
+        assert!(
+            (right as i64 - (right_edge(69) - 1) as i64).abs() <= 1,
+            "right {right}"
         );
     }
 

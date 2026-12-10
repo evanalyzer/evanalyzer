@@ -123,7 +123,9 @@ pub use self::object::skeletonize_objects::SkeletonizeObjects;
 pub(crate) use self::object::tile_merge::{Connectivity, TileMerge, touches_tile_edge};
 pub use self::object::trace_filaments::TraceFilaments;
 pub use self::object::transform_objects::TransformObjects;
-pub use self::object::transform_objects::{SplitCount, SplitDirection, TransformFunction};
+pub use self::object::transform_objects::{
+    SpanMissingSide, SplitCount, SplitDirection, SplitPlacement, TransformFunction,
+};
 pub use self::object::voronoi::Voronoi;
 pub use self::script::script_executor::{
     Script, apply_command_param, command_parameters, declared_script_params, script_syntax_error,
