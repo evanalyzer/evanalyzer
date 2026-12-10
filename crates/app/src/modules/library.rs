@@ -481,6 +481,7 @@ mod tests {
             image_source: Default::default(),
             enabled: true,
             steps: vec![uses(1, "SMOOTH")],
+            sections: Vec::new(),
         });
         project
     }

@@ -553,6 +553,7 @@ mod tests {
             image_source: evanalyzer_cfg::core_types::ImageAddress::Channel(0),
             enabled: true,
             steps: vec![pearson(""), pearson("coloc_01")],
+            sections: Vec::new(),
         });
         project.modules.push(ModuleDefinition {
             key: "COLOC".into(),
@@ -763,6 +764,7 @@ mod tests {
                 },
             ],
             description: None,
+            sections: Vec::new(),
         }
     }
 

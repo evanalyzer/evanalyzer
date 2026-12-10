@@ -301,6 +301,7 @@ mod tests {
                     ..Default::default()
                 })),
             }],
+            sections: Vec::new(),
         });
         let mut raw = serde_json::to_value(&project).unwrap();
         raw["schemaVersion"] = serde_json::json!(3);

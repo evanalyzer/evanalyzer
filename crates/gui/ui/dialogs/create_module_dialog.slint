@@ -8,6 +8,7 @@ import { ScrollView, TextEdit } from "std-widgets.slint";
 import { LineEdit, ComboBox } from "../ink/std_compat.slint";
 import { InkSettingsCard, InkSettingRow, InkSettingBlock, InkTab } from "../ink/ink.slint";
 import { Ink } from "../ink/palette.slint";
+import { StepRangePicker } from "step_range.slint";
 
 // "Create module": turns consecutive steps of a pipeline into a module.
 // The host fills the class list with suggested roles (see
@@ -15,27 +16,6 @@ import { Ink } from "../ink/palette.slint";
 // changes.
 
 // -- Global state --------------------------------------------
-component RangeRow inherits HorizontalLayout {
-    in property <string> label;
-    in property <[string]> model;
-    in property <int> current;
-    callback picked(int);
-
-    spacing: 8px;
-    InkLabel {
-        text: root.label;
-    }
-
-    ComboBox {
-        horizontal-stretch: 1;
-        model: root.model;
-        current-index: root.current;
-        selected(v) => {
-            root.picked(self.current-index);
-        }
-    }
-}
-
 // -- Dialog component -----------------------------------------
 
 export component CreateModuleDialog inherits InkDialog {
@@ -68,24 +48,12 @@ export component CreateModuleDialog inherits InkDialog {
         }
     }
 
-    VerticalLayout {
-        spacing: 6px;
-        RangeRow {
-            label: "From";
-            model: CreateModuleState.step-names;
-            current: CreateModuleState.from-step;
-            picked(i) => {
-                CreateModuleState.range-changed(i, CreateModuleState.to-step);
-            }
-        }
-
-        RangeRow {
-            label: "To";
-            model: CreateModuleState.step-names;
-            current: CreateModuleState.to-step;
-            picked(i) => {
-                CreateModuleState.range-changed(CreateModuleState.from-step, i);
-            }
+    StepRangePicker {
+        steps: CreateModuleState.step-names;
+        from: CreateModuleState.from-step;
+        to: CreateModuleState.to-step;
+        changed(from, to) => {
+            CreateModuleState.range-changed(from, to);
         }
     }
 

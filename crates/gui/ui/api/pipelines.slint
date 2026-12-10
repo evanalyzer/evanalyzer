@@ -227,6 +227,18 @@ export struct PipelineCommand {
         // A Color Filter step: its range (min/max hue, saturation,
         // brightness) for the colour range editor; empty for other steps.
         hsv: [float],
+        // The pipeline section it's in (index), -1 for none - only the
+        // pipeline's own steps have sections. Its first step carries the
+        // header (`section-first`); folded, only the header shows.
+        section: int,
+        section-first: bool,
+        section-last: bool,
+        section-title: string,
+        section-note: string,
+        // How many steps the section has, and how many are on.
+        section-count: int,
+        section-enabled: int,
+        section-folded: bool,
     }
 
 export struct Pipeline {
@@ -447,7 +459,20 @@ export global PipelinesPanelState {
         callback remove-step(int);
         callback duplicate-step(int);
         // Moves the step at this index by -1 (up) or +1 (down).
-        callback move-step(int, int);
+        // Moves step (index) up (-1) or down (+1); its index afterwards.
+        callback move-step(int, int) -> int;
+        // The pipeline's sections, by index: fold / unfold one (only how
+        // the list shows it), switch all its steps on or off, edit its
+        // title, note and steps, remove it (the steps stay), move it with
+        // its steps (-1 up, +1 down), make its steps a module.
+        callback toggle-section-fold(int);
+        callback toggle-section-enabled(int);
+        callback edit-section(int);
+        callback ungroup-section(int);
+        callback move-section(int, int);
+        callback section-create-module(int);
+        // Opens "Group into section" starting at this step (its index).
+        callback group-into-section(int);
         /// Opens "Create module" starting at this step (its index).
         callback create-module(int);
         /// The module opened in the panel (its steps are shown), or

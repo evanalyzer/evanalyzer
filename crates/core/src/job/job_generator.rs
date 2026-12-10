@@ -959,6 +959,7 @@ mod tests {
             image_source: ImageAddress::Channel(0),
             enabled,
             steps,
+            sections: Vec::new(),
         }
     }
 

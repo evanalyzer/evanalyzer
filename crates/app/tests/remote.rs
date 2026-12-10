@@ -322,6 +322,7 @@ fn remote_preview_returns_its_measurements_too() {
             enabled: true,
             content: StepContent::Command(pearson),
         }],
+        sections: Vec::new(),
     });
     let job = remote
         .start_preview(PreviewRequest {

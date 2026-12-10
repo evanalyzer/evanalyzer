@@ -502,6 +502,7 @@ mod tests {
                     ),
                 },
             ],
+            sections: Vec::new(),
         }];
         // Runs after the analysis, into its results folder.
         settings.exports = serde_json::from_value(serde_json::json!([
@@ -806,6 +807,7 @@ mod tests {
                         PipelineCommand::ExtractObjects(ExtractObjectsSettings::default()),
                     ),
                 ],
+                sections: Vec::new(),
             }],
             ..Default::default()
         };

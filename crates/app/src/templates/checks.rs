@@ -97,6 +97,7 @@ pub fn check_module_template(
         image_source: ImageAddress::Channel(0),
         enabled: true,
         steps: vec![uses(1, &key), uses(2, &key), uses(3, &wrapper)],
+        sections: Vec::new(),
     });
     check_usable(project.settings, image, backend)
 }

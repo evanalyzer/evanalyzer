@@ -1,0 +1,106 @@
+// Copyright 2026 Joachim Danmayr.
+// Licensed under the PolyForm Noncommercial License 1.0.0.
+
+import { Places } from "../api/layout.slint";
+import { InkTextField, InkButton, InkButtonKind, InkDialog, InkDialogFooter, InkHint, InkLabel } from "../ink/ink.slint";
+import { SectionEditState } from "../api/pipeline_sections.slint";
+import { StepRangePicker } from "step_range.slint";
+import { Ink } from "../ink/palette.slint";
+
+// "Group into section" / "Edit section": a title over consecutive steps
+// of a pipeline, a note for readers. Only for reading the pipeline - a run
+// doesn't see sections.
+export component SectionEditDialog inherits InkDialog {
+    // Next to the steps panel.
+    anchor-x: Places.beside-left;
+    title: SectionEditState.section >= 0 ? "Edit section" : "Group into section";
+    card-width: 440px;
+    close-on-backdrop: true;
+    close => {
+        SectionEditState.cancel();
+    }
+
+    InkHint {
+        text: "A title over steps that belong together, so the pipeline reads in parts. The steps run as before.";
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+        InkLabel {
+            text: "Title";
+        }
+
+        InkTextField {
+            horizontal-stretch: 1;
+            label: "Title of the section";
+            value: SectionEditState.title;
+            placeholder: "e.g. Ladder image";
+            autofocus: true;
+            init => {
+                self.select-all();
+            }
+            edited(t) => {
+                SectionEditState.title = t;
+            }
+            accepted(t) => {
+                SectionEditState.title = t;
+                SectionEditState.confirm();
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+        InkLabel {
+            text: "Note";
+        }
+
+        InkTextField {
+            horizontal-stretch: 1;
+            label: "Note for readers";
+            value: SectionEditState.note;
+            placeholder: "What these steps make (optional)";
+            edited(t) => {
+                SectionEditState.note = t;
+            }
+            accepted(t) => {
+                SectionEditState.note = t;
+                SectionEditState.confirm();
+            }
+        }
+    }
+
+    StepRangePicker {
+        steps: SectionEditState.step-names;
+        from: SectionEditState.from-step;
+        to: SectionEditState.to-step;
+        changed(from, to) => {
+            SectionEditState.from-step = from;
+            SectionEditState.to-step = to;
+        }
+    }
+
+    if SectionEditState.error != "": Text {
+        text: SectionEditState.error;
+        font-size: Ink.fs-body;
+        color: Ink.err;
+        wrap: word-wrap;
+    }
+
+    InkDialogFooter {
+        InkButton {
+            text: "Cancel";
+            clicked => {
+                SectionEditState.cancel();
+            }
+        }
+
+        InkButton {
+            kind: InkButtonKind.primary;
+            text: SectionEditState.section >= 0 ? "Save" : "Group";
+            clicked => {
+                SectionEditState.confirm();
+            }
+        }
+    }
+}

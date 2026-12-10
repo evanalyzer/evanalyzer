@@ -73,6 +73,8 @@ import { CommandSelectionDialog } from "dialogs/command_selection_dialog.slint";
 import { PipelineEditDialog, PipelineDeleteConfirmDialog } from "dialogs/pipeline_edit_dialog.slint";
 import { ModuleUpdateDialog, ModuleSettingsDialog } from "dialogs/create_module_dialog.slint";
 import { CreateModuleDialog, ExposeChoiceDialog, InPlaceCopyDialog } from "dialogs/create_module_dialog.slint";
+import { SectionEditDialog } from "dialogs/section_dialog.slint";
+import { SectionEditState } from "api/pipeline_sections.slint";
 import { TemplateMetaDialog } from "dialogs/template_meta_dialog.slint";
 import { ProjectTemplateDialog } from "dialogs/project_template_dialog.slint";
 import { StepSettingsDialog } from "editor/pipelines_panel.slint";
@@ -148,6 +150,7 @@ export {
     ModuleClassRow,
     ExposeChoiceState,
     InPlaceCopyState,
+    SectionEditState,
     ModuleUpdateState,
     ModuleSettingsState,
     ModuleParamRow,
@@ -411,6 +414,10 @@ export component AppWindow inherits Window {
                     height: 100%;
                 }
                 if (GlobalAppState.active_dialog == DialogType.in-place-copy): InPlaceCopyDialog {
+                    width: 100%;
+                    height: 100%;
+                }
+                if (GlobalAppState.active_dialog == DialogType.section-edit): SectionEditDialog {
                     width: 100%;
                     height: 100%;
                 }

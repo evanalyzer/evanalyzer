@@ -382,6 +382,7 @@ mod home_tests {
                 enabled: true,
                 steps: steps(model),
                 description: None,
+                sections: Vec::new(),
             });
             project
         };

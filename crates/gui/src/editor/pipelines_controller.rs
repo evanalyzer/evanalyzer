@@ -20,7 +20,8 @@ use crate::{
     InPlaceCopyState, LeafParam, ModelFileCard, ModuleBindingRow, ModuleClassRow,
     ModuleClassesState, ModuleParamRow, ModuleSettingsState, ModuleUpdateState, ParamType,
     Pipeline, PipelineCommand as SlintPipelineCommand, PipelineStatus, PipelinesPanelState,
-    ProblemItem, RunAnalysisState, SectionView, StepCategory, TunedSetting, UiState, WarningState,
+    ProblemItem, RunAnalysisState, SectionEditState, SectionView, StepCategory, TunedSetting,
+    UiState, WarningState,
 };
 use crate::{PipelineDeleteConfirmState, PipelineEditState, PipelineRunningState, PreviewRunState};
 use crate::{ResultItemData, ResultsListState};
@@ -157,6 +158,10 @@ pub struct PipelinesController {
     /// The open sections of module cards: (pipeline, step id, section).
     /// The others show their values on one line.
     open_sections: Mutex<std::collections::HashSet<(u32, String, String)>>,
+
+    /// The folded pipeline sections: (pipeline, the section's first step).
+    /// Only how the list is shown - not saved.
+    folded_sections: Mutex<std::collections::HashSet<(u32, StepId)>>,
 }
 
 /// One level of [`PipelinesController::open_module`].
@@ -199,6 +204,7 @@ impl PipelinesController {
             last_problems: Mutex::new(Vec::new()),
             debug_mode: std::sync::atomic::AtomicBool::new(false),
             open_sections: Mutex::new(std::collections::HashSet::new()),
+            folded_sections: Mutex::new(std::collections::HashSet::new()),
         }
     }
 
@@ -1026,6 +1032,9 @@ impl PipelinesController {
                             let idx = step_idx as usize;
                             if idx < pipeline.steps.len() {
                                 let removed = pipeline.steps.remove(idx);
+                                // Out of its section (the last step takes the
+                                // section along).
+                                evanalyzer_app::project::sections::tidy(pipeline);
                                 // Its number may be given to the next new step
                                 // (the highest + 1) - the breakpoint must not move
                                 // there.
@@ -1083,6 +1092,8 @@ impl PipelinesController {
                                 }
                                 steps.insert(idx + 1, cloned);
                                 evanalyzer_app::project::utils::assign_step_ids(steps);
+                                // The copy is in the original's section.
+                                manager.place_new_steps(&mut project, pipeline_id, idx + 1, 1);
                             }
                         }
                     }
@@ -1096,25 +1107,52 @@ impl PipelinesController {
             ui.global::<PipelinesPanelState>()
                 .on_move_step(move |step_idx, delta| {
                     let Some(ui) = manager.ui.upgrade() else {
-                        return;
+                        return step_idx;
                     };
                     let pipeline_id =
                         ui.global::<PipelinesPanelState>().get_active_pipeline_id() as u32;
-                    if manager.viewing(pipeline_id) {
-                        return;
+                    if manager.viewing(pipeline_id) || step_idx < 0 {
+                        return step_idx;
                     }
+                    // Where the step is now: a step at a section's edge
+                    // leaves or joins it in place; the only step of a
+                    // section moves past a whole section.
                     let moved = {
                         let mut project = manager.app_state.get_project_write();
-                        manager
-                            .shown_steps_mut(&mut project, pipeline_id)
-                            .is_some_and(|steps| move_step(steps, step_idx, delta))
+                        if manager.open_module_key(pipeline_id).is_none() {
+                            project
+                                .pipelines
+                                .iter_mut()
+                                .find(|p| p.id.0 == pipeline_id)
+                                .and_then(|pipeline| {
+                                    let id = pipeline.steps.get(step_idx as usize)?.id;
+                                    evanalyzer_app::project::sections::move_step(
+                                        pipeline,
+                                        step_idx as usize,
+                                        delta,
+                                    )
+                                    .then(|| {
+                                        pipeline.steps.iter().position(|s| s.id == id).unwrap_or(0)
+                                            as i32
+                                    })
+                                })
+                        } else {
+                            manager
+                                .shown_steps_mut(&mut project, pipeline_id)
+                                .is_some_and(|steps| move_step(steps, step_idx, delta))
+                                .then_some(step_idx + delta)
+                        }
                     };
-                    if moved {
-                        manager.pipeline_settings_changed();
-                        manager.sync_steps_of_selected_pipeline_to_slint(
-                            PipelineId(pipeline_id),
-                            false,
-                        );
+                    match moved {
+                        Some(now) => {
+                            manager.pipeline_settings_changed();
+                            manager.sync_steps_of_selected_pipeline_to_slint(
+                                PipelineId(pipeline_id),
+                                false,
+                            );
+                            now
+                        }
+                        None => step_idx,
                     }
                 });
 
@@ -2248,6 +2286,8 @@ impl PipelinesController {
                         .set_active_dialog(DialogType::None);
                 }
             });
+
+            self.register_section_callbacks(&ui);
 
             // Picker: "Remove from project" on an unused module.
             let manager = self.clone();
@@ -3701,6 +3741,257 @@ impl PipelinesController {
     }
 
     /// The key of the module shown in pipeline `pipeline_id`'s panel, if any.
+    /// The pipeline sections' callbacks: fold, the eye, the ⋯ menu and
+    /// the "Group into section" / "Edit section" dialog.
+    fn register_section_callbacks(self: &Arc<Self>, ui: &AppWindow) {
+        use evanalyzer_app::project::sections;
+        let panel = ui.global::<PipelinesPanelState>();
+
+        // Fold / unfold: only how the list shows it.
+        let manager = self.clone();
+        panel.on_toggle_section_fold(move |n| {
+            let Some(pipeline_id) = manager.sections_pipeline() else {
+                return;
+            };
+            let first = {
+                let project = manager.app_state.get_project();
+                project
+                    .pipelines
+                    .iter()
+                    .find(|p| p.id.0 == pipeline_id)
+                    .and_then(|p| p.sections.get(n as usize))
+                    .and_then(|s| s.steps.first().copied())
+            };
+            if let Some(first) = first {
+                let mut folded = manager.folded_sections.lock().expect("Poisoned");
+                if !folded.remove(&(pipeline_id, first)) {
+                    folded.insert((pipeline_id, first));
+                }
+            }
+            manager.sync_steps_of_selected_pipeline_to_slint(PipelineId(pipeline_id), false);
+        });
+
+        // The eye: any step on - all off; else all on.
+        let manager = self.clone();
+        panel.on_toggle_section_enabled(move |n| {
+            manager.edit_sections(|pipeline| {
+                let any_on = pipeline.sections.get(n as usize).is_some_and(|s| {
+                    pipeline
+                        .steps
+                        .iter()
+                        .any(|step| step.enabled && s.steps.contains(&step.id))
+                });
+                sections::set_enabled(pipeline, n as usize, !any_on)
+            });
+        });
+
+        let manager = self.clone();
+        panel.on_ungroup_section(move |n| {
+            manager.edit_sections(|pipeline| sections::ungroup(pipeline, n as usize));
+        });
+
+        let manager = self.clone();
+        panel.on_move_section(move |n, delta| {
+            manager.edit_sections(|pipeline| sections::move_section(pipeline, n as usize, delta));
+        });
+
+        // Its steps a module: "Create module" with their range.
+        let manager = self.clone();
+        panel.on_section_create_module(move |n| {
+            let Some(ui) = manager.ui.upgrade() else {
+                return;
+            };
+            let Some((from, to)) = manager.section_range(n) else {
+                return;
+            };
+            ui.global::<PipelinesPanelState>()
+                .invoke_create_module(from);
+            manager.refresh_module_plan(&ui, from, to);
+        });
+
+        let manager = self.clone();
+        panel.on_group_into_section(move |step_idx| {
+            manager.open_section_dialog(-1, step_idx, step_idx, "", "");
+        });
+
+        let manager = self.clone();
+        panel.on_edit_section(move |n| {
+            let Some((from, to)) = manager.section_range(n) else {
+                return;
+            };
+            let (title, note) = {
+                let project = manager.app_state.get_project();
+                let Some(pipeline_id) = manager.sections_pipeline() else {
+                    return;
+                };
+                project
+                    .pipelines
+                    .iter()
+                    .find(|p| p.id.0 == pipeline_id)
+                    .and_then(|p| p.sections.get(n as usize))
+                    .map(|s| (s.title.clone(), s.note.clone()))
+                    .unwrap_or_default()
+            };
+            manager.open_section_dialog(n, from, to, &title, &note);
+        });
+
+        // The dialog: a new section, or the edited one with its new
+        // title, note and steps.
+        let manager = self.clone();
+        ui.global::<SectionEditState>().on_confirm(move || {
+            let Some(ui) = manager.ui.upgrade() else {
+                return;
+            };
+            let state = ui.global::<SectionEditState>();
+            let Some(pipeline_id) = manager.sections_pipeline() else {
+                return;
+            };
+            let (from, to) = (state.get_from_step(), state.get_to_step());
+            if from < 0 || to < 0 {
+                return;
+            }
+            let result = {
+                let mut project = manager.app_state.get_project_write();
+                let Some(pipeline) = project.pipelines.iter_mut().find(|p| p.id.0 == pipeline_id)
+                else {
+                    return;
+                };
+                // On a copy: a refused change leaves it as it was.
+                let mut changed = pipeline.clone();
+                if state.get_section() >= 0 {
+                    sections::ungroup(&mut changed, state.get_section() as usize);
+                }
+                sections::group(
+                    &mut changed,
+                    from.min(to) as usize..=from.max(to) as usize,
+                    state.get_title().as_str(),
+                    state.get_note().as_str(),
+                )
+                .map(|_| *pipeline = changed)
+            };
+            match result {
+                Ok(()) => {
+                    ui.global::<GlobalAppState>()
+                        .set_active_dialog(DialogType::None);
+                    manager.pipeline_settings_changed();
+                    manager
+                        .sync_steps_of_selected_pipeline_to_slint(PipelineId(pipeline_id), false);
+                }
+                Err(e) => state.set_error(e.to_string().into()),
+            }
+        });
+
+        let manager = self.clone();
+        ui.global::<SectionEditState>().on_cancel(move || {
+            if let Some(ui) = manager.ui.upgrade() {
+                ui.global::<GlobalAppState>()
+                    .set_active_dialog(DialogType::None);
+            }
+        });
+    }
+
+    /// The shown pipeline, if its own steps are shown and can be changed:
+    /// only they have sections (not an opened module's, nor a viewed one).
+    fn sections_pipeline(&self) -> Option<u32> {
+        let ui = self.ui.upgrade()?;
+        let pipeline_id = ui.global::<PipelinesPanelState>().get_active_pipeline_id();
+        let pipeline_id = u32::try_from(pipeline_id).ok()?;
+        (!self.viewing(pipeline_id) && self.open_module_key(pipeline_id).is_none())
+            .then_some(pipeline_id)
+    }
+
+    /// Changes the shown pipeline's sections with `edit`; when it says it
+    /// changed something, the project is marked changed and the list
+    /// filled again.
+    fn edit_sections(
+        self: &Arc<Self>,
+        edit: impl FnOnce(&mut evanalyzer_cfg::settings::pipeline_settings::PipelineSettings) -> bool,
+    ) {
+        let Some(pipeline_id) = self.sections_pipeline() else {
+            return;
+        };
+        let changed = {
+            let mut project = self.app_state.get_project_write();
+            project
+                .pipelines
+                .iter_mut()
+                .find(|p| p.id.0 == pipeline_id)
+                .is_some_and(edit)
+        };
+        if changed {
+            self.pipeline_settings_changed();
+            self.sync_steps_of_selected_pipeline_to_slint(PipelineId(pipeline_id), false);
+        }
+    }
+
+    /// The positions of section `n`'s first and last step in the shown
+    /// pipeline.
+    fn section_range(&self, n: i32) -> Option<(i32, i32)> {
+        let pipeline_id = self.sections_pipeline()?;
+        let project = self.app_state.get_project();
+        let pipeline = project.pipelines.iter().find(|p| p.id.0 == pipeline_id)?;
+        let span = evanalyzer_app::project::sections::span(pipeline, usize::try_from(n).ok()?)?;
+        Some((*span.start() as i32, *span.end() as i32))
+    }
+
+    /// Opens "Group into section" (`section` -1) or "Edit section" over
+    /// steps `from`..=`to` of the shown pipeline.
+    fn open_section_dialog(
+        self: &Arc<Self>,
+        section: i32,
+        from: i32,
+        to: i32,
+        title: &str,
+        note: &str,
+    ) {
+        let Some(ui) = self.ui.upgrade() else {
+            return;
+        };
+        let Some(pipeline_id) = self.sections_pipeline() else {
+            return;
+        };
+        let names: Vec<SharedString> = {
+            let project = self.app_state.get_project();
+            let Some(pipeline) = project.pipelines.iter().find(|p| p.id.0 == pipeline_id) else {
+                return;
+            };
+            // As the cards show them: by their ids.
+            pipeline
+                .steps
+                .iter()
+                .map(|step| step_ref(&project, step).into())
+                .collect()
+        };
+        let state = ui.global::<SectionEditState>();
+        state.set_section(section);
+        state.set_step_names(ModelRc::new(VecModel::from(names)));
+        state.set_from_step(from);
+        state.set_to_step(to);
+        state.set_title(title.into());
+        state.set_note(note.into());
+        state.set_error("".into());
+        ui.global::<GlobalAppState>()
+            .set_active_dialog(DialogType::SectionEdit);
+    }
+
+    /// Steps `count` just inserted at `index` of the shown steps join the
+    /// section of the step before them - only the pipeline's own steps have
+    /// sections, an opened module's don't.
+    fn place_new_steps(
+        &self,
+        project: &mut ProjectSettings,
+        pipeline_id: u32,
+        index: usize,
+        count: usize,
+    ) {
+        if self.open_module_key(pipeline_id).is_some() {
+            return;
+        }
+        if let Some(pipeline) = project.pipelines.iter_mut().find(|p| p.id.0 == pipeline_id) {
+            evanalyzer_app::project::sections::place_new_steps(pipeline, index, count);
+        }
+    }
+
     fn open_module_key(&self, pipeline_id: u32) -> Option<String> {
         self.open_module_path(pipeline_id)
             .pop()
@@ -4678,6 +4969,7 @@ impl PipelinesController {
                 enabled: true,
                 steps: vec![],
                 description: None,
+                sections: Vec::new(),
             });
             move_pipeline_to(&mut project.pipelines, PipelineId(new_id), at);
             new_id
@@ -5124,7 +5416,7 @@ impl PipelinesController {
         manager.app_state.begin_undo_step();
         let placed = {
             let mut project = manager.app_state.get_project_write();
-            manager
+            let placed = manager
                 .shown_steps_mut(&mut project, pipeline_id)
                 .map(|steps| {
                     let insert_at = if after_idx < 0 {
@@ -5135,7 +5427,11 @@ impl PipelinesController {
                     steps.splice(insert_at..insert_at, new_steps);
                     evanalyzer_app::project::utils::assign_step_ids(steps);
                     (insert_at, steps.len())
-                })
+                });
+            if let Some((insert_at, _)) = placed {
+                manager.place_new_steps(&mut project, pipeline_id, insert_at, count);
+            }
+            placed
         };
         // A module added as its steps: expanded in its place, in the
         // same undo step (the picker's "Add its steps").
@@ -5445,6 +5741,47 @@ impl PipelinesController {
             options
         };
 
+        // Where each step is among the pipeline's sections - only the
+        // pipeline's own steps have sections (not an opened module's, nor
+        // a view from a step inside one).
+        let section_rows: Vec<Option<SectionRow>> =
+            if open_module.is_none() && viewed_steps.is_none() {
+                let project = self.app_state.get_project();
+                let folded = self.folded_sections.lock().expect("Poisoned");
+                project
+                    .pipelines
+                    .iter()
+                    .find(|p| p.id == pipeline_id)
+                    .map(|pipeline| {
+                        let places = evanalyzer_app::project::sections::step_sections(pipeline);
+                        places
+                            .iter()
+                            .enumerate()
+                            .map(|(i, place)| {
+                                let place = (*place)?;
+                                let section = &pipeline.sections[place.section];
+                                let first_id = *section.steps.first()?;
+                                Some(SectionRow {
+                                    index: place.section as i32,
+                                    first: place.first,
+                                    last: places
+                                        .get(i + 1)
+                                        .copied()
+                                        .flatten()
+                                        .is_none_or(|next| next.section != place.section),
+                                    title: section.title.clone(),
+                                    note: section.note.clone(),
+                                    count: place.count as i32,
+                                    enabled: place.enabled as i32,
+                                    folded: folded.contains(&(pipeline_id.0, first_id)),
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
         let (
             pipeline_name,
             pipeline_image_source,
@@ -6046,6 +6383,7 @@ impl PipelinesController {
                                 d.problems.into_iter().map(problem_item).collect::<Vec<_>>(),
                             )),
                             model_problem: model_file_card_problem(model_card.as_ref()),
+                            ..section_fields(section_rows.get(d.idx as usize).cloned().flatten())
                         }
                     })
                     .collect();
@@ -7603,6 +7941,42 @@ fn show_in_place_failure(ui: &AppWindow, error: &evanalyzer_cfg::core_types::Int
 }
 
 /// A pipeline's image source kind for its label in the pipelines list.
+/// Where a shown step is among the pipeline's sections.
+#[derive(Debug, Clone, PartialEq)]
+struct SectionRow {
+    index: i32,
+    /// The section's first step: its header goes above it.
+    first: bool,
+    last: bool,
+    title: String,
+    note: String,
+    count: i32,
+    enabled: i32,
+    folded: bool,
+}
+
+/// The section fields of a shown step (`section` -1 for none); the others
+/// at their defaults.
+fn section_fields(row: Option<SectionRow>) -> SlintPipelineCommand {
+    match row {
+        Some(row) => SlintPipelineCommand {
+            section: row.index,
+            section_first: row.first,
+            section_last: row.last,
+            section_title: row.title.into(),
+            section_note: row.note.into(),
+            section_count: row.count,
+            section_enabled: row.enabled,
+            section_folded: row.folded,
+            ..Default::default()
+        },
+        None => SlintPipelineCommand {
+            section: -1,
+            ..Default::default()
+        },
+    }
+}
+
 fn source_kind(source: &ImageAddress) -> &'static str {
     match source {
         ImageAddress::Channel(_) => "channel",
@@ -7679,6 +8053,7 @@ mod pipeline_list_tests {
             enabled: true,
             steps: vec![],
             description: None,
+            sections: Vec::new(),
         }
     }
 
@@ -8320,6 +8695,7 @@ mod tests {
                         }),
                     ),
                 }],
+                sections: Vec::new(),
             });
         }
 
@@ -8371,6 +8747,7 @@ mod tests {
                         }),
                     ),
                 }],
+                sections: Vec::new(),
             });
         }
 
@@ -8714,6 +9091,7 @@ mod tests {
             image_source: ImageAddress::Channel(0),
             enabled: true,
             steps: vec![],
+            sections: Vec::new(),
         });
     }
 
@@ -8873,6 +9251,7 @@ mod tests {
             image_source: source,
             enabled: true,
             steps,
+            sections: Vec::new(),
         });
     }
 
@@ -9581,6 +9960,94 @@ mod tests {
         assert_eq!(panel.get_breakpoint_step_id(), first.step_id);
     }
 
+    /// "Group into section" makes a section over the chosen steps: its
+    /// first step carries the header, folded only the header shows; the
+    /// eye switches its steps, Alt ↓ at its edge takes a step out, and
+    /// ungrouped the steps stay.
+    #[test]
+    fn a_section_is_grouped_folded_switched_and_ungrouped_from_the_panel() {
+        let (ui, ui_state, _controller) = selected(vec![
+            step("Threshold"),
+            step("Colocalize Objects"),
+            step("Threshold"),
+            step("Colocalize Objects"),
+        ]);
+        let panel = ui.global::<PipelinesPanelState>();
+        let dialog = ui.global::<SectionEditState>();
+        let rows = || -> Vec<(i32, bool, bool)> {
+            drain_ui_queue();
+            panel
+                .get_active_commands()
+                .iter()
+                .map(|c| (c.section, c.section_first, c.section_folded))
+                .collect()
+        };
+
+        panel.invoke_group_into_section(1);
+        assert_eq!(active_dialog(&ui), DialogType::SectionEdit);
+        assert_eq!((dialog.get_from_step(), dialog.get_to_step()), (1, 1));
+        // A title is needed.
+        dialog.set_to_step(2);
+        dialog.invoke_confirm();
+        assert_ne!(dialog.get_error(), "");
+        dialog.set_title("Objects".into());
+        dialog.set_note("the blobs".into());
+        dialog.invoke_confirm();
+        assert_eq!(active_dialog(&ui), DialogType::None);
+        assert_eq!(
+            rows(),
+            [
+                (-1, false, false),
+                (0, true, false),
+                (0, false, false),
+                (-1, false, false)
+            ]
+        );
+        let header = panel.get_active_commands().row_data(1).unwrap();
+        assert_eq!(
+            (header.section_title.as_str(), header.section_note.as_str()),
+            ("Objects", "the blobs")
+        );
+        assert_eq!((header.section_count, header.section_enabled), (2, 2));
+
+        panel.invoke_toggle_section_fold(0);
+        assert!(rows()[1].2 && rows()[2].2, "folded");
+        panel.invoke_toggle_section_fold(0);
+        assert!(!rows()[1].2);
+
+        // The eye: all off, then all on again.
+        panel.invoke_toggle_section_enabled(0);
+        drain_ui_queue();
+        let enabled = |ui_state: &Arc<UiState>| -> Vec<bool> {
+            ui_state.get_project().pipelines[0]
+                .steps
+                .iter()
+                .map(|s| s.enabled)
+                .collect()
+        };
+        assert_eq!(enabled(&ui_state), [true, false, false, true]);
+        panel.invoke_toggle_section_enabled(0);
+        drain_ui_queue();
+        assert_eq!(enabled(&ui_state), [true; 4]);
+
+        // Its last step down: out of the section, in place.
+        assert_eq!(panel.invoke_move_step(2, 1), 2);
+        assert_eq!(rows()[2].0, -1);
+
+        // Edit: the title and the steps.
+        panel.invoke_edit_section(0);
+        assert_eq!(dialog.get_title(), "Objects");
+        dialog.set_title("All".into());
+        dialog.set_from_step(0);
+        dialog.set_to_step(3);
+        dialog.invoke_confirm();
+        assert_eq!(rows().iter().filter(|r| r.0 == 0).count(), 4);
+
+        panel.invoke_ungroup_section(0);
+        assert!(rows().iter().all(|r| r.0 == -1));
+        assert_eq!(ui_state.get_project().pipelines[0].steps.len(), 4);
+    }
+
     #[test]
     fn removing_the_breakpoints_step_clears_the_breakpoint() {
         let (ui, ui_state, controller) =
@@ -10036,6 +10503,42 @@ mod tests {
         (0..model.row_count())
             .map(|i| model.row_data(i).unwrap().name.to_string())
             .collect()
+    }
+
+    /// Ctrl+G opens "Group into section", Ctrl+Shift+G "Create module" -
+    /// both starting at the selected step.
+    #[test]
+    fn ctrl_g_groups_into_a_section_and_ctrl_shift_g_creates_a_module() {
+        use slint::platform::{Key, WindowEvent};
+        let (ui, _ui_state, _controller) =
+            selected(vec![step("Threshold"), step("Colocalize Objects")]);
+        ui.global::<crate::LayoutState>()
+            .set_mode(crate::WorkspaceMode::Pipelines);
+        ui.global::<PipelinesPanelState>().set_selected_step_id(1);
+        let press = |keys: &[slint::SharedString]| {
+            for key in keys {
+                ui.window()
+                    .dispatch_event(WindowEvent::KeyPressed { text: key.clone() });
+            }
+            for key in keys.iter().rev() {
+                ui.window()
+                    .dispatch_event(WindowEvent::KeyReleased { text: key.clone() });
+            }
+            drain_ui_queue();
+        };
+        let control: slint::SharedString = Key::Control.into();
+        let shift: slint::SharedString = Key::Shift.into();
+
+        press(&[control.clone(), shift, "G".into()]);
+        assert_eq!(active_dialog(&ui), DialogType::CreateModule);
+        let dialog = ui.global::<CreateModuleState>();
+        assert_eq!((dialog.get_from_step(), dialog.get_to_step()), (1, 1));
+        dialog.invoke_cancel();
+
+        press(&[control, "g".into()]);
+        assert_eq!(active_dialog(&ui), DialogType::SectionEdit);
+        let dialog = ui.global::<SectionEditState>();
+        assert_eq!((dialog.get_from_step(), dialog.get_to_step()), (1, 1));
     }
 
     /// A number with − / + (a spinner setting): + steps it up by its step,
@@ -13013,6 +13516,7 @@ mod tests {
                 enabled: true,
                 steps: vec![],
                 description: None,
+                sections: Vec::new(),
             });
             id
         };
@@ -14515,6 +15019,7 @@ mod breakpoint_path_tests {
             image_source: evanalyzer_cfg::core_types::ImageAddress::Channel(0),
             enabled: true,
             steps: vec![blur(1), module(3, "SMOOTH")],
+            sections: Vec::new(),
         });
         let mut definition = ModuleDefinition {
             key: "SMOOTH".into(),

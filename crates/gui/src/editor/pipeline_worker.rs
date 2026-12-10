@@ -1039,6 +1039,7 @@ mod tests {
                 enabled: true,
                 content: StepContent::Command(texture),
             }],
+            sections: Vec::new(),
         };
         f.worker
             .app_state
@@ -1177,6 +1178,7 @@ mod tests {
                 image_source: evanalyzer_cfg::core_types::ImageAddress::Channel(9),
                 enabled: true,
                 steps: vec![],
+                sections: Vec::new(),
             },
         );
         f.worker.run_task(task);

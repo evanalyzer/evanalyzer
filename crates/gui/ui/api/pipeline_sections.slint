@@ -1,0 +1,23 @@
+// Copyright 2026 Joachim Danmayr.
+// Licensed under the PolyForm Noncommercial License 1.0.0.
+
+// api/pipeline_sections.slint — the Rust interface of
+// dialogs/section_dialog.slint: the state Rust sets, the callbacks it
+// answers.
+
+/// "Group into section" / "Edit section": a pipeline section's title, note
+/// and steps.
+export global SectionEditState {
+    /// The section edited (its index), -1 for a new one.
+    in property <int> section: -1;
+    /// "1 · Threshold", "2 · Extract Objects", ... - for the range pickers.
+    in property <[string]> step-names: [];
+    in-out property <int> from-step: 0;
+    in-out property <int> to-step: 0;
+    in-out property <string> title: "";
+    in-out property <string> note: "";
+    /// Why the section can't be made, or empty.
+    in property <string> error: "";
+    callback confirm();
+    callback cancel();
+}

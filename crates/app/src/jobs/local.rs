@@ -158,6 +158,7 @@ mod tests {
                 enabled: true,
                 content: StepContent::Command(pearson),
             }],
+            sections: Vec::new(),
         });
 
         let job = start_preview(PreviewRequest {

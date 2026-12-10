@@ -314,6 +314,7 @@ mod tests {
                 ),
             }],
             description: None,
+            sections: Vec::new(),
         });
 
         let dir = tempfile::tempdir().unwrap();
@@ -356,6 +357,7 @@ mod tests {
                 ),
             }],
             description: None,
+            sections: Vec::new(),
         });
 
         let dir = tempfile::tempdir().unwrap();
@@ -434,6 +436,7 @@ mod tests {
                 },
             ],
             description: None,
+            sections: Vec::new(),
         });
 
         let dir = tempfile::tempdir().unwrap();

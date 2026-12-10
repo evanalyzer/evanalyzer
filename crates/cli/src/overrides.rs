@@ -270,6 +270,7 @@ mod tests {
             image_source: ImageAddress::Channel(0),
             enabled: true,
             steps,
+            sections: Vec::new(),
         }
     }
 

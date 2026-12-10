@@ -77,6 +77,26 @@ pub struct PipelineSettings {
 
     /// The steps which are execute in the given order when the pipeline runs
     pub steps: Vec<PipelineStepSettings>,
+
+    /// Titled runs of the steps, for reading the pipeline: "Ladder image"
+    /// over steps 5-10. A run doesn't see them. Not written when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sections: Vec<PipelineSection>,
+}
+
+/// A titled run of a pipeline's steps (see `PipelineSettings::sections`).
+/// Its steps follow each other in the pipeline; a step is in one section
+/// at most.
+#[derive(Serialize, Deserialize, Debug, Clone, JsonSchema, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PipelineSection {
+    /// What the steps make, e.g. "Ladder image".
+    pub title: String,
+    /// What a reader should know about them; empty for none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    /// Its steps, by id.
+    pub steps: Vec<StepId>,
 }
 
 #[cfg(test)]

@@ -129,6 +129,7 @@ mod tests {
             image_source: ImageAddress::Scratchpad,
             enabled: true,
             steps: vec![],
+            sections: Vec::new(),
         }
     }
 

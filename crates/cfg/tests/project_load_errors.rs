@@ -37,6 +37,7 @@ fn pipeline(id: u32, name: &str, steps: Vec<PipelineStepSettings>) -> PipelineSe
         image_source: ImageAddress::Channel(0),
         enabled: true,
         steps,
+        sections: Vec::new(),
     }
 }
 

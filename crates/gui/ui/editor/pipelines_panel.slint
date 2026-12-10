@@ -2071,6 +2071,180 @@ component StepValues inherits Text {
     overflow: elide;
 }
 
+// A pipeline section's header, above its first step (`step`): the caret
+// folds it, the title and note say what the steps make, the count how many
+// there are (and how many are on); ⋯ on hover, the eye (all its steps on
+// or off) always and last - every list's rule.
+component PipelineSectionHead inherits Rectangle {
+    in property <PipelineCommand> step;
+    property <bool> editable: !PipelinesPanelState.steps-read-only;
+    property <bool> all-on: step.section-enabled == step.section-count;
+    property <bool> controls-shown: head-ta.has-hover;
+
+    height: col.preferred-height;
+    accessible-role: groupbox;
+    accessible-label: "Section " + step.section-title;
+
+    head-ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            PipelinesPanelState.toggle-section-fold(step.section);
+        }
+
+        col := VerticalLayout {
+            padding-top: 6px;
+            padding-bottom: 2px;
+            spacing: 0px;
+
+            HorizontalLayout {
+                height: 26px;
+                spacing: 6px;
+                padding-left: 9px;
+                padding-right: 4px;
+
+                VerticalLayout {
+                    alignment: center;
+                    InkCaret {
+                        dir: step.section-folded ? InkCaretDir.right : InkCaretDir.down;
+                    }
+                }
+
+                Text {
+                    horizontal-stretch: 1;
+                    text: step.section-title;
+                    font-size: Ink.fs-body;
+                    font-weight: 600;
+                    color: Ink.text;
+                    opacity: step.section-enabled > 0 ? 1.0 : 0.5;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+
+                Text {
+                    text: root.all-on || step.section-enabled == 0
+                        ? (step.section-count == 1 ? "1 step" : "\{step.section-count} steps")
+                        : "\{step.section-enabled} of \{step.section-count} on";
+                    font-size: Ink.fs-caption;
+                    color: Ink.text-faint;
+                    vertical-alignment: center;
+                }
+
+                if root.controls-shown: InkIconButton {
+                    y: (parent.height - self.height) / 2;
+                    size: 22px;
+                    on-row: true;
+                    icon: InkIcons.more;
+                    label: "Section actions";
+                    clicked => {
+                        section-menu.show();
+                    }
+                }
+
+                Rectangle {
+                    width: 22px;
+                    opacity: root.all-on && !root.controls-shown ? 0.4 : 1.0;
+                    InkIconButton {
+                        y: (parent.height - self.height) / 2;
+                        size: 22px;
+                        on-row: true;
+                        icon: step.section-enabled > 0 ? InkIcons.visible : InkIcons.hidden;
+                        label: step.section-enabled > 0 ? "Switch the section's steps off" : "Switch the section's steps on";
+                        enabled: root.editable;
+                        disabled-reason: PipelinesPanelState.run-locked ? "Steps are locked while the analysis runs" : "Only viewed";
+                        clicked => {
+                            PipelinesPanelState.toggle-section-enabled(step.section);
+                        }
+                    }
+                }
+            }
+
+            // Under the title, the caret's width in.
+            if step.section-note != "": HorizontalLayout {
+                padding-left: 25px;
+                padding-right: 8px;
+                padding-bottom: 2px;
+                Text {
+                    text: step.section-note;
+                    font-size: Ink.fs-secondary;
+                    color: Ink.text-dim;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+
+    section-menu := PopupWindow {
+        x: root.width - 220px;
+        y: 30px;
+        InkMenuFrame {
+            open-y: root.absolute-position.y + 30px;
+            menu-width: 220px;
+            InkMenuCaption {
+                text: step.section-title;
+            }
+
+            InkMenuItem {
+                icon: InkIcons.edit;
+                text: "Edit section";
+                enabled: root.editable;
+                clicked => {
+                    PipelinesPanelState.edit-section(step.section);
+                }
+            }
+
+            InkMenuItem {
+                icon: step.section-folded ? InkIcons.caret-down : InkIcons.caret-right;
+                text: step.section-folded ? "Unfold" : "Fold";
+                clicked => {
+                    PipelinesPanelState.toggle-section-fold(step.section);
+                }
+            }
+
+            InkMenuSeparator { }
+
+            InkMenuItem {
+                icon: InkIcons.module;
+                text: "Create module";
+                enabled: root.editable;
+                clicked => {
+                    PipelinesPanelState.section-create-module(step.section);
+                }
+            }
+
+            InkMenuSeparator { }
+
+            InkMenuItem {
+                icon: InkIcons.caret-up;
+                text: "Move up";
+                enabled: root.editable && step.id > 0;
+                clicked => {
+                    PipelinesPanelState.move-section(step.section, -1);
+                }
+            }
+
+            InkMenuItem {
+                icon: InkIcons.caret-down;
+                text: "Move down";
+                enabled: root.editable && step.id + step.section-count < PipelinesPanelState.active-commands.length;
+                clicked => {
+                    PipelinesPanelState.move-section(step.section, 1);
+                }
+            }
+
+            InkMenuSeparator { }
+
+            InkMenuItem {
+                icon: InkIcons.steps;
+                text: "Ungroup";
+                enabled: root.editable;
+                clicked => {
+                    PipelinesPanelState.ungroup-section(step.section);
+                }
+            }
+        }
+    }
+}
+
 component StepRow inherits Rectangle {
     in property <PipelineCommand> step;
     in property <int> idx;
@@ -2708,9 +2882,21 @@ component StepRow inherits Rectangle {
             InkMenuItem {
                 icon: InkIcons.module;
                 text: "Create module";
+                shortcut: "Ctrl Shift G";
                 enabled: root.editable;
                 clicked => {
                     root.create-module();
+                }
+            }
+
+            // Sections are the pipeline's own (not inside a module).
+            if PipelinesPanelState.open-module-name == "": InkMenuItem {
+                icon: InkIcons.steps;
+                text: "Group into section";
+                shortcut: "Ctrl G";
+                enabled: root.editable;
+                clicked => {
+                    PipelinesPanelState.group-into-section(root.idx);
                 }
             }
 
@@ -2736,10 +2922,10 @@ component StepRow inherits Rectangle {
                 icon: InkIcons.caret-up;
                 text: "Move up";
                 shortcut: "Alt ↑";
-                enabled: root.editable && root.idx > 0;
+                // At a section's edge it leaves the section first.
+                enabled: root.editable && (root.idx > 0 || root.step.section >= 0);
                 clicked => {
-                    PipelinesPanelState.move-step(root.idx, -1);
-                    PipelinesPanelState.selected-step-id = root.idx - 1;
+                    PipelinesPanelState.selected-step-id = PipelinesPanelState.move-step(root.idx, -1);
                 }
             }
 
@@ -2747,10 +2933,9 @@ component StepRow inherits Rectangle {
                 icon: InkIcons.caret-down;
                 text: "Move down";
                 shortcut: "Alt ↓";
-                enabled: root.editable && root.idx < PipelinesPanelState.active-commands.length - 1;
+                enabled: root.editable && (root.idx < PipelinesPanelState.active-commands.length - 1 || root.step.section >= 0);
                 clicked => {
-                    PipelinesPanelState.move-step(root.idx, 1);
-                    PipelinesPanelState.selected-step-id = root.idx + 1;
+                    PipelinesPanelState.selected-step-id = PipelinesPanelState.move-step(root.idx, 1);
                 }
             }
 
@@ -3342,7 +3527,13 @@ export component PipelinesPanel inherits Rectangle {
                 }
 
                 for cmd[i] in PipelinesPanelState.active-commands: VerticalLayout {
-                    StepRow {
+                    if cmd.section >= 0 && cmd.section-first: PipelineSectionHead {
+                        step: cmd;
+                    }
+
+                    // Folded: only the header (and the insert line under
+                    // the section's last step).
+                    if !(cmd.section >= 0 && cmd.section-folded): StepRow {
                         step: cmd;
                         idx: i;
                         pipeline-id: PipelinesPanelState.active-pipeline-id;
@@ -3395,7 +3586,7 @@ export component PipelinesPanel inherits Rectangle {
                         }
                     }
 
-                    if !PipelinesPanelState.steps-read-only: InsertBar {
+                    if !PipelinesPanelState.steps-read-only && !(cmd.section >= 0 && cmd.section-folded && !cmd.section-last): InsertBar {
                         height: 8px;
                         // The step number (the breakpoint's circle) starts
                         // 8 px into the 34 px line: 5 px stay off it.
@@ -3408,6 +3599,18 @@ export component PipelinesPanel inherits Rectangle {
                     }
                     if PipelinesPanelState.steps-read-only && i >= PipelinesPanelState.active-commands.length - 1: Rectangle {
                         height: 6px;
+                    }
+                    // A section followed by steps of none: a line where it
+                    // ends (under the insert line, which still adds to it).
+                    if cmd.section >= 0 && cmd.section-last && i + 1 < PipelinesPanelState.active-commands.length && PipelinesPanelState.active-commands[i + 1].section < 0: Rectangle {
+                        height: 9px;
+                        Rectangle {
+                            x: 12px;
+                            y: 4px;
+                            width: parent.width - 24px;
+                            height: 1px;
+                            background: Ink.border;
+                        }
                     }
                 }
 

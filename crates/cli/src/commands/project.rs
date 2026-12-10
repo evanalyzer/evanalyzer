@@ -468,6 +468,7 @@ mod tests {
                 enabled: true,
                 content: StepContent::Command(command),
             }],
+            sections: Vec::new(),
         });
         settings
     }

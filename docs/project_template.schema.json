@@ -5468,6 +5468,31 @@
       "format": "uint32",
       "minimum": 0
     },
+    "PipelineSection": {
+      "description": "A titled run of a pipeline's steps (see `PipelineSettings::sections`).\nIts steps follow each other in the pipeline; a step is in one section\nat most.",
+      "type": "object",
+      "properties": {
+        "note": {
+          "description": "What a reader should know about them; empty for none.",
+          "type": "string"
+        },
+        "steps": {
+          "description": "Its steps, by id.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StepId"
+          }
+        },
+        "title": {
+          "description": "What the steps make, e.g. \"Ladder image\".",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "steps"
+      ]
+    },
     "PipelineSettings": {
       "type": "object",
       "properties": {
@@ -5493,6 +5518,13 @@
         "name": {
           "description": "Display name of the pipeline",
           "type": "string"
+        },
+        "sections": {
+          "description": "Titled runs of the steps, for reading the pipeline: \"Ladder image\"\nover steps 5-10. A run doesn't see them. Not written when empty.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PipelineSection"
+          }
         },
         "steps": {
           "description": "The steps which are execute in the given order when the pipeline runs",

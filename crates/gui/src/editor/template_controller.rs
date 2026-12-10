@@ -366,6 +366,7 @@ mod tests {
             image_source: ImageAddress::Channel(0),
             enabled: true,
             steps: vec![],
+            sections: Vec::new(),
         });
         let ui_state = ui_state_with_window(&ui, project);
         let controller = Arc::new(TemplateController::new(ui.as_weak(), ui_state.clone()));

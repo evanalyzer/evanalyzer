@@ -1,0 +1,50 @@
+// Copyright 2026 Joachim Danmayr.
+// Licensed under the PolyForm Noncommercial License 1.0.0.
+
+import { InkLabel } from "../ink/ink.slint";
+import { ComboBox } from "../ink/std_compat.slint";
+
+// The first and last of consecutive steps ("Create module", "Group into
+// section"): two lists of the steps as the cards name them ("#3 Threshold").
+// They stay in order - a "From" past "To" takes "To" along, and the other
+// way round; `changed(from, to)` gives both.
+export component StepRangePicker inherits VerticalLayout {
+    in property <[string]> steps;
+    in property <int> from;
+    in property <int> to;
+    callback changed(int, int);
+
+    spacing: 6px;
+
+    HorizontalLayout {
+        spacing: 8px;
+        InkLabel {
+            text: "From";
+        }
+
+        ComboBox {
+            horizontal-stretch: 1;
+            model: root.steps;
+            current-index: root.from;
+            selected(v) => {
+                root.changed(self.current-index, max(self.current-index, root.to));
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+        InkLabel {
+            text: "To";
+        }
+
+        ComboBox {
+            horizontal-stretch: 1;
+            model: root.steps;
+            current-index: root.to;
+            selected(v) => {
+                root.changed(min(root.from, self.current-index), self.current-index);
+            }
+        }
+    }
+}

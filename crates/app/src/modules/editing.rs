@@ -325,9 +325,15 @@ fn create_in_pipeline(
     }
 
     let start = *range.start();
+    // The module step stays in the section its first step was in.
+    let section = crate::project::sections::section_at(pipeline, start);
     pipeline.steps.drain(range);
     pipeline.steps.insert(start, module_step(&key));
     assign_step_ids(&mut pipeline.steps);
+    if let Some(n) = section {
+        pipeline.sections[n].steps.push(pipeline.steps[start].id);
+    }
+    crate::project::sections::tidy(pipeline);
     project.modules.push(definition);
     Ok(key)
 }
@@ -1196,10 +1202,20 @@ fn expand_in_pipeline(
         .iter_mut()
         .find(|p| p.id == pipeline_id)
         .expect("checked by expand_module");
+    // Its steps take the module step's place in its section.
+    let section = crate::project::sections::section_at(pipeline, step_index);
+    let count = steps.len();
     pipeline
         .steps
         .splice(step_index..=step_index, steps.drain(..));
     assign_step_ids(&mut pipeline.steps);
+    if let Some(n) = section {
+        let ids = pipeline.steps[step_index..step_index + count]
+            .iter()
+            .map(|s| s.id);
+        pipeline.sections[n].steps.extend(ids);
+    }
+    crate::project::sections::tidy(pipeline);
     Ok(())
 }
 
@@ -2396,6 +2412,7 @@ mod tests {
             image_source: ImageAddress::Channel(0),
             enabled: true,
             steps,
+            sections: Vec::new(),
         }
     }
 
@@ -2630,6 +2647,26 @@ mod tests {
         )
         .unwrap();
         project
+    }
+
+    /// Steps made a module stay in their section as the module step, and
+    /// expanded its steps take its place in it.
+    #[test]
+    fn a_module_made_and_expanded_keeps_its_section() {
+        use crate::project::sections::{group, step_sections};
+        let mut project = project();
+        group(&mut project.pipelines[0], 1..=4, "Cells", "").unwrap();
+        let plan = plan_module(&project, PipelineId(1), 2..=4).unwrap();
+        create_module(&mut project, PipelineId(1), 2..=4, "Cells", &roles(&plan)).unwrap();
+        let in_section = |project: &ProjectSettings| -> Vec<bool> {
+            step_sections(&project.pipelines[0])
+                .iter()
+                .map(Option::is_some)
+                .collect()
+        };
+        assert_eq!(in_section(&project), [false, true, true]);
+        expand_module(&mut project, PipelineId(1), 2).unwrap();
+        assert_eq!(in_section(&project), [false, true, true, true, true]);
     }
 
     #[test]

@@ -640,6 +640,7 @@ mod tests {
                     ..Default::default()
                 }),
             )],
+            sections: Vec::new(),
         };
         let project = ProjectSettings {
             pipelines: vec![
@@ -786,6 +787,7 @@ mod tests {
             image_source: Default::default(),
             enabled: true,
             steps: vec![uses(1, "TWO", &[("b", ParamValue::Int(5))])],
+            sections: Vec::new(),
         });
         project
     }

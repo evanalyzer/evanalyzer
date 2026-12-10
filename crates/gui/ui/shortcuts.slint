@@ -80,6 +80,15 @@ export component GlobalShortcuts inherits FocusScope {
         self.focus();
     }
 
+    // A closed dialog takes the keyboard focus along (its field had it):
+    // back here, or the shortcuts are dead until a click on the image.
+    property <DialogType> dialog-mirror: GlobalAppState.active_dialog;
+    changed dialog-mirror => {
+        if self.dialog-mirror == DialogType.none {
+            self.focus();
+        }
+    }
+
     key-released(e) => {
         if (e.text == " " && ViewportObjectState.show-before) {
             ViewportObjectState.show-before = false;
@@ -180,19 +189,28 @@ export component GlobalShortcuts inherits FocusScope {
                 PipelinesPanelState.toggle-breakpoint-at(root.step.step-id);
                 return accept;
             }
+            // Ctrl+Shift+G: its steps a module; Ctrl+G: a section (only
+            // the pipeline's own steps have sections). Both open their
+            // dialog starting at the selected step.
+            if (e.modifiers.control && e.modifiers.shift && (e.text == "G" || e.text == "g")) {
+                PipelinesPanelState.create-module(root.step.id);
+                return accept;
+            }
+            if (e.modifiers.control && !e.modifiers.shift && e.text == "g" && PipelinesPanelState.open-module-name == "") {
+                PipelinesPanelState.group-into-section(root.step.id);
+                return accept;
+            }
             if (e.modifiers.control && e.text == "d") {
                 PipelinesPanelState.duplicate-step(root.step.id);
                 PipelinesPanelState.selected-step-id += 1;
                 return accept;
             }
-            if (e.modifiers.alt && e.text == Key.UpArrow && PipelinesPanelState.selected-step-id > 0) {
-                PipelinesPanelState.move-step(PipelinesPanelState.selected-step-id, -1);
-                PipelinesPanelState.selected-step-id -= 1;
+            if (e.modifiers.alt && e.text == Key.UpArrow && PipelinesPanelState.selected-step-id >= 0) {
+                PipelinesPanelState.selected-step-id = PipelinesPanelState.move-step(PipelinesPanelState.selected-step-id, -1);
                 return accept;
             }
-            if (e.modifiers.alt && e.text == Key.DownArrow && PipelinesPanelState.selected-step-id < PipelinesPanelState.active-commands.length - 1) {
-                PipelinesPanelState.move-step(PipelinesPanelState.selected-step-id, 1);
-                PipelinesPanelState.selected-step-id += 1;
+            if (e.modifiers.alt && e.text == Key.DownArrow && PipelinesPanelState.selected-step-id >= 0) {
+                PipelinesPanelState.selected-step-id = PipelinesPanelState.move-step(PipelinesPanelState.selected-step-id, 1);
                 return accept;
             }
             // An object selected on the image comes first (below).

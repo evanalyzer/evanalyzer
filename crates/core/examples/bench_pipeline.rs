@@ -255,6 +255,7 @@ fn main() {
                 ),
             }))
             .collect(),
+        sections: Vec::new(),
     });
     if module > 0 {
         project.modules.push(internal_objects_module());
@@ -275,6 +276,7 @@ fn main() {
                         address: ImageAddress::Memory(evanalyzer_cfg::core_types::MemoryId::ProjectCache(1)),
                     },
                 ))],
+                sections: Vec::new(),
             },
         );
     }

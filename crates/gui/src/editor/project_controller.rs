@@ -1304,6 +1304,7 @@ pub(crate) mod tests {
                     description: None,
                     image_source: ImageAddress::Scratchpad,
                     enabled: true,
+                    sections: Vec::new(),
                 })
                 .collect(),
             ..Default::default()
@@ -1961,6 +1962,7 @@ pub(crate) mod tests {
             image_source: ImageAddress::Channel(0),
             enabled: true,
             steps: vec![],
+            sections: Vec::new(),
         }
     }
 

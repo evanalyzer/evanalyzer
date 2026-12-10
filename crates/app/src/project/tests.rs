@@ -962,6 +962,7 @@ fn pipeline(id: u32) -> PipelineSettings {
         image_source: ImageAddress::default(),
         enabled: true,
         steps: vec![],
+        sections: Vec::new(),
     }
 }
 
@@ -1081,7 +1082,8 @@ fn apply_project_template_replaces_classification_plate_and_pipelines() {
             name:"P1".into(),
             description: None,
             steps: vec![],
-            image_source: ImageAddress::Scratchpad
+            image_source: ImageAddress::Scratchpad,
+            sections: Vec::new(),
         }],
         modules: vec![evanalyzer_cfg::settings::modules::ModuleDefinition {
             key: "CELL_RECONSTRUCTION".into(),
@@ -1566,6 +1568,7 @@ fn focus_test_pipeline(id: u32, source: ImageAddress, input: u32, output: u32) -
                 }),
             ),
         }],
+        sections: Vec::new(),
     }
 }
 

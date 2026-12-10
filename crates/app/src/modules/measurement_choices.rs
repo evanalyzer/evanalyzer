@@ -199,6 +199,7 @@ mod tests {
                     content: StepContent::Command(c),
                 })
                 .collect(),
+            sections: Vec::new(),
         });
         (project, exclude)
     }

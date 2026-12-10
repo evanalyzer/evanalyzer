@@ -1347,6 +1347,7 @@ mod tests {
             image_source: ImageAddress::Channel(0),
             enabled: true,
             steps,
+            sections: Vec::new(),
         }
     }
 
@@ -1456,6 +1457,7 @@ mod tests {
             image_source: Default::default(),
             enabled: true,
             steps: vec![uses(1, "SMOOTH", &[])],
+            sections: Vec::new(),
         });
         project
     }
@@ -1615,6 +1617,7 @@ mod tests {
             image_source: Default::default(),
             enabled: true,
             steps: vec![step(1, blur()), step(2, blur())],
+            sections: Vec::new(),
         });
         let plan = plan_module(&project, PipelineId(1), 0..=1).unwrap();
         let roles: Vec<(ObjectClass, ClassRole)> = plan
@@ -1813,6 +1816,7 @@ mod tests {
             image_source: ImageAddress::Channel(0),
             enabled: true,
             steps: vec![uses(1, "SPOTS", &[])],
+            sections: Vec::new(),
         });
         project
     }
@@ -1935,6 +1939,7 @@ mod tests {
                     z_index: 0,
                 }),
             )],
+            sections: Vec::new(),
         });
         let warnings = |project: &ProjectSettings| -> Vec<ModuleProblem> {
             check_project(project)
@@ -2208,6 +2213,7 @@ mod tests {
             image_source: ImageAddress::Channel(0),
             enabled: false,
             steps: vec![step(1, classify(1, ObjectClass::Global(9)))],
+            sections: Vec::new(),
         });
         assert_eq!(unmade(&project).len(), 1);
         // Enabled: spots are classified as class 9.
