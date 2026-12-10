@@ -16,13 +16,16 @@ use crate::editor::object_list_controller::ObjectListController;
 use crate::editor::viewport_controller::ViewportController;
 use crate::helper::size_formater::format_bytes;
 use crate::{AppWindow, DialogType, GlobalAppState, ObjectHighlightBox, ViewportObjectState};
-use crate::{ImageFormatRow, ImageItemData, ImagesListState, WellState};
+use crate::{
+    GroupPreviewRow, GroupingStart, ImageFormatRow, ImageItemData, ImagesListState, WellState,
+};
 use evanalyzer_app::project::ImageListExt;
 use evanalyzer_app::project::ImageSettingsExt;
 use evanalyzer_app::project::SelectNewProjectRootAction;
 use evanalyzer_app::project::{
     FolderScan, PLAIN_IMAGE_FORMATS, find_formats, scan_folder, skipped_formats,
 };
+use evanalyzer_cfg::settings::grouping_settings::GroupingMode;
 use log::{debug, info, warn};
 use slint::{ComponentHandle, Model};
 use std::path::PathBuf;
@@ -59,6 +62,10 @@ pub struct ImagesListControllerState {
     /// folders; no images) and for which folder - the formats popover.
     /// `None` until a scan or the popover's first look.
     pub folder_scan: std::sync::Mutex<Option<(PathBuf, FolderScan)>>,
+    /// Runs after the grouping popover wrote the project's grouping - the
+    /// project settings dialog and the results show it (see
+    /// `link_plate_settings`).
+    pub grouping_listener: std::sync::Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
 }
 pub struct ImagesListController {
     pub(crate) ui: slint::Weak<AppWindow>,
@@ -94,6 +101,7 @@ impl ImagesListController {
                 by_groups: std::sync::atomic::AtomicBool::new(false),
                 collapsed_groups: Default::default(),
                 folder_scan: Default::default(),
+                grouping_listener: Default::default(),
             }),
             object_list_controller,
             classification_controller,
@@ -575,6 +583,32 @@ impl ImagesListController {
                     manager.set_folder_training(&folder, role);
                 });
 
+            // The grouping popover: its mode, its regex, all its settings
+            let manager = Arc::clone(self);
+            ui.global::<ImagesListState>()
+                .on_grouping_mode_picked(move |mode| {
+                    manager.pick_grouping_mode(mode);
+                });
+            let manager = Arc::clone(self);
+            ui.global::<ImagesListState>()
+                .on_grouping_regex_edited(move |regex| {
+                    manager.edit_grouping_regex(&regex);
+                });
+            let manager = Arc::clone(self);
+            ui.global::<ImagesListState>().on_grouping_shown(move || {
+                manager.sync_grouping_summary_to_slint();
+            });
+            let ui_weak = self.ui.clone();
+            ui.global::<ImagesListState>()
+                .on_grouping_settings_clicked(move || {
+                    if let Some(ui) = ui_weak.upgrade() {
+                        ui.global::<crate::ProjectSettingsState>()
+                            .set_focus_grouping(true);
+                        ui.global::<crate::GlobalAppState>()
+                            .set_active_dialog(crate::DialogType::ProjectSettings);
+                    }
+                });
+
             // Tick every head of the open tab, or untick them all
             let manager = Arc::clone(self);
             ui.global::<ImagesListState>()
@@ -977,6 +1011,100 @@ impl ImagesListController {
     /// # Threading
     /// Data processing happens on the caller's thread, while the final
     /// UI update is dispatched via `slint::invoke_from_event_loop`.
+    /// `f` runs after the grouping popover changed the project's grouping.
+    pub fn on_grouping_written(&self, f: impl Fn() + Send + Sync + 'static) {
+        *self
+            .image_controller_state
+            .grouping_listener
+            .lock()
+            .expect("Poisoned") = Some(Box::new(f));
+    }
+
+    /// The grouping popover's mode picked (0 Auto, 1 Custom regex, 2
+    /// Folder). Custom without a regex starts from the pattern Auto finds
+    /// for the images - to adapt rather than to write.
+    pub fn pick_grouping_mode(&self, index: i32) {
+        let mode = crate::editor::project_settings_controller::index_to_grouping_mode(index);
+        {
+            let project = self.app_state.get_project();
+            if project.grouping.mode == mode {
+                return;
+            }
+        }
+        let start_regex = (mode == GroupingMode::Custom).then(|| {
+            let project = self.app_state.get_project();
+            if !project.grouping.regex.trim().is_empty() {
+                return None;
+            }
+            let paths: Vec<&std::path::Path> =
+                project.images.list.0.keys().map(PathBuf::as_path).collect();
+            Some(evanalyzer_app::project::auto_grouping_pattern(&paths).to_string())
+        });
+        {
+            let mut project = self.app_state.get_project_write();
+            project.grouping.mode = mode;
+            if let Some(Some(regex)) = start_regex {
+                project.grouping.regex = regex;
+            }
+        }
+        self.grouping_written();
+    }
+
+    /// The grouping popover's regex typed: the project groups by it.
+    pub fn edit_grouping_regex(&self, regex: &str) {
+        {
+            let project = self.app_state.get_project();
+            if project.grouping.mode == GroupingMode::Custom && project.grouping.regex == regex {
+                return;
+            }
+        }
+        {
+            let mut project = self.app_state.get_project_write();
+            project.grouping.mode = GroupingMode::Custom;
+            project.grouping.regex = regex.to_string();
+        }
+        self.grouping_written();
+    }
+
+    /// The grouping changed here: unsaved, and shown everywhere.
+    fn grouping_written(&self) {
+        self.app_state.mark_dirty();
+        let listener = self
+            .image_controller_state
+            .grouping_listener
+            .lock()
+            .expect("Poisoned");
+        match listener.as_ref() {
+            Some(listener) => listener(),
+            None => self.sync_image_list_to_slint(),
+        }
+        drop(listener);
+        // Listed by folders the list's sync leaves the groups out: the
+        // grouping tab shows them all the same.
+        if !self
+            .image_controller_state
+            .by_groups
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            self.sync_grouping_summary_to_slint();
+        }
+    }
+
+    /// The grouping tab's content (see [`grouping_summary`]) into Slint.
+    pub fn sync_grouping_summary_to_slint(&self) {
+        let grouping = {
+            let project = self.app_state.get_project();
+            grouping_summary(&project.images.list, &project.grouping, &project.plate)
+        };
+        let ui_weak = self.ui.clone();
+        crate::helper::ui_thread::invoke_from_event_loop(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                set_grouping_summary(&ui.global::<ImagesListState>(), grouping);
+            }
+        })
+        .ok();
+    }
+
     pub fn sync_image_list_to_slint(&self) {
         crate::editor::image_review_controller::sync_current_review_to_slint(
             &self.ui,
@@ -1083,6 +1211,8 @@ impl ImagesListController {
                 _ => (Vec::new(), Vec::new(), String::new()),
             }
         };
+        let grouping =
+            by_groups.then(|| grouping_summary(images_guard, &project.grouping, &project.plate));
         drop(project);
 
         // The final assignment goes into the event loop
@@ -1101,6 +1231,9 @@ impl ImagesListController {
                     images_state.set_formats(slint::ModelRc::new(slint::VecModel::from(format_rows)));
                     images_state.set_ignored_folders(slint::ModelRc::new(slint::VecModel::from(ignored_folders)));
                     images_state.set_formats_off_text(formats_off_text.into());
+                    if let Some(grouping) = grouping {
+                        set_grouping_summary(&images_state, grouping);
+                    }
                 }else{
                     warn!("Failed to upgrade UI handle in sync_image_list_to_slint, cannot update image list!");
                 }
@@ -1366,6 +1499,115 @@ fn is_listed(
 const GROUP_HEAD_PREFIX: &str = "group:";
 /// The group of the images no well was found for.
 const NO_GROUP: &str = "No group";
+
+/// The grouping popover's content: the project's grouping, the groups it
+/// gives over all the images (not only those a search finds), the images
+/// in none, and whether a custom regex compiles.
+struct GroupingSummary {
+    mode: i32,
+    regex: String,
+    group_count: usize,
+    ungrouped_count: usize,
+    /// The first [`GROUPING_PREVIEW_ROWS`] groups.
+    preview: Vec<GroupPreviewRow>,
+    /// The groups after them.
+    preview_more: usize,
+    /// The first few file names of the images in no group.
+    ungrouped_names: String,
+    /// 0 no check (not Custom), 1 valid, 2 not a regex, 3 empty.
+    check: i32,
+    check_text: String,
+    /// Custom: the patterns its regex can start from; else none.
+    starts: Vec<GroupingStart>,
+}
+
+fn set_grouping_summary(state: &ImagesListState<'_>, grouping: GroupingSummary) {
+    state.set_grouping_mode(grouping.mode);
+    state.set_grouping_regex(grouping.regex.into());
+    state.set_group_count(grouping.group_count as i32);
+    state.set_ungrouped_count(grouping.ungrouped_count as i32);
+    state.set_grouping_preview(slint::ModelRc::new(slint::VecModel::from(grouping.preview)));
+    state.set_grouping_preview_more(grouping.preview_more as i32);
+    state.set_ungrouped_names(grouping.ungrouped_names.into());
+    state.set_grouping_check(grouping.check);
+    state.set_grouping_check_text(grouping.check_text.into());
+    state.set_grouping_starts(slint::ModelRc::new(slint::VecModel::from(grouping.starts)));
+}
+
+/// Groups the grouping popover lists by name.
+const GROUPING_PREVIEW_ROWS: usize = 6;
+/// Names of images without a group the popover lists.
+const UNGROUPED_NAMES: usize = 3;
+
+fn grouping_summary(
+    images: &evanalyzer_cfg::settings::images_settings::ImageList,
+    grouping: &evanalyzer_cfg::settings::grouping_settings::GroupingSettings,
+    plate: &evanalyzer_cfg::settings::plate_settings::PlateSettings,
+) -> GroupingSummary {
+    let paths: Vec<&std::path::Path> = images.0.keys().map(PathBuf::as_path).collect();
+    let mut groups = image_groups(&paths, grouping, plate);
+    let ungrouped = match groups.last() {
+        Some((name, _)) if name == NO_GROUP => groups.pop().map(|(_, members)| members),
+        _ => None,
+    }
+    .unwrap_or_default();
+    let mut ungrouped_names: Vec<String> = ungrouped
+        .iter()
+        .take(UNGROUPED_NAMES)
+        .map(|&i| {
+            paths[i]
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        })
+        .collect();
+    if ungrouped.len() > UNGROUPED_NAMES {
+        ungrouped_names.push("…".to_string());
+    }
+    let (check, check_text) = if grouping.mode != GroupingMode::Custom {
+        (0, String::new())
+    } else if grouping.regex.trim().is_empty() {
+        (3, "Empty: grouped as Auto".to_string())
+    } else {
+        match evanalyzer_app::project::grouping_regex_error(&grouping.regex) {
+            Some(error) => (2, format!("Not a regex: {error}")),
+            None => (1, "✓ valid · applied as you type".to_string()),
+        }
+    };
+    // Only Custom lists them: no matching over all names otherwise.
+    let starts = if grouping.mode == GroupingMode::Custom {
+        evanalyzer_app::project::grouping_starts(&paths)
+            .into_iter()
+            .map(|start| GroupingStart {
+                label: start.label.into(),
+                example: start.example.into(),
+                regex: start.regex.into(),
+                matches: start.matches as i32,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    GroupingSummary {
+        starts,
+        mode: crate::editor::project_settings_controller::grouping_mode_to_index(grouping.mode),
+        regex: grouping.regex.clone(),
+        group_count: groups.len(),
+        ungrouped_count: ungrouped.len(),
+        preview: groups
+            .iter()
+            .take(GROUPING_PREVIEW_ROWS)
+            .map(|(name, members)| GroupPreviewRow {
+                name: name.as_str().into(),
+                count: members.len() as i32,
+            })
+            .collect(),
+        preview_more: groups.len().saturating_sub(GROUPING_PREVIEW_ROWS),
+        ungrouped_names: ungrouped_names.join(", "),
+        check,
+        check_text,
+    }
+}
 
 /// The listed images by group: the wells the project's "Grouping" finds in
 /// the names (as the results' plate does), a head per well in plate order,
@@ -2747,6 +2989,85 @@ mod tests {
             );
         }
         images
+    }
+
+    /// The grouping popover sums up all the images: the groups (first six
+    /// by name, the rest counted), those in none by name, and whether a
+    /// custom regex compiles.
+    #[test]
+    fn the_grouping_popover_counts_groups_and_images_in_none() {
+        use evanalyzer_cfg::settings::grouping_settings::GroupingSettings;
+        let names: Vec<String> = (0..8)
+            .map(|g| format!("s{g}_01.tif"))
+            .chain(["loose.tif".to_string(), "other.tif".to_string()])
+            .collect();
+        let images = image_list_of(&names.iter().map(String::as_str).collect::<Vec<_>>());
+        let plate = Default::default();
+        let custom = |regex: &str| GroupingSettings {
+            mode: GroupingMode::Custom,
+            regex: regex.to_string(),
+        };
+
+        let summary = grouping_summary(&images, &custom(r"^(.*)_()()([0-9]+)\.tif$"), &plate);
+        assert_eq!(summary.mode, 1);
+        assert_eq!(summary.group_count, 8);
+        assert_eq!(summary.preview.len(), 6);
+        assert_eq!(summary.preview[0].name, "s0");
+        assert_eq!(summary.preview[0].count, 1);
+        assert_eq!(summary.preview_more, 2);
+        assert_eq!(summary.ungrouped_count, 2);
+        assert_eq!(summary.ungrouped_names, "loose.tif, other.tif");
+        assert_eq!(summary.check, 1);
+        assert_eq!(summary.starts.len(), 5, "Custom lists its starting points");
+        assert_eq!(summary.starts[4].matches, 8, "the text before the last _");
+
+        let broken = grouping_summary(&images, &custom("^(.*"), &plate);
+        assert_eq!(broken.check, 2);
+        assert_eq!(broken.check_text, "Not a regex: unclosed group");
+        assert_eq!(broken.group_count, 0, "a broken regex groups nothing");
+
+        assert_eq!(grouping_summary(&images, &custom(" "), &plate).check, 3);
+        let auto = grouping_summary(&images, &GroupingSettings::default(), &plate);
+        assert_eq!(auto.check, 0);
+        assert!(auto.starts.is_empty(), "only Custom lists starting points");
+    }
+
+    /// The popover writes the project's grouping: unsaved, undoable;
+    /// Custom without a regex starts from the pattern Auto finds, typing
+    /// a regex switches to Custom.
+    #[test]
+    fn the_grouping_popover_writes_the_projects_grouping() {
+        let controller = make_controller();
+        let state = controller.app_state.clone();
+        state.get_project_runtime_write().images.list =
+            image_list_of(&["sample_01.tif", "sample_02.tif"]);
+        state.clear_dirty();
+        let steps_before = state.undo_stack.lock().unwrap().len();
+
+        controller.pick_grouping_mode(1);
+        let grouping = state.get_project().grouping.clone();
+        assert_eq!(grouping.mode, GroupingMode::Custom);
+        assert_eq!(
+            grouping.regex,
+            evanalyzer_app::project::auto_grouping_pattern(&[std::path::Path::new(
+                "sample_01.tif"
+            )])
+        );
+        assert!(state.is_dirty());
+        assert!(state.undo_stack.lock().unwrap().len() > steps_before);
+
+        controller.pick_grouping_mode(2);
+        assert_eq!(state.get_project().grouping.mode, GroupingMode::Folder);
+        controller.edit_grouping_regex("^(x)");
+        let grouping = state.get_project().grouping.clone();
+        assert_eq!(grouping.mode, GroupingMode::Custom);
+        assert_eq!(grouping.regex, "^(x)", "an own regex is kept");
+
+        // The edits came within the undo window: one step back to Auto.
+        assert!(state.undo());
+        let grouping = state.get_project().grouping.clone();
+        assert_eq!(grouping.mode, GroupingMode::Auto);
+        assert_eq!(grouping.regex, "");
     }
 
     /// Listed by groups, names without a well (Auto falls back to the text

@@ -55,6 +55,7 @@ pub use image_folder::{
 pub use load_save::{SaveProjectActions, load_project};
 pub use objects::{ObjectExt, ShownPlane};
 pub use plate_layout::{
-    NamedGroup, PlateLayout, PlateSettingsExt, WellImages, plate_layout, texts_in_group,
+    GroupingStart, NamedGroup, PlateLayout, PlateSettingsExt, WellImages, auto_grouping_pattern,
+    grouping_regex_error, grouping_starts, plate_layout, texts_in_group,
 };
 pub use results_images::{ResultsImageFinder, find_results_image, run_image_root};

@@ -279,7 +279,17 @@ export component ProjectSettingsDialog inherits InkDialog {
     init => {
         ViewportMemoryState.load();
         TrustedScriptsState.load();
-        search-input.focus-input();
+        if ProjectSettingsState.focus-grouping {
+            // Opened for the grouping: only its section open; the regex
+            // field takes the focus (its row's init), else nothing.
+            root.open-0 = false;
+            root.open-1 = true;
+            if ProjectSettingsState.settings.grouping_mode != 1 {
+                ProjectSettingsState.focus-grouping = false;
+            }
+        } else {
+            search-input.focus-input();
+        }
     }
 
     Rectangle {
@@ -387,7 +397,7 @@ export component ProjectSettingsDialog inherits InkDialog {
                                 spacing: 14px;
                                 SectionToggle {
                                     title: "Plate & grouping";
-                                    summary: "How images are grouped into wells and how the plate is laid out in the results.";
+                                    summary: "How images are grouped (wells, or groups by name) and how the plate is laid out in the results.";
                                     open: root.is-open(1);
                                     toggled => {
                                         root.toggle(1);
@@ -398,12 +408,12 @@ export component ProjectSettingsDialog inherits InkDialog {
                                     if root.shows(1, root.kw-grouping): InkSettingRow {
                                         control-width: 168px;
                                         label: "Grouping";
-                                        description: "How the well of an image is found.";
+                                        description: "How the group of an image is found - for the images list's Groups, the results and every export.";
                                         ComboBox {
                                             model: [
                                                 "Auto (from the file name)",
                                                 "Custom regex",
-                                                "Folder [well/image_01.tif]"
+                                                "Folder [group/image_01.tif]"
                                             ];
                                             current-index <=> ProjectSettingsState.settings.grouping_mode;
                                         }
@@ -411,10 +421,16 @@ export component ProjectSettingsDialog inherits InkDialog {
                                     if ProjectSettingsState.settings.grouping_mode == 1 && root.shows(1, root.kw-regex): InkSettingRow {
                                         control-width: 168px;
                                         label: "Regex";
-                                        description: "Applied to the file name to find the well.";
+                                        description: "On the file name: group 1 is the group, 2 and 3 its plate row and column (empty for groups that aren't wells), 4 the image number.";
                                         LineEdit {
                                             placeholder-text: "^(([A-H])([0-9]+))_([0-9]+)";
                                             text <=> ProjectSettingsState.settings.custom_regex;
+                                            init => {
+                                                if ProjectSettingsState.focus-grouping {
+                                                    ProjectSettingsState.focus-grouping = false;
+                                                    self.focus();
+                                                }
+                                            }
                                         }
                                     }
                                     if root.shows(1, root.kw-plate): InkSettingRow {

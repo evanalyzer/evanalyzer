@@ -52,6 +52,21 @@ export struct ImageItemData {
     folders: int,
 }
 
+// One group of the grouping popover's preview: its name and images.
+// A pattern the grouping popover's custom regex can start from.
+export struct GroupingStart {
+    label: string,
+    example: string,
+    regex: string,
+    // Of all images, how many it groups.
+    matches: int,
+}
+
+export struct GroupPreviewRow {
+    name: string,
+    count: int,
+}
+
 // One format found in the image folder: a row of the formats popover.
 export struct ImageFormatRow {
     // "TIFF", "PNG".
@@ -134,6 +149,36 @@ export global ImagesListState {
     in property <bool> all-folded: false;
     // Folds every head, or unfolds them all when they all are folded.
     callback fold-all();
+
+    // -- The grouping: the project's (Groups tab bar and its popover) --
+    // 0 Auto, 1 Custom regex, 2 Folder (`GroupingMode`).
+    in property <int> grouping-mode: 0;
+    // The custom regex, kept while another mode is chosen.
+    in property <string> grouping-regex;
+    // Of the images listed: the groups found and the images in none.
+    in property <int> group-count: 0;
+    in property <int> ungrouped-count: 0;
+    // The groups listed, first ones (`grouping-preview-more` more after).
+    in property <[GroupPreviewRow]> grouping-preview: [];
+    in property <int> grouping-preview-more: 0;
+    // The first images in no group, "notes.tif, x.tif …" ("" when folded).
+    in property <string> ungrouped-names;
+    // The custom regex checked: 0 nothing to say, 1 fine, 2 an error, 3 a
+    // note - and what to say.
+    in property <int> grouping-check: 0;
+    in property <string> grouping-check-text;
+    // A mode picked / the regex typed: the project's grouping changes (an
+    // unsaved change, undoable).
+    // Custom regex: the patterns it can start from.
+    in property <[GroupingStart]> grouping-starts: [];
+    callback grouping-mode-picked(int);
+    callback grouping-regex-edited(string);
+    // "All grouping settings…": the project settings dialog, on the
+    // grouping.
+    callback grouping-settings-clicked();
+    // The grouping tab shows: its groups are needed (listed by folders they
+    // aren't kept up to date).
+    callback grouping-shown();
 
     // -- The formats popover: which formats the folder scan adds --
     // The formats found in the image folder, microscopy first.

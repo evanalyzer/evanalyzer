@@ -103,25 +103,44 @@ export component InkTextField inherits Rectangle {
             accessible-role: none;
         }
 
-        input := TextInput {
+        // The text area: a text longer than the field scrolls with the
+        // cursor (as Slint's LineEdit does).
+        view := Rectangle {
             x: 8px;
             width: parent.width - 16px - (root.suffix != "" ? unit.width + 4px : 0px);
             height: parent.height;
-            text <=> root.text;
-            enabled: root.enabled;
-            read-only: root.read-only;
-            vertical-alignment: center;
-            font-size: Ink.fs-body;
-            font-family: root.mono ? Ink.font-mono : Ink.font-sans;
-            color: root.edited-mark ? Ink.focus : Ink.text;
-            selection-background-color: Ink.focus-ring;
-            selection-foreground-color: Ink.text;
-            accessible-label: root.label;
-            edited => {
-                root.edited(self.text);
-            }
-            accepted => {
-                root.accepted(self.text);
+            clip: true;
+
+            input := TextInput {
+                // How far the text is scrolled to the left (<= 0).
+                property <length> scroll-x: 0px;
+                property <length> margin: 6px;
+                x: min(0px, max(parent.width - self.width - self.text-cursor-width, self.scroll-x));
+                width: max(parent.width - self.text-cursor-width, self.preferred-width);
+                height: parent.height;
+                text <=> root.text;
+                enabled: root.enabled;
+                read-only: root.read-only;
+                vertical-alignment: center;
+                font-size: Ink.fs-body;
+                font-family: root.mono ? Ink.font-mono : Ink.font-sans;
+                color: root.edited-mark ? Ink.focus : Ink.text;
+                selection-background-color: Ink.focus-ring;
+                selection-foreground-color: Ink.text;
+                accessible-label: root.label;
+                cursor-position-changed(pos) => {
+                    if pos.x + self.scroll-x < self.margin {
+                        self.scroll-x = min(0px, self.margin - pos.x);
+                    } else if pos.x + self.scroll-x > parent.width - self.margin - self.text-cursor-width {
+                        self.scroll-x = parent.width - self.margin - self.text-cursor-width - pos.x;
+                    }
+                }
+                edited => {
+                    root.edited(self.text);
+                }
+                accepted => {
+                    root.accepted(self.text);
+                }
             }
         }
     }

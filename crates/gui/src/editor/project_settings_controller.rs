@@ -391,7 +391,7 @@ fn plate_settings_from_slint(
 }
 
 /// The grouping dropdown: 0 Auto, 1 Custom regex, 2 Folder.
-fn index_to_grouping_mode(index: i32) -> GroupingMode {
+pub(crate) fn index_to_grouping_mode(index: i32) -> GroupingMode {
     match index {
         1 => GroupingMode::Custom,
         2 => GroupingMode::Folder,
@@ -399,7 +399,7 @@ fn index_to_grouping_mode(index: i32) -> GroupingMode {
     }
 }
 
-fn grouping_mode_to_index(mode: GroupingMode) -> i32 {
+pub(crate) fn grouping_mode_to_index(mode: GroupingMode) -> i32 {
     match mode {
         GroupingMode::Auto => 0,
         GroupingMode::Custom => 1,

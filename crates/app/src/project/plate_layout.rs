@@ -177,39 +177,127 @@ pub fn texts_in_group(texts: &[&str], regex: &str, part: usize, label: &str) -> 
         .collect()
 }
 
-/// The regex for `grouping`: the custom one, the folder one, or for Auto the
-/// first of the common patterns that matches the most of `texts` (the
-/// [`AUTO_FALLBACK_PATTERN`] if none matches any). `None` for a custom
-/// regex that doesn't compile.
+/// Why `regex` (a custom grouping regex) doesn't compile - the last line
+/// of the parser's message ("unclosed group"); `None` when it does.
+pub fn grouping_regex_error(regex: &str) -> Option<String> {
+    Regex::new(regex).err().map(|error| {
+        let text = error.to_string();
+        let last = text.lines().last().unwrap_or_default().trim();
+        last.strip_prefix("error: ").unwrap_or(last).to_string()
+    })
+}
+
+/// The regex for `grouping`: the custom one, the folder one, or for Auto
+/// [`auto_pattern`] on `texts`. `None` for a custom regex that doesn't
+/// compile.
 fn grouping_regex(grouping: &GroupingSettings, texts: &[String]) -> Option<Regex> {
     match grouping.mode {
         GroupingMode::Custom if !grouping.regex.trim().is_empty() => {
             Regex::new(&grouping.regex).ok()
         }
         GroupingMode::Folder => Regex::new(FOLDER_GROUPING_REGEX).ok(),
-        GroupingMode::Custom | GroupingMode::Auto => {
-            let candidates: Vec<Regex> = AUTO_GROUPING_PATTERNS
-                .iter()
-                .filter_map(|pattern| Regex::new(pattern).ok())
-                .collect();
-            let mut best = 0;
-            let mut best_count = 0;
-            for (i, regex) in candidates.iter().enumerate() {
-                let count = texts.iter().filter(|text| regex.is_match(text)).count();
-                if count > best_count {
-                    best = i;
-                    best_count = count;
-                }
-            }
-            if best_count == 0 {
-                let fallback = Regex::new(AUTO_FALLBACK_PATTERN).ok()?;
-                if texts.iter().any(|text| fallback.is_match(text)) {
-                    return Some(fallback);
-                }
-            }
-            candidates.into_iter().nth(best)
+        GroupingMode::Custom | GroupingMode::Auto => Regex::new(auto_pattern(texts)).ok(),
+    }
+}
+
+/// The pattern Auto groups `texts` (image names) by: the first of the
+/// common patterns that matches the most of them, the
+/// [`AUTO_FALLBACK_PATTERN`] if none matches any but it does, else the
+/// first.
+fn auto_pattern<S: AsRef<str>>(texts: &[S]) -> &'static str {
+    let mut best = 0;
+    let mut best_count = 0;
+    for (i, pattern) in AUTO_GROUPING_PATTERNS.iter().enumerate() {
+        let Ok(regex) = Regex::new(pattern) else {
+            continue;
+        };
+        let count = texts
+            .iter()
+            .filter(|text| regex.is_match(text.as_ref()))
+            .count();
+        if count > best_count {
+            best = i;
+            best_count = count;
         }
     }
+    if best_count == 0
+        && let Ok(fallback) = Regex::new(AUTO_FALLBACK_PATTERN)
+        && texts.iter().any(|text| fallback.is_match(text.as_ref()))
+    {
+        return AUTO_FALLBACK_PATTERN;
+    }
+    AUTO_GROUPING_PATTERNS[best]
+}
+
+/// The pattern Auto groups `images` (paths relative to the image folder)
+/// by, over all of them - where a custom regex starts from.
+pub fn auto_grouping_pattern(images: &[&Path]) -> &'static str {
+    let names: Vec<String> = images
+        .iter()
+        .map(|path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        })
+        .collect();
+    auto_pattern(&names)
+}
+
+/// A pattern a custom grouping regex can start from: Auto's patterns, with
+/// what they are for and how many of the images they group.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupingStart {
+    /// What the names look like ("Well after a name").
+    pub label: &'static str,
+    /// A name it groups ("Exp1_B03_01.tif").
+    pub example: &'static str,
+    pub regex: &'static str,
+    /// Of the images, how many it groups.
+    pub matches: usize,
+}
+
+/// The patterns a custom regex can start from - Auto's well patterns and
+/// its fallback, in Auto's order - each with how many of `images` (paths
+/// relative to the image folder; matched on the file names) it groups.
+pub fn grouping_starts(images: &[&Path]) -> Vec<GroupingStart> {
+    const STARTS: [(&str, &str, &str); 5] = [
+        ("Well first", "A01_01.tif", AUTO_GROUPING_PATTERNS[0]),
+        (
+            "Well after a name",
+            "Exp1_B03_01.tif",
+            AUTO_GROUPING_PATTERNS[1],
+        ),
+        ("Well only", "A01.tif", AUTO_GROUPING_PATTERNS[2]),
+        (
+            "Well only, after a name",
+            "Exp1_B03.tif",
+            AUTO_GROUPING_PATTERNS[3],
+        ),
+        (
+            "Name before the last _",
+            "sample_01.tif",
+            AUTO_FALLBACK_PATTERN,
+        ),
+    ];
+    let names: Vec<String> = images
+        .iter()
+        .map(|path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        })
+        .collect();
+    STARTS
+        .iter()
+        .map(|&(label, example, regex)| GroupingStart {
+            label,
+            example,
+            regex,
+            matches: Regex::new(regex)
+                .map(|re| names.iter().filter(|name| re.is_match(name)).count())
+                .unwrap_or(0),
+        })
+        .collect()
 }
 
 /// The plate settings' well layout: an image order for a fresh grid, and
@@ -241,6 +329,41 @@ impl PlateSettingsExt for PlateSettings {
 
 #[cfg(test)]
 mod tests {
+    /// The starting points are Auto's patterns, each counting the file
+    /// names it groups - folders don't count.
+    #[test]
+    fn grouping_starts_count_the_names_each_pattern_groups() {
+        let paths = [
+            std::path::Path::new("run/20221215_A10_001.vsi"),
+            std::path::Path::new("run/20221215_B2_002.vsi"),
+            std::path::Path::new("A01_x/notes.txt"),
+        ];
+        let starts = super::grouping_starts(&paths);
+        assert_eq!(starts.len(), 5);
+        let count = |label: &str| starts.iter().find(|s| s.label == label).unwrap().matches;
+        assert_eq!(count("Well first"), 0);
+        assert_eq!(count("Well after a name"), 2);
+        assert_eq!(count("Name before the last _"), 2);
+        for start in &starts {
+            assert!(
+                regex::Regex::new(start.regex)
+                    .unwrap()
+                    .is_match(start.example),
+                "{}",
+                start.label
+            );
+        }
+    }
+
+    #[test]
+    fn a_grouping_regex_error_names_only_the_reason() {
+        assert_eq!(super::grouping_regex_error("^(.*)_([0-9]+)$"), None);
+        assert_eq!(
+            super::grouping_regex_error("^(.*"),
+            Some("unclosed group".to_string())
+        );
+    }
+
     use super::*;
     use evanalyzer_cfg::settings::plate_settings::PlateSize;
     use std::path::PathBuf;
@@ -415,6 +538,18 @@ mod tests {
         assert_eq!(texts_in_group(&names, regex, 3, "01"), vec![0, 2]);
         assert_eq!(texts_in_group(&names, regex, 1, "B01"), vec![2]);
         assert!(texts_in_group(&names, "((", 1, "A01").is_empty());
+    }
+
+    #[test]
+    fn auto_grouping_pattern_is_the_one_auto_groups_by() {
+        let paths = |names: &[&str]| names.iter().map(PathBuf::from).collect::<Vec<_>>();
+        let plate = paths(&["run/Exp1_B03_01.tif", "Exp1_C11_02.tif", "notes.tif"]);
+        let refs: Vec<&Path> = plate.iter().map(PathBuf::as_path).collect();
+        assert_eq!(auto_grouping_pattern(&refs), AUTO_GROUPING_PATTERNS[1]);
+        let named = paths(&["aythig_somemor_01.tif", "other_02.tif"]);
+        let refs: Vec<&Path> = named.iter().map(PathBuf::as_path).collect();
+        assert_eq!(auto_grouping_pattern(&refs), AUTO_FALLBACK_PATTERN);
+        assert_eq!(auto_grouping_pattern(&[]), AUTO_GROUPING_PATTERNS[0]);
     }
 
     #[test]
