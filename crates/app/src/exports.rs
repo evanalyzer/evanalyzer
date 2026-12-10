@@ -259,6 +259,7 @@ pub fn prepare_run(
         scripts,
         interpreters: settings.script_interpreters.clone(),
         drawing: Some(drawing(project, backend.files(), database, &results_images)),
+        grouping: crate::results::Grouping::of_plate(&project.plate),
     };
     Ok((results, run))
 }

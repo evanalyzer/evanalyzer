@@ -12,8 +12,8 @@
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
 use crate::results::plate_grouping::{
-    AUTO_GROUPING_PATTERNS, FOLDER_GROUPING_REGEX, best_matching_dimensions, col_number_to_index,
-    row_index_to_letter, row_letter_to_index,
+    AUTO_FALLBACK_PATTERN, AUTO_GROUPING_PATTERNS, FOLDER_GROUPING_REGEX, best_matching_dimensions,
+    col_number_to_index, row_index_to_letter, row_letter_to_index,
 };
 use evanalyzer_cfg::settings::plate_settings::{GroupingMode, PlateSettings, WellLayout};
 use regex::Regex;
@@ -29,6 +29,20 @@ pub struct PlateLayout {
     pub wells: Vec<WellImages>,
     /// Images no well was found for (or outside the plate size).
     pub unplaced: usize,
+    /// Of the `unplaced`, those the regex found a group for without a well
+    /// position (no row and column: `sample_01.tif` grouped as `sample`),
+    /// by name; each group's images by image number.
+    pub named: Vec<NamedGroup>,
+}
+
+/// A group without a place on the plate: the regex's group 1 found, its
+/// row and column not.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NamedGroup {
+    /// The regex's group 1 ("sample").
+    pub name: String,
+    /// Indices into the image list given, by image number in the group.
+    pub images: Vec<usize>,
 }
 
 /// A well and its images.
@@ -68,22 +82,45 @@ pub fn plate_layout(images: &[&Path], plate: &PlateSettings) -> PlateLayout {
 
     // (row, col) -> [(image number, index)]
     let mut wells: BTreeMap<(usize, usize), Vec<(u64, usize)>> = BTreeMap::new();
+    // name -> [(image number, index)]
+    let mut named: BTreeMap<String, Vec<(u64, usize)>> = BTreeMap::new();
     let mut unplaced = 0;
     for (index, text) in texts.iter().enumerate() {
-        let place = regex.captures(text).and_then(|caps| {
-            let row = row_letter_to_index(caps.get(2)?.as_str())?;
-            let col = col_number_to_index(caps.get(3)?.as_str())?;
-            let number = caps
-                .get(4)
-                .and_then(|m| m.as_str().parse::<u64>().ok())
-                .unwrap_or(0);
-            Some(((row, col), number))
-        });
-        match place {
-            Some((well, number)) => wells.entry(well).or_default().push((number, index)),
-            None => unplaced += 1,
+        let Some(caps) = regex.captures(text) else {
+            unplaced += 1;
+            continue;
+        };
+        let number = caps
+            .get(4)
+            .and_then(|m| m.as_str().parse::<u64>().ok())
+            .unwrap_or(0);
+        let well = caps
+            .get(2)
+            .and_then(|m| row_letter_to_index(m.as_str()))
+            .zip(caps.get(3).and_then(|m| col_number_to_index(m.as_str())));
+        match well {
+            Some(well) => wells.entry(well).or_default().push((number, index)),
+            None => {
+                unplaced += 1;
+                if let Some(name) = caps.get(1).map(|m| m.as_str()).filter(|n| !n.is_empty()) {
+                    named
+                        .entry(name.to_string())
+                        .or_default()
+                        .push((number, index));
+                }
+            }
         }
     }
+    let named = named
+        .into_iter()
+        .map(|(name, mut members)| {
+            members.sort();
+            NamedGroup {
+                name,
+                images: members.into_iter().map(|(_, index)| index).collect(),
+            }
+        })
+        .collect();
 
     let (rows, cols) = plate.plate_size.dimensions().unwrap_or_else(|| {
         best_matching_dimensions(
@@ -110,6 +147,7 @@ pub fn plate_layout(images: &[&Path], plate: &PlateSettings) -> PlateLayout {
         cols,
         wells: placed,
         unplaced,
+        named,
     }
 }
 
@@ -135,8 +173,9 @@ pub fn texts_in_group(texts: &[&str], regex: &str, part: usize, label: &str) -> 
 }
 
 /// The regex for `plate`: the custom one, the folder one, or for Auto the
-/// first of the common patterns that matches the most of `texts`. `None`
-/// for a custom regex that doesn't compile.
+/// first of the common patterns that matches the most of `texts` (the
+/// [`AUTO_FALLBACK_PATTERN`] if none matches any). `None` for a custom
+/// regex that doesn't compile.
 fn grouping_regex(plate: &PlateSettings, texts: &[String]) -> Option<Regex> {
     match plate.grouping_mode {
         GroupingMode::Custom if !plate.grouping_regex.trim().is_empty() => {
@@ -155,6 +194,12 @@ fn grouping_regex(plate: &PlateSettings, texts: &[String]) -> Option<Regex> {
                 if count > best_count {
                     best = i;
                     best_count = count;
+                }
+            }
+            if best_count == 0 {
+                let fallback = Regex::new(AUTO_FALLBACK_PATTERN).ok()?;
+                if texts.iter().any(|text| fallback.is_match(text)) {
+                    return Some(fallback);
                 }
             }
             candidates.into_iter().nth(best)
@@ -254,6 +299,88 @@ mod tests {
             got.unplaced, 1,
             "a folder not named like a well isn't on the plate"
         );
+        assert_eq!(
+            got.named,
+            [NamedGroup {
+                name: "misc".into(),
+                images: vec![2]
+            }],
+            "but it is a group"
+        );
+    }
+
+    /// A custom regex without a row and column: the images are grouped by
+    /// its group 1 (the text before the last `_`), by image number.
+    #[test]
+    fn a_regex_without_a_well_position_groups_by_name() {
+        let plate = PlateSettings {
+            grouping_mode: GroupingMode::Custom,
+            grouping_regex: r"^(.*)_()()([0-9]+)\.[A-Za-z0-9.]+$".into(),
+            ..Default::default()
+        };
+        let got = layout(
+            &[
+                "other_othr_sadsla_sdsad_02.tif",
+                "aythig_somemor_01.tif",
+                "other_othr_sadsla_sdsad_01.tif",
+                "aythig_somemor_02.tif",
+                "notes.tif",
+            ],
+            &plate,
+        );
+        assert!(got.wells.is_empty());
+        assert_eq!(got.unplaced, 5, "none of them is on the plate");
+        assert_eq!(
+            got.named,
+            [
+                NamedGroup {
+                    name: "aythig_somemor".into(),
+                    images: vec![1, 3]
+                },
+                NamedGroup {
+                    name: "other_othr_sadsla_sdsad".into(),
+                    images: vec![2, 0]
+                },
+            ]
+        );
+    }
+
+    /// Auto: no image named like a well - the text before the last `_` is
+    /// the group.
+    #[test]
+    fn auto_falls_back_to_the_name_before_the_last_underscore() {
+        let got = layout(
+            &["sample_a_02.tif", "sample_a_01.tif", "ctrl_01.tif"],
+            &PlateSettings::default(),
+        );
+        assert!(got.wells.is_empty());
+        assert_eq!(
+            got.named,
+            [
+                NamedGroup {
+                    name: "ctrl".into(),
+                    images: vec![2]
+                },
+                NamedGroup {
+                    name: "sample_a".into(),
+                    images: vec![1, 0]
+                },
+            ]
+        );
+    }
+
+    /// Auto: a plate whose folder also holds another file keeps its plate -
+    /// the fallback only counts when no image is named like a well.
+    #[test]
+    fn auto_keeps_the_wells_next_to_an_odd_file() {
+        let got = layout(
+            &["Exp1_B03_01.tif", "Exp1_B03_02.tif", "calibration_01.tif"],
+            &PlateSettings::default(),
+        );
+        assert_eq!(got.wells.len(), 1);
+        assert_eq!(got.wells[0].name, "B3");
+        assert_eq!(got.unplaced, 1);
+        assert!(got.named.is_empty(), "{:?}", got.named);
     }
 
     #[test]

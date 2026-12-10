@@ -855,6 +855,7 @@ fn remote_run(out: &std::path::Path) -> evanalyzer_app::exports::ExportRun {
         scripts: evanalyzer_app::exports::ScriptPermission::Skip,
         interpreters: Default::default(),
         drawing: None,
+        grouping: Default::default(),
     }
 }
 

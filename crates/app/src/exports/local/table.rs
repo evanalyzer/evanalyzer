@@ -49,6 +49,7 @@ pub(super) fn write(
     results: &dyn ResultsSource,
     export: &ExportSettings,
     table: &TableExport,
+    grouping: &Grouping,
     output: &Output,
     report: &mut EntryReport,
     cancel: &AtomicBool,
@@ -58,6 +59,7 @@ pub(super) fn write(
             results,
             export,
             table,
+            grouping,
             &mut report.notes,
         )?),
         TableRows::Measurement => Box::new(super::measurements::MeasurementTable::new(
@@ -65,10 +67,17 @@ pub(super) fn write(
             table,
             &mut report.notes,
         )?),
-        TableRows::ProfilePosition => Box::new(super::series::ProfileRows::new(results, table)?),
+        TableRows::ProfilePosition => {
+            Box::new(super::series::ProfileRows::new(results, table, grouping)?)
+        }
         TableRows::TimePoint => {
-            let rows =
-                super::series::TimeCourseRows::new(results, export, table, &mut report.notes)?;
+            let rows = super::series::TimeCourseRows::new(
+                results,
+                export,
+                table,
+                grouping,
+                &mut report.notes,
+            )?;
             let name = naming::with_prefix(export, &naming::table_name(table));
             let layout = rows.layout();
             if layout != TimeCourseTableLayout::Long {
@@ -79,10 +88,16 @@ pub(super) fn write(
             }
             Box::new(rows)
         }
-        _ => Box::new(Plan::new(results, export, table, &mut report.notes)?),
+        _ => Box::new(Plan::new(
+            results,
+            export,
+            table,
+            grouping,
+            &mut report.notes,
+        )?),
     };
     let name = naming::with_prefix(export, &naming::table_name(table));
-    let parts = parts(results, table, rows.images(), rows.classes())?;
+    let parts = parts(results, table, grouping, rows.images(), rows.classes())?;
 
     match (table.format, table.split_into) {
         (TableFileFormat::Csv, _) => {
@@ -160,6 +175,7 @@ impl Part {
 fn parts(
     results: &dyn ResultsSource,
     table: &TableExport,
+    grouping: &Grouping,
     images: &[String],
     classes: Option<Vec<ObjectClass>>,
 ) -> Result<Vec<Part>, InternalErrors> {
@@ -223,7 +239,7 @@ fn parts(
         TableSplit::Well => {
             // The well as the results group their images: the grouping's
             // pattern on the image's name (its first capture group).
-            let pattern = results.grouping_regex(&super::wells(&table.group_regex))?;
+            let pattern = results.grouping_regex(&super::wells(&table.group_regex, grouping))?;
             let regex = regex::Regex::new(&pattern).map_err(|e| {
                 InternalErrors::Internal(format!("the well pattern “{pattern}” doesn't work: {e}"))
             })?;
@@ -299,6 +315,7 @@ impl Plan {
         results: &dyn ResultsSource,
         export: &ExportSettings,
         table: &TableExport,
+        grouping: &Grouping,
         notes: &mut Vec<String>,
     ) -> Result<Self, InternalErrors> {
         let db_classes = results.get_object_classes()?;
@@ -381,7 +398,7 @@ impl Plan {
             images,
             scope: table.images,
             listed: table.only_images.is_some(),
-            wells: super::wells(&table.group_regex),
+            wells: super::wells(&table.group_regex, grouping),
             planes,
             several_z: results.get_nr_of_z_stacks() > 1,
             several_t: results.get_nr_of_t_stacks() > 1,

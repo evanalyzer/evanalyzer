@@ -248,6 +248,7 @@ mod tests {
             scripts: ScriptPermission::All,
             interpreters: Default::default(),
             drawing: None,
+            grouping: Default::default(),
         };
         let cancel = AtomicBool::new(false);
 

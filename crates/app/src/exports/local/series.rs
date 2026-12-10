@@ -77,6 +77,7 @@ impl TimeCourseRows {
         results: &dyn ResultsSource,
         export: &ExportSettings,
         table: &TableExport,
+        grouping: &Grouping,
         notes: &mut Vec<String>,
     ) -> Result<Self, InternalErrors> {
         let db_classes = results.get_object_classes()?;
@@ -135,7 +136,7 @@ impl TimeCourseRows {
             options,
             several_z: results.get_nr_of_z_stacks() > 1,
             planes: table.planes,
-            wells: super::wells(&table.group_regex),
+            wells: super::wells(&table.group_regex, grouping),
         })
     }
 
@@ -449,15 +450,19 @@ pub(super) struct ProfileRows {
     content: ProfileContent,
     /// The class names per id - an object's value names its class.
     class_names: Vec<(u32, String)>,
+    /// How the images' wells are found (`ProfileLineKind::Well`).
+    wells: Grouping,
 }
 
 impl ProfileRows {
     pub(super) fn new(
         results: &dyn ResultsSource,
         table: &TableExport,
+        grouping: &Grouping,
     ) -> Result<Self, InternalErrors> {
         let options = table.profile.clone().unwrap_or_default();
         Ok(Self {
+            wells: super::wells(&table.group_regex, grouping),
             images: scope_images(results, table.images, table.only_images.as_deref())?,
             classes: classes_of(table),
             key: options.key,
@@ -539,7 +544,7 @@ impl Rows for ProfileRows {
                         ProfileLineKind::Well => ProfileLines::Well,
                         ProfileLineKind::All => ProfileLines::All,
                     },
-                    grouping: Grouping::Auto,
+                    grouping: self.wells.clone(),
                     images: Some(part.images.clone()),
                     object_classes: part.classes.clone(),
                     max_lines: usize::MAX,

@@ -81,6 +81,19 @@ pub enum Grouping {
     Folder,
 }
 
+impl Grouping {
+    /// The grouping the project's `plate` settings choose - the one source
+    /// of truth for every view and export.
+    pub fn of_plate(plate: &evanalyzer_cfg::settings::plate_settings::PlateSettings) -> Self {
+        use evanalyzer_cfg::settings::plate_settings::GroupingMode;
+        match plate.grouping_mode {
+            GroupingMode::Auto => Grouping::Auto,
+            GroupingMode::Custom => Grouping::Regex(plate.grouping_regex.clone()),
+            GroupingMode::Folder => Grouping::Folder,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WellSize {
     pub rows: usize,

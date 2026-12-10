@@ -74,6 +74,7 @@ fn run_export(results: &dyn ResultsSource, entry: serde_json::Value, out: &std::
                 scripts: ScriptPermission::Skip,
                 interpreters: Default::default(),
                 drawing: None,
+                grouping: Default::default(),
             },
             &AtomicBool::new(false),
             &mut |_, _, _| {},

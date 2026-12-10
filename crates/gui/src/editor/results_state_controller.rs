@@ -161,10 +161,11 @@ enum ListGroupBy {
 }
 
 impl ListGroupBy {
-    /// The grouping of the images into rows of several images, if any.
-    fn grouping(self) -> Option<evanalyzer_app::results::Grouping> {
+    /// The grouping of the images into rows of several images, if any:
+    /// wells as the project's `plate` settings group them.
+    fn grouping(self, plate: &PlateSettings) -> Option<evanalyzer_app::results::Grouping> {
         match self {
-            ListGroupBy::Wells => Some(evanalyzer_app::results::Grouping::Auto),
+            ListGroupBy::Wells => Some(grouping_of(plate)),
             ListGroupBy::Folders => Some(evanalyzer_app::results::Grouping::Folder),
             ListGroupBy::Objects | ListGroupBy::Images => None,
         }
@@ -2304,7 +2305,17 @@ impl ResultsStateController {
             }
         }
         self.push_plate_settings_in_slint();
+        self.refresh_grouped_views();
+    }
+
+    /// The views that group images by the plate settings' grouping: the
+    /// plate view, the list's rows per well and the charts.
+    fn refresh_grouped_views(self: &Arc<Self>) {
         self.refresh_active_matrix_view();
+        if self.list_filter.lock().expect("Poisoned").group_by == ListGroupBy::Wells {
+            self.refresh_list();
+        }
+        self.refresh_charts();
     }
 
     /// Drag and drop in the well view: the images at grid positions `from`
@@ -2341,7 +2352,7 @@ impl ResultsStateController {
         };
         if changed {
             self.push_plate_settings_in_slint();
-            self.refresh_active_matrix_view();
+            self.refresh_grouped_views();
         }
     }
 
@@ -4564,7 +4575,7 @@ impl ResultsStateController {
                     },
                     // Classes as columns: per image, well and folder.
                     transpond_table,
-                    grouping: group_by.grouping(),
+                    grouping: group_by.grouping(&self.current_plate_settings()),
                     empty_classes,
                     sort,
                 })
@@ -5995,11 +6006,7 @@ fn color_schema_from_key(key: &str) -> Option<ColorSchema> {
 
 /// How the results queries group images for `plate`.
 fn grouping_of(plate: &PlateSettings) -> Grouping {
-    match plate.grouping_mode {
-        GroupingMode::Auto => Grouping::Auto,
-        GroupingMode::Custom => Grouping::Regex(plate.grouping_regex.clone()),
-        GroupingMode::Folder => Grouping::Folder,
-    }
+    Grouping::of_plate(plate)
 }
 
 /// The well grid for `plate` - `None` lets the query fit it (Auto).

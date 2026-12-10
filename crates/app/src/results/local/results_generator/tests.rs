@@ -2652,6 +2652,52 @@ fn auto_grouping_detects_a_prefixed_well_pattern_with_field_letters() {
     assert_eq!(heatmap_values(&well), vec![vec![Some(10.0), Some(20.0)]]);
 }
 
+/// No image named like a well: Auto groups by the text before the last
+/// `_` - the rows per well are these groups.
+#[test]
+fn auto_grouping_falls_back_to_the_name_before_the_last_underscore() {
+    let generator = open(&[
+        ObjectSpec::new("aythig_somemor_01.tif", "ClassA", 1, 10),
+        ObjectSpec::new("aythig_somemor_02.tif", "ClassA", 1, 30),
+        ObjectSpec::new("other_othr_sadsla_sdsad_01.tif", "ClassA", 1, 40),
+        ObjectSpec::new("notes.tif", "ClassA", 1, 50),
+    ]);
+    assert_eq!(
+        generator.grouping_regex(&Grouping::Auto).unwrap(),
+        AUTO_FALLBACK_PATTERN
+    );
+    let groups: Vec<(String, Option<f64>)> =
+        grouped_by(&generator, Grouping::Auto, Aggregation::Avg, false)
+            .into_iter()
+            .map(|(group, _, values)| (group, values[1]))
+            .collect();
+    assert_eq!(
+        groups,
+        [
+            ("No group".to_string(), Some(50.0)),
+            ("aythig_somemor".to_string(), Some(20.0)),
+            ("other_othr_sadsla_sdsad".to_string(), Some(40.0)),
+        ]
+    );
+}
+
+/// A plate with one more file the fallback would fit better keeps its well
+/// pattern: the fallback only counts when no image is named like a well.
+#[test]
+fn auto_grouping_keeps_the_well_pattern_next_to_an_odd_file() {
+    let generator = open(&[
+        ObjectSpec::new("Exp1_B03_01.tif", "ClassA", 1, 10),
+        ObjectSpec::new("Exp1_C11_01.tif", "ClassA", 1, 20),
+        ObjectSpec::new("calibration_01.tif", "ClassA", 1, 30),
+        ObjectSpec::new("overview_01.tif", "ClassA", 1, 30),
+        ObjectSpec::new("dark_01.tif", "ClassA", 1, 30),
+    ]);
+    assert_eq!(
+        generator.grouping_regex(&Grouping::Auto).unwrap(),
+        AUTO_GROUPING_PATTERNS[1]
+    );
+}
+
 #[test]
 fn auto_grouping_falls_back_to_the_first_pattern_when_nothing_matches() {
     let generator = open(&[ObjectSpec::new("image.tif", "ClassA", 1, 10)]);

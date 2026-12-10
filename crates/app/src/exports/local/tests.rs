@@ -34,6 +34,7 @@ fn run_of(dir: &Path, export: serde_json::Value) -> ExportRun {
         scripts: ScriptPermission::Skip,
         interpreters: Default::default(),
         drawing: None,
+        grouping: Default::default(),
     }
 }
 
@@ -324,6 +325,54 @@ fn transposed_wells_and_folders_have_a_row_per_group() {
             "(root),0,,1,7",
             "A1,2,200,1,5",
             "B1,1,200,0,",
+        ]
+    );
+}
+
+/// Rows per well group as the project does (`ExportRun::grouping`), not
+/// by Auto - here by folder; an export's own `group_regex` still wins.
+#[test]
+fn wells_follow_the_projects_grouping_unless_the_export_has_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let results = results(dir.path());
+    let mut run_ = run_of(
+        dir.path(),
+        json!({ "id": 1, "name": "Wells", "entries": [
+            { "kind": "DATA", "outputs": ["WELLS"], "columns": ["count"], "classes": [1] }
+        ]}),
+    );
+    run_.grouping = crate::results::Grouping::Folder;
+    let report = run(&results, &run_);
+    assert!(report.all_written(), "{report:?}");
+    let wells = lines(&dir.path().join("wells.csv"));
+    // Auto would find no well in these names: one group.
+    assert_eq!(
+        wells,
+        [
+            "well,class,count_per_image_avg",
+            "A1,Nucleus,2",
+            "B1,Nucleus,1"
+        ]
+    );
+
+    let mut run_ = run_of(
+        dir.path(),
+        json!({ "id": 1, "name": "Wells", "output": { "ifExists": "OVERWRITE" }, "entries": [
+            { "kind": "DATA", "outputs": ["WELLS"], "columns": ["count"], "classes": [1],
+              "groupRegex": "^(.+)\\." }
+        ]}),
+    );
+    run_.grouping = crate::results::Grouping::Folder;
+    let report = run(&results, &run_);
+    assert!(report.all_written(), "{report:?}");
+    let wells = lines(&dir.path().join("wells.csv"));
+    // By the export's regex on the image name, not by folder.
+    assert_eq!(
+        wells,
+        [
+            "well,class,count_per_image_avg",
+            "A1/img,Nucleus,2",
+            "B1/img,Nucleus,1"
         ]
     );
 }

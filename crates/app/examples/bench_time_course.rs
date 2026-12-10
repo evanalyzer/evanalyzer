@@ -51,6 +51,7 @@ fn run_export(
                 scripts: ScriptPermission::Skip,
                 interpreters: Default::default(),
                 drawing: None,
+                grouping: Default::default(),
             },
             &AtomicBool::new(false),
             &mut |_, _, _| {},

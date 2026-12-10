@@ -1430,11 +1430,12 @@ fn build_group_rows(
 }
 
 /// Groups `paths` (relative to the image folder) by the project's
-/// "Grouping" into wells: each group's name ("C3") and its images (indices
-/// into `paths`), in plate order, then "No group" for the images no well
-/// was found for. Auto finds the name pattern per folder: folders named
-/// differently each get theirs. The same well from several folders is one
-/// group.
+/// "Grouping": each group's name and its images (indices into `paths`) -
+/// first the wells ("C3") in plate order, then the groups without a well
+/// position (the regex's group 1, "sample") by name, then "No group" for
+/// the images the regex finds no group for. Auto finds the name pattern per
+/// folder: folders named differently each get theirs. The same well or
+/// group from several folders is one group.
 fn image_groups(
     paths: &[&std::path::Path],
     plate: &evanalyzer_cfg::settings::plate_settings::PlateSettings,
@@ -1456,6 +1457,8 @@ fn image_groups(
     // (row, col) -> (name, images)
     let mut wells: std::collections::BTreeMap<(usize, usize), (String, Vec<usize>)> =
         Default::default();
+    // name -> images
+    let mut named: std::collections::BTreeMap<String, Vec<usize>> = Default::default();
     let mut placed = vec![false; paths.len()];
     for part in parts {
         let part_paths: Vec<&std::path::Path> = part.iter().map(|&i| paths[i]).collect();
@@ -1469,8 +1472,16 @@ fn image_groups(
                 entry.1.push(part[k]);
             }
         }
+        for group in layout.named {
+            let entry = named.entry(group.name).or_default();
+            for k in group.images {
+                placed[part[k]] = true;
+                entry.push(part[k]);
+            }
+        }
     }
     let mut groups: Vec<(String, Vec<usize>)> = wells.into_values().collect();
+    groups.extend(named);
     let unplaced: Vec<usize> = (0..paths.len()).filter(|&i| !placed[i]).collect();
     if !unplaced.is_empty() {
         groups.push((NO_GROUP.to_string(), unplaced));
@@ -2726,6 +2737,46 @@ mod tests {
             );
         }
         images
+    }
+
+    /// Listed by groups, names without a well (Auto falls back to the text
+    /// before the last `_`, a custom regex without a row and column): a head
+    /// per group by name, its images by number, then "No group".
+    #[test]
+    fn listed_by_groups_names_without_a_well_are_groups_too() {
+        let images = image_list_of(&[
+            "other_othr_sadsla_sdsad_02.tif",
+            "aythig_somemor_01.tif",
+            "other_othr_sadsla_sdsad_01.tif",
+            "notes.tif",
+        ]);
+        let expected = [
+            "▸ aythig_somemor (1)",
+            "aythig_somemor_01.tif",
+            "▸ other_othr_sadsla_sdsad (2)",
+            "other_othr_sadsla_sdsad_01.tif",
+            "other_othr_sadsla_sdsad_02.tif",
+            "▸ No group (1)",
+            "notes.tif",
+        ];
+        let custom = evanalyzer_cfg::settings::plate_settings::PlateSettings {
+            grouping_mode: evanalyzer_cfg::settings::plate_settings::GroupingMode::Custom,
+            grouping_regex: r"^(.*)_()()([0-9]+)\.[A-Za-z0-9.]+$".into(),
+            ..Default::default()
+        };
+        for plate in [Default::default(), custom] {
+            let (rows, _) = build_group_rows(
+                &images,
+                &plate,
+                "",
+                0,
+                &ImageStates::default(),
+                std::path::Path::new("/data"),
+                &Default::default(),
+                &Default::default(),
+            );
+            assert_eq!(row_names(&rows), expected);
+        }
     }
 
     /// Listed by groups: a head per well the project's "Grouping" finds, in

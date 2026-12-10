@@ -158,6 +158,7 @@ fn export_table(
         scripts: ScriptPermission::Skip,
         interpreters: Default::default(),
         drawing: None,
+        grouping: Default::default(),
     };
     let mut no_progress = |_message: &str, _current: usize, _total: usize| {};
     let cancel = AtomicBool::new(false);

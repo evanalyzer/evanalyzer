@@ -50,6 +50,7 @@ impl TrackRows {
         results: &dyn ResultsSource,
         export: &ExportSettings,
         table: &TableExport,
+        grouping: &crate::results::Grouping,
         notes: &mut Vec<String>,
     ) -> Result<Self, InternalErrors> {
         let images = scope_images(results, table.images, table.only_images.as_deref())?;
@@ -96,7 +97,7 @@ impl TrackRows {
             ..TrackOptions::default()
         });
         let tracks = results.track_summary(&TrackSummaryFilter {
-            grouping: super::wells(&table.group_regex),
+            grouping: super::wells(&table.group_regex, grouping),
             columns: columns.clone(),
             statistics: statistics.iter().map(|(stat, _)| *stat).collect(),
             images: Some(images.clone()),

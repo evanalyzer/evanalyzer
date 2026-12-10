@@ -105,7 +105,8 @@ use std::sync::Arc;
 // `PixelTrainingParams::held_back` / `held_back_seed`, and
 // `TrainingProgressEvent::Finished::check`.
 // 72: `TrainingProgressEvent::Checking` (a classifier checks itself).
-pub const PROTOCOL_VERSION: u32 = 72;
+// 73: `ExportRun::grouping` (the project's grouping; exports used Auto).
+pub const PROTOCOL_VERSION: u32 = 73;
 
 pub(crate) const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
