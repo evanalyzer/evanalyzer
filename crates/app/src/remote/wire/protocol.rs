@@ -115,7 +115,8 @@ use std::sync::Arc;
 // height) replaces `kernel_size`; `KernelShapes` Disk, Ellipse, Square,
 // Rectangle, Diamond, Octagon, Star, Cross and four lines (Box is Square)
 // (project schema 6, unreleased).
-pub const PROTOCOL_VERSION: u32 = 75;
+// 76: `ObjectTransformObjectsTransformFunctionSettings::BoundingBox`.
+pub const PROTOCOL_VERSION: u32 = 76;
 
 pub(crate) const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 

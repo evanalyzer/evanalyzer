@@ -1,7 +1,7 @@
 //! # Object Transform Module
 //!
 //! Provides functionality for reshaping Regions of Interest (ROIs): scaling them, snapping a
-//! circle around them, or replacing them with a fitted ellipse.
+//! circle around them, or replacing them with a fitted ellipse or their bounding box.
 //!
 //! **Author:** Joachim Danmayr
 //! **Date:** 2026-05-05
@@ -109,6 +109,17 @@ pub enum TransformFunction {
     /// erosion with a disk structuring element).
     Shrink {
         /// Margin removed from every side of the mask's contour
+        #[cmdsmeta(default = 0.0, min = 0.0, max = 65535.0, step = 1.0)]
+        margin: f32,
+        /// Unit `margin` is expressed in
+        #[cmdsmeta(default = SizeUnits::NanoMeter)]
+        unit: SizeUnits,
+    },
+
+    /// Replaces the object with its filled bounding box, grown by `margin` on every side
+    /// (clipped to the image) - e.g. a rectangular area around a band or a lane.
+    BoundingBox {
+        /// Margin added on every side of the bounding box
         #[cmdsmeta(default = 0.0, min = 0.0, max = 65535.0, step = 1.0)]
         margin: f32,
         /// Unit `margin` is expressed in
@@ -319,6 +330,10 @@ impl TransformObjects {
             TransformFunction::Shrink { margin, unit } => {
                 let margin = unit.to_pixel(*margin, pixel_size_nm) as f32;
                 object.eroded_geometry(margin, image_size)
+            }
+            TransformFunction::BoundingBox { margin, unit } => {
+                let margin = unit.to_pixel(*margin, pixel_size_nm) as u32;
+                object.bounding_box_geometry(margin, image_size)
             }
             // Decided for all objects together (`expand_without_overlap`).
             TransformFunction::ExpandWithoutOverlap { .. } => TransformedGeometry {
@@ -1312,6 +1327,123 @@ mod tests {
     /// the object's box: 10 px around a single pixel is a disk of radius 5 -
     /// 10 or 11 px across (depending on where the centre falls in the
     /// pixel grid) and about π · 5² ≈ 78.5 pixels.
+    #[test]
+    fn bounding_box_replaces_the_object_with_its_box_grown_by_the_margin() {
+        let cmd = TransformObjects {
+            function: TransformFunction::BoundingBox {
+                margin: 3.0,
+                unit: SizeUnits::Pixels,
+            },
+            input_class: CLASS_IN,
+            output_class: CLASS_OUT,
+        };
+        let mut cache = GlobalPipelineCache::default();
+        // An L: a 6x6 box with only its left column and bottom row set.
+        let mut object = make_square_object(ID_A, 20, 30, 6, CLASS_IN);
+        for y in 0..5 {
+            for x in 1..6 {
+                object.mask_data.set(y * 6 + x, false);
+            }
+        }
+        cache.object_cache.insert(object.id.clone(), object);
+
+        run(
+            &cmd,
+            &mut cache,
+            ImageSize {
+                width: 100,
+                height: 100,
+            },
+        );
+
+        let boxed: Vec<&Object> = cache
+            .object_cache
+            .values()
+            .filter(|o| o.is_of(&CLASS_OUT, Scope::Global))
+            .collect();
+        assert_eq!(boxed.len(), 1);
+        let boxed = boxed[0];
+        assert_eq!(boxed.bbox, [17, 27, 28, 38]);
+        assert_eq!(boxed.area, 12 * 12);
+        assert!(boxed.mask_data.all());
+        assert!(!boxed.touches_edge);
+        // The moments are the box's: its centroid is the box's centre.
+        let (mut sx, mut sy, mut sx2, mut sy2, mut sxy) = (0u64, 0u64, 0u64, 0u64, 0u64);
+        for y in 27u64..=38 {
+            for x in 17u64..=28 {
+                (sx, sy, sx2, sy2, sxy) = (sx + x, sy + y, sx2 + x * x, sy2 + y * y, sxy + x * y);
+            }
+        }
+        assert_eq!(
+            [
+                boxed.sum_x,
+                boxed.sum_y,
+                boxed.sum_x2,
+                boxed.sum_y2,
+                boxed.sum_xy
+            ],
+            [sx, sy, sx2, sy2, sxy]
+        );
+        // The input object stays as it was.
+        let input = cache.object_cache.get(&ObjectId(ID_A)).unwrap();
+        assert_eq!(input.bbox, [20, 30, 25, 35]);
+        assert_eq!(input.mask_data.count_ones(), 11);
+    }
+
+    #[test]
+    fn bounding_box_is_clipped_to_the_image_and_then_touches_its_edge() {
+        let cmd = TransformObjects {
+            function: TransformFunction::BoundingBox {
+                margin: 5.0,
+                unit: SizeUnits::Pixels,
+            },
+            input_class: CLASS_IN,
+            output_class: ObjectClass::Unset,
+        };
+        let mut cache = GlobalPipelineCache::default();
+        let object = make_square_object(ID_A, 2, 14, 4, CLASS_IN);
+        cache.object_cache.insert(object.id.clone(), object);
+
+        run(
+            &cmd,
+            &mut cache,
+            ImageSize {
+                width: 20,
+                height: 20,
+            },
+        );
+
+        let boxed = cache.object_cache.get(&ObjectId(ID_A)).unwrap();
+        assert_eq!(boxed.bbox, [0, 9, 10, 19]);
+        assert_eq!(boxed.area, 11 * 11);
+        assert!(boxed.touches_edge);
+    }
+
+    #[test]
+    fn bounding_box_margin_in_nanometres_follows_the_pixel_size() {
+        let cmd = TransformObjects {
+            function: TransformFunction::BoundingBox {
+                margin: 1000.0,
+                unit: SizeUnits::NanoMeter,
+            },
+            input_class: CLASS_IN,
+            output_class: ObjectClass::Unset,
+        };
+        let mut cache = GlobalPipelineCache::default();
+        let object = make_square_object(ID_A, 40, 40, 4, CLASS_IN);
+        cache.object_cache.insert(object.id.clone(), object);
+        let size = ImageSize {
+            width: 100,
+            height: 100,
+        };
+        // 250 nm per pixel: 1000 nm are 4 px.
+        cmd.execute(&mut make_ctx_with_pixel_size(size, 250.0), &mut cache)
+            .unwrap();
+
+        let boxed = cache.object_cache.get(&ObjectId(ID_A)).unwrap();
+        assert_eq!(boxed.bbox, [36, 36, 47, 47]);
+    }
+
     #[test]
     fn draw_circle_with_a_diameter_uses_it() {
         let cmd = TransformObjects {

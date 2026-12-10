@@ -942,6 +942,12 @@ impl From<ObjectTransformObjectsTransformFunctionSettings> for TransformFunction
                     unit,
                 }
             }
+            ObjectTransformObjectsTransformFunctionSettings::BoundingBox { margin, unit } => {
+                TransformFunction::BoundingBox {
+                    margin: margin.clamp(0.0, 65535.0),
+                    unit,
+                }
+            }
         }
     }
 }

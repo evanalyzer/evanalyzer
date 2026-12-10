@@ -357,6 +357,22 @@ fn transform_function_min_circle_setting_converts() {
 }
 
 #[test]
+fn transform_function_bounding_box_setting_converts_and_carries_unit() {
+    let result: TransformFunction = ObjectTransformObjectsTransformFunctionSettings::BoundingBox {
+        margin: 7.0,
+        unit: SizeUnits::Pixels,
+    }
+    .into();
+    match result {
+        TransformFunction::BoundingBox { margin, unit } => {
+            assert_eq!(margin, 7.0);
+            assert_eq!(unit, SizeUnits::Pixels);
+        }
+        _ => panic!("expected BoundingBox variant"),
+    }
+}
+
+#[test]
 fn transform_function_draw_circle_setting_converts() {
     let result: TransformFunction = ObjectTransformObjectsTransformFunctionSettings::DrawCircle {
         diameter: 8.0,

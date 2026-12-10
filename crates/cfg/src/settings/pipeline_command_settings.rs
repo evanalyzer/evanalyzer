@@ -1890,6 +1890,17 @@ pub enum ObjectTransformObjectsTransformFunctionSettings {
         /// Unit `margin` is expressed in
         unit: SizeUnits,
     },
+    /// Replaces the object with its filled bounding box, grown by `margin` on every side
+    /// (clipped to the image) - e.g. a rectangular area around a band or a lane.
+    #[serde(rename_all = "camelCase")]
+    #[serde(alias = "bounding-box", alias = "boundingBox", alias = "bounding_box")]
+    BoundingBox {
+        /// Margin added on every side of the bounding box
+        #[schemars(range(min = 0, max = 65535))]
+        margin: f32,
+        /// Unit `margin` is expressed in
+        unit: SizeUnits,
+    },
 }
 
 impl Default for ObjectTransformObjectsTransformFunctionSettings {

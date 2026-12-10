@@ -4167,6 +4167,32 @@
             "margin",
             "unit"
           ]
+        },
+        {
+          "description": "Replaces the object with its filled bounding box, grown by `margin` on every side\n(clipped to the image) - e.g. a rectangular area around a band or a lane.",
+          "type": "object",
+          "properties": {
+            "margin": {
+              "description": "Margin added on every side of the bounding box",
+              "type": "number",
+              "format": "float",
+              "maximum": 65535,
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "BOUNDING_BOX"
+            },
+            "unit": {
+              "description": "Unit `margin` is expressed in",
+              "$ref": "#/$defs/SizeUnits"
+            }
+          },
+          "required": [
+            "type",
+            "margin",
+            "unit"
+          ]
         }
       ]
     },
