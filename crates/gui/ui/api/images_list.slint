@@ -187,6 +187,8 @@ export global ImagesListState {
     // relative to the image folder.
     in property <[string]> ignored-folders: [];
     // "3 PNG not added" while a format found is left out, else "".
+    // The format choice differs from the default: the filter button's dot.
+    in property <bool> filter-active: false;
     in property <string> formats-off-text: "";
     // A format's row clicked (its `exts`): add or leave out its files.
     callback format-toggled(string);

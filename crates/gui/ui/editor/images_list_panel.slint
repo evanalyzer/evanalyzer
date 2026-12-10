@@ -347,7 +347,7 @@ component FolderRow inherits Rectangle {
 
 // The head's formats popover (design B): which formats found in the image
 // folder the scan adds, and the folders it never scans.
-// The settings popover's Formats tab: the formats found in the folder,
+// The settings popover's Filter tab: the formats found in the folder,
 // each added or left out, and the folders never scanned.
 component ImageFormatsSection inherits VerticalLayout {
     spacing: 4px;
@@ -703,10 +703,10 @@ component GroupingSection inherits VerticalLayout {
         }
 }
 
-// The head's settings popover (design B): what the list holds (the image
-// formats the scan adds) and how Groups groups it, as two tabs.
+// The head's settings popover (design B): what the list holds (the filter:
+// the image formats the scan adds) and how Groups groups it, as two tabs.
 component ListSettingsPopover inherits InkPopupSurface {
-    // 0 Formats, 1 Grouping.
+    // 0 Filter, 1 Grouping.
     in-out property <int> tab: 0;
     callback close;
 
@@ -730,7 +730,7 @@ component ListSettingsPopover inherits InkPopupSurface {
         InkSegmented {
             equal: true;
             label: "Settings of";
-            model: ["Formats", "Grouping"];
+            model: ["Filter", "Grouping"];
             selected: root.tab;
             picked(i) => {
                 root.tab = i;
@@ -802,13 +802,14 @@ export component ImagesListPanel inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 InkIconButton {
-                    icon: InkIcons.tune;
-                    label: "List settings: image formats and grouping";
+                    icon: InkIcons.filter;
+                    label: "List settings: filter and grouping";
                     clicked => {
                         root.open-settings(ImagesListState.by-groups ? 1 : 0);
                     }
-                    // A format found is left out, or images are in no group.
-                    if ImagesListState.formats-off-text != "" || (ImagesListState.by-groups && ImagesListState.ungrouped-count > 0): Rectangle {
+                    // A filter set (other formats left out than by default), or
+                    // images in no group.
+                    if ImagesListState.filter-active || (ImagesListState.by-groups && ImagesListState.ungrouped-count > 0): Rectangle {
                         x: parent.width - 9px;
                         y: 4px;
                         width: 6px;
@@ -895,7 +896,7 @@ export component ImagesListPanel inherits Rectangle {
                 color: off-ta.has-hover ? Ink.text : Ink.left-out;
                 vertical-alignment: center;
                 accessible-role: button;
-                accessible-label: ImagesListState.formats-off-text + " - show the image formats";
+                accessible-label: ImagesListState.formats-off-text + " - show the filter";
                 accessible-action-default => {
                     root.open-settings(0);
                 }
@@ -1200,7 +1201,7 @@ export component ImagesListPanel inherits Rectangle {
                     alignment: center;
                     spacing: 8px;
                     InkButton {
-                        text: "Image formats…";
+                        text: "Filter…";
                         clicked => {
                             root.open-settings(0);
                         }

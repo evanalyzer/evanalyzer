@@ -1185,7 +1185,7 @@ impl ImagesListController {
         };
         // Every head of the open tab ticked: the button unticks them all.
         let all_ticked = run_images == total_images;
-        let (format_rows, ignored_folders, formats_off_text) = {
+        let (format_rows, ignored_folders, formats_off_text, filter_active) = {
             let scan = self
                 .image_controller_state
                 .folder_scan
@@ -1206,9 +1206,10 @@ impl ImagesListController {
                             }
                         })
                         .collect();
-                    (rows, folders, off)
+                    let active = filter_active(&scan.formats, project.images.skipped_formats.as_ref());
+                    (rows, folders, off, active)
                 }
-                _ => (Vec::new(), Vec::new(), String::new()),
+                _ => (Vec::new(), Vec::new(), String::new(), false),
             }
         };
         let grouping =
@@ -1231,6 +1232,7 @@ impl ImagesListController {
                     images_state.set_formats(slint::ModelRc::new(slint::VecModel::from(format_rows)));
                     images_state.set_ignored_folders(slint::ModelRc::new(slint::VecModel::from(ignored_folders)));
                     images_state.set_formats_off_text(formats_off_text.into());
+                    images_state.set_filter_active(filter_active);
                     if let Some(grouping) = grouping {
                         set_grouping_summary(&images_state, grouping);
                     }
@@ -2202,6 +2204,24 @@ fn format_rows(
         .collect()
 }
 
+/// The user's format choice leaves out other formats than the default
+/// does (plain images left out next to microscopy ones) - the filter
+/// button's dot.
+fn filter_active(
+    found: &std::collections::BTreeMap<String, usize>,
+    chosen: Option<&std::collections::BTreeSet<String>>,
+) -> bool {
+    if chosen.is_none() {
+        return false;
+    }
+    let mine = evanalyzer_app::project::skipped_formats(chosen, found);
+    let default = evanalyzer_app::project::skipped_formats(None, found);
+    // Only the formats in the folder count.
+    found
+        .keys()
+        .any(|ext| mine.contains(ext) != default.contains(ext))
+}
+
 /// "3 PNG not added" (one format left out), "5 files not added" (more),
 /// or "" when every format found is added.
 fn formats_off_text(rows: &[ImageFormatRow]) -> String {
@@ -2273,6 +2293,17 @@ mod tests {
         // Plain images start off next to a microscopy format.
         assert!(rows[0].on && rows[1].on && !rows[2].on);
         assert_eq!(formats_off_text(&rows), "3 PNG not added");
+    }
+
+    #[test]
+    fn the_filter_is_active_only_when_it_differs_from_the_default() {
+        let formats = found(&[("vsi", 1152), ("png", 1)]);
+        assert!(!filter_active(&formats, None), "the default leaves PNG out");
+        let png_off: std::collections::BTreeSet<String> = ["png".to_string()].into();
+        assert!(!filter_active(&formats, Some(&png_off)), "as the default does");
+        assert!(filter_active(&formats, Some(&Default::default())), "PNG added");
+        let vsi_off: std::collections::BTreeSet<String> = ["vsi".to_string()].into();
+        assert!(filter_active(&formats, Some(&vsi_off)));
     }
 
     #[test]
