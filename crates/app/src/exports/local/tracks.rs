@@ -171,7 +171,7 @@ impl TrackRows {
         };
         let mut columns = vec![
             text("image", "Image (relative path)", ""),
-            text("well", "Well", ""),
+            text("group", "Group", ""),
             text("class", "Class", ""),
             text("track_id", "Track", ""),
         ];

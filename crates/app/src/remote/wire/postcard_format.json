@@ -1,5 +1,5 @@
 {
-  "protocol_version": 73,
+  "protocol_version": 74,
   "postcard_types": {
     "Aggregation": {
       "ENUM": {
@@ -131,7 +131,7 @@
           "Image": "UNIT"
         },
         "2": {
-          "Well": "UNIT"
+          "Group": "UNIT"
         },
         "3": {
           "WellRow": "UNIT"
@@ -1342,7 +1342,7 @@
           "Image": "UNIT"
         },
         "2": {
-          "Well": "UNIT"
+          "Group": "UNIT"
         },
         "3": {
           "All": "UNIT"
@@ -2397,10 +2397,10 @@
           "Image": "UNIT"
         },
         "2": {
-          "Well": "UNIT"
+          "Group": "UNIT"
         },
         "3": {
-          "Group": "UNIT"
+          "Folder": "UNIT"
         },
         "4": {
           "Track": "UNIT"

@@ -36,7 +36,7 @@ pub fn entry_from_view(view: &ResultsView) -> Option<ExportEntry> {
                 TableRows::ColocPair
             } else {
                 match list.rows_per_group.as_str() {
-                    "wells" => TableRows::Well,
+                    "groups" => TableRows::Group,
                     "folders" => TableRows::Folder,
                     _ if list.rows_per_image => TableRows::Image,
                     _ => TableRows::Object,
@@ -65,7 +65,7 @@ pub fn entry_from_view(view: &ResultsView) -> Option<ExportEntry> {
             table.transposed = list.transposed
                 && matches!(
                     rows,
-                    TableRows::Object | TableRows::Image | TableRows::Well | TableRows::Folder
+                    TableRows::Object | TableRows::Image | TableRows::Group | TableRows::Folder
                 );
             table.images = match list.images.as_str() {
                 "all" => ImageScope::All,
@@ -114,8 +114,8 @@ pub fn entry_from_view(view: &ResultsView) -> Option<ExportEntry> {
                         lines: match chart.time_lines {
                             TimeCourseLines::Class => TimeCourseLineKind::Class,
                             TimeCourseLines::Image => TimeCourseLineKind::Image,
-                            TimeCourseLines::Well | TimeCourseLines::Group => {
-                                TimeCourseLineKind::Well
+                            TimeCourseLines::Group | TimeCourseLines::Folder => {
+                                TimeCourseLineKind::Group
                             }
                             TimeCourseLines::Track => TimeCourseLineKind::Track,
                         },
@@ -133,7 +133,7 @@ pub fn entry_from_view(view: &ResultsView) -> Option<ExportEntry> {
                         lines: match chart.profile_lines {
                             ProfileLines::Class => ProfileLineKind::Class,
                             ProfileLines::Image => ProfileLineKind::Image,
-                            ProfileLines::Well => ProfileLineKind::Well,
+                            ProfileLines::Group => ProfileLineKind::Group,
                             ProfileLines::All => ProfileLineKind::All,
                         },
                         content: Default::default(),
@@ -173,7 +173,7 @@ fn data_of_table(table: TableExport) -> DataExport {
     let output = match table.rows {
         TableRows::Object => DataOutput::Objects,
         TableRows::Image => DataOutput::Images,
-        TableRows::Well => DataOutput::Wells,
+        TableRows::Group => DataOutput::Groups,
         TableRows::Folder => DataOutput::Folders,
         TableRows::ColocPair => DataOutput::ColocPairs,
         TableRows::Measurement => DataOutput::Measurements,
@@ -341,8 +341,8 @@ mod tests {
         let rows = |settings: serde_json::Value| {
             table_of(entry_from_view(&view("list", json!({ "list": settings }))))
         };
-        let well = rows(json!({ "rowsPerGroup": "wells", "transposed": true }));
-        assert_eq!(well.rows, TableRows::Well);
+        let well = rows(json!({ "rowsPerGroup": "groups", "transposed": true }));
+        assert_eq!(well.rows, TableRows::Group);
         assert!(well.transposed, "wells side by side as in the List");
         assert!(!rows(json!({ "colocDetails": true, "transposed": true })).transposed);
         assert_eq!(well.columns, None);

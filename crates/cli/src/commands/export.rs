@@ -279,7 +279,7 @@ fn data_export(
                 return Ok(data);
             }
             GroupByKind::Class => TimeCourseLineKind::Class,
-            GroupByKind::Well => TimeCourseLineKind::Well,
+            GroupByKind::Well => TimeCourseLineKind::Group,
             GroupByKind::Folder => TimeCourseLineKind::Folder,
             GroupByKind::Track => TimeCourseLineKind::Track,
             GroupByKind::Group | GroupByKind::Regex => {
@@ -292,7 +292,7 @@ fn data_export(
                     ));
                 }
                 data.group_regex = regex;
-                TimeCourseLineKind::Well
+                TimeCourseLineKind::Group
             }
         };
         data.outputs = vec![DataOutput::TimeCourse];
@@ -354,7 +354,7 @@ fn table_rows(output: DataOutput) -> evanalyzer_app::exports::jobs::TableRows {
     use evanalyzer_app::exports::jobs::TableRows;
     match output {
         DataOutput::Images => TableRows::Image,
-        DataOutput::Wells => TableRows::Well,
+        DataOutput::Groups => TableRows::Group,
         DataOutput::Folders => TableRows::Folder,
         DataOutput::ColocPairs => TableRows::ColocPair,
         DataOutput::Measurements => TableRows::Measurement,
@@ -696,7 +696,7 @@ mod tests {
         );
         assert_eq!(
             lines(resolve(GroupByKind::Well, None).unwrap()),
-            (TimeCourseLineKind::Well, None)
+            (TimeCourseLineKind::Group, None)
         );
         assert_eq!(
             lines(resolve(GroupByKind::Folder, None).unwrap()),
@@ -704,7 +704,7 @@ mod tests {
         );
         assert_eq!(
             lines(resolve(GroupByKind::Group, Some("^(.*)_")).unwrap()),
-            (TimeCourseLineKind::Well, Some("^(.*)_".into()))
+            (TimeCourseLineKind::Group, Some("^(.*)_".into()))
         );
         assert_eq!(
             lines(resolve(GroupByKind::Track, None).unwrap()),

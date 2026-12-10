@@ -15,7 +15,8 @@ use crate::results::plate_grouping::{
     AUTO_FALLBACK_PATTERN, AUTO_GROUPING_PATTERNS, FOLDER_GROUPING_REGEX, best_matching_dimensions,
     col_number_to_index, row_index_to_letter, row_letter_to_index,
 };
-use evanalyzer_cfg::settings::plate_settings::{GroupingMode, PlateSettings, WellLayout};
+use evanalyzer_cfg::settings::grouping_settings::{GroupingMode, GroupingSettings};
+use evanalyzer_cfg::settings::plate_settings::{PlateSettings, WellLayout};
 use regex::Regex;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -58,9 +59,13 @@ pub struct WellImages {
 }
 
 /// Groups `images` (paths relative to the image folder, `/` or `\`
-/// separated) into wells as `plate` says.
-pub fn plate_layout(images: &[&Path], plate: &PlateSettings) -> PlateLayout {
-    let folder = plate.grouping_mode == GroupingMode::Folder;
+/// separated) as `grouping` says, onto the plate `plate` says.
+pub fn plate_layout(
+    images: &[&Path],
+    grouping: &GroupingSettings,
+    plate: &PlateSettings,
+) -> PlateLayout {
+    let folder = grouping.mode == GroupingMode::Folder;
     let texts: Vec<String> = images
         .iter()
         .map(|path| {
@@ -73,7 +78,7 @@ pub fn plate_layout(images: &[&Path], plate: &PlateSettings) -> PlateLayout {
             }
         })
         .collect();
-    let Some(regex) = grouping_regex(plate, &texts) else {
+    let Some(regex) = grouping_regex(grouping, &texts) else {
         return PlateLayout {
             unplaced: images.len(),
             ..Default::default()
@@ -153,7 +158,7 @@ pub fn plate_layout(images: &[&Path], plate: &PlateSettings) -> PlateLayout {
 
 /// The indices of `texts` (image names, or relative paths for the folder
 /// grouping) whose regex `part` (1 the well, 2 its row, 3 its column - see
-/// `PlateSettings::grouping_regex`) is `label`. Nothing for a regex that
+/// `GroupingSettings::regex`) is `label`. Nothing for a regex that
 /// doesn't compile.
 pub fn texts_in_group(texts: &[&str], regex: &str, part: usize, label: &str) -> Vec<usize> {
     let Ok(regex) = Regex::new(regex) else {
@@ -172,14 +177,14 @@ pub fn texts_in_group(texts: &[&str], regex: &str, part: usize, label: &str) -> 
         .collect()
 }
 
-/// The regex for `plate`: the custom one, the folder one, or for Auto the
+/// The regex for `grouping`: the custom one, the folder one, or for Auto the
 /// first of the common patterns that matches the most of `texts` (the
 /// [`AUTO_FALLBACK_PATTERN`] if none matches any). `None` for a custom
 /// regex that doesn't compile.
-fn grouping_regex(plate: &PlateSettings, texts: &[String]) -> Option<Regex> {
-    match plate.grouping_mode {
-        GroupingMode::Custom if !plate.grouping_regex.trim().is_empty() => {
-            Regex::new(&plate.grouping_regex).ok()
+fn grouping_regex(grouping: &GroupingSettings, texts: &[String]) -> Option<Regex> {
+    match grouping.mode {
+        GroupingMode::Custom if !grouping.regex.trim().is_empty() => {
+            Regex::new(&grouping.regex).ok()
         }
         GroupingMode::Folder => Regex::new(FOLDER_GROUPING_REGEX).ok(),
         GroupingMode::Custom | GroupingMode::Auto => {
@@ -241,9 +246,25 @@ mod tests {
     use std::path::PathBuf;
 
     fn layout(names: &[&str], plate: &PlateSettings) -> PlateLayout {
+        layout_by(names, &GroupingSettings::default(), plate)
+    }
+
+    fn grouped(names: &[&str], mode: GroupingMode, regex: &str) -> PlateLayout {
+        let grouping = GroupingSettings {
+            mode,
+            regex: regex.into(),
+        };
+        layout_by(names, &grouping, &PlateSettings::default())
+    }
+
+    fn layout_by(
+        names: &[&str],
+        grouping: &GroupingSettings,
+        plate: &PlateSettings,
+    ) -> PlateLayout {
         let paths: Vec<PathBuf> = names.iter().map(PathBuf::from).collect();
         let refs: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
-        plate_layout(&refs, plate)
+        plate_layout(&refs, grouping, plate)
     }
 
     #[test]
@@ -287,11 +308,11 @@ mod tests {
 
     #[test]
     fn folder_mode_takes_the_folder_as_the_well() {
-        let plate = PlateSettings {
-            grouping_mode: GroupingMode::Folder,
-            ..Default::default()
-        };
-        let got = layout(&["B02/img_3.tif", "B02/img_1.tif", "misc/x.tif"], &plate);
+        let got = grouped(
+            &["B02/img_3.tif", "B02/img_1.tif", "misc/x.tif"],
+            GroupingMode::Folder,
+            "",
+        );
         assert_eq!(got.wells.len(), 1);
         assert_eq!(got.wells[0].name, "B2");
         assert_eq!(got.wells[0].images, vec![1, 0]);
@@ -313,12 +334,7 @@ mod tests {
     /// its group 1 (the text before the last `_`), by image number.
     #[test]
     fn a_regex_without_a_well_position_groups_by_name() {
-        let plate = PlateSettings {
-            grouping_mode: GroupingMode::Custom,
-            grouping_regex: r"^(.*)_()()([0-9]+)\.[A-Za-z0-9.]+$".into(),
-            ..Default::default()
-        };
-        let got = layout(
+        let got = grouped(
             &[
                 "other_othr_sadsla_sdsad_02.tif",
                 "aythig_somemor_01.tif",
@@ -326,7 +342,8 @@ mod tests {
                 "aythig_somemor_02.tif",
                 "notes.tif",
             ],
-            &plate,
+            GroupingMode::Custom,
+            r"^(.*)_()()([0-9]+)\.[A-Za-z0-9.]+$",
         );
         assert!(got.wells.is_empty());
         assert_eq!(got.unplaced, 5, "none of them is on the plate");
@@ -385,12 +402,7 @@ mod tests {
 
     #[test]
     fn a_custom_regex_that_does_not_compile_places_nothing() {
-        let plate = PlateSettings {
-            grouping_mode: GroupingMode::Custom,
-            grouping_regex: "((".into(),
-            ..Default::default()
-        };
-        let got = layout(&["A01_01.tif"], &plate);
+        let got = grouped(&["A01_01.tif"], GroupingMode::Custom, "((");
         assert_eq!(got.wells.len(), 0);
         assert_eq!(got.unplaced, 1);
     }

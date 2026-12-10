@@ -85,7 +85,7 @@ pub fn rows_name(rows: TableRows) -> &'static str {
     match rows {
         TableRows::Object => "objects",
         TableRows::Image => "images",
-        TableRows::Well => "wells",
+        TableRows::Group => "groups",
         TableRows::Folder => "folders",
         TableRows::ColocPair => "coloc_pairs",
         TableRows::Track => "tracks",

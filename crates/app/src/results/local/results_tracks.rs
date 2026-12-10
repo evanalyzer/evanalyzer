@@ -203,7 +203,7 @@ impl<'a> TrackSummaryQuery<'a> {
                 timed,
                 group_label: match filter.grouping {
                     crate::results::Grouping::Folder => "Folder",
-                    _ => "Well",
+                    _ => "Group",
                 },
                 lineage,
                 motion,

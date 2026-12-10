@@ -238,7 +238,7 @@ pub struct ListView {
     pub columns: Option<Vec<String>>,
     pub aggregations: Vec<Aggregation>,
     pub rows_per_image: bool,
-    /// A row per group of images: "wells" or "folders" ("": as
+    /// A row per group of images: "groups" or "folders" ("": as
     /// `rows_per_image` says).
     pub rows_per_group: String,
     /// Grouped rows: classes without objects get a row too.

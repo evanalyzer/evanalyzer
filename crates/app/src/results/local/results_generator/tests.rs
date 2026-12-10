@@ -4070,7 +4070,7 @@ fn transposed_wells_put_each_class_of_a_well_in_one_row_across_pages() {
     for empty_classes in [false, true] {
         let all = query(1000, None, empty_classes);
         assert_eq!(all.column_names.len(), 1 + 2 * 2, "{:?}", all.column_names);
-        assert_eq!(all.column_names[0], "well");
+        assert_eq!(all.column_names[0], "group");
         let rows = text(&all);
         // Without empty classes a class a well lacks has no row to place:
         // empty, as in the normal view.

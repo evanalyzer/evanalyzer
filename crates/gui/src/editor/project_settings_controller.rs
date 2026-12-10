@@ -12,9 +12,8 @@ use crate::{AppWindow, ProjectSettingsSlint, ProjectSettingsState};
 use evanalyzer_app::project::PlateSettingsExt;
 use evanalyzer_app::user::UserInformation;
 use evanalyzer_cfg::core_types::ObjectClass;
-use evanalyzer_cfg::settings::plate_settings::{
-    GroupingMode, PlateSettings, PlateSize, WellLayout,
-};
+use evanalyzer_cfg::settings::grouping_settings::{GroupingMode, GroupingSettings};
+use evanalyzer_cfg::settings::plate_settings::{PlateSettings, PlateSize, WellLayout};
 use evanalyzer_cfg::settings::project_settings::TileMergeConnectivity;
 use slint::{ComponentHandle, Model, ModelRc, SharedString};
 use std::sync::{Arc, Mutex};
@@ -125,7 +124,8 @@ impl ProjectSettingsController {
                 project.meta.name = project_settings.project_name.clone().into();
             }
 
-            // Plate settings
+            // Grouping and plate settings
+            project.grouping = grouping_settings_from_slint(project_settings);
             project.plate = plate_settings_from_slint(project_settings, &project.plate);
 
             // Tile merging (docs/tile_merge_plan.md)
@@ -186,8 +186,8 @@ impl ProjectSettingsController {
             .iter()
             .map(|&v| v as i32)
             .collect();
-        let regex = plate.grouping_regex.clone();
-        let mode_index = grouping_mode_to_index(plate.grouping_mode);
+        let regex = project.grouping.regex.clone();
+        let mode_index = grouping_mode_to_index(project.grouping.mode);
         let plate_size_index = plate_size_to_index(plate.plate_size);
         let plate_size_labels: Vec<SharedString> = PlateSize::ALL
             .iter()
@@ -354,6 +354,14 @@ fn connectivity_to_index(connectivity: TileMergeConnectivity) -> i32 {
     }
 }
 
+/// The dialog's grouping fields as `GroupingSettings`.
+fn grouping_settings_from_slint(settings: &ProjectSettingsSlint) -> GroupingSettings {
+    GroupingSettings {
+        mode: index_to_grouping_mode(settings.grouping_mode),
+        regex: settings.custom_regex.to_string(),
+    }
+}
+
 /// The dialog's plate fields as `PlateSettings`. `previous`: the project's
 /// current settings - a well image order is kept for when a fixed well size
 /// is chosen again.
@@ -362,8 +370,6 @@ fn plate_settings_from_slint(
     previous: &PlateSettings,
 ) -> PlateSettings {
     let mut plate = PlateSettings {
-        grouping_mode: index_to_grouping_mode(settings.grouping_mode),
-        grouping_regex: settings.custom_regex.to_string(),
         plate_size: index_to_plate_size(settings.plate_size_index),
         well_layout: previous.well_layout,
         well_image_order: previous.well_image_order.clone(),
@@ -446,9 +452,10 @@ mod tests {
     #[test]
     fn plate_settings_from_slint_reads_auto_and_a_fixed_well_size() {
         let mut settings = sample_settings();
+        let grouping = grouping_settings_from_slint(&settings);
+        assert_eq!(grouping.mode, GroupingMode::Custom);
+        assert_eq!(grouping.regex, "^(x)");
         let plate = plate_settings_from_slint(&settings, &PlateSettings::default());
-        assert_eq!(plate.grouping_mode, GroupingMode::Custom);
-        assert_eq!(plate.grouping_regex, "^(x)");
         assert_eq!(plate.plate_size, PlateSize::Plate8x12);
         assert_eq!(plate.well_layout, WellLayout::Fixed { rows: 2, cols: 3 });
         assert_eq!(plate.well_image_order, vec![1, 2, 3, 6, 5, 4]);
@@ -514,7 +521,7 @@ mod tests {
             WellLayout::Fixed { rows: 2, cols: 3 }
         );
         assert_eq!(project.plate.plate_size, PlateSize::Plate8x12);
-        assert_eq!(project.plate.grouping_mode, GroupingMode::Custom);
+        assert_eq!(project.grouping.mode, GroupingMode::Custom);
         assert!(!project.results_storage.store_object_masks, "switched off");
     }
 

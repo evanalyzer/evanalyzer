@@ -241,7 +241,7 @@ impl<'a> TimeCourseQuery<'a> {
         let line_of_image = match filter.lines {
             TimeCourseLines::Class | TimeCourseLines::Track => "''".to_string(),
             TimeCourseLines::Image => "i.image_rel_path".to_string(),
-            TimeCourseLines::Well | TimeCourseLines::Group => grouping.group("i."),
+            TimeCourseLines::Group | TimeCourseLines::Folder => grouping.group("i."),
         };
         let mut image_conditions = vec!["NOT i.disabled".to_string(), "i.successful".to_string()];
         let mut object_conditions = vec!["(t_stack, z_stack) IN (SELECT t, z FROM p)".to_string()];
@@ -252,7 +252,10 @@ impl<'a> TimeCourseQuery<'a> {
             ));
             object_conditions.push(format!("image_rel_path IN ({})", sql_string_in_list(paths)));
         }
-        if matches!(filter.lines, TimeCourseLines::Well | TimeCourseLines::Group) {
+        if matches!(
+            filter.lines,
+            TimeCourseLines::Group | TimeCourseLines::Folder
+        ) {
             image_conditions.push(format!("{line_of_image} <> ''"));
         }
         let image_where = image_conditions.join(" AND ");
@@ -603,7 +606,9 @@ impl<'a> TimeCourseQuery<'a> {
                             point.line.push('#');
                             point.line.push_str(line);
                         }
-                        TimeCourseLines::Well | TimeCourseLines::Group => point.line.push_str(line),
+                        TimeCourseLines::Group | TimeCourseLines::Folder => {
+                            point.line.push_str(line)
+                        }
                     }
                     point.image.clear();
                     if plan.with_image && image.is_valid(row) {
@@ -941,8 +946,11 @@ mod tests {
             1,
             None,
         );
-        let result =
-            time_course(&db, &filter(TimeCourseLines::Well, &[TimeCourseStat::Mean])).unwrap();
+        let result = time_course(
+            &db,
+            &filter(TimeCourseLines::Group, &[TimeCourseStat::Mean]),
+        )
+        .unwrap();
         assert_eq!(
             summary(&result),
             [
@@ -973,7 +981,7 @@ mod tests {
             summary(&time_course(&db, &filter).unwrap())
         };
         assert_eq!(
-            course(Grouping::Folder, TimeCourseLines::Group),
+            course(Grouping::Folder, TimeCourseLines::Folder),
             [
                 (0, "(root)".to_string(), 1, 1, vec![Some(100.0)]),
                 (0, "x".to_string(), 2, 2, vec![Some(20.0)]),
@@ -981,7 +989,7 @@ mod tests {
         );
         // `^(x)/`: c.tif has no group.
         assert_eq!(
-            course(Grouping::Regex("^(x)/".into()), TimeCourseLines::Well),
+            course(Grouping::Regex("^(x)/".into()), TimeCourseLines::Group),
             [(0, "x".to_string(), 2, 2, vec![Some(20.0)])]
         );
     }

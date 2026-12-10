@@ -233,7 +233,7 @@ impl ResultCharts {
             group => {
                 let grouping = database.grouping_sql(&filter.grouping)?;
                 let part = match group {
-                    BoxplotGroup::Well => 1,
+                    BoxplotGroup::Group => 1,
                     BoxplotGroup::WellRow => 2,
                     _ => 3,
                 };
@@ -463,7 +463,7 @@ impl ResultCharts {
             group => {
                 let grouping = database.grouping_sql(&filter.grouping)?;
                 let part = match group {
-                    BoxplotGroup::Well => 1,
+                    BoxplotGroup::Group => 1,
                     BoxplotGroup::WellRow => 2,
                     _ => 3,
                 };
@@ -1332,7 +1332,7 @@ mod tests {
                         images: None,
                         object_classes: None,
                         column: Column::AreaSizePx,
-                        group_by: BoxplotGroup::Well,
+                        group_by: BoxplotGroup::Group,
                         grouping: Default::default(),
                         per_image,
                     },

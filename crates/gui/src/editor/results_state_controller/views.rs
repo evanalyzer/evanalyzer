@@ -342,7 +342,7 @@ impl ResultsStateController {
                 list.aggregations = view.aggregations.clone();
             }
             list.group_by = match (view.rows_per_group.as_str(), view.rows_per_image) {
-                ("wells", _) => ListGroupBy::Wells,
+                ("groups", _) => ListGroupBy::Groups,
                 ("folders", _) => ListGroupBy::Folders,
                 (_, true) => ListGroupBy::Images,
                 (_, false) => ListGroupBy::Objects,
@@ -498,7 +498,7 @@ impl ResultsStateController {
                 aggregations: filter.aggregations.clone(),
                 rows_per_image: filter.group_by == ListGroupBy::Images,
                 rows_per_group: match filter.group_by {
-                    ListGroupBy::Wells => "wells".into(),
+                    ListGroupBy::Groups => "groups".into(),
                     ListGroupBy::Folders => "folders".into(),
                     ListGroupBy::Objects | ListGroupBy::Images => String::new(),
                 },
@@ -979,7 +979,7 @@ impl ResultsStateController {
             state.set_list_aggregate(aggregate_summary);
             let rows = match (group_by, coloc) {
                 (ListGroupBy::Images, _) => ("images", "Images"),
-                (ListGroupBy::Wells, _) => ("wells", "Wells"),
+                (ListGroupBy::Groups, _) => ("groups", "Groups"),
                 (ListGroupBy::Folders, _) => ("folders", "Folders"),
                 (ListGroupBy::Objects, true) => ("pairs", "Coloc pairs"),
                 (ListGroupBy::Objects, false) => ("objects", "Objects"),
@@ -1056,7 +1056,7 @@ impl ResultsStateController {
             state.set_chart_class_summary(chart_ui.2.into());
             state.set_chart_group(match chart.group_by {
                 BoxplotGroup::Image => 1,
-                BoxplotGroup::Well => 2,
+                BoxplotGroup::Group => 2,
                 BoxplotGroup::WellRow => 3,
                 BoxplotGroup::WellColumn => 4,
                 _ => 0,

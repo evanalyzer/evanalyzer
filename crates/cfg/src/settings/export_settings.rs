@@ -61,8 +61,9 @@ pub struct ExportSettings {
     pub entries: Vec<ExportEntry>,
 }
 
-/// The table format a new export is written in.
-pub const CURRENT_TABLE_FORMAT: u32 = 1;
+/// The table format a new export is written in. 2: the rows and lines of
+/// a group of images are `groups` / `group` (were `wells` / `well`).
+pub const CURRENT_TABLE_FORMAT: u32 = 2;
 
 fn default_table_format() -> u32 {
     CURRENT_TABLE_FORMAT
@@ -232,8 +233,8 @@ pub enum DataOutput {
     Objects,
     /// A row per image and class: `images`.
     Images,
-    /// A row per well and class: `wells`.
-    Wells,
+    /// A row per group of images (`GroupingSettings`) and class: `groups`.
+    Groups,
     /// A row per image folder and class: `folders`.
     Folders,
     /// A row per pair of overlapping objects: `coloc_pairs`.
@@ -314,7 +315,8 @@ pub enum TableSplit {
     #[default]
     None,
     Image,
-    Well,
+    /// A file per group of images.
+    Group,
     Folder,
     Class,
 }
@@ -355,8 +357,8 @@ pub enum TimeCourseLineKind {
     #[default]
     Class,
     Image,
-    /// The images of a well - see [`DataExport::group_regex`].
-    Well,
+    /// The images of a group - see [`DataExport::group_regex`].
+    Group,
     /// The images of a folder.
     Folder,
     Track,
@@ -394,7 +396,8 @@ pub enum ProfileLineKind {
     #[default]
     Class,
     Image,
-    Well,
+    /// The images of a group.
+    Group,
     /// All objects one line.
     All,
 }

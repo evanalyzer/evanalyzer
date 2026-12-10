@@ -197,7 +197,7 @@ fn profile_sql(db: &ResultsGenerator, filter: &ProfileFilter) -> Result<String, 
     let line = match filter.lines {
         ProfileLines::Class | ProfileLines::All => "''".to_string(),
         ProfileLines::Image => "m.image_rel_path".to_string(),
-        ProfileLines::Well => format!(
+        ProfileLines::Group => format!(
             "regexp_extract(i.{}, '{}', 1)",
             grouping.column, grouping.regex
         ),
@@ -215,7 +215,7 @@ fn profile_sql(db: &ResultsGenerator, filter: &ProfileFilter) -> Result<String, 
             sql_string_in_list(images)
         ));
     }
-    if filter.lines == ProfileLines::Well {
+    if filter.lines == ProfileLines::Group {
         conditions.push(format!("{line} <> ''"));
     }
     let selected: Option<Vec<u32>> = filter.object_classes.as_ref().map(|classes| {

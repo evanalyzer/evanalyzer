@@ -106,7 +106,12 @@ use std::sync::Arc;
 // `TrainingProgressEvent::Finished::check`.
 // 72: `TrainingProgressEvent::Checking` (a classifier checks itself).
 // 73: `ExportRun::grouping` (the project's grouping; exports used Auto).
-pub const PROTOCOL_VERSION: u32 = 73;
+// 74: project schema 6: `ProjectSettings::grouping` replaces
+// `plate.groupingMode` / `plate.groupingRegex`; wells of a grouping are
+// groups: `BoxplotGroup::Group`, `ProfileLines::Group`, `TimeCourseLines`
+// `Group` (was `Well`) and `Folder` (was `Group`), `DataOutput::Groups`,
+// `TableRows::Group`.
+pub const PROTOCOL_VERSION: u32 = 74;
 
 pub(crate) const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 

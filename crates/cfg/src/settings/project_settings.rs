@@ -8,6 +8,7 @@
 // Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
 use crate::settings::export_settings::ExportSettings;
+use crate::settings::grouping_settings::GroupingSettings;
 use crate::settings::modules::ModuleDefinition;
 use crate::{
     settings::meta_data::MetaData,
@@ -126,6 +127,11 @@ pub struct ProjectSettings {
 
     // Defined classes, labels, names and measurment
     pub classification: ClassificationSettings,
+
+    /// How the images are grouped (wells, or groups by name) - for the
+    /// images list, the results and the exports.
+    #[serde(default)]
+    pub grouping: GroupingSettings,
 
     // Plate settings
     pub plate: PlateSettings,

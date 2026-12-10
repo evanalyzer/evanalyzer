@@ -2817,6 +2817,7 @@ impl PipelinesController {
             schema_version: project.schema_version,
             meta: project.meta.clone(),
             classification: project.classification.clone(),
+            grouping: project.grouping.clone(),
             plate: project.plate.clone(),
             images: ImageSettings {
                 root: project.images.root.clone(),

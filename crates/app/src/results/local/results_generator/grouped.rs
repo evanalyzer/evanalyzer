@@ -393,7 +393,7 @@ impl ResultsGenerator {
         let group = group_sql.group("");
         let group_name = match grouping {
             Grouping::Folder => "folder",
-            _ => "well",
+            _ => "group",
         };
         let mut column_names = vec![group_name.to_string(), "class".to_string()];
         for (column, aggregation) in stats {
@@ -912,7 +912,7 @@ impl ResultsGenerator {
         let blocks = row_classes;
         let group_name = match grouping {
             Grouping::Folder => "folder",
-            _ => "well",
+            _ => "group",
         };
         let mut column_names = vec![group_name.to_string()];
         for class_id in blocks {

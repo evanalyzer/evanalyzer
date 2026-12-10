@@ -271,7 +271,7 @@ fn transposed_object_rows_put_the_classes_side_by_side() {
 #[test]
 fn transposed_is_for_the_row_per_tables() {
     let data: evanalyzer_cfg::settings::export_settings::DataExport = serde_json::from_value(
-        json!({ "outputs": ["OBJECTS", "WELLS", "FOLDERS", "COLOC_PAIRS"], "transposed": true }),
+        json!({ "outputs": ["OBJECTS", "GROUPS", "FOLDERS", "COLOC_PAIRS"], "transposed": true }),
     )
     .unwrap();
     let transposed: Vec<bool> = crate::exports::jobs::jobs_of(&data)
@@ -284,7 +284,7 @@ fn transposed_is_for_the_row_per_tables() {
     assert_eq!(transposed, [true, true, true, false]);
     let problems = crate::exports::check::check_export(
         &serde_json::from_value(json!({ "id": 1, "name": "W", "entries": [
-            { "kind": "DATA", "outputs": ["WELLS", "PLATE"], "transposed": true }
+            { "kind": "DATA", "outputs": ["GROUPS", "PLATE"], "transposed": true }
         ]}))
         .unwrap(),
     );
@@ -301,16 +301,16 @@ fn transposed_wells_and_folders_have_a_row_per_group() {
     let run_ = run_of(
         dir.path(),
         json!({ "id": 1, "name": "Wide", "entries": [
-            { "kind": "DATA", "outputs": ["WELLS", "FOLDERS"], "columns": ["count", "area_px"],
+            { "kind": "DATA", "outputs": ["GROUPS", "FOLDERS"], "columns": ["count", "area_px"],
               "classes": [1, 2], "transposed": true }
         ]}),
     );
     let report = run(&results, &run_);
     assert!(report.all_written(), "{report:?}");
-    let wells = lines(&dir.path().join("wells.csv"));
+    let wells = lines(&dir.path().join("groups.csv"));
     assert_eq!(
         wells[0],
-        "well,count_per_image_avg_nucleus,area_px_avg_nucleus,\
+        "group,count_per_image_avg_nucleus,area_px_avg_nucleus,\
          count_per_image_avg_spot,area_px_avg_spot"
     );
     // The image names have no well: one group.
@@ -338,18 +338,18 @@ fn wells_follow_the_projects_grouping_unless_the_export_has_its_own() {
     let mut run_ = run_of(
         dir.path(),
         json!({ "id": 1, "name": "Wells", "entries": [
-            { "kind": "DATA", "outputs": ["WELLS"], "columns": ["count"], "classes": [1] }
+            { "kind": "DATA", "outputs": ["GROUPS"], "columns": ["count"], "classes": [1] }
         ]}),
     );
     run_.grouping = crate::results::Grouping::Folder;
     let report = run(&results, &run_);
     assert!(report.all_written(), "{report:?}");
-    let wells = lines(&dir.path().join("wells.csv"));
+    let wells = lines(&dir.path().join("groups.csv"));
     // Auto would find no well in these names: one group.
     assert_eq!(
         wells,
         [
-            "well,class,count_per_image_avg",
+            "group,class,count_per_image_avg",
             "A1,Nucleus,2",
             "B1,Nucleus,1"
         ]
@@ -358,19 +358,19 @@ fn wells_follow_the_projects_grouping_unless_the_export_has_its_own() {
     let mut run_ = run_of(
         dir.path(),
         json!({ "id": 1, "name": "Wells", "output": { "ifExists": "OVERWRITE" }, "entries": [
-            { "kind": "DATA", "outputs": ["WELLS"], "columns": ["count"], "classes": [1],
+            { "kind": "DATA", "outputs": ["GROUPS"], "columns": ["count"], "classes": [1],
               "groupRegex": "^(.+)\\." }
         ]}),
     );
     run_.grouping = crate::results::Grouping::Folder;
     let report = run(&results, &run_);
     assert!(report.all_written(), "{report:?}");
-    let wells = lines(&dir.path().join("wells.csv"));
+    let wells = lines(&dir.path().join("groups.csv"));
     // By the export's regex on the image name, not by folder.
     assert_eq!(
         wells,
         [
-            "well,class,count_per_image_avg",
+            "group,class,count_per_image_avg",
             "A1/img,Nucleus,2",
             "B1/img,Nucleus,1"
         ]
@@ -525,7 +525,7 @@ fn a_file_per_well() {
     let run_ = run_of(
         dir.path(),
         json!({ "id": 1, "name": "Wells", "entries": [
-            { "kind": "DATA", "outputs": ["OBJECTS"], "split": "WELL" }
+            { "kind": "DATA", "outputs": ["OBJECTS"], "split": "GROUP" }
         ]}),
     );
     let report = run(&results, &run_);
@@ -588,7 +588,7 @@ fn a_track_table_has_a_row_per_track() {
     assert!(report.all_written(), "{report:?}");
     let lines = lines(&dir.path().join("tracks.csv"));
     let header: Vec<&str> = lines[0].split(',').collect();
-    assert_eq!(&header[..4], ["image", "well", "class", "track_id"]);
+    assert_eq!(&header[..4], ["image", "group", "class", "track_id"]);
     for column in [
         "first_t",
         "last_t",
@@ -1278,7 +1278,7 @@ fn image_rows_have_the_marker_and_note() {
     let run_ = run_of(
         dir.path(),
         json!({ "id": 1, "name": "Reviewed", "entries": [
-            { "kind": "DATA", "outputs": ["IMAGES", "OBJECTS", "WELLS"], "columns": ["count"],
+            { "kind": "DATA", "outputs": ["IMAGES", "OBJECTS", "GROUPS"], "columns": ["count"],
               "classes": [1], "images": "ALL" }
         ]}),
     );
@@ -1295,7 +1295,7 @@ fn image_rows_have_the_marker_and_note() {
         "{images:?}"
     );
     assert!(!lines(&dir.path().join("objects.csv"))[0].contains("marker"));
-    assert!(!lines(&dir.path().join("wells.csv"))[0].contains("marker"));
+    assert!(!lines(&dir.path().join("groups.csv"))[0].contains("marker"));
 }
 
 /// The export's folder gets a `.evaignore` file: a folder inside the image

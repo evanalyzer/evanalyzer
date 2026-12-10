@@ -156,7 +156,7 @@ fn main() {
         ),
         (
             "chart: line per well",
-            filter(TimeCourseLines::Well, mean_sd, TimeCourseNormalize::None),
+            filter(TimeCourseLines::Group, mean_sd, TimeCourseNormalize::None),
         ),
         (
             "chart: faint tracks (400 sampled)",
@@ -255,7 +255,7 @@ fn main() {
     export(
         "CSV long+wide, line per well",
         "CSV",
-        Some(("WELL", "BOTH")),
+        Some(("GROUP", "BOTH")),
     );
     export(
         "XLSX long+wide, line per image",

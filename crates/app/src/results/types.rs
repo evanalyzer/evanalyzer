@@ -82,13 +82,13 @@ pub enum Grouping {
 }
 
 impl Grouping {
-    /// The grouping the project's `plate` settings choose - the one source
-    /// of truth for every view and export.
-    pub fn of_plate(plate: &evanalyzer_cfg::settings::plate_settings::PlateSettings) -> Self {
-        use evanalyzer_cfg::settings::plate_settings::GroupingMode;
-        match plate.grouping_mode {
+    /// The grouping the project's settings choose - the one source of truth
+    /// for every view and export.
+    pub fn of(settings: &evanalyzer_cfg::settings::grouping_settings::GroupingSettings) -> Self {
+        use evanalyzer_cfg::settings::grouping_settings::GroupingMode;
+        match settings.mode {
             GroupingMode::Auto => Grouping::Auto,
-            GroupingMode::Custom => Grouping::Regex(plate.grouping_regex.clone()),
+            GroupingMode::Custom => Grouping::Regex(settings.regex.clone()),
             GroupingMode::Folder => Grouping::Folder,
         }
     }
@@ -961,15 +961,15 @@ pub enum TimeCourseLayout {
 }
 
 /// What one line of a time course follows: the objects of a class, of an
-/// image, of a well, of a group (both by `TimeCourseFilter::grouping`'s first
-/// capture group) or one track.
+/// image, of a group (by `TimeCourseFilter::grouping`'s first capture
+/// group), of a folder (`Grouping::Folder`) or one track.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TimeCourseLines {
     #[default]
     Class,
     Image,
-    Well,
     Group,
+    Folder,
     Track,
 }
 
@@ -1097,14 +1097,14 @@ pub struct TimeCourseResult {
 }
 
 /// What one line of a profile chart (Charts › Profile, e.g. the Sholl
-/// profile) follows: the objects of a class, of an image, of a well (by
+/// profile) follows: the objects of a class, of an image, of a group (by
 /// `ProfileFilter::grouping`'s first capture group) or all of them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProfileLines {
     #[default]
     Class,
     Image,
-    Well,
+    Group,
     All,
 }
 
@@ -1297,7 +1297,8 @@ pub enum BoxplotGroup {
     #[default]
     Class,
     Image,
-    Well,
+    /// A group of images (`Grouping`).
+    Group,
     WellRow,
     WellColumn,
 }

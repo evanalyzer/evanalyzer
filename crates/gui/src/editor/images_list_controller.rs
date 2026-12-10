@@ -723,6 +723,7 @@ impl ImagesListController {
                 let project = self.app_state.get_project();
                 let (rows, _) = build_group_rows(
                     &project.images.list,
+                    &project.grouping,
                     &project.plate,
                     "",
                     0,
@@ -813,7 +814,7 @@ impl ImagesListController {
             let paths: Vec<&std::path::Path> =
                 project.images.list.0.keys().map(PathBuf::as_path).collect();
             match head.strip_prefix(GROUP_HEAD_PREFIX) {
-                Some(name) => image_groups(&paths, &project.plate)
+                Some(name) => image_groups(&paths, &project.grouping, &project.plate)
                     .into_iter()
                     .filter(|(group, _)| group == name)
                     .flat_map(|(_, indices)| indices)
@@ -872,7 +873,7 @@ impl ImagesListController {
             let names: std::collections::BTreeSet<String> = {
                 let paths: Vec<&std::path::Path> =
                     project.images.list.0.keys().map(PathBuf::as_path).collect();
-                image_groups(&paths, &project.plate)
+                image_groups(&paths, &project.grouping, &project.plate)
                     .into_iter()
                     .map(|(name, _)| name)
                     .collect()
@@ -1005,6 +1006,7 @@ impl ImagesListController {
         let (slint_items, image_count) = if by_groups {
             build_group_rows(
                 images_guard,
+                &project.grouping,
                 &project.plate,
                 &filter_text,
                 marker_filter,
@@ -1039,6 +1041,7 @@ impl ImagesListController {
             total_images
                 - group_skipped_images(
                     images_guard,
+                    &project.grouping,
                     &project.plate,
                     &project.tmp_settings.skipped_groups,
                 )
@@ -1372,6 +1375,7 @@ const NO_GROUP: &str = "No group";
 #[allow(clippy::too_many_arguments)]
 fn build_group_rows(
     images: &evanalyzer_cfg::settings::images_settings::ImageList,
+    grouping: &evanalyzer_cfg::settings::grouping_settings::GroupingSettings,
     plate: &evanalyzer_cfg::settings::plate_settings::PlateSettings,
     filter_text_lowercase: &str,
     marker_filter: u16,
@@ -1386,10 +1390,10 @@ fn build_group_rows(
         .collect();
     let paths: Vec<&std::path::Path> = matching.iter().map(|e| e.rel_path.as_path()).collect();
     let folder_of = |i: usize| paths[i].parent().unwrap_or(std::path::Path::new(""));
-    let groups = image_groups(&paths, plate);
+    let groups = image_groups(&paths, grouping, plate);
     // The images an analysis leaves out: by the groups of all the images,
     // not only those the search finds.
-    let left_out = group_skipped_images(images, plate, skipped_groups);
+    let left_out = group_skipped_images(images, grouping, plate, skipped_groups);
     let searching = !filter_text_lowercase.is_empty() || marker_filter != 0;
     let mut rows = Vec::with_capacity(matching.len() + groups.len());
     for (name, indices) in groups {
@@ -1438,11 +1442,12 @@ fn build_group_rows(
 /// group from several folders is one group.
 fn image_groups(
     paths: &[&std::path::Path],
+    grouping: &evanalyzer_cfg::settings::grouping_settings::GroupingSettings,
     plate: &evanalyzer_cfg::settings::plate_settings::PlateSettings,
 ) -> Vec<(String, Vec<usize>)> {
     let folder_of = |i: usize| paths[i].parent().unwrap_or(std::path::Path::new(""));
     let parts: Vec<Vec<usize>> =
-        if plate.grouping_mode == evanalyzer_cfg::settings::plate_settings::GroupingMode::Auto {
+        if grouping.mode == evanalyzer_cfg::settings::grouping_settings::GroupingMode::Auto {
             let mut by_folder: Vec<(&std::path::Path, Vec<usize>)> = Vec::new();
             for i in 0..paths.len() {
                 match by_folder.iter_mut().find(|(f, _)| *f == folder_of(i)) {
@@ -1462,7 +1467,7 @@ fn image_groups(
     let mut placed = vec![false; paths.len()];
     for part in parts {
         let part_paths: Vec<&std::path::Path> = part.iter().map(|&i| paths[i]).collect();
-        let layout = evanalyzer_app::project::plate_layout(&part_paths, plate);
+        let layout = evanalyzer_app::project::plate_layout(&part_paths, grouping, plate);
         for well in layout.wells {
             let entry = wells
                 .entry((well.row, well.col))
@@ -1494,6 +1499,7 @@ fn image_groups(
 /// Nothing unticked: nothing grouped.
 fn group_skipped_images<'a>(
     images: &'a evanalyzer_cfg::settings::images_settings::ImageList,
+    grouping: &evanalyzer_cfg::settings::grouping_settings::GroupingSettings,
     plate: &evanalyzer_cfg::settings::plate_settings::PlateSettings,
     skipped: &std::collections::BTreeSet<String>,
 ) -> std::collections::HashSet<&'a std::path::Path> {
@@ -1501,7 +1507,7 @@ fn group_skipped_images<'a>(
         return Default::default();
     }
     let paths: Vec<&std::path::Path> = images.0.keys().map(PathBuf::as_path).collect();
-    image_groups(&paths, plate)
+    image_groups(&paths, grouping, plate)
         .into_iter()
         .filter(|(name, _)| skipped.contains(name))
         .flat_map(|(_, indices)| indices)
@@ -1522,11 +1528,15 @@ pub(crate) fn apply_group_ticks(
         return;
     }
     settings.images.skipped_folders.clear();
-    let left_out: std::collections::HashSet<PathBuf> =
-        group_skipped_images(&settings.images.list, &settings.plate, skipped_groups)
-            .into_iter()
-            .map(std::path::Path::to_path_buf)
-            .collect();
+    let left_out: std::collections::HashSet<PathBuf> = group_skipped_images(
+        &settings.images.list,
+        &settings.grouping,
+        &settings.plate,
+        skipped_groups,
+    )
+    .into_iter()
+    .map(std::path::Path::to_path_buf)
+    .collect();
     if left_out.is_empty() {
         return;
     }
@@ -2759,15 +2769,15 @@ mod tests {
             "▸ No group (1)",
             "notes.tif",
         ];
-        let custom = evanalyzer_cfg::settings::plate_settings::PlateSettings {
-            grouping_mode: evanalyzer_cfg::settings::plate_settings::GroupingMode::Custom,
-            grouping_regex: r"^(.*)_()()([0-9]+)\.[A-Za-z0-9.]+$".into(),
-            ..Default::default()
+        let custom = evanalyzer_cfg::settings::grouping_settings::GroupingSettings {
+            mode: evanalyzer_cfg::settings::grouping_settings::GroupingMode::Custom,
+            regex: r"^(.*)_()()([0-9]+)\.[A-Za-z0-9.]+$".into(),
         };
-        for plate in [Default::default(), custom] {
+        for grouping in [Default::default(), custom] {
             let (rows, _) = build_group_rows(
                 &images,
-                &plate,
+                &grouping,
+                &Default::default(),
                 "",
                 0,
                 &ImageStates::default(),
@@ -2788,6 +2798,7 @@ mod tests {
         let build = |search: &str, collapsed: &[&str]| {
             build_group_rows(
                 &images,
+                &Default::default(),
                 &Default::default(),
                 search,
                 0,
@@ -2836,6 +2847,7 @@ mod tests {
         ]);
         let (rows, count) = build_group_rows(
             &images,
+            &Default::default(),
             &Default::default(),
             "",
             0,
@@ -3027,6 +3039,7 @@ mod tests {
         let build = |search: &str| {
             build_group_rows(
                 &images,
+                &Default::default(),
                 &Default::default(),
                 search,
                 0,

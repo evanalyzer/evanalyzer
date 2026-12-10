@@ -266,7 +266,7 @@ fn check_table(table: &TableExport, at: &mut impl FnMut(Severity, String)) {
     let grouped = matches!(
         table.rows,
         TableRows::Image
-            | TableRows::Well
+            | TableRows::Group
             | TableRows::Folder
             | TableRows::Track
             | TableRows::TimePoint
@@ -286,7 +286,7 @@ fn check_table(table: &TableExport, at: &mut impl FnMut(Severity, String)) {
     if table.transposed
         && !matches!(
             table.rows,
-            TableRows::Object | TableRows::Image | TableRows::Well | TableRows::Folder
+            TableRows::Object | TableRows::Image | TableRows::Group | TableRows::Folder
         )
     {
         at(
@@ -377,7 +377,7 @@ fn check_table(table: &TableExport, at: &mut impl FnMut(Severity, String)) {
         .any(|a| matches!(a, ExportAggregation::Q1 | ExportAggregation::Q3))
         && matches!(
             table.rows,
-            TableRows::Image | TableRows::Well | TableRows::Folder
+            TableRows::Image | TableRows::Group | TableRows::Folder
         )
     {
         at(
@@ -401,9 +401,9 @@ fn check_table(table: &TableExport, at: &mut impl FnMut(Severity, String)) {
     }
     let fits = match table.split {
         TableSplit::None => true,
-        TableSplit::Image => !matches!(table.rows, TableRows::Well | TableRows::Folder),
-        TableSplit::Well => table.rows != TableRows::Folder,
-        TableSplit::Folder => table.rows != TableRows::Well,
+        TableSplit::Image => !matches!(table.rows, TableRows::Group | TableRows::Folder),
+        TableSplit::Group => table.rows != TableRows::Folder,
+        TableSplit::Folder => table.rows != TableRows::Group,
         TableSplit::Class => table.rows != TableRows::Measurement,
     };
     if !fits {
@@ -639,7 +639,7 @@ mod tests {
         let project = project(json!([{ "id": 1, "name": "a", "entries": [
             { "kind": "DATA", "outputs": ["IMAGES"], "aggregations": [], "name": "a" },
             { "kind": "DATA", "outputs": ["OBJECTS"], "splitInto": "SHEETS", "name": "b" },
-            { "kind": "DATA", "outputs": ["WELLS"], "split": "IMAGE", "name": "d" },
+            { "kind": "DATA", "outputs": ["GROUPS"], "split": "IMAGE", "name": "d" },
             { "kind": "DATA", "outputs": ["MEASUREMENTS"], "split": "CLASS", "name": "e" }
         ]}]));
         let problems = check_exports(&project);
@@ -728,7 +728,7 @@ mod tests {
 
     #[test]
     fn an_unknown_table_format_is_refused() {
-        let project = project(json!([{ "id": 1, "name": "a", "tableFormat": 2 }]));
+        let project = project(json!([{ "id": 1, "name": "a", "tableFormat": 3 }]));
         assert_eq!(errors(&project).len(), 1);
     }
 }

@@ -236,7 +236,7 @@ fn parts(
                 })
                 .collect()
         }
-        TableSplit::Well => {
+        TableSplit::Group => {
             // The well as the results group their images: the grouping's
             // pattern on the image's name (its first capture group).
             let pattern = results.grouping_regex(&super::wells(&table.group_regex, grouping))?;
@@ -321,7 +321,7 @@ impl Plan {
         let db_classes = results.get_object_classes()?;
         let grouped = matches!(
             table.rows,
-            TableRows::Image | TableRows::Well | TableRows::Folder
+            TableRows::Image | TableRows::Group | TableRows::Folder
         );
         let mut values: Vec<Column> = match &table.columns {
             None if grouped => DEFAULT_GROUPED_COLUMNS.to_vec(),
@@ -406,7 +406,7 @@ impl Plan {
             transposed: table.transposed
                 && matches!(
                     table.rows,
-                    TableRows::Object | TableRows::Image | TableRows::Well | TableRows::Folder
+                    TableRows::Object | TableRows::Image | TableRows::Group | TableRows::Folder
                 ),
             track_id,
             reviews: match table.rows {
@@ -546,7 +546,7 @@ impl Plan {
     fn transposed_leading_header(&self) -> Vec<String> {
         let mut header = vec![
             match self.rows {
-                TableRows::Well => "well",
+                TableRows::Group => "group",
                 TableRows::Folder => "folder",
                 _ => "image",
             }
@@ -743,7 +743,7 @@ impl Plan {
     /// How well and folder rows are grouped (none for the others).
     fn grouping(&self) -> Option<Grouping> {
         match self.rows {
-            TableRows::Well => Some(self.wells.clone()),
+            TableRows::Group => Some(self.wells.clone()),
             TableRows::Folder => Some(Grouping::Folder),
             _ => None,
         }
@@ -752,7 +752,7 @@ impl Plan {
     fn grouped(&self) -> bool {
         matches!(
             self.rows,
-            TableRows::Image | TableRows::Well | TableRows::Folder
+            TableRows::Image | TableRows::Group | TableRows::Folder
         )
     }
 
@@ -760,7 +760,7 @@ impl Plan {
     fn leading_header(&self) -> Vec<String> {
         let mut header: Vec<String> = match self.rows {
             TableRows::Image => vec!["image".into(), "class".into()],
-            TableRows::Well => vec!["well".into(), "class".into()],
+            TableRows::Group => vec!["group".into(), "class".into()],
             TableRows::Folder => vec!["folder".into(), "class".into()],
             _ if self.track_id => vec![
                 "image".into(),
@@ -1019,7 +1019,7 @@ impl Plan {
                 "class" => "Class",
                 "object_id" => "Object",
                 "track_id" => "Track",
-                "well" => "Well",
+                "group" => "Group",
                 "folder" => "Folder",
                 "t" => "Time point (from 0)",
                 "z" => "Z-plane (from 0)",

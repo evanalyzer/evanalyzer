@@ -10,21 +10,6 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// How images are grouped into wells.
-#[derive(Serialize, Deserialize, Default, JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum GroupingMode {
-    /// The well-name pattern is detected from the image names (e.g.
-    /// `A01_01.tif`, `Exp_B3_s2.tif`).
-    #[default]
-    Auto,
-    /// `PlateSettings::grouping_regex` on the image name.
-    Custom,
-    /// One well per image folder - placed on the plate when the folder is
-    /// named like a well (`B03/`).
-    Folder,
-}
-
 /// The plate format: detected from the wells found (`Auto`) or a fixed
 /// size. One list for the project settings and the results window.
 #[derive(Serialize, Deserialize, Default, JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -119,11 +104,6 @@ pub enum WellLayout {
 #[derive(Serialize, Deserialize, Default, Debug, Clone, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PlateSettings {
-    pub grouping_mode: GroupingMode,
-    /// The regex for `GroupingMode::Custom`, kept while another mode is
-    /// selected. Its groups: 1 the well (`B03`), 2 the plate row (`B`), 3
-    /// the plate column (`03`), 4 the image number in the well (`01`).
-    pub grouping_regex: String,
     pub plate_size: PlateSize,
     pub well_layout: WellLayout,
     /// For `WellLayout::Fixed`: the image number shown at each grid
@@ -163,21 +143,17 @@ mod tests {
     #[test]
     fn plate_settings_serialize_auto_and_fixed_values_readably() {
         let settings = PlateSettings {
-            grouping_mode: GroupingMode::Custom,
-            grouping_regex: "x".into(),
             plate_size: PlateSize::Plate8x12,
             well_layout: WellLayout::Fixed { rows: 2, cols: 3 },
             well_image_order: vec![1, 2, 3],
         };
         let json = serde_json::to_value(&settings).unwrap();
-        assert_eq!(json["groupingMode"], "CUSTOM");
         assert_eq!(json["plateSize"], "PLATE8X12");
         assert_eq!(json["wellLayout"]["FIXED"]["rows"], 2);
         let back: PlateSettings = serde_json::from_value(json).unwrap();
         assert_eq!(back, settings);
 
         let auto = serde_json::to_value(PlateSettings::default()).unwrap();
-        assert_eq!(auto["groupingMode"], "AUTO");
         assert_eq!(auto["plateSize"], "AUTO");
         assert_eq!(auto["wellLayout"], "AUTO");
     }
