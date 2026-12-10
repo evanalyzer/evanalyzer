@@ -118,7 +118,9 @@ use std::sync::Arc;
 // 76: `ObjectTransformObjectsTransformFunctionSettings::BoundingBox`.
 // 77: `ObjectTransformObjectsTransformFunctionSettings::Split` (direction,
 // count Manual | Auto).
-pub const PROTOCOL_VERSION: u32 = 77;
+// 78: `Column::CentroidXPx` / `CentroidYPx` / `CentroidXNm` / `CentroidYNm`
+// (after `Extent`: the later variants' indices move).
+pub const PROTOCOL_VERSION: u32 = 78;
 
 pub(crate) const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 

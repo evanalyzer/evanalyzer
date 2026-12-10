@@ -149,7 +149,7 @@ enum Length {
 
 fn length_of(column: &Column) -> Option<Length> {
     match column {
-        Column::PerimeterNm => Some(Length::Line),
+        Column::PerimeterNm | Column::CentroidXNm | Column::CentroidYNm => Some(Length::Line),
         Column::AreaSizeNm | Column::SurfaceAreaNm => Some(Length::Area),
         Column::VolumeNm => Some(Length::Volume),
         Column::Children(child) => match &child.value {
@@ -237,6 +237,14 @@ mod tests {
             (p.name.as_str(), p.unit.as_str()),
             ("intensity_mean_gray_ch1", "gray value")
         );
+    }
+
+    #[test]
+    fn a_centroid_in_nm_is_a_length() {
+        let p = present(&Column::CentroidXNm, LengthUnit::Um, &[]);
+        assert_eq!((p.name.as_str(), p.factor), ("centroid_x_um", 1e-3));
+        let p = present(&Column::CentroidYPx, LengthUnit::Um, &[]);
+        assert_eq!((p.name.as_str(), p.factor), ("centroid_y_px", 1.0));
     }
 
     /// Coloc columns by their classes' names - with the id where two

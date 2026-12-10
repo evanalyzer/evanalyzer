@@ -1053,6 +1053,10 @@ pub(super) fn is_value_column(column: &Column) -> bool {
             | Column::MinorAxis
             | Column::EquivalentDiameter
             | Column::Extent
+            | Column::CentroidXPx
+            | Column::CentroidYPx
+            | Column::CentroidXNm
+            | Column::CentroidYNm
             | Column::IntensityStd(_)
             | Column::IntensityMedian(_)
             | Column::IntensityLowerQuartile(_)
@@ -1425,6 +1429,10 @@ pub(super) fn cell_for_column(column: &Column, object: &ObjectRow, classes: &[Cl
         | Column::MinorAxis
         | Column::EquivalentDiameter
         | Column::Extent
+        | Column::CentroidXPx
+        | Column::CentroidYPx
+        | Column::CentroidXNm
+        | Column::CentroidYNm
         | Column::IntensityStd(_)
         | Column::IntensityMedian(_)
         | Column::IntensityLowerQuartile(_)

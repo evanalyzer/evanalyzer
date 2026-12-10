@@ -1,5 +1,5 @@
 {
-  "protocol_version": 77,
+  "protocol_version": 78,
   "postcard_types": {
     "Aggregation": {
       "ENUM": {
@@ -441,86 +441,98 @@
           "Extent": "UNIT"
         },
         "21": {
+          "CentroidXPx": "UNIT"
+        },
+        "22": {
+          "CentroidYPx": "UNIT"
+        },
+        "23": {
+          "CentroidXNm": "UNIT"
+        },
+        "24": {
+          "CentroidYNm": "UNIT"
+        },
+        "25": {
           "ColocCount": {
             "NEWTYPE": {
               "TYPENAME": "ObjectClass"
             }
           }
         },
-        "22": {
+        "26": {
           "Coloc": {
             "NEWTYPE": {
               "TYPENAME": "ColocColumn"
             }
           }
         },
-        "23": {
+        "27": {
           "IntensityAvg": {
             "NEWTYPE": "U32"
           }
         },
-        "24": {
+        "28": {
           "IntensitySum": {
             "NEWTYPE": "U32"
           }
         },
-        "25": {
+        "29": {
           "IntensityMin": {
             "NEWTYPE": "U32"
           }
         },
-        "26": {
+        "30": {
           "IntensityMax": {
             "NEWTYPE": "U32"
           }
         },
-        "27": {
+        "31": {
           "IntensityStd": {
             "NEWTYPE": "U32"
           }
         },
-        "28": {
+        "32": {
           "IntensityMedian": {
             "NEWTYPE": "U32"
           }
         },
-        "29": {
+        "33": {
           "IntensityLowerQuartile": {
             "NEWTYPE": "U32"
           }
         },
-        "30": {
+        "34": {
           "IntensityUpperQuartile": {
             "NEWTYPE": "U32"
           }
         },
-        "31": {
+        "35": {
           "IntensityMad": {
             "NEWTYPE": "U32"
           }
         },
-        "32": {
+        "36": {
           "Measurement": {
             "NEWTYPE": {
               "TYPENAME": "MeasurementColumn"
             }
           }
         },
-        "33": {
+        "37": {
           "MeasurementObject": {
             "NEWTYPE": {
               "TYPENAME": "MeasurementColumn"
             }
           }
         },
-        "34": {
+        "38": {
           "Children": {
             "NEWTYPE": {
               "TYPENAME": "ChildColumn"
             }
           }
         },
-        "35": {
+        "39": {
           "Parent": {
             "NEWTYPE": {
               "TYPENAME": "ParentColumn"
