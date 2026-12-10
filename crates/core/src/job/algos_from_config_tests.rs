@@ -373,6 +373,39 @@ fn transform_function_bounding_box_setting_converts_and_carries_unit() {
 }
 
 #[test]
+fn transform_function_split_setting_converts_direction_and_count() {
+    let result: TransformFunction = ObjectTransformObjectsTransformFunctionSettings::Split {
+        direction: ObjectTransformObjectsSplitDirectionSettings::Rows,
+        count: ObjectTransformObjectsSplitCountSettings::Auto {
+            channel: evanalyzer_cfg::core_types::ImageChannelIdx(2),
+            min_parts: 3,
+            max_parts: 12,
+        },
+    }
+    .into();
+    match result {
+        TransformFunction::Split { direction, count } => {
+            assert_eq!(direction, SplitDirection::Rows);
+            assert_eq!(
+                count,
+                SplitCount::Auto {
+                    channel: evanalyzer_cfg::core_types::ImageChannelIdx(2),
+                    min_parts: 3,
+                    max_parts: 12,
+                }
+            );
+        }
+        _ => panic!("expected Split variant"),
+    }
+}
+
+#[test]
+fn split_count_defaults_to_two_manual_parts() {
+    let result: SplitCount = ObjectTransformObjectsSplitCountSettings::default().into();
+    assert_eq!(result, SplitCount::Manual { parts: 2 });
+}
+
+#[test]
 fn transform_function_draw_circle_setting_converts() {
     let result: TransformFunction = ObjectTransformObjectsTransformFunctionSettings::DrawCircle {
         diameter: 8.0,

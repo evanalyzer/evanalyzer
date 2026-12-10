@@ -4003,6 +4003,78 @@
         }
       ]
     },
+    "ObjectTransformObjectsSplitCountSettings": {
+      "description": "How many parts [`TransformFunction::Split`] cuts an object into.",
+      "oneOf": [
+        {
+          "description": "Always this many parts.",
+          "type": "object",
+          "properties": {
+            "parts": {
+              "type": "integer",
+              "format": "uint",
+              "maximum": 1000,
+              "minimum": 1
+            },
+            "type": {
+              "type": "string",
+              "const": "MANUAL"
+            }
+          },
+          "required": [
+            "type",
+            "parts"
+          ]
+        },
+        {
+          "description": "The number of parts that fits the object's repeating pattern in `channel` best:\nthe channel's mean per column (per row for Rows) inside the object is a profile,\nand of `min_parts`..=`max_parts` the count whose part width repeats in it most\nclearly wins (see [`auto_split_count`]). For regular strips with visible gaps\nbetween them; with empty or touching parts (e.g. many blots) use Manual.",
+          "type": "object",
+          "properties": {
+            "channel": {
+              "description": "The channel whose pattern is looked at",
+              "$ref": "#/$defs/ImageChannelIdx"
+            },
+            "maxParts": {
+              "type": "integer",
+              "format": "uint",
+              "maximum": 1000,
+              "minimum": 2
+            },
+            "minParts": {
+              "type": "integer",
+              "format": "uint",
+              "maximum": 1000,
+              "minimum": 2
+            },
+            "type": {
+              "type": "string",
+              "const": "AUTO"
+            }
+          },
+          "required": [
+            "type",
+            "channel",
+            "minParts",
+            "maxParts"
+          ]
+        }
+      ]
+    },
+    "ObjectTransformObjectsSplitDirectionSettings": {
+      "description": "How [`TransformFunction::Split`] cuts an object.",
+      "oneOf": [
+        {
+          "description": "Strips side by side, cut along x (e.g. vertical lanes).",
+          "type": "string",
+          "const": "COLUMNS"
+        },
+        {
+          "description": "Strips one above the other, cut along y.",
+          "type": "string",
+          "const": "ROWS"
+        }
+      ]
+    },
     "ObjectTransformObjectsTransformFunctionSettings": {
       "description": "Each variant carries only the parameters it actually uses, so there's no shared field whose\nmeaning shifts depending on which function is selected (e.g. a \"factor\" that's a unitless\nmultiplier for `Scale` but a length in `size_unit` for `SnapArea`).",
       "oneOf": [
@@ -4228,6 +4300,29 @@
             "type",
             "margin",
             "unit"
+          ]
+        },
+        {
+          "description": "Cuts the object into equal parts side by side - e.g. a blot's lane area into its\nlanes: its bounding box is divided into `count` strips of the same size (the pixels\nthat don't divide evenly go to the later strips), and each part is the object's\npixels in one strip. A strip without pixels of the object gives no part.\n\nWrites no measurements: a part's place comes from its centroid (and from\nRelate Objects to the area it was cut from).",
+          "type": "object",
+          "properties": {
+            "count": {
+              "description": "How many parts: a fixed number, or found in the image",
+              "$ref": "#/$defs/ObjectTransformObjectsSplitCountSettings"
+            },
+            "direction": {
+              "description": "Columns: strips side by side (cut along x); Rows: strips one above the other",
+              "$ref": "#/$defs/ObjectTransformObjectsSplitDirectionSettings"
+            },
+            "type": {
+              "type": "string",
+              "const": "SPLIT"
+            }
+          },
+          "required": [
+            "type",
+            "direction",
+            "count"
           ]
         }
       ]

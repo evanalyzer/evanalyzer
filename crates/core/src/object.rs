@@ -1503,6 +1503,27 @@ impl Object {
         }
     }
 
+    /// Builds the geometry of `self`'s pixels in the columns `from..=to` (`columns`) or the
+    /// rows `from..=to`, with a tight box; no pixels there gives an area of 0.
+    pub fn strip_geometry(
+        &self,
+        columns: bool,
+        from: u32,
+        to: u32,
+        image_size: ImageSize,
+    ) -> TransformedGeometry {
+        let [x0, y0, x1, y1] = self.bbox;
+        let bbox_f = if columns {
+            [from.max(x0), y0, to.min(x1), y1]
+        } else {
+            [x0, from.max(y0), x1, to.min(y1)]
+        }
+        .map(|v| v as f32);
+        rasterize_geometry(bbox_f, image_size, self.touches_edge, |gx, gy| {
+            self.is_part_of(gx as u32, gy as u32)
+        })
+    }
+
     /// Builds the rasterized geometry of the ellipse fitted to `self`'s mask moments (see
     /// [`get_ellipse`](Self::get_ellipse)), scaled by `scale` and centered on `self`'s
     /// bounding-box center.

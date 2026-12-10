@@ -728,6 +728,34 @@ impl From<FiltersIlluminationCorrectionSmoothingMethodSettings> for SmoothingMet
     }
 }
 
+impl From<ObjectTransformObjectsSplitCountSettings> for SplitCount {
+    fn from(_s: ObjectTransformObjectsSplitCountSettings) -> Self {
+        match _s {
+            ObjectTransformObjectsSplitCountSettings::Manual { parts } => {
+                SplitCount::Manual { parts }
+            }
+            ObjectTransformObjectsSplitCountSettings::Auto {
+                channel,
+                min_parts,
+                max_parts,
+            } => SplitCount::Auto {
+                channel,
+                min_parts,
+                max_parts,
+            },
+        }
+    }
+}
+
+impl From<ObjectTransformObjectsSplitDirectionSettings> for SplitDirection {
+    fn from(_s: ObjectTransformObjectsSplitDirectionSettings) -> Self {
+        match _s {
+            ObjectTransformObjectsSplitDirectionSettings::Columns => SplitDirection::Columns,
+            ObjectTransformObjectsSplitDirectionSettings::Rows => SplitDirection::Rows,
+        }
+    }
+}
+
 impl From<AiSegmentationSpotnetSpotReferenceSettings> for SpotReference {
     fn from(_s: AiSegmentationSpotnetSpotReferenceSettings) -> Self {
         match _s {
@@ -946,6 +974,12 @@ impl From<ObjectTransformObjectsTransformFunctionSettings> for TransformFunction
                 TransformFunction::BoundingBox {
                     margin: margin.clamp(0.0, 65535.0),
                     unit,
+                }
+            }
+            ObjectTransformObjectsTransformFunctionSettings::Split { direction, count } => {
+                TransformFunction::Split {
+                    direction: SplitDirection::from(direction),
+                    count: SplitCount::from(count),
                 }
             }
         }

@@ -232,5 +232,42 @@ mod tests {
             let round_tripped: PipelineCommand = serde_json::from_value(json).unwrap();
             assert_eq!(round_tripped.to_summary(), cmd.to_summary());
         }
+
+        /// Split nests a rich enum (the count) in a variant: its fields are
+        /// set by their full names and saved as a tagged object in the
+        /// variant.
+        #[test]
+        fn split_sets_its_nested_count_by_name() {
+            let mut cmd = PipelineCommand::TransformObjects(TransformObjectsSettings::default());
+            cmd.apply_param_change("function", "Split");
+            assert_eq!(
+                names(&cmd),
+                vec![
+                    "function",
+                    "function.direction",
+                    "function.count",
+                    "function.count.parts",
+                    "input_class",
+                    "output_class"
+                ],
+                "Split starts with 2 Manual parts"
+            );
+            cmd.apply_param_change("function.direction", "Rows");
+            cmd.apply_param_change("function.count", "Auto");
+            cmd.apply_param_change("function.count.channel", "3");
+            cmd.apply_param_change("function.count.max_parts", "12");
+
+            let json = serde_json::to_value(&cmd).unwrap();
+            assert_eq!(
+                json["function"],
+                serde_json::json!({"type": "SPLIT", "direction": "ROWS",
+                    "count": {"type": "AUTO", "channel": 3, "minParts": 2, "maxParts": 12}})
+            );
+            let round_tripped: PipelineCommand = serde_json::from_value(json).unwrap();
+            assert_eq!(
+                round_tripped.to_parameters().len(),
+                cmd.to_parameters().len()
+            );
+        }
     }
 }

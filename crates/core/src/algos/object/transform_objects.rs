@@ -1,7 +1,8 @@
 //! # Object Transform Module
 //!
 //! Provides functionality for reshaping Regions of Interest (ROIs): scaling them, snapping a
-//! circle around them, or replacing them with a fitted ellipse or their bounding box.
+//! circle around them, replacing them with a fitted ellipse or their bounding box, or cutting
+//! them into equal parts.
 //!
 //! **Author:** Joachim Danmayr
 //! **Date:** 2026-05-05
@@ -17,13 +18,14 @@
 //!
 use crate::ImageDimensionality;
 use crate::image::ImageSize;
+use crate::pipeline::pipeline_cache::GlobalPipelineCache;
 use crate::{
     algos::{ExecutionScope, ImageAlgorithm},
     image::PixelSizes,
     object::{Object, ObjectInit, TransformedGeometry},
 };
 use evanalyzer_cfg::core_types::{
-    CitationMetadata, InternalErrors, ObjectClass, ObjectId, SizeUnits,
+    CitationMetadata, ImageChannelIdx, InternalErrors, ObjectClass, ObjectId, SizeUnits,
 };
 use macros::CommandsMeta;
 
@@ -126,6 +128,53 @@ pub enum TransformFunction {
         #[cmdsmeta(default = SizeUnits::NanoMeter)]
         unit: SizeUnits,
     },
+
+    /// Cuts the object into equal parts side by side - e.g. a blot's lane area into its
+    /// lanes: its bounding box is divided into `count` strips of the same size (the pixels
+    /// that don't divide evenly go to the later strips), and each part is the object's
+    /// pixels in one strip. A strip without pixels of the object gives no part.
+    ///
+    /// Writes no measurements: a part's place comes from its centroid (and from
+    /// Relate Objects to the area it was cut from).
+    Split {
+        /// Columns: strips side by side (cut along x); Rows: strips one above the other
+        #[cmdsmeta(default = SplitDirection::Columns)]
+        direction: SplitDirection,
+        /// How many parts: a fixed number, or found in the image
+        count: SplitCount,
+    },
+}
+
+/// How [`TransformFunction::Split`] cuts an object.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SplitDirection {
+    /// Strips side by side, cut along x (e.g. vertical lanes).
+    Columns,
+    /// Strips one above the other, cut along y.
+    Rows,
+}
+
+/// How many parts [`TransformFunction::Split`] cuts an object into.
+#[derive(Debug, Clone, Copy, PartialEq, CommandsMeta)]
+pub enum SplitCount {
+    /// Always this many parts.
+    Manual {
+        #[cmdsmeta(default = 2, min = 1, max = 1000, step = 1)]
+        parts: usize,
+    },
+    /// The number of parts that fits the object's repeating pattern in `channel` best:
+    /// the channel's mean per column (per row for Rows) inside the object is a profile,
+    /// and of `min_parts`..=`max_parts` the count whose part width repeats in it most
+    /// clearly wins (see [`auto_split_count`]). For regular strips with visible gaps
+    /// between them; with empty or touching parts (e.g. many blots) use Manual.
+    Auto {
+        /// The channel whose pattern is looked at
+        channel: ImageChannelIdx,
+        #[cmdsmeta(default = 2, min = 2, max = 1000, step = 1)]
+        min_parts: usize,
+        #[cmdsmeta(default = 24, min = 2, max = 1000, step = 1)]
+        max_parts: usize,
+    },
 }
 
 /// Transforms given ROIs and either replaces the old ones or creates new ones.
@@ -207,6 +256,29 @@ impl ImageAlgorithm for TransformObjects {
             let Some(object) = cache.object_cache.get(&id) else {
                 continue;
             };
+            if let TransformFunction::Split { direction, count } = &self.function {
+                let parts = split_geometries(object, *direction, count, cache, image_size);
+                let template = object.clone();
+                for geometry in parts {
+                    let mut part = if replace_in_place {
+                        // The parts take the input's place: its classes and links.
+                        let mut part = template.clone();
+                        part.id = ObjectId::next();
+                        apply_geometry(&mut part, geometry);
+                        part
+                    } else {
+                        let mut part = new_object_from(&template, geometry);
+                        part.add_object_class(self.output_class, ctx.scope)?;
+                        part
+                    };
+                    part.intensities = part.measure_intensities(cache);
+                    new_objects.push(part);
+                }
+                if replace_in_place {
+                    to_remove.push(id);
+                }
+                continue;
+            }
             let geometry = match grown.remove(&id) {
                 Some(geometry) => geometry,
                 None => self.transform_geometry(object, image_size, &px_sizes),
@@ -218,28 +290,13 @@ impl ImageAlgorithm for TransformObjects {
                 }
                 continue;
             }
-            let (segmentation_class, plane) = (object.segmentation_class, object.plane);
 
             // Build the transformed shape as its own (not-yet-inserted) object so
             // intensities can be sampled against the *new* mask via
             // `measure_intensities` before mutating the cache - `cache` can't be
             // borrowed both mutably (to update the cached object) and immutably (to read
             // channel data) at the same time.
-            let transformed = Object::new(ObjectInit {
-                id: ObjectId::next(),
-                segmentation_class,
-                plane,
-                bbox: geometry.bbox,
-                area: geometry.area,
-                mask_data: geometry.mask_data.clone(),
-                touches_edge: geometry.touches_edge,
-                sum_x: geometry.sum_x,
-                sum_y: geometry.sum_y,
-                sum_x2: geometry.sum_x2,
-                sum_y2: geometry.sum_y2,
-                sum_xy: geometry.sum_xy,
-                ..Default::default()
-            });
+            let transformed = new_object_from(object, geometry.clone());
             let intensities = transformed.measure_intensities(cache);
 
             if replace_in_place {
@@ -335,6 +392,8 @@ impl TransformObjects {
                 let margin = unit.to_pixel(*margin, pixel_size_nm) as u32;
                 object.bounding_box_geometry(margin, image_size)
             }
+            // Many parts per object (`split_geometries`), handled in `execute`.
+            TransformFunction::Split { .. } => unreachable!("split in execute"),
             // Decided for all objects together (`expand_without_overlap`).
             TransformFunction::ExpandWithoutOverlap { .. } => TransformedGeometry {
                 bbox: object.bbox,
@@ -518,6 +577,182 @@ fn apply_geometry(object: &mut Object, geometry: TransformedGeometry) {
     object.sum_xy = geometry.sum_xy;
     object.finalize_geometry();
 }
+
+/// A new object (new id, no classes or links) of `geometry`, with `source`'s
+/// segmentation class and plane.
+fn new_object_from(source: &Object, geometry: TransformedGeometry) -> Object {
+    Object::new(ObjectInit {
+        id: ObjectId::next(),
+        segmentation_class: source.segmentation_class,
+        plane: source.plane,
+        bbox: geometry.bbox,
+        area: geometry.area,
+        mask_data: geometry.mask_data,
+        touches_edge: geometry.touches_edge,
+        sum_x: geometry.sum_x,
+        sum_y: geometry.sum_y,
+        sum_x2: geometry.sum_x2,
+        sum_y2: geometry.sum_y2,
+        sum_xy: geometry.sum_xy,
+        ..Default::default()
+    })
+}
+
+/// The parts of `object` cut by [`TransformFunction::Split`], in order along
+/// `direction`; strips without pixels of the object give none.
+fn split_geometries(
+    object: &Object,
+    direction: SplitDirection,
+    count: &SplitCount,
+    cache: &GlobalPipelineCache,
+    image_size: ImageSize,
+) -> Vec<TransformedGeometry> {
+    let [x0, y0, x1, y1] = object.bbox;
+    let columns = direction == SplitDirection::Columns;
+    let (start, extent) = if columns {
+        (x0, (x1 - x0 + 1) as usize)
+    } else {
+        (y0, (y1 - y0 + 1) as usize)
+    };
+    let parts = match count {
+        SplitCount::Manual { parts } => *parts,
+        SplitCount::Auto {
+            channel,
+            min_parts,
+            max_parts,
+        } => {
+            let profile = object_profile(object, columns, channel.0 as i32, cache);
+            auto_split_count(&profile, *min_parts, *max_parts)
+        }
+    }
+    // Never more parts than pixels to cut.
+    .clamp(1, extent);
+    (0..parts)
+        .map(|k| {
+            let from = start + (k * extent / parts) as u32;
+            let to = start + ((k + 1) * extent / parts) as u32 - 1;
+            object.strip_geometry(columns, from, to, image_size)
+        })
+        .filter(|geometry| geometry.area > 0)
+        .collect()
+}
+
+/// The mean of `channel` per column (`columns`) or row of `object`'s box,
+/// over the object's pixels there; 0 where it has none (or no tile covers
+/// them). A pixel two tiles cover counts once, from the first in key order.
+fn object_profile(
+    object: &Object,
+    columns: bool,
+    channel: i32,
+    cache: &GlobalPipelineCache,
+) -> Vec<f64> {
+    use crate::pipeline::pipeline_cache::{channel_pixel_slice, sample_channel_pixel};
+    let [x0, y0, x1, y1] = object.bbox.map(|v| v as usize);
+    let width = x1 - x0 + 1;
+    let len = if columns { width } else { y1 - y0 + 1 };
+    let (mut sums, mut counts) = (vec![0f64; len], vec![0u32; len]);
+    let views = cache.resolve_channels_for_bbox(object.bbox, |c| c == channel);
+    let tiles: Vec<(crate::ImageTile, bool, &[f32])> = views
+        .iter()
+        .filter_map(|((_, tile), rgb, container)| {
+            Some((*tile, *rgb, channel_pixel_slice(container)?))
+        })
+        .collect();
+    let covers = |t: &crate::ImageTile, x: usize, y: usize| {
+        x >= t.offset_x && y >= t.offset_y && x < t.offset_x + t.width && y < t.offset_y + t.height
+    };
+    for (i, (tile, rgb, samples)) in tiles.iter().enumerate() {
+        let (tx1, ty1) = (tile.offset_x + tile.width, tile.offset_y + tile.height);
+        for y in y0.max(tile.offset_y)..=y1.min(ty1.saturating_sub(1)) {
+            for x in x0.max(tile.offset_x)..=x1.min(tx1.saturating_sub(1)) {
+                if !object
+                    .mask_data
+                    .get((y - y0) * width + (x - x0))
+                    .is_some_and(|b| *b)
+                    || tiles[..i].iter().any(|(t, _, _)| covers(t, x, y))
+                {
+                    continue;
+                }
+                let value = sample_channel_pixel(
+                    *rgb,
+                    samples,
+                    (y - tile.offset_y) * tile.width + (x - tile.offset_x),
+                );
+                let at = if columns { x - x0 } else { y - y0 };
+                sums[at] += f64::from(value);
+                counts[at] += 1;
+            }
+        }
+    }
+    sums.iter()
+        .zip(&counts)
+        .map(|(sum, n)| if *n == 0 { 0.0 } else { sum / f64::from(*n) })
+        .collect()
+}
+
+/// The part count of `min_parts..=max_parts` whose part width repeats in
+/// `profile` most clearly: for `n` parts the part width is `p = len / n`,
+/// and the score is the profile's autocorrelation at a shift of `p` minus
+/// the one at `p / 2` - a pattern repeating every `p` matches itself one
+/// part over and not half a part over, while for half the count (`2p`) the
+/// half shift `p` matches too and for double the count the shift `p / 2`
+/// does not. A third (a fifth, ...) of the count scores as high as the right
+/// one - its half shift lands on a gap too - so of the counts scoring at
+/// least `NEAR_BEST` of the best the largest wins (double the right count
+/// and other wrong multiples score low). A flat profile gives `min_parts`.
+pub(crate) fn auto_split_count(profile: &[f64], min_parts: usize, max_parts: usize) -> usize {
+    let len = profile.len();
+    let min_parts = min_parts.max(2);
+    let max_parts = max_parts.max(min_parts).min(len / 2).max(min_parts);
+    if len < 4 {
+        return min_parts;
+    }
+    let mean = profile.iter().sum::<f64>() / len as f64;
+    let centred: Vec<f64> = profile.iter().map(|v| v - mean).collect();
+    let variance = centred.iter().map(|v| v * v).sum::<f64>() / len as f64;
+    if variance <= f64::EPSILON * mean.abs().max(1.0) {
+        return min_parts;
+    }
+    // Autocorrelation at a fractional shift (the shifted profile linearly
+    // interpolated), summed over the overlap: a long shift, compared on
+    // fewer pixels, weighs less.
+    let correlation = |shift: f64| -> f64 {
+        let whole = shift.floor() as usize;
+        let frac = shift - whole as f64;
+        if whole + 1 >= len {
+            return 0.0;
+        }
+        let sum: f64 = (0..len - whole - 1)
+            .map(|i| {
+                let shifted = centred[i + whole] * (1.0 - frac) + centred[i + whole + 1] * frac;
+                centred[i] * shifted
+            })
+            .sum();
+        sum / len as f64 / variance
+    };
+    let scores: Vec<(usize, f64)> = (min_parts..=max_parts)
+        .map(|parts| {
+            let width = len as f64 / parts as f64;
+            (parts, correlation(width) - correlation(width / 2.0))
+        })
+        .collect();
+    let best = scores
+        .iter()
+        .map(|(_, score)| *score)
+        .fold(f64::NEG_INFINITY, f64::max);
+    if best <= 0.0 {
+        return min_parts;
+    }
+    scores
+        .iter()
+        .rev()
+        .find(|(_, score)| *score >= NEAR_BEST * best)
+        .map_or(min_parts, |(parts, _)| *parts)
+}
+
+/// How close to the best score a larger part count has to come to win in
+/// [`auto_split_count`].
+const NEAR_BEST: f64 = 0.85;
 
 /// The longer side of the object's bounding box, in pixels.
 fn bbox_max_dimension(object: &Object) -> f32 {
@@ -1442,6 +1677,304 @@ mod tests {
 
         let boxed = cache.object_cache.get(&ObjectId(ID_A)).unwrap();
         assert_eq!(boxed.bbox, [36, 36, 47, 47]);
+    }
+
+    /// A filled box object of `w` x `h` at (`x`, `y`).
+    fn make_box_object(id: u128, x: u32, y: u32, w: u32, h: u32, class: ObjectClass) -> Object {
+        let mut object = make_square_object(id, x, y, 1, class);
+        let boxed = Object::new(ObjectInit {
+            bbox: [x, y, x + w - 1, y + h - 1],
+            ..Default::default()
+        })
+        .bounding_box_geometry(
+            0,
+            ImageSize {
+                width: 10_000,
+                height: 10_000,
+            },
+        );
+        apply_geometry(&mut object, boxed);
+        object
+    }
+
+    fn split(
+        direction: SplitDirection,
+        count: SplitCount,
+        output_class: ObjectClass,
+    ) -> TransformObjects {
+        TransformObjects {
+            function: TransformFunction::Split { direction, count },
+            input_class: CLASS_IN,
+            output_class,
+        }
+    }
+
+    /// The objects of `class`, sorted by their box.
+    fn boxes_of(cache: &GlobalPipelineCache, class: ObjectClass) -> Vec<([u32; 4], usize)> {
+        let mut boxes: Vec<([u32; 4], usize)> = cache
+            .object_cache
+            .values()
+            .filter(|o| o.is_of(&class, Scope::Global))
+            .map(|o| (o.bbox, o.area))
+            .collect();
+        boxes.sort();
+        boxes
+    }
+
+    #[test]
+    fn split_cuts_the_box_into_columns_of_the_same_width() {
+        let mut cache = GlobalPipelineCache::default();
+        let object = make_box_object(ID_A, 10, 20, 10, 4, CLASS_IN);
+        cache.object_cache.insert(object.id.clone(), object);
+        let cmd = split(
+            SplitDirection::Columns,
+            SplitCount::Manual { parts: 3 },
+            ObjectClass::Unset,
+        );
+
+        run(
+            &cmd,
+            &mut cache,
+            ImageSize {
+                width: 100,
+                height: 100,
+            },
+        );
+
+        // 10 px into 3: 3, 3, 4 (the rest goes to the later parts).
+        assert_eq!(
+            boxes_of(&cache, CLASS_IN),
+            vec![
+                ([10, 20, 12, 23], 12),
+                ([13, 20, 15, 23], 12),
+                ([16, 20, 19, 23], 16)
+            ]
+        );
+        assert!(
+            cache.object_cache.get(&ObjectId(ID_A)).is_none(),
+            "the parts replace it"
+        );
+        // Each part's moments are its own pixels'.
+        let part = cache
+            .object_cache
+            .values()
+            .find(|o| o.bbox[0] == 16)
+            .unwrap();
+        assert_eq!(part.sum_x, (16..=19).sum::<u64>() * 4);
+        assert_eq!(part.sum_y, (20..=23).sum::<u64>() * 4);
+    }
+
+    #[test]
+    fn split_into_rows_with_an_output_class_keeps_the_input() {
+        let mut cache = GlobalPipelineCache::default();
+        let object = make_box_object(ID_A, 5, 0, 3, 8, CLASS_IN);
+        cache.object_cache.insert(object.id.clone(), object);
+        let cmd = split(
+            SplitDirection::Rows,
+            SplitCount::Manual { parts: 2 },
+            CLASS_OUT,
+        );
+
+        run(
+            &cmd,
+            &mut cache,
+            ImageSize {
+                width: 100,
+                height: 100,
+            },
+        );
+
+        assert_eq!(
+            boxes_of(&cache, CLASS_OUT),
+            vec![([5, 0, 7, 3], 12), ([5, 4, 7, 7], 12)]
+        );
+        assert_eq!(boxes_of(&cache, CLASS_IN), vec![([5, 0, 7, 7], 24)]);
+    }
+
+    #[test]
+    fn split_gives_no_part_for_a_strip_without_pixels_and_tight_boxes() {
+        let mut cache = GlobalPipelineCache::default();
+        // Two 2 x 2 blocks at x 0-1 and 4-5 of one 6 x 4 object, rows 0-1 only.
+        let mut object = make_box_object(ID_A, 0, 0, 6, 4, CLASS_IN);
+        for y in 0..4 {
+            for x in 0..6 {
+                object
+                    .mask_data
+                    .set(y * 6 + x, y < 2 && !(2..4).contains(&x));
+            }
+        }
+        object.area = 8;
+        cache.object_cache.insert(object.id.clone(), object);
+        let cmd = split(
+            SplitDirection::Columns,
+            SplitCount::Manual { parts: 3 },
+            ObjectClass::Unset,
+        );
+
+        run(
+            &cmd,
+            &mut cache,
+            ImageSize {
+                width: 100,
+                height: 100,
+            },
+        );
+
+        assert_eq!(
+            boxes_of(&cache, CLASS_IN),
+            vec![([0, 0, 1, 1], 4), ([4, 0, 5, 1], 4)]
+        );
+    }
+
+    #[test]
+    fn split_never_cuts_more_parts_than_pixels() {
+        let mut cache = GlobalPipelineCache::default();
+        let object = make_box_object(ID_A, 0, 0, 3, 2, CLASS_IN);
+        cache.object_cache.insert(object.id.clone(), object);
+        let cmd = split(
+            SplitDirection::Columns,
+            SplitCount::Manual { parts: 50 },
+            ObjectClass::Unset,
+        );
+
+        run(
+            &cmd,
+            &mut cache,
+            ImageSize {
+                width: 10,
+                height: 10,
+            },
+        );
+
+        assert_eq!(
+            boxes_of(&cache, CLASS_IN),
+            vec![([0, 0, 0, 1], 2), ([1, 0, 1, 1], 2), ([2, 0, 2, 1], 2)]
+        );
+    }
+
+    /// A profile of `parts` bright strips with gaps between them (each part
+    /// `lane` bright then `gap` dark), plus noise; `dim`: strips of 40-100
+    /// instead of all 100.
+    fn striped_profile(parts: usize, lane: usize, gap: usize, seed: u64, dim: bool) -> Vec<f64> {
+        let mut state = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        let mut noise = move || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((state >> 33) as f64 / (1u64 << 31) as f64 - 0.5) * 20.0
+        };
+        let mut profile = Vec::new();
+        for _ in 0..parts {
+            // Half the gap before the strip, half after: a part is centred on its strip.
+            profile.extend((0..gap / 2).map(|_| 10.0 + noise()));
+            // Strips of random brightness 40-100 (`noise` is -10..10).
+            let bright = if dim { 70.0 + 3.0 * noise() } else { 100.0 };
+            profile.extend((0..lane).map(|_| bright + noise()));
+            profile.extend((0..gap - gap / 2).map(|_| 10.0 + noise()));
+        }
+        profile
+    }
+
+    /// Strips of the same brightness: always the right count. Strips of
+    /// random brightness 40-100 over a background of 10: 4 of 120 cases get a
+    /// third of the count (a known limit - with few strips, the dim ones
+    /// blur the repeat; Manual is the setting for such images).
+    #[test]
+    fn auto_split_count_finds_the_number_of_strips() {
+        let mut dim_misses = Vec::new();
+        for parts in 2..=16 {
+            for (lane, gap) in [(20, 8), (31, 5), (12, 12), (40, 20)] {
+                for (seed, dim) in [(0, false), (1, false), (2, true), (3, true)] {
+                    let profile = striped_profile(parts, lane, gap, seed, dim);
+                    let found = auto_split_count(&profile, 2, 24);
+                    let case =
+                        format!("{parts} strips of {lane} + gap {gap}, seed {seed}: {found}");
+                    match dim {
+                        false => assert_eq!(found, parts, "{case}"),
+                        true if found != parts => dim_misses.push(case),
+                        true => {}
+                    }
+                }
+            }
+        }
+        assert!(dim_misses.len() <= 4, "{dim_misses:#?}");
+    }
+
+    #[test]
+    fn auto_split_count_stays_in_its_range() {
+        let profile = striped_profile(10, 20, 8, 1, false);
+        for (min, max) in [(2, 6), (12, 24), (4, 4)] {
+            let count = auto_split_count(&profile, min, max);
+            assert!((min..=max).contains(&count), "{count} not in {min}..={max}");
+        }
+        // Flat or too short: the smallest count.
+        assert_eq!(auto_split_count(&[5.0; 100], 3, 24), 3);
+        assert_eq!(auto_split_count(&[1.0, 9.0, 1.0], 2, 24), 2);
+    }
+
+    #[test]
+    fn split_auto_finds_the_lanes_of_a_channel() {
+        // 7 vertical lanes, 18 px wide with 6 px gaps, in a 168 x 40 area.
+        let size = ImageSize {
+            width: 200,
+            height: 60,
+        };
+        let mut cache = GlobalPipelineCache::default();
+        let pixels: Vec<f32> = (0..size.width * size.height)
+            .map(|i| {
+                let x = i % size.width;
+                let in_area = (10..178).contains(&x);
+                if in_area && (x - 10) % 24 >= 3 && (x - 10) % 24 < 21 {
+                    200.0
+                } else {
+                    20.0
+                }
+            })
+            .collect();
+        let mut ctx = make_ctx(size);
+        cache.add_to_channel_cache(
+            std::sync::Arc::new(ImageContainer::F32Gray(ManagedImage {
+                data: Image::<f32, 1>::new(size, pixels).unwrap(),
+                tile_offset: Point2d { x: 0, y: 0 },
+                plane: None,
+                dimensionality: ImageDimensionality::Planar,
+            })),
+            0,
+            ImageTile {
+                offset_x: 0,
+                offset_y: 0,
+                width: size.width,
+                height: size.height,
+            },
+        );
+        let object = make_box_object(ID_A, 10, 10, 168, 40, CLASS_IN);
+        cache.object_cache.insert(object.id.clone(), object);
+        let cmd = split(
+            SplitDirection::Columns,
+            SplitCount::Auto {
+                channel: ImageChannelIdx(0),
+                min_parts: 2,
+                max_parts: 24,
+            },
+            CLASS_OUT,
+        );
+
+        cmd.execute(&mut ctx, &mut cache).unwrap();
+
+        let lanes = boxes_of(&cache, CLASS_OUT);
+        assert_eq!(lanes.len(), 7);
+        assert_eq!(lanes[0].0, [10, 10, 33, 49]);
+        // Each lane's intensity is measured on its own pixels: 18 of 24 columns bright.
+        let lane = cache
+            .object_cache
+            .values()
+            .find(|o| o.bbox[0] == 34)
+            .unwrap();
+        let mean = lane.intensities.get(&0).unwrap().avg_intensity;
+        assert!(
+            (mean - (18.0 * 200.0 + 6.0 * 20.0) / 24.0).abs() < 1e-3,
+            "mean {mean}"
+        );
     }
 
     #[test]

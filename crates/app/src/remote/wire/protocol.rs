@@ -116,7 +116,9 @@ use std::sync::Arc;
 // Rectangle, Diamond, Octagon, Star, Cross and four lines (Box is Square)
 // (project schema 6, unreleased).
 // 76: `ObjectTransformObjectsTransformFunctionSettings::BoundingBox`.
-pub const PROTOCOL_VERSION: u32 = 76;
+// 77: `ObjectTransformObjectsTransformFunctionSettings::Split` (direction,
+// count Manual | Auto).
+pub const PROTOCOL_VERSION: u32 = 77;
 
 pub(crate) const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 

@@ -1445,6 +1445,53 @@ impl Default for FiltersIlluminationCorrectionSmoothingMethodSettings {
     }
 }
 
+/// How many parts [`TransformFunction::Split`] cuts an object into.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(tag = "type", rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ObjectTransformObjectsSplitCountSettings {
+    /// Always this many parts.
+    #[serde(rename_all = "camelCase")]
+    #[serde(alias = "manual")]
+    Manual {
+        #[schemars(range(min = 1, max = 1000))]
+        parts: usize,
+    },
+    /// The number of parts that fits the object's repeating pattern in `channel` best:
+    /// the channel's mean per column (per row for Rows) inside the object is a profile,
+    /// and of `min_parts`..=`max_parts` the count whose part width repeats in it most
+    /// clearly wins (see [`auto_split_count`]). For regular strips with visible gaps
+    /// between them; with empty or touching parts (e.g. many blots) use Manual.
+    #[serde(rename_all = "camelCase")]
+    #[serde(alias = "auto")]
+    Auto {
+        /// The channel whose pattern is looked at
+        channel: ImageChannelIdx,
+        #[schemars(range(min = 2, max = 1000))]
+        min_parts: usize,
+        #[schemars(range(min = 2, max = 1000))]
+        max_parts: usize,
+    },
+}
+
+impl Default for ObjectTransformObjectsSplitCountSettings {
+    fn default() -> Self {
+        Self::Manual { parts: 2usize }
+    }
+}
+
+/// How [`TransformFunction::Split`] cuts an object.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Default)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ObjectTransformObjectsSplitDirectionSettings {
+    /// Strips side by side, cut along x (e.g. vertical lanes).
+    #[default]
+    #[serde(alias = "columns")]
+    Columns,
+    /// Strips one above the other, cut along y.
+    #[serde(alias = "rows")]
+    Rows,
+}
+
 /// The second input of a [`Spotnet`] model.
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(tag = "type", rename_all = "SCREAMING_SNAKE_CASE")]
@@ -1900,6 +1947,21 @@ pub enum ObjectTransformObjectsTransformFunctionSettings {
         margin: f32,
         /// Unit `margin` is expressed in
         unit: SizeUnits,
+    },
+    /// Cuts the object into equal parts side by side - e.g. a blot's lane area into its
+    /// lanes: its bounding box is divided into `count` strips of the same size (the pixels
+    /// that don't divide evenly go to the later strips), and each part is the object's
+    /// pixels in one strip. A strip without pixels of the object gives no part.
+    ///
+    /// Writes no measurements: a part's place comes from its centroid (and from
+    /// Relate Objects to the area it was cut from).
+    #[serde(rename_all = "camelCase")]
+    #[serde(alias = "split")]
+    Split {
+        /// Columns: strips side by side (cut along x); Rows: strips one above the other
+        direction: ObjectTransformObjectsSplitDirectionSettings,
+        /// How many parts: a fixed number, or found in the image
+        count: ObjectTransformObjectsSplitCountSettings,
     },
 }
 
