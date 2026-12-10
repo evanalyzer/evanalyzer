@@ -124,7 +124,7 @@ pub(crate) use self::object::tile_merge::{Connectivity, TileMerge, touches_tile_
 pub use self::object::trace_filaments::TraceFilaments;
 pub use self::object::transform_objects::TransformObjects;
 pub use self::object::transform_objects::{
-    SpanMissingSide, SplitCount, SplitDirection, SplitPlacement, TransformFunction,
+    SpanMissingSide, SplitCount, SplitDirection, SplitPlacement, SplitShape, TransformFunction,
 };
 pub use self::object::voronoi::Voronoi;
 pub use self::script::script_executor::{

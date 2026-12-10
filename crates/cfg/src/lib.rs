@@ -247,6 +247,7 @@ mod tests {
                 vec![
                     "function",
                     "function.direction",
+                    "function.shape",
                     "function.count",
                     "function.count.parts",
                     "function.placement",
@@ -256,6 +257,7 @@ mod tests {
                 "Split starts with 2 Manual parts"
             );
             cmd.apply_param_change("function.direction", "Rows");
+            cmd.apply_param_change("function.shape", "Four Corners");
             cmd.apply_param_change("function.count", "Auto");
             cmd.apply_param_change("function.count.channel", "3");
             cmd.apply_param_change("function.count.max_parts", "12");
@@ -265,7 +267,7 @@ mod tests {
             let json = serde_json::to_value(&cmd).unwrap();
             assert_eq!(
                 json["function"],
-                serde_json::json!({"type": "SPLIT", "direction": "ROWS",
+                serde_json::json!({"type": "SPLIT", "direction": "ROWS", "shape": "FOUR_CORNERS",
                     "count": {"type": "AUTO", "channel": 3, "minParts": 2, "maxParts": 12},
                     "placement": {"type": "FIT_TO_CHANNEL", "channel": 1}})
             );

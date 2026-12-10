@@ -131,9 +131,10 @@ pub enum TransformFunction {
     },
 
     /// Cuts the object into equal parts side by side - e.g. a blot's lane area into its
-    /// lanes: its bounding box is divided into `count` strips of the same size (the pixels
-    /// that don't divide evenly go to the later strips), and each part is the object's
-    /// pixels in one strip. A strip without pixels of the object gives no part.
+    /// lanes: its bounding box (or its four corners, see `shape`) is divided into `count`
+    /// strips of the same size (the pixels that don't divide evenly go to the later strips),
+    /// and each part is the object's pixels in one strip. A strip without pixels of the
+    /// object gives no part.
     ///
     /// Writes no measurements: a part's place comes from its centroid (and from
     /// Relate Objects to the area it was cut from).
@@ -141,6 +142,9 @@ pub enum TransformFunction {
         /// Columns: strips side by side (cut along x); Rows: strips one above the other
         #[cmdsmeta(default = SplitDirection::Columns)]
         direction: SplitDirection,
+        /// Box: straight cuts across the bounding box; Four corners: cuts that lean with the object's sides
+        #[cmdsmeta(default = SplitShape::Box)]
+        shape: SplitShape,
         /// How many parts: a fixed number, or found in the image
         count: SplitCount,
         /// Where the cuts go: evenly from the object's edge, or shifted to fit a channel's pattern
@@ -209,6 +213,22 @@ pub enum SplitPlacement {
         /// The channel whose pattern the parts are fitted to
         channel: ImageChannelIdx,
     },
+}
+
+/// What [`TransformFunction::Split`] divides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SplitShape {
+    /// The object's bounding box: the cuts are straight lines across it (along y for
+    /// Columns).
+    Box,
+    /// The object's four corners - e.g. an area from Span on a tilted blot: the first and
+    /// last edge along the direction (top and bottom for Columns) are divided into equal
+    /// shares, and each cut joins the points the same share along both, so the cuts lean
+    /// from the one side's lean to the other's. The corners are the object's outermost
+    /// pixels towards its four corners; an object that isn't close to four-cornered (its
+    /// area more than 10 % off theirs) is divided as a Box instead. Placement and Auto
+    /// count read the channel along the same leaning strips.
+    FourCorners,
 }
 
 /// How [`TransformFunction::Split`] cuts an object.
@@ -341,12 +361,14 @@ impl ImageAlgorithm for TransformObjects {
             };
             if let TransformFunction::Split {
                 direction,
+                shape,
                 count,
                 placement,
             } = &self.function
             {
-                let parts =
-                    split_geometries(object, *direction, count, placement, cache, image_size);
+                let parts = split_geometries(
+                    object, *direction, *shape, count, placement, cache, image_size,
+                );
                 let template = object.clone();
                 for geometry in parts {
                     let mut part = if replace_in_place {
@@ -723,6 +745,7 @@ fn new_object_from(source: &Object, geometry: TransformedGeometry) -> Object {
 fn split_geometries(
     object: &Object,
     direction: SplitDirection,
+    shape: SplitShape,
     count: &SplitCount,
     placement: &SplitPlacement,
     cache: &GlobalPipelineCache,
@@ -730,29 +753,46 @@ fn split_geometries(
 ) -> Vec<TransformedGeometry> {
     let [x0, y0, x1, y1] = object.bbox;
     let columns = direction == SplitDirection::Columns;
-    let (start, extent) = if columns {
-        (x0, (x1 - x0 + 1) as usize)
-    } else {
-        (y0, (y1 - y0 + 1) as usize)
+    let quad = match shape {
+        SplitShape::Box => None,
+        SplitShape::FourCorners => {
+            let quad = Quad::of(object, columns);
+            if quad.is_none() {
+                log::warn!(
+                    "Split: an object at {:?} is not four-cornered, it is divided as a box",
+                    object.bbox
+                );
+            }
+            quad
+        }
     };
+    let (start, extent) = match &quad {
+        Some(quad) => (0, quad.extent),
+        None if columns => (x0, (x1 - x0 + 1) as usize),
+        None => (y0, (y1 - y0 + 1) as usize),
+    };
+    // Each pixel's place along the object, in pixels from its first edge.
+    let place = |x: usize, y: usize| match &quad {
+        Some(quad) => quad.place(x, y, columns),
+        None if columns => (x - x0 as usize) as f64 + 0.5,
+        None => (y - y0 as usize) as f64 + 0.5,
+    };
+    let profile =
+        |channel: &ImageChannelIdx| object_profile(object, extent, &place, channel.0 as i32, cache);
     let parts = match count {
         SplitCount::Manual { parts } => *parts,
         SplitCount::Auto {
             channel,
             min_parts,
             max_parts,
-        } => {
-            let profile = object_profile(object, columns, channel.0 as i32, cache);
-            auto_split_count(&profile, *min_parts, *max_parts)
-        }
+        } => auto_split_count(&profile(channel), *min_parts, *max_parts),
     }
     // Never more parts than pixels to cut.
     .clamp(1, extent);
     let cuts: Vec<usize> = match placement {
         SplitPlacement::Even => (0..=parts).map(|k| k * extent / parts).collect(),
         SplitPlacement::FitToChannel { channel } => {
-            let profile = object_profile(object, columns, channel.0 as i32, cache);
-            let shift = fit_split_shift(&profile, parts);
+            let shift = fit_split_shift(&profile(channel), parts);
             let width = extent as f64 / parts as f64;
             (0..=parts)
                 .map(|k| {
@@ -765,12 +805,165 @@ fn split_geometries(
     };
     cuts.windows(2)
         .filter(|cut| cut[1] > cut[0])
-        .map(|cut| {
-            let (from, to) = (start + cut[0] as u32, start + cut[1] as u32 - 1);
-            object.strip_geometry(columns, from, to, image_size)
+        .map(|cut| match &quad {
+            Some(quad) => quad.part_geometry(object, columns, cut[0], cut[1], image_size),
+            None => {
+                let (from, to) = (start + cut[0] as u32, start + cut[1] as u32 - 1);
+                object.strip_geometry(columns, from, to, image_size)
+            }
         })
         .filter(|geometry| geometry.area > 0)
         .collect()
+}
+
+/// The four corners [`SplitShape::FourCorners`] divides an object by, in
+/// `(u, v)` (`u` along the split, `v` across), at the outer corners of the
+/// corner pixels: `first` the edge at the lowest `v` (top for Columns),
+/// `last` the one at the highest.
+struct Quad {
+    first: [(f64, f64); 2],
+    last: [(f64, f64); 2],
+    /// The mean length of the two edges, in pixels: how many pixels are cut.
+    extent: usize,
+}
+
+/// `a × b` of two 2D vectors.
+fn cross(a: (f64, f64), b: (f64, f64)) -> f64 {
+    a.0 * b.1 - a.1 * b.0
+}
+
+impl Quad {
+    /// The corners of `object`: of its pixels, the outermost towards each
+    /// corner of its box (extremes of `u/W ± v/H`); `None` when the four
+    /// corners' area is more than 10 % off the object's.
+    fn of(object: &Object, columns: bool) -> Option<Self> {
+        let lines = line_ranges(object, !columns);
+        let [x0, y0, x1, y1] = object.bbox.map(f64::from);
+        let (w, h) = if columns {
+            (x1 - x0 + 1.0, y1 - y0 + 1.0)
+        } else {
+            (y1 - y0 + 1.0, x1 - x0 + 1.0)
+        };
+        let points = lines
+            .iter()
+            .flat_map(|&(v, lo, hi)| [(lo as f64, v as f64), (hi as f64, v as f64)]);
+        let extreme = |score: &dyn Fn((f64, f64)) -> f64| {
+            points
+                .clone()
+                .min_by(|a, b| score(*a).total_cmp(&score(*b)))
+                .expect("an object has pixels")
+        };
+        let first_low = extreme(&|(u, v)| u / w + v / h);
+        let last_high = extreme(&|(u, v)| -(u / w + v / h));
+        let last_low = extreme(&|(u, v)| u / w - v / h);
+        let first_high = extreme(&|(u, v)| -(u / w - v / h));
+        let quad = Self {
+            first: [
+                (first_low.0 - 0.5, first_low.1 - 0.5),
+                (first_high.0 + 0.5, first_high.1 - 0.5),
+            ],
+            last: [
+                (last_low.0 - 0.5, last_low.1 + 0.5),
+                (last_high.0 + 0.5, last_high.1 + 0.5),
+            ],
+            extent: 0,
+        };
+        // Shoelace over first low → first high → last high → last low.
+        let ring = [quad.first[0], quad.first[1], quad.last[1], quad.last[0]];
+        let area = (0..4)
+            .map(|i| cross(ring[i], ring[(i + 1) % 4]))
+            .sum::<f64>()
+            .abs()
+            / 2.0;
+        let pixels = object.area as f64;
+        if pixels == 0.0 || (area - pixels).abs() > 0.1 * pixels {
+            return None;
+        }
+        let length =
+            ((quad.first[1].0 - quad.first[0].0) + (quad.last[1].0 - quad.last[0].0)) / 2.0;
+        (length >= 1.0).then_some(Self {
+            extent: length.round() as usize,
+            ..quad
+        })
+    }
+
+    /// The share `f` (0 at the low side, 1 at the high side) of the line
+    /// through the pixel centre `p` that joins `first(f)` and `last(f)`, the
+    /// points `f` along the two edges: the root of
+    /// `(p − first(f)) × (last(f) − first(f)) = 0`, quadratic in `f`
+    /// (linear when the edges are as long).
+    fn share(&self, p: (f64, f64)) -> f64 {
+        let [f0, f1] = self.first;
+        let [l0, l1] = self.last;
+        let e = (f1.0 - f0.0, f1.1 - f0.1);
+        let dd = ((l1.0 - l0.0) - e.0, (l1.1 - l0.1) - e.1);
+        let d0 = (l0.0 - f0.0, l0.1 - f0.1);
+        let q = (p.0 - f0.0, p.1 - f0.1);
+        let a = -cross(e, dd);
+        let b = cross(q, dd) - cross(e, d0);
+        let c = cross(q, d0);
+        let linear = if b == 0.0 { 0.0 } else { -c / b };
+        if a.abs() <= 1e-12 * b.abs().max(1.0) {
+            return linear;
+        }
+        let disc = (b * b - 4.0 * a * c).max(0.0).sqrt();
+        let (r1, r2) = ((-b + disc) / (2.0 * a), (-b - disc) / (2.0 * a));
+        if (r1 - linear).abs() <= (r2 - linear).abs() {
+            r1
+        } else {
+            r2
+        }
+    }
+
+    /// The pixel `(x, y)`'s place along the object in pixels from the low
+    /// side, within `0..extent`.
+    fn place(&self, x: usize, y: usize, columns: bool) -> f64 {
+        let p = if columns {
+            (x as f64, y as f64)
+        } else {
+            (y as f64, x as f64)
+        };
+        (self.share(p) * self.extent as f64).clamp(0.0, self.extent as f64 - 1e-9)
+    }
+
+    /// `object`'s pixels whose place is in `from..to`.
+    fn part_geometry(
+        &self,
+        object: &Object,
+        columns: bool,
+        from: usize,
+        to: usize,
+        image_size: ImageSize,
+    ) -> TransformedGeometry {
+        // Only the pixels between the part's two cuts (and a pixel more).
+        let along = |share: f64, edge: [(f64, f64); 2]| edge[0].0 + share * (edge[1].0 - edge[0].0);
+        let (fa, fb) = (
+            from as f64 / self.extent as f64,
+            to as f64 / self.extent as f64,
+        );
+        let ends = [
+            along(fa, self.first),
+            along(fa, self.last),
+            along(fb, self.first),
+            along(fb, self.last),
+        ];
+        let u_lo = ends.iter().copied().fold(f64::MAX, f64::min) - 1.0;
+        let u_hi = ends.iter().copied().fold(f64::MIN, f64::max) + 1.0;
+        let [x0, y0, x1, y1] = object.bbox.map(|v| v as f32);
+        let bbox_f = if columns {
+            [x0.max(u_lo as f32), y0, x1.min(u_hi as f32), y1]
+        } else {
+            [x0, y0.max(u_lo as f32), x1, y1.min(u_hi as f32)]
+        };
+        crate::object::rasterize_geometry(bbox_f, image_size, object.touches_edge, |cx, cy| {
+            let (x, y) = (cx as usize, cy as usize);
+            if !object.is_part_of(x as u32, y as u32) {
+                return false;
+            }
+            let place = self.place(x, y, columns);
+            place >= from as f64 && place < to as f64
+        })
+    }
 }
 
 /// For each line of `object` (each column for `per_column`, else each row):
@@ -1104,19 +1297,20 @@ pub(crate) fn fit_split_shift(profile: &[f64], parts: usize) -> i64 {
     shift.clamp(-half, half)
 }
 
-/// The mean of `channel` per column (`columns`) or row of `object`'s box,
-/// over the object's pixels there; 0 where it has none (or no tile covers
-/// them). A pixel two tiles cover counts once, from the first in key order.
+/// The mean of `channel` per pixel of `place` (`len` of them; a pixel `(x, y)`
+/// counts at `floor(place(x, y))`) over `object`'s pixels; 0 where it has none
+/// (or no tile covers them). A pixel two tiles cover counts once, from the
+/// first in key order.
 fn object_profile(
     object: &Object,
-    columns: bool,
+    len: usize,
+    place: &dyn Fn(usize, usize) -> f64,
     channel: i32,
     cache: &GlobalPipelineCache,
 ) -> Vec<f64> {
     use crate::pipeline::pipeline_cache::{channel_pixel_slice, sample_channel_pixel};
     let [x0, y0, x1, y1] = object.bbox.map(|v| v as usize);
     let width = x1 - x0 + 1;
-    let len = if columns { width } else { y1 - y0 + 1 };
     let (mut sums, mut counts) = (vec![0f64; len], vec![0u32; len]);
     let views = cache.resolve_channels_for_bbox(object.bbox, |c| c == channel);
     let tiles: Vec<(crate::ImageTile, bool, &[f32])> = views
@@ -1145,7 +1339,7 @@ fn object_profile(
                     samples,
                     (y - tile.offset_y) * tile.width + (x - tile.offset_x),
                 );
-                let at = if columns { x - x0 } else { y - y0 };
+                let at = (place(x, y) as usize).min(len - 1);
                 sums[at] += f64::from(value);
                 counts[at] += 1;
             }
@@ -2172,6 +2366,7 @@ mod tests {
         TransformObjects {
             function: TransformFunction::Split {
                 direction,
+                shape: SplitShape::Box,
                 count,
                 placement: SplitPlacement::Even,
             },
@@ -2462,6 +2657,7 @@ mod tests {
         let cmd = TransformObjects {
             function: TransformFunction::Split {
                 direction: SplitDirection::Columns,
+                shape: SplitShape::Box,
                 count: SplitCount::Manual { parts: 6 },
                 placement: SplitPlacement::FitToChannel {
                     channel: ImageChannelIdx(0),
@@ -2848,6 +3044,202 @@ mod tests {
             (right as i64 - (right_edge(69) - 1) as i64).abs() <= 1,
             "right {right}"
         );
+    }
+
+    /// Split of the `CLASS_IN` objects in `cache` with `shape`, `placement`, into `CLASS_OUT`.
+    fn split_shaped(
+        cache: &mut GlobalPipelineCache,
+        direction: SplitDirection,
+        shape: SplitShape,
+        parts: usize,
+        placement: SplitPlacement,
+        size: ImageSize,
+    ) -> Vec<([u32; 4], usize)> {
+        let cmd = TransformObjects {
+            function: TransformFunction::Split {
+                direction,
+                shape,
+                count: SplitCount::Manual { parts },
+                placement,
+            },
+            input_class: CLASS_IN,
+            output_class: CLASS_OUT,
+        };
+        cmd.execute(&mut make_ctx(size), cache).unwrap();
+        boxes_of(cache, CLASS_OUT)
+    }
+
+    #[test]
+    fn four_corners_of_a_box_cut_exactly_like_the_box() {
+        let size = ImageSize {
+            width: 200,
+            height: 200,
+        };
+        for (w, h, parts) in [(10, 4, 3), (37, 9, 5), (100, 30, 9), (7, 7, 7), (13, 50, 4)] {
+            for direction in [SplitDirection::Columns, SplitDirection::Rows] {
+                let cut = |shape| {
+                    let mut cache = GlobalPipelineCache::default();
+                    let object = make_box_object(ID_A, 20, 30, w, h, CLASS_IN);
+                    cache.object_cache.insert(object.id.clone(), object);
+                    split_shaped(
+                        &mut cache,
+                        direction,
+                        shape,
+                        parts,
+                        SplitPlacement::Even,
+                        size,
+                    )
+                };
+                assert_eq!(
+                    cut(SplitShape::FourCorners),
+                    cut(SplitShape::Box),
+                    "{w}x{h} into {parts} {direction:?}"
+                );
+            }
+        }
+    }
+
+    /// A 100 px wide, 40 px high area whose sides lean 1 px left every 5 down
+    /// (top row y 20 starts at x 30).
+    fn leaning_area() -> Vec<u32> {
+        let left = |y: usize| (30.0 - 0.2 * (y as f64 - 20.0)).round() as usize;
+        labels_of(
+            200,
+            80,
+            &[(1, &|x, y| {
+                (20..=59).contains(&y) && (left(y)..left(y) + 100).contains(&x)
+            })],
+        )
+    }
+
+    const LEANING_SIZE: ImageSize = ImageSize {
+        width: 200,
+        height: 80,
+    };
+
+    #[test]
+    fn four_corners_cut_lean_with_the_sides() {
+        let labels = leaning_area();
+        let mut cache = cache_of(&labels, 200);
+        split_shaped(
+            &mut cache,
+            SplitDirection::Columns,
+            SplitShape::FourCorners,
+            4,
+            SplitPlacement::Even,
+            LEANING_SIZE,
+        );
+        let mut parts: Vec<&Object> = cache
+            .object_cache
+            .values()
+            .filter(|o| o.is_of(&CLASS_OUT, Scope::Global))
+            .collect();
+        parts.sort_by_key(|o| o.bbox[0]);
+        assert_eq!(parts.len(), 4);
+        for (k, part) in parts.iter().enumerate() {
+            assert!(
+                (part.area as i64 - 1000).abs() <= 40,
+                "part {k}: {} px",
+                part.area
+            );
+            // Every row: 25 px, starting 25·k after the area's left side.
+            for y in [20usize, 39, 59] {
+                let xs: Vec<usize> = (0..200)
+                    .filter(|&x| part.is_part_of(x as u32, y as u32))
+                    .collect();
+                let left = (30.0 - 0.2 * (y as f64 - 20.0)).round() as i64;
+                assert!(
+                    (xs[0] as i64 - (left + 25 * k as i64)).abs() <= 1,
+                    "part {k} row {y} starts at {}",
+                    xs[0]
+                );
+                assert!((xs.len() as i64 - 25).abs() <= 1, "part {k} row {y}");
+            }
+        }
+    }
+
+    #[test]
+    fn four_corners_of_an_object_that_has_more_corners_cut_like_the_box() {
+        // An L: the four corners' area is far off the object's.
+        let labels = labels_of(
+            100,
+            60,
+            &[(1, &|x, y| {
+                (10..=69).contains(&x) && (10..=49).contains(&y) && !(x >= 40 && y >= 30)
+            })],
+        );
+        let cut = |shape| {
+            let mut cache = cache_of(&labels, 100);
+            split_shaped(
+                &mut cache,
+                SplitDirection::Columns,
+                shape,
+                3,
+                SplitPlacement::Even,
+                BLOT_SIZE,
+            )
+        };
+        assert_eq!(cut(SplitShape::FourCorners), cut(SplitShape::Box));
+    }
+
+    #[test]
+    fn four_corners_fit_the_parts_to_leaning_lanes() {
+        // Lanes leaning with the area, 25 px apart, 19 px bright, the first
+        // starting 5 px into the area: even cuts go through them.
+        let mut cache = cache_of(&leaning_area(), 200);
+        let pixels: Vec<f32> = (0..LEANING_SIZE.width * LEANING_SIZE.height)
+            .map(|i| {
+                let (x, y) = (i % LEANING_SIZE.width, i / LEANING_SIZE.width);
+                let left = (30.0 - 0.2 * (y as f64 - 20.0)).round() as i64;
+                let at = (x as i64 - left - 5).rem_euclid(25);
+                if (3..22).contains(&at) { 200.0 } else { 20.0 }
+            })
+            .collect();
+        cache.add_to_channel_cache(
+            std::sync::Arc::new(ImageContainer::F32Gray(ManagedImage {
+                data: Image::<f32, 1>::new(LEANING_SIZE, pixels).unwrap(),
+                tile_offset: Point2d { x: 0, y: 0 },
+                plane: None,
+                dimensionality: ImageDimensionality::Planar,
+            })),
+            0,
+            ImageTile {
+                offset_x: 0,
+                offset_y: 0,
+                width: LEANING_SIZE.width,
+                height: LEANING_SIZE.height,
+            },
+        );
+
+        split_shaped(
+            &mut cache,
+            SplitDirection::Columns,
+            SplitShape::FourCorners,
+            4,
+            SplitPlacement::FitToChannel {
+                channel: ImageChannelIdx(0),
+            },
+            LEANING_SIZE,
+        );
+
+        let mut parts: Vec<&Object> = cache
+            .object_cache
+            .values()
+            .filter(|o| o.is_of(&CLASS_OUT, Scope::Global))
+            .collect();
+        parts.sort_by_key(|o| o.bbox[0]);
+        // Shifted by 5: three whole parts and the last cut at the area's end.
+        assert_eq!(parts.len(), 4);
+        for y in [20usize, 59] {
+            let left = (30.0 - 0.2 * (y as f64 - 20.0)).round() as i64;
+            let start = (0..200)
+                .find(|&x| parts[1].is_part_of(x as u32, y as u32))
+                .unwrap() as i64;
+            assert!(
+                (start - (left + 30)).abs() <= 1,
+                "row {y}: part 1 starts at {start}"
+            );
+        }
     }
 
     #[test]

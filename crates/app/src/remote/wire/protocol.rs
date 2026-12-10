@@ -120,7 +120,7 @@ use std::sync::Arc;
 // count Manual | Auto).
 // 78: `Column::CentroidXPx` / `CentroidYPx` / `CentroidXNm` / `CentroidYNm`
 // (after `Extent`: the later variants' indices move).
-pub const PROTOCOL_VERSION: u32 = 80;
+pub const PROTOCOL_VERSION: u32 = 81;
 
 pub(crate) const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 

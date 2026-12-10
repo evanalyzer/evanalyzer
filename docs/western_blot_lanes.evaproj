@@ -540,7 +540,8 @@
        },
        "placement": {
         "type": "EVEN"
-       }
+       },
+       "shape": "BOX"
       },
       "inputClass": {
        "GLOBAL": 4
@@ -581,7 +582,8 @@
        "placement": {
         "type": "FIT_TO_CHANNEL",
         "channel": 0
-       }
+       },
+       "shape": "BOX"
       },
       "inputClass": {
        "GLOBAL": 2

@@ -1541,6 +1541,26 @@ impl Default for ObjectTransformObjectsSplitPlacementSettings {
     }
 }
 
+/// What [`TransformFunction::Split`] divides.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Default)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ObjectTransformObjectsSplitShapeSettings {
+    /// The object's bounding box: the cuts are straight lines across it (along y for
+    /// Columns).
+    #[default]
+    #[serde(alias = "box")]
+    Box,
+    /// The object's four corners - e.g. an area from Span on a tilted blot: the first and
+    /// last edge along the direction (top and bottom for Columns) are divided into equal
+    /// shares, and each cut joins the points the same share along both, so the cuts lean
+    /// from the one side's lean to the other's. The corners are the object's outermost
+    /// pixels towards its four corners; an object that isn't close to four-cornered (its
+    /// area more than 10 % off theirs) is divided as a Box instead. Placement and Auto
+    /// count read the channel along the same leaning strips.
+    #[serde(alias = "four-corners", alias = "fourCorners", alias = "four_corners")]
+    FourCorners,
+}
+
 /// The second input of a [`Spotnet`] model.
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(tag = "type", rename_all = "SCREAMING_SNAKE_CASE")]
@@ -1998,9 +2018,10 @@ pub enum ObjectTransformObjectsTransformFunctionSettings {
         unit: SizeUnits,
     },
     /// Cuts the object into equal parts side by side - e.g. a blot's lane area into its
-    /// lanes: its bounding box is divided into `count` strips of the same size (the pixels
-    /// that don't divide evenly go to the later strips), and each part is the object's
-    /// pixels in one strip. A strip without pixels of the object gives no part.
+    /// lanes: its bounding box (or its four corners, see `shape`) is divided into `count`
+    /// strips of the same size (the pixels that don't divide evenly go to the later strips),
+    /// and each part is the object's pixels in one strip. A strip without pixels of the
+    /// object gives no part.
     ///
     /// Writes no measurements: a part's place comes from its centroid (and from
     /// Relate Objects to the area it was cut from).
@@ -2009,6 +2030,8 @@ pub enum ObjectTransformObjectsTransformFunctionSettings {
     Split {
         /// Columns: strips side by side (cut along x); Rows: strips one above the other
         direction: ObjectTransformObjectsSplitDirectionSettings,
+        /// Box: straight cuts across the bounding box; Four corners: cuts that lean with the object's sides
+        shape: ObjectTransformObjectsSplitShapeSettings,
         /// How many parts: a fixed number, or found in the image
         count: ObjectTransformObjectsSplitCountSettings,
         /// Where the cuts go: evenly from the object's edge, or shifted to fit a channel's pattern

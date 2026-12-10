@@ -776,6 +776,15 @@ impl From<ObjectTransformObjectsSplitPlacementSettings> for SplitPlacement {
     }
 }
 
+impl From<ObjectTransformObjectsSplitShapeSettings> for SplitShape {
+    fn from(_s: ObjectTransformObjectsSplitShapeSettings) -> Self {
+        match _s {
+            ObjectTransformObjectsSplitShapeSettings::Box => SplitShape::Box,
+            ObjectTransformObjectsSplitShapeSettings::FourCorners => SplitShape::FourCorners,
+        }
+    }
+}
+
 impl From<AiSegmentationSpotnetSpotReferenceSettings> for SpotReference {
     fn from(_s: AiSegmentationSpotnetSpotReferenceSettings) -> Self {
         match _s {
@@ -998,10 +1007,12 @@ impl From<ObjectTransformObjectsTransformFunctionSettings> for TransformFunction
             }
             ObjectTransformObjectsTransformFunctionSettings::Split {
                 direction,
+                shape,
                 count,
                 placement,
             } => TransformFunction::Split {
                 direction: SplitDirection::from(direction),
+                shape: SplitShape::from(shape),
                 count: SplitCount::from(count),
                 placement: SplitPlacement::from(placement),
             },

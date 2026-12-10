@@ -4090,6 +4090,21 @@
         }
       ]
     },
+    "ObjectTransformObjectsSplitShapeSettings": {
+      "description": "What [`TransformFunction::Split`] divides.",
+      "oneOf": [
+        {
+          "description": "The object's bounding box: the cuts are straight lines across it (along y for\nColumns).",
+          "type": "string",
+          "const": "BOX"
+        },
+        {
+          "description": "The object's four corners - e.g. an area from Span on a tilted blot: the first and\nlast edge along the direction (top and bottom for Columns) are divided into equal\nshares, and each cut joins the points the same share along both, so the cuts lean\nfrom the one side's lean to the other's. The corners are the object's outermost\npixels towards its four corners; an object that isn't close to four-cornered (its\narea more than 10 % off theirs) is divided as a Box instead. Placement and Auto\ncount read the channel along the same leaning strips.",
+          "type": "string",
+          "const": "FOUR_CORNERS"
+        }
+      ]
+    },
     "ObjectTransformObjectsTransformFunctionSettings": {
       "description": "Each variant carries only the parameters it actually uses, so there's no shared field whose\nmeaning shifts depending on which function is selected (e.g. a \"factor\" that's a unitless\nmultiplier for `Scale` but a length in `size_unit` for `SnapArea`).",
       "oneOf": [
@@ -4318,7 +4333,7 @@
           ]
         },
         {
-          "description": "Cuts the object into equal parts side by side - e.g. a blot's lane area into its\nlanes: its bounding box is divided into `count` strips of the same size (the pixels\nthat don't divide evenly go to the later strips), and each part is the object's\npixels in one strip. A strip without pixels of the object gives no part.\n\nWrites no measurements: a part's place comes from its centroid (and from\nRelate Objects to the area it was cut from).",
+          "description": "Cuts the object into equal parts side by side - e.g. a blot's lane area into its\nlanes: its bounding box (or its four corners, see `shape`) is divided into `count`\nstrips of the same size (the pixels that don't divide evenly go to the later strips),\nand each part is the object's pixels in one strip. A strip without pixels of the\nobject gives no part.\n\nWrites no measurements: a part's place comes from its centroid (and from\nRelate Objects to the area it was cut from).",
           "type": "object",
           "properties": {
             "count": {
@@ -4333,6 +4348,10 @@
               "description": "Where the cuts go: evenly from the object's edge, or shifted to fit a channel's pattern",
               "$ref": "#/$defs/ObjectTransformObjectsSplitPlacementSettings"
             },
+            "shape": {
+              "description": "Box: straight cuts across the bounding box; Four corners: cuts that lean with the object's sides",
+              "$ref": "#/$defs/ObjectTransformObjectsSplitShapeSettings"
+            },
             "type": {
               "type": "string",
               "const": "SPLIT"
@@ -4341,6 +4360,7 @@
           "required": [
             "type",
             "direction",
+            "shape",
             "count",
             "placement"
           ]

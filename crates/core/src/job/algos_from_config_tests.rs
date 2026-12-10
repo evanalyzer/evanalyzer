@@ -396,6 +396,7 @@ fn transform_function_bounding_box_setting_converts_and_carries_unit() {
 fn transform_function_split_setting_converts_direction_and_count() {
     let result: TransformFunction = ObjectTransformObjectsTransformFunctionSettings::Split {
         direction: ObjectTransformObjectsSplitDirectionSettings::Rows,
+        shape: ObjectTransformObjectsSplitShapeSettings::FourCorners,
         count: ObjectTransformObjectsSplitCountSettings::Auto {
             channel: evanalyzer_cfg::core_types::ImageChannelIdx(2),
             min_parts: 3,
@@ -409,9 +410,11 @@ fn transform_function_split_setting_converts_direction_and_count() {
     match result {
         TransformFunction::Split {
             direction,
+            shape,
             count,
             placement,
         } => {
+            assert_eq!(shape, SplitShape::FourCorners);
             assert_eq!(
                 placement,
                 SplitPlacement::FitToChannel {
