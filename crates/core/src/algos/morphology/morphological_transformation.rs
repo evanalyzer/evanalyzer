@@ -103,10 +103,15 @@ pub enum KernelShapes {
 pub enum KernelSizing {
     /// One radius for every direction: the kernel reaches `radius` pixels
     /// from its centre pixel, `2 · radius + 1` across.
+    ///
+    /// At most an analysis tile (4096 px) across: a kernel never sees
+    /// further. Lines, squares, rectangles and crosses take the same time
+    /// at any size; a disk, ellipse, diamond, octagon or star takes a pass
+    /// over the image per row of the kernel, so a large one is slow.
     Radius {
         /// How far the kernel reaches from its centre pixel, in pixels.
         /// 0 is the centre pixel alone.
-        #[cmdsmeta(default = 1, min = 0, max = 250, step = 1)]
+        #[cmdsmeta(default = 1, min = 0, max = 2048, step = 1)]
         radius: usize,
     },
     /// A width and height of their own (Ellipse, Rectangle, Cross; the
@@ -115,10 +120,10 @@ pub enum KernelSizing {
     KernelSize {
         /// The width in pixels. Must be an odd number (1, 3, 5, ...), so
         /// the kernel has a centre pixel - an even size would shift objects.
-        #[cmdsmeta(default = 3, min = 1, max = 501, step = 2)]
+        #[cmdsmeta(default = 3, min = 1, max = 4097, step = 2)]
         width: usize,
         /// The height in pixels, an odd number like the width.
-        #[cmdsmeta(default = 3, min = 1, max = 501, step = 2)]
+        #[cmdsmeta(default = 3, min = 1, max = 4097, step = 2)]
         height: usize,
     },
 }
@@ -881,6 +886,32 @@ mod tests {
         ] {
             dilated(&img, shape, extent(5, 3));
         }
+    }
+
+    /// A line of the largest radius (2048) reaches across a whole analysis
+    /// tile - e.g. from a blot's bands to its ladders.
+    #[test]
+    fn a_horizontal_line_of_the_largest_radius_reaches_a_tile_across() {
+        let size = ImageSize {
+            width: 4200,
+            height: 3,
+        };
+        let mut img = Image::<f32, 1>::filled(size, 0.0);
+        img.pixel_mut(100, 1)[0] = 1.0;
+        let out = dilated(
+            &img,
+            KernelShapes::LineHorizontal,
+            KernelSizing::Radius { radius: 2048 },
+        );
+        let row: Vec<f32> = out[size.width..2 * size.width].to_vec();
+        assert!(row[..=2148].iter().all(|v| *v == 1.0));
+        assert!(row[2149..].iter().all(|v| *v == 0.0));
+        assert!(
+            out[..size.width]
+                .iter()
+                .chain(&out[2 * size.width..])
+                .all(|v| *v == 0.0)
+        );
     }
 
     #[test]

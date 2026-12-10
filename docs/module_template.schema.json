@@ -3372,14 +3372,14 @@
       "description": "How the size of the kernel is given.",
       "oneOf": [
         {
-          "description": "One radius for every direction: the kernel reaches `radius` pixels\nfrom its centre pixel, `2 · radius + 1` across.",
+          "description": "One radius for every direction: the kernel reaches `radius` pixels\nfrom its centre pixel, `2 · radius + 1` across.\n\nAt most an analysis tile (4096 px) across: a kernel never sees\nfurther. Lines, squares, rectangles and crosses take the same time\nat any size; a disk, ellipse, diamond, octagon or star takes a pass\nover the image per row of the kernel, so a large one is slow.",
           "type": "object",
           "properties": {
             "radius": {
               "description": "How far the kernel reaches from its centre pixel, in pixels.\n0 is the centre pixel alone.",
               "type": "integer",
               "format": "uint",
-              "maximum": 250,
+              "maximum": 2048,
               "minimum": 0
             },
             "type": {
@@ -3400,7 +3400,7 @@
               "description": "The height in pixels, an odd number like the width.",
               "type": "integer",
               "format": "uint",
-              "maximum": 501,
+              "maximum": 4097,
               "minimum": 1
             },
             "type": {
@@ -3411,7 +3411,7 @@
               "description": "The width in pixels. Must be an odd number (1, 3, 5, ...), so\nthe kernel has a centre pixel - an even size would shift objects.",
               "type": "integer",
               "format": "uint",
-              "maximum": 501,
+              "maximum": 4097,
               "minimum": 1
             }
           },

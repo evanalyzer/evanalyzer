@@ -825,12 +825,17 @@ pub enum MorphologyMorphologicalTransformationKernelShapesSettings {
 pub enum MorphologyMorphologicalTransformationKernelSizingSettings {
     /// One radius for every direction: the kernel reaches `radius` pixels
     /// from its centre pixel, `2 · radius + 1` across.
+    ///
+    /// At most an analysis tile (4096 px) across: a kernel never sees
+    /// further. Lines, squares, rectangles and crosses take the same time
+    /// at any size; a disk, ellipse, diamond, octagon or star takes a pass
+    /// over the image per row of the kernel, so a large one is slow.
     #[serde(rename_all = "camelCase")]
     #[serde(alias = "radius")]
     Radius {
         /// How far the kernel reaches from its centre pixel, in pixels.
         /// 0 is the centre pixel alone.
-        #[schemars(range(min = 0, max = 250))]
+        #[schemars(range(min = 0, max = 2048))]
         radius: usize,
     },
     /// A width and height of their own (Ellipse, Rectangle, Cross; the
@@ -841,10 +846,10 @@ pub enum MorphologyMorphologicalTransformationKernelSizingSettings {
     KernelSize {
         /// The width in pixels. Must be an odd number (1, 3, 5, ...), so
         /// the kernel has a centre pixel - an even size would shift objects.
-        #[schemars(range(min = 1, max = 501))]
+        #[schemars(range(min = 1, max = 4097))]
         width: usize,
         /// The height in pixels, an odd number like the width.
-        #[schemars(range(min = 1, max = 501))]
+        #[schemars(range(min = 1, max = 4097))]
         height: usize,
     },
 }

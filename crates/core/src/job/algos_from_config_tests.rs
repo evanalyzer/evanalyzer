@@ -357,6 +357,26 @@ fn transform_function_min_circle_setting_converts() {
 }
 
 #[test]
+fn kernel_sizes_up_to_a_tile_across_are_kept() {
+    let radius: KernelSizing =
+        MorphologyMorphologicalTransformationKernelSizingSettings::Radius { radius: 2048 }.into();
+    assert!(matches!(radius, KernelSizing::Radius { radius: 2048 }));
+    let size: KernelSizing =
+        MorphologyMorphologicalTransformationKernelSizingSettings::KernelSize {
+            width: 4097,
+            height: 1,
+        }
+        .into();
+    assert!(matches!(
+        size,
+        KernelSizing::KernelSize {
+            width: 4097,
+            height: 1
+        }
+    ));
+}
+
+#[test]
 fn transform_function_bounding_box_setting_converts_and_carries_unit() {
     let result: TransformFunction = ObjectTransformObjectsTransformFunctionSettings::BoundingBox {
         margin: 7.0,
