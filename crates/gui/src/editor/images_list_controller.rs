@@ -1206,7 +1206,8 @@ impl ImagesListController {
                             }
                         })
                         .collect();
-                    let active = filter_active(&scan.formats, project.images.skipped_formats.as_ref());
+                    let active =
+                        filter_active(&scan.formats, project.images.skipped_formats.as_ref());
                     (rows, folders, off, active)
                 }
                 _ => (Vec::new(), Vec::new(), String::new(), false),
@@ -2300,8 +2301,14 @@ mod tests {
         let formats = found(&[("vsi", 1152), ("png", 1)]);
         assert!(!filter_active(&formats, None), "the default leaves PNG out");
         let png_off: std::collections::BTreeSet<String> = ["png".to_string()].into();
-        assert!(!filter_active(&formats, Some(&png_off)), "as the default does");
-        assert!(filter_active(&formats, Some(&Default::default())), "PNG added");
+        assert!(
+            !filter_active(&formats, Some(&png_off)),
+            "as the default does"
+        );
+        assert!(
+            filter_active(&formats, Some(&Default::default())),
+            "PNG added"
+        );
         let vsi_off: std::collections::BTreeSet<String> = ["vsi".to_string()].into();
         assert!(filter_active(&formats, Some(&vsi_off)));
     }
