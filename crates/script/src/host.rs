@@ -279,6 +279,8 @@ impl Args {
 /// What a native function gets besides its arguments.
 pub struct CallCtx<'a> {
     pub host: &'a mut dyn Host,
+    /// Where the call is in the script.
+    pub span: crate::span::Span,
 }
 
 impl CallCtx<'_> {
@@ -390,10 +392,9 @@ impl Modules {
     /// `matplotlib.pyplot`).
     pub fn exists(&self, name: &str) -> bool {
         self.map.contains_key(name)
-            || self
-                .map
-                .keys()
-                .any(|k| k.len() > name.len() && k.starts_with(name) && k.as_bytes()[name.len()] == b'.')
+            || self.map.keys().any(|k| {
+                k.len() > name.len() && k.starts_with(name) && k.as_bytes()[name.len()] == b'.'
+            })
     }
 
     pub fn names(&self) -> impl Iterator<Item = &str> {
@@ -443,6 +444,17 @@ pub trait NativeObject: Any {
         None
     }
 
+    /// `self op other` for `<`, `<=`, `>`, `>=`, `==`, `!=` (or
+    /// `other op self` when `reflected`); `None`: the usual comparison.
+    fn compare(
+        &self,
+        _op: crate::ast::CmpOp,
+        _other: &Value,
+        _reflected: bool,
+    ) -> Option<Result<Value, NativeError>> {
+        None
+    }
+
     fn as_any(&self) -> &dyn Any;
 }
 
@@ -481,7 +493,7 @@ pub struct Pause {
 /// The program running a script.
 pub trait Host {
     /// The text of one `print` call (with its `end`).
-    fn print(&mut self, text: &str);
+    fn print(&mut self, text: &str, line: u32);
 
     /// Polled every few hundred operations; `true` ends the run.
     fn cancelled(&mut self) -> bool {

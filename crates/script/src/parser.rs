@@ -22,7 +22,11 @@ type PResult<T> = Result<T, Diagnostic>;
 /// Parses a whole script.
 pub fn parse_module(source: &str) -> PResult<Vec<Stmt>> {
     let tokens = tokenize(source)?;
-    let mut p = Parser { tokens, pos: 0, depth: 0 };
+    let mut p = Parser {
+        tokens,
+        pos: 0,
+        depth: 0,
+    };
     let mut body = Vec::new();
     while !p.at(&Tok::Eof) {
         if p.eat(&Tok::Newline) {
@@ -50,6 +54,7 @@ fn name(id: Rc<str>) -> Name {
     Name {
         id,
         res: Res::Unresolved,
+        take: false,
     }
 }
 
@@ -305,7 +310,10 @@ impl Parser {
             Vec::new()
         };
         if handlers.is_empty() && finalbody.is_empty() {
-            return Err(Diagnostic::syntax(self.span(), "expected 'except' or 'finally' block"));
+            return Err(Diagnostic::syntax(
+                self.span(),
+                "expected 'except' or 'finally' block",
+            ));
         }
         Ok(Stmt {
             kind: StmtKind::Try {
@@ -354,7 +362,10 @@ impl Parser {
         while !self.at_op(close) {
             let pspan = self.span();
             if self.eat_op("/") {
-                return Err(Diagnostic::unsupported(pspan, "a positional-only parameter marker '/'"));
+                return Err(Diagnostic::unsupported(
+                    pspan,
+                    "a positional-only parameter marker '/'",
+                ));
             }
             if self.eat_op("**") {
                 let n = self.expect_name()?;
@@ -368,7 +379,10 @@ impl Parser {
                 });
                 self.eat_op(",");
                 if !self.at_op(close) {
-                    return Err(Diagnostic::syntax(self.span(), "arguments cannot follow var-keyword argument"));
+                    return Err(Diagnostic::syntax(
+                        self.span(),
+                        "arguments cannot follow var-keyword argument",
+                    ));
                 }
                 break;
             }
@@ -432,7 +446,10 @@ impl Parser {
             if seen.contains(&&*param.name.id) {
                 return Err(Diagnostic::syntax(
                     param.span,
-                    format!("duplicate argument '{}' in function definition", param.name.id),
+                    format!(
+                        "duplicate argument '{}' in function definition",
+                        param.name.id
+                    ),
                 ));
             }
             seen.push(&param.name.id);
@@ -453,7 +470,10 @@ impl Parser {
         let mut body = Vec::new();
         if self.eat(&Tok::Newline) {
             if !self.eat(&Tok::Indent) {
-                return Err(Diagnostic::syntax(self.span(), "expected an indented block"));
+                return Err(Diagnostic::syntax(
+                    self.span(),
+                    "expected an indented block",
+                ));
             }
             while !self.eat(&Tok::Dedent) {
                 if self.at(&Tok::Eof) {
@@ -653,7 +673,10 @@ impl Parser {
                 first.kind,
                 ExprKind::Name(_) | ExprKind::Attribute { .. } | ExprKind::Subscript { .. }
             ) {
-                return Err(Diagnostic::syntax(first.span, "only single target (not tuple) can be annotated"));
+                return Err(Diagnostic::syntax(
+                    first.span,
+                    "only single target (not tuple) can be annotated",
+                ));
             }
             self.test()?;
             let value = if self.eat_op("=") {
@@ -694,7 +717,10 @@ impl Parser {
                 ) {
                     return Err(Diagnostic::syntax(
                         first.span,
-                        format!("'{}' is an illegal expression for augmented assignment", describe(&first)),
+                        format!(
+                            "'{}' is an illegal expression for augmented assignment",
+                            describe(&first)
+                        ),
                     ));
                 }
                 if self.at_kw("yield") {
@@ -735,7 +761,10 @@ impl Parser {
             });
         }
         if let ExprKind::Starred(_) = first.kind {
-            return Err(Diagnostic::syntax(first.span, "can't use starred expression here"));
+            return Err(Diagnostic::syntax(
+                first.span,
+                "can't use starred expression here",
+            ));
         }
         Ok(Stmt {
             span: start.to(self.prev_span()),
@@ -791,13 +820,23 @@ impl Parser {
             }
             items.push(self.test_or_star()?);
         }
-        Ok(Expr::new(ExprKind::Tuple(items), start.to(self.prev_span())))
+        Ok(Expr::new(
+            ExprKind::Tuple(items),
+            start.to(self.prev_span()),
+        ))
     }
 
     fn ends_list(&self) -> bool {
         matches!(
             self.peek(),
-            Tok::Newline | Tok::Eof | Tok::Op("=") | Tok::Op(")") | Tok::Op("]") | Tok::Op("}") | Tok::Op(";") | Tok::Op(":")
+            Tok::Newline
+                | Tok::Eof
+                | Tok::Op("=")
+                | Tok::Op(")")
+                | Tok::Op("]")
+                | Tok::Op("}")
+                | Tok::Op(";")
+                | Tok::Op(":")
         ) || matches!(self.peek(), Tok::Op(o) if o.ends_with('=') && o.len() >= 2 && !matches!(*o, "==" | "<=" | ">=" | "!="))
     }
 
@@ -816,7 +855,10 @@ impl Parser {
     fn named_test(&mut self) -> PResult<Expr> {
         let e = self.test()?;
         if self.at_op(":=") {
-            return Err(Diagnostic::unsupported(self.span(), "the walrus operator ':='"));
+            return Err(Diagnostic::unsupported(
+                self.span(),
+                "the walrus operator ':='",
+            ));
         }
         Ok(e)
     }
@@ -841,12 +883,18 @@ impl Parser {
         }
         let body = self.or_test()?;
         if self.at_op(":=") {
-            return Err(Diagnostic::unsupported(self.span(), "the walrus operator ':='"));
+            return Err(Diagnostic::unsupported(
+                self.span(),
+                "the walrus operator ':='",
+            ));
         }
         if self.eat_kw("if") {
             let cond = self.or_test()?;
             if !self.eat_kw("else") {
-                return Err(Diagnostic::syntax(self.span(), "expected 'else' after 'if' expression"));
+                return Err(Diagnostic::syntax(
+                    self.span(),
+                    "expected 'else' after 'if' expression",
+                ));
             }
             let orelse = self.test()?;
             return Ok(Expr::new(
@@ -1019,7 +1067,9 @@ impl Parser {
             if self.at_op("@") {
                 return Err(Diagnostic::unsupported(self.span(), "the '@' operator"));
             }
-            let Some((op, level)) = self.binary_op() else { break };
+            let Some((op, level)) = self.binary_op() else {
+                break;
+            };
             if level < min_level {
                 break;
             }
@@ -1060,9 +1110,13 @@ impl Parser {
             let operand = self.factor()?;
             // Fold a negative number literal, so `-9223372036854775808` works.
             if op == UnaryOp::Neg
-                && let ExprKind::Const(Const::Float(f)) = operand.kind {
-                    return Ok(Expr::new(ExprKind::Const(Const::Float(-f)), start.to(operand.span)));
-                }
+                && let ExprKind::Const(Const::Float(f)) = operand.kind
+            {
+                return Ok(Expr::new(
+                    ExprKind::Const(Const::Float(-f)),
+                    start.to(operand.span),
+                ));
+            }
             return Ok(Expr::new(
                 ExprKind::UnaryOp {
                     op,
@@ -1135,7 +1189,10 @@ impl Parser {
         let aspan = self.span();
         let attr = self.expect_name()?;
         if attr.starts_with("__") && attr.ends_with("__") && &*attr != "__name__" {
-            return Err(Diagnostic::unsupported(aspan, &format!("the attribute '{attr}'")));
+            return Err(Diagnostic::unsupported(
+                aspan,
+                &format!("the attribute '{attr}'"),
+            ));
         }
         Ok(Expr::new(
             ExprKind::Attribute {
@@ -1156,7 +1213,8 @@ impl Parser {
                 kw_seen = true;
             } else if self.eat_op("*") {
                 args.push(Arg::Star(self.test()?));
-            } else if matches!(self.peek(), Tok::Name(_)) && matches!(self.peek_at(1), Tok::Op("=")) {
+            } else if matches!(self.peek(), Tok::Name(_)) && matches!(self.peek_at(1), Tok::Op("="))
+            {
                 let n = self.expect_name()?;
                 self.pos += 1;
                 let v = self.test()?;
@@ -1164,7 +1222,10 @@ impl Parser {
                     .iter()
                     .any(|a| matches!(a, Arg::Kw(k, _, _) if *k == n))
                 {
-                    return Err(Diagnostic::syntax(aspan, format!("keyword argument repeated: {n}")));
+                    return Err(Diagnostic::syntax(
+                        aspan,
+                        format!("keyword argument repeated: {n}"),
+                    ));
                 }
                 args.push(Arg::Kw(n, v, aspan));
                 kw_seen = true;
@@ -1181,7 +1242,10 @@ impl Parser {
                         span,
                     );
                     if !args.is_empty() || !self.at_op(")") {
-                        return Err(Diagnostic::syntax(span, "Generator expression must be parenthesized"));
+                        return Err(Diagnostic::syntax(
+                            span,
+                            "Generator expression must be parenthesized",
+                        ));
                     }
                     args.push(Arg::Pos(genexp));
                     break;
@@ -1214,7 +1278,10 @@ impl Parser {
             }
             items.push(self.subscript()?);
         }
-        Ok(Expr::new(ExprKind::Tuple(items), start.to(self.prev_span())))
+        Ok(Expr::new(
+            ExprKind::Tuple(items),
+            start.to(self.prev_span()),
+        ))
     }
 
     fn subscript(&mut self) -> PResult<Expr> {
@@ -1317,7 +1384,10 @@ impl Parser {
                 self.braces()?
             }
             &Tok::Kw(k) => {
-                return Err(Diagnostic::syntax(start, format!("invalid syntax: unexpected '{k}'")));
+                return Err(Diagnostic::syntax(
+                    start,
+                    format!("invalid syntax: unexpected '{k}'"),
+                ));
             }
             _ => return Err(self.unexpected()),
         };
@@ -1328,72 +1398,78 @@ impl Parser {
     /// expression (`Err`).
     fn parens(&mut self) -> PResult<Result<ExprKind, Expr>> {
         Ok(Ok({
-        if self.eat_op(")") {
-            ExprKind::Tuple(Vec::new())
-        } else {
-            if self.at_kw("yield") {
-                return Err(Diagnostic::unsupported(self.span(), "'yield'"));
-            }
-            let first = self.test_or_star()?;
-            if self.at_op(":=") {
-                return Err(Diagnostic::unsupported(self.span(), "the walrus operator ':='"));
-            }
-            if self.at_kw("for") {
-                let gens = self.comp_for()?;
-                self.expect_op(")")?;
-                ExprKind::GenExp {
-                    elt: Box::new(first),
-                    gens,
-                }
-            } else if self.at_op(",") {
-                let mut items = vec![first];
-                while self.eat_op(",") {
-                    if self.at_op(")") {
-                        break;
-                    }
-                    items.push(self.test_or_star()?);
-                }
-                self.expect_op(")")?;
-                ExprKind::Tuple(items)
+            if self.eat_op(")") {
+                ExprKind::Tuple(Vec::new())
             } else {
-                self.expect_op(")")?;
-                if let ExprKind::Starred(_) = first.kind {
-                    return Err(Diagnostic::syntax(first.span, "cannot use starred expression here"));
+                if self.at_kw("yield") {
+                    return Err(Diagnostic::unsupported(self.span(), "'yield'"));
                 }
-                // Parentheses only group: keep the inner node, widen
-                // nothing (CPython reports the inner position too).
-                return Ok(Err(first));
+                let first = self.test_or_star()?;
+                if self.at_op(":=") {
+                    return Err(Diagnostic::unsupported(
+                        self.span(),
+                        "the walrus operator ':='",
+                    ));
+                }
+                if self.at_kw("for") {
+                    let gens = self.comp_for()?;
+                    self.expect_op(")")?;
+                    ExprKind::GenExp {
+                        elt: Box::new(first),
+                        gens,
+                    }
+                } else if self.at_op(",") {
+                    let mut items = vec![first];
+                    while self.eat_op(",") {
+                        if self.at_op(")") {
+                            break;
+                        }
+                        items.push(self.test_or_star()?);
+                    }
+                    self.expect_op(")")?;
+                    ExprKind::Tuple(items)
+                } else {
+                    self.expect_op(")")?;
+                    if let ExprKind::Starred(_) = first.kind {
+                        return Err(Diagnostic::syntax(
+                            first.span,
+                            "cannot use starred expression here",
+                        ));
+                    }
+                    // Parentheses only group: keep the inner node, widen
+                    // nothing (CPython reports the inner position too).
+                    return Ok(Err(first));
+                }
             }
-        }
         }))
     }
 
     /// After `[`: a list or a list comprehension.
     fn brackets(&mut self) -> PResult<ExprKind> {
         Ok({
-        if self.eat_op("]") {
-            ExprKind::List(Vec::new())
-        } else {
-            let first = self.test_or_star()?;
-            if self.at_kw("for") {
-                let gens = self.comp_for()?;
-                self.expect_op("]")?;
-                ExprKind::ListComp {
-                    elt: Box::new(first),
-                    gens,
-                }
+            if self.eat_op("]") {
+                ExprKind::List(Vec::new())
             } else {
-                let mut items = vec![first];
-                while self.eat_op(",") {
-                    if self.at_op("]") {
-                        break;
+                let first = self.test_or_star()?;
+                if self.at_kw("for") {
+                    let gens = self.comp_for()?;
+                    self.expect_op("]")?;
+                    ExprKind::ListComp {
+                        elt: Box::new(first),
+                        gens,
                     }
-                    items.push(self.test_or_star()?);
+                } else {
+                    let mut items = vec![first];
+                    while self.eat_op(",") {
+                        if self.at_op("]") {
+                            break;
+                        }
+                        items.push(self.test_or_star()?);
+                    }
+                    self.expect_op("]")?;
+                    ExprKind::List(items)
                 }
-                self.expect_op("]")?;
-                ExprKind::List(items)
             }
-        }
         })
     }
 
@@ -1491,7 +1567,10 @@ impl Parser {
         }
         let span = start.to(self.prev_span());
         if !any_f {
-            return Ok(Expr::new(ExprKind::Const(Const::Str(Rc::from(plain.as_str()))), span));
+            return Ok(Expr::new(
+                ExprKind::Const(Const::Str(Rc::from(plain.as_str()))),
+                span,
+            ));
         }
         if !plain.is_empty() {
             parts.push(FStrPart::Lit(Rc::from(plain.as_str())));
@@ -1510,7 +1589,11 @@ impl Parser {
                 }
                 FPart::Expr(f) => {
                     let tokens = tokenize_expression(&f.source, f.offset, f.line, f.col)?;
-                    let mut sub = Parser { tokens, pos: 0, depth: self.depth + 1 };
+                    let mut sub = Parser {
+                        tokens,
+                        pos: 0,
+                        depth: self.depth + 1,
+                    };
                     let expr = sub.testlist_star()?;
                     if !sub.at(&Tok::Eof) {
                         return Err(sub.unexpected());
@@ -1565,7 +1648,10 @@ fn check_target(e: &Expr) -> PResult<()> {
                 .filter(|i| matches!(i.kind, ExprKind::Starred(_)))
                 .count();
             if stars > 1 {
-                return Err(Diagnostic::syntax(e.span, "multiple starred expressions in assignment"));
+                return Err(Diagnostic::syntax(
+                    e.span,
+                    "multiple starred expressions in assignment",
+                ));
             }
             for i in items {
                 match &i.kind {
@@ -1589,10 +1675,12 @@ fn check_target(e: &Expr) -> PResult<()> {
 fn check_del_target(e: &Expr) -> PResult<()> {
     match &e.kind {
         ExprKind::Name(_) | ExprKind::Attribute { .. } | ExprKind::Subscript { .. } => Ok(()),
-        ExprKind::Tuple(items) | ExprKind::List(items) => items.iter().try_for_each(check_del_target),
-        _ => Err(Diagnostic::syntax(e.span, format!("cannot delete {}", describe(e)))),
+        ExprKind::Tuple(items) | ExprKind::List(items) => {
+            items.iter().try_for_each(check_del_target)
+        }
+        _ => Err(Diagnostic::syntax(
+            e.span,
+            format!("cannot delete {}", describe(e)),
+        )),
     }
 }
-
-#[cfg(test)]
-mod tests;

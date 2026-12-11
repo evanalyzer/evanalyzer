@@ -170,17 +170,15 @@ checksum = "5167f5056e850419106ab6265efbdca7cba4d99c849d1445ca0bbf6a1e2315fe"
 [scopeio]
 accepted = ["PolyForm-Noncommercial-1.0.0"]
 
-# MPL-2.0: smartstring (via rhai) and option-ext (via dirs -> dirs-sys).
-# Owner reviewed 2026-10-26 - MPL-2.0 is file-level copyleft; both crates
-# ship unmodified, listed with their license and source in the About dialog.
-[smartstring]
-accepted = ["MPL-2.0"]
+# MPL-2.0: option-ext (via dirs -> dirs-sys).
+# Owner reviewed 2026-10-26 - MPL-2.0 is file-level copyleft; the crate
+# ships unmodified, listed with its license and source in the About dialog.
 [option-ext]
 accepted = ["MPL-2.0"]
 
 # MPL-2.0: buildid (via cubecl-runtime) and colored (via burn-tensor) - both
 # pulled in by burn 0.22 (crates/nn), no burn build without them. Owner
-# reviewed 2026-11-26, as smartstring/option-ext above: file-level copyleft,
+# reviewed 2026-11-26, as option-ext above: file-level copyleft,
 # both ship unmodified, listed with their license and source in the About
 # dialog.
 [buildid]

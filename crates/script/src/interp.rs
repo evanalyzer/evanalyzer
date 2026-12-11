@@ -20,10 +20,14 @@
 use crate::ast::*;
 use crate::builtins;
 use crate::format;
-use crate::host::{Args, CallCtx, DebugAction, Host, Limits, Member, Modules, NativeError, Pause, PauseReason, RunOptions};
+use crate::host::{
+    Args, CallCtx, DebugAction, Host, Limits, Member, Modules, NativeError, Pause, PauseReason,
+    RunOptions,
+};
 use crate::iter::{ValueIter, range_len};
 use crate::methods;
 use crate::ops;
+use crate::span::Span;
 use crate::value::{Dict, ExcKind, ExcValue, Function, Set, Ty, Value, ViewKind};
 use std::cell::RefCell;
 use std::cmp::Ordering;
@@ -187,6 +191,8 @@ pub(crate) struct Interp<'a> {
     debug: Option<Box<Debugger>>,
     /// The stack address where the run started (the stack grows down).
     stack_base: usize,
+    /// Where the call being made is (for native functions and `print`).
+    pub(crate) call_span: Span,
 }
 
 /// Stack an interpreter run may use for nested calls: a guard below the
@@ -228,6 +234,7 @@ pub(crate) fn run(
         handling: Vec::new(),
         debug,
         stack_base: stack_address(),
+        call_span: Span::default(),
     };
     let mut frame = Frame::new(&code.scope, None);
     match it.exec_block(&mut frame, &code.body) {
@@ -266,7 +273,12 @@ fn not_iterable(v: &Value) -> Flow {
 
 /// The `(start, step, count)` of a slice over `len` items, as CPython
 /// adjusts the indices.
-pub(crate) fn slice_indices(len: usize, lower: Option<i64>, upper: Option<i64>, step: Option<i64>) -> R<(i64, i64, usize)> {
+pub(crate) fn slice_indices(
+    len: usize,
+    lower: Option<i64>,
+    upper: Option<i64>,
+    step: Option<i64>,
+) -> R<(i64, i64, usize)> {
     let step = step.unwrap_or(1);
     if step == 0 {
         return Err(value_error("slice step cannot be zero"));
@@ -293,7 +305,11 @@ pub(crate) fn slice_indices(len: usize, lower: Option<i64>, upper: Option<i64>, 
     let start = adjust(lower, if step_i < 0 { len - 1 } else { 0 });
     let stop = adjust(upper, if step_i < 0 { -1 } else { len });
     let count = if step_i < 0 {
-        if stop < start { (start - stop - 1) / (-step_i) + 1 } else { 0 }
+        if stop < start {
+            (start - stop - 1) / (-step_i) + 1
+        } else {
+            0
+        }
     } else if start < stop {
         (stop - start - 1) / step_i + 1
     } else {
@@ -310,7 +326,10 @@ fn norm_index(i: i64, len: usize) -> Option<usize> {
 
 fn index_of(v: &Value, what: &str) -> R<i64> {
     v.as_int().ok_or_else(|| {
-        type_error(format!("{what} indices must be integers or slices, not {}", v.type_name()))
+        type_error(format!(
+            "{what} indices must be integers or slices, not {}",
+            v.type_name()
+        ))
     })
 }
 
@@ -322,7 +341,9 @@ fn char_at(s: &str, i: i64) -> Option<Value> {
     }
     let n = s.chars().count();
     let idx = norm_index(i, n)?;
-    s.chars().nth(idx).map(|c| Value::str(c.encode_utf8(&mut [0u8; 4])))
+    s.chars()
+        .nth(idx)
+        .map(|c| Value::str(c.encode_utf8(&mut [0u8; 4])))
 }
 
 fn slice_items<T: Clone>(items: &[T], start: i64, step: i64, count: usize) -> Vec<T> {
@@ -370,9 +391,10 @@ impl Interp<'_> {
     fn tick(&mut self) -> R<()> {
         self.ops += 1;
         if let Some(max) = self.limits.max_operations
-            && self.ops > max {
-                return Err(Flow::Fatal(FatalKind::OperationLimit, 0));
-            }
+            && self.ops > max
+        {
+            return Err(Flow::Fatal(FatalKind::OperationLimit, 0));
+        }
         if self.ops >= self.next_cancel {
             self.next_cancel += self.limits.cancel_check_every.max(1);
             if self.host.cancelled() {
@@ -408,7 +430,10 @@ impl Interp<'_> {
         let pause = Pause {
             line,
             reason,
-            function: f.def.as_ref().map_or_else(|| Rc::from("<script>"), |d| d.name.clone()),
+            function: f
+                .def
+                .as_ref()
+                .map_or_else(|| Rc::from("<script>"), |d| d.name.clone()),
             depth,
             variables: self.variables(f),
         };
@@ -503,7 +528,11 @@ impl Interp<'_> {
             StmtKind::Del(targets) => self.del_stmt(f, targets),
             StmtKind::Assert { test, msg } => self.assert_stmt(f, test, msg.as_ref()),
             StmtKind::Import(aliases) => self.import(f, aliases),
-            StmtKind::ImportFrom { module, names, star } => self.import_from(f, module, names, *star),
+            StmtKind::ImportFrom {
+                module,
+                names,
+                star,
+            } => self.import_from(f, module, names, *star),
             StmtKind::If { test, body, orelse } => self.if_stmt(f, test, body, orelse),
             StmtKind::While { test, body, orelse } => self.while_stmt(f, s, test, body, orelse),
             StmtKind::For {
@@ -597,7 +626,14 @@ impl Interp<'_> {
         }
     }
 
-    fn while_stmt(&mut self, f: &mut Frame, s: &Stmt, test: &Expr, body: &[Stmt], orelse: &[Stmt]) -> R<Ctl> {
+    fn while_stmt(
+        &mut self,
+        f: &mut Frame,
+        s: &Stmt,
+        test: &Expr,
+        body: &[Stmt],
+        orelse: &[Stmt],
+    ) -> R<Ctl> {
         let mut first = true;
         loop {
             if !first && self.debug.is_some() {
@@ -724,7 +760,13 @@ impl Interp<'_> {
         }
     }
 
-    fn handle(&mut self, f: &mut Frame, e: Rc<ExcValue>, line: u32, handlers: &[Handler]) -> R<Ctl> {
+    fn handle(
+        &mut self,
+        f: &mut Frame,
+        e: Rc<ExcValue>,
+        line: u32,
+        handlers: &[Handler],
+    ) -> R<Ctl> {
         for h in handlers {
             if let Some(k) = &h.kind {
                 let class = self.eval(f, k)?;
@@ -753,12 +795,23 @@ impl Interp<'_> {
         if self.modules.exists(name) {
             return Ok(Value::Module(Rc::new(crate::host::ModuleDef::new(name))));
         }
-        Err(err(ExcKind::ModuleNotFoundError, format!("No module named '{name}'")))
+        Err(err(
+            ExcKind::ModuleNotFoundError,
+            format!("No module named '{name}'"),
+        ))
     }
 
-    fn import_from(&mut self, f: &mut Frame, module: &Rc<str>, names: &[Alias], star: bool) -> R<Ctl> {
+    fn import_from(
+        &mut self,
+        f: &mut Frame,
+        module: &Rc<str>,
+        names: &[Alias],
+        star: bool,
+    ) -> R<Ctl> {
         let m = self.module_value(module)?;
-        let Value::Module(def) = &m else { unreachable!() };
+        let Value::Module(def) = &m else {
+            unreachable!()
+        };
         if star {
             for (k, member) in def.members.iter() {
                 if k.starts_with('_') {
@@ -784,7 +837,11 @@ impl Interp<'_> {
                     )
                 })?
             };
-            let n = a.asname.as_ref().or(a.bind.as_ref()).expect("parser binds every name");
+            let n = a
+                .asname
+                .as_ref()
+                .or(a.bind.as_ref())
+                .expect("parser binds every name");
             self.store(f, n, v);
         }
         Ok(Ctl::Normal)
@@ -837,6 +894,20 @@ impl Interp<'_> {
         }
     }
 
+    /// A value's last use: moved out of its slot, so the callee holds the
+    /// only reference (the assignment rebinds the name right after).
+    fn take(&mut self, f: &mut Frame, n: &Name) -> R<Value> {
+        let slot = match n.res {
+            Res::Local(s) => &mut f.slots[s as usize],
+            Res::Global(g) => &mut self.globals[g as usize],
+            _ => return self.load(f, n),
+        };
+        if matches!(slot, Value::Unbound) {
+            return self.load(f, n);
+        }
+        Ok(std::mem::replace(slot, Value::Unbound))
+    }
+
     fn load(&self, f: &Frame, n: &Name) -> R<Value> {
         let v = match n.res {
             Res::Local(s) => f.slots[s as usize].clone(),
@@ -860,13 +931,19 @@ impl Interp<'_> {
             Res::Global(g) => {
                 let v = self.globals[g as usize].clone();
                 if matches!(v, Value::Unbound) {
-                    return Err(err(ExcKind::NameError, format!("name '{}' is not defined", n.id)));
+                    return Err(err(
+                        ExcKind::NameError,
+                        format!("name '{}' is not defined", n.id),
+                    ));
                 }
                 return Ok(v);
             }
             Res::Builtin(b) => return Ok(builtins::value(b)),
             Res::Unresolved => {
-                return Err(err(ExcKind::NameError, format!("name '{}' is not defined", n.id)));
+                return Err(err(
+                    ExcKind::NameError,
+                    format!("name '{}' is not defined", n.id),
+                ));
             }
         };
         if matches!(v, Value::Unbound) {
@@ -879,7 +956,10 @@ impl Interp<'_> {
                     ),
                 )
             } else {
-                err(ExcKind::NameError, format!("name '{}' is not defined", n.id))
+                err(
+                    ExcKind::NameError,
+                    format!("name '{}' is not defined", n.id),
+                )
             });
         }
         Ok(v)
@@ -935,10 +1015,15 @@ impl Interp<'_> {
             }
         };
         let n = targets.len();
-        match targets.iter().position(|t| matches!(t.kind, ExprKind::Starred(_))) {
+        match targets
+            .iter()
+            .position(|t| matches!(t.kind, ExprKind::Starred(_)))
+        {
             None => {
                 if items.len() > n {
-                    return Err(value_error(format!("too many values to unpack (expected {n})")));
+                    return Err(value_error(format!(
+                        "too many values to unpack (expected {n})"
+                    )));
                 }
                 if items.len() < n {
                     return Err(value_error(format!(
@@ -965,7 +1050,9 @@ impl Interp<'_> {
                 for (t, v) in targets[..si].iter().zip(items) {
                     self.assign(f, t, v)?;
                 }
-                let ExprKind::Starred(inner) = &targets[si].kind else { unreachable!() };
+                let ExprKind::Starred(inner) = &targets[si].kind else {
+                    unreachable!()
+                };
                 self.assign(f, inner, Value::list(middle))?;
                 for (t, v) in targets[si + 1..].iter().zip(tail) {
                     self.assign(f, t, v)?;
@@ -996,7 +1083,9 @@ impl Interp<'_> {
                         Value::List(list) => {
                             let mut list = list.borrow_mut();
                             let (start, step, count) = slice_indices(list.len(), l, u, s)?;
-                            let mut idx: Vec<usize> = (0..count).map(|k| (start + k as i64 * step) as usize).collect();
+                            let mut idx: Vec<usize> = (0..count)
+                                .map(|k| (start + k as i64 * step) as usize)
+                                .collect();
                             idx.sort_unstable();
                             for i in idx.into_iter().rev() {
                                 list.remove(i);
@@ -1015,8 +1104,9 @@ impl Interp<'_> {
                         let idx = index_of(&i, "list")?;
                         let mut list = list.borrow_mut();
                         let len = list.len();
-                        let k = norm_index(idx, len)
-                            .ok_or_else(|| err(ExcKind::IndexError, "list assignment index out of range"))?;
+                        let k = norm_index(idx, len).ok_or_else(|| {
+                            err(ExcKind::IndexError, "list assignment index out of range")
+                        })?;
                         list.remove(k);
                         Ok(())
                     }
@@ -1106,14 +1196,23 @@ impl Interp<'_> {
                 Ok(Some(a.clone()))
             }
             (BinOp::BitOr | BinOp::BitAnd | BinOp::Sub | BinOp::BitXor, Value::Set(s)) => {
-                let Some(other) = ops::set_of(b) else { return Ok(None) };
+                let Some(other) = ops::set_of(b) else {
+                    return Ok(None);
+                };
                 let r = ops::set_op(op, &s.borrow(), &other);
                 *s.borrow_mut() = r;
                 Ok(Some(a.clone()))
             }
             (BinOp::BitOr, Value::Dict(d)) => {
-                let Value::Dict(other) = b else { return Ok(None) };
-                let entries: Vec<_> = other.borrow().map.iter().map(|(k, e)| (k.clone(), e.clone())).collect();
+                let Value::Dict(other) = b else {
+                    return Ok(None);
+                };
+                let entries: Vec<_> = other
+                    .borrow()
+                    .map
+                    .iter()
+                    .map(|(k, e)| (k.clone(), e.clone()))
+                    .collect();
                 let mut d = d.borrow_mut();
                 for (k, (key, v)) in entries {
                     d.insert(k, key, v);
@@ -1139,7 +1238,9 @@ impl Interp<'_> {
                 Some(e) => match this.eval(f, e)? {
                     Value::None => Ok(None),
                     v => v.as_int().map(Some).ok_or_else(|| {
-                        type_error("slice indices must be integers or None or have an __index__ method")
+                        type_error(
+                            "slice indices must be integers or None or have an __index__ method",
+                        )
                     }),
                 },
             }
@@ -1150,7 +1251,13 @@ impl Interp<'_> {
         Ok((l, u, s))
     }
 
-    pub(crate) fn get_slice(&self, v: &Value, l: Option<i64>, u: Option<i64>, s: Option<i64>) -> R<Value> {
+    pub(crate) fn get_slice(
+        &self,
+        v: &Value,
+        l: Option<i64>,
+        u: Option<i64>,
+        s: Option<i64>,
+    ) -> R<Value> {
         match v {
             Value::List(list) => {
                 let list = list.borrow();
@@ -1169,11 +1276,17 @@ impl Interp<'_> {
                         return Ok(Value::str(&text[a..a + count]));
                     }
                     let bytes = slice_items(text.as_bytes(), start, step, count);
-                    return Ok(Value::Str(Rc::from(String::from_utf8(bytes).expect("ascii"))));
+                    return Ok(Value::Str(Rc::from(
+                        String::from_utf8(bytes).expect("ascii"),
+                    )));
                 }
                 let chars: Vec<char> = text.chars().collect();
                 let (start, step, count) = slice_indices(chars.len(), l, u, s)?;
-                Ok(Value::Str(Rc::from(slice_items(&chars, start, step, count).into_iter().collect::<String>())))
+                Ok(Value::Str(Rc::from(
+                    slice_items(&chars, start, step, count)
+                        .into_iter()
+                        .collect::<String>(),
+                )))
             }
             Value::Range(r) => {
                 let (a, _, c) = **r;
@@ -1184,7 +1297,10 @@ impl Interp<'_> {
                 let new_stop = new_start + count as i64 * new_step;
                 Ok(Value::Range(Rc::new((new_start, new_stop, new_step))))
             }
-            other => Err(type_error(format!("'{}' object is not subscriptable", other.type_name()))),
+            other => Err(type_error(format!(
+                "'{}' object is not subscriptable",
+                other.type_name()
+            ))),
         }
     }
 
@@ -1216,9 +1332,15 @@ impl Interp<'_> {
             }
             Value::Dict(d) => {
                 let k = ops::key_of(i)?;
-                d.borrow().get(&k).cloned().ok_or_else(|| key_error(i.clone()))
+                d.borrow()
+                    .get(&k)
+                    .cloned()
+                    .ok_or_else(|| key_error(i.clone()))
             }
-            other => Err(type_error(format!("'{}' object is not subscriptable", other.type_name()))),
+            other => Err(type_error(format!(
+                "'{}' object is not subscriptable",
+                other.type_name()
+            ))),
         }
     }
 
@@ -1228,8 +1350,9 @@ impl Interp<'_> {
                 let idx = index_of(&i, "list")?;
                 let mut list = list.borrow_mut();
                 let len = list.len();
-                let k = norm_index(idx, len)
-                    .ok_or_else(|| err(ExcKind::IndexError, "list assignment index out of range"))?;
+                let k = norm_index(idx, len).ok_or_else(|| {
+                    err(ExcKind::IndexError, "list assignment index out of range")
+                })?;
                 list[k] = v;
                 Ok(())
             }
@@ -1247,14 +1370,23 @@ impl Interp<'_> {
         }
     }
 
-    fn set_slice(&mut self, c: &Value, l: Option<i64>, u: Option<i64>, s: Option<i64>, v: Value) -> R<()> {
+    fn set_slice(
+        &mut self,
+        c: &Value,
+        l: Option<i64>,
+        u: Option<i64>,
+        s: Option<i64>,
+        v: Value,
+    ) -> R<()> {
         let Value::List(list) = c else {
             return Err(type_error(format!(
                 "'{}' object does not support item assignment",
                 c.type_name()
             )));
         };
-        let items = self.collect(&v).map_err(|_| type_error("must assign iterable to extended slice"))?;
+        let items = self
+            .collect(&v)
+            .map_err(|_| type_error("must assign iterable to extended slice"))?;
         let mut list = list.borrow_mut();
         let len = list.len();
         let (start, step, count) = slice_indices(len, l, u, s)?;
@@ -1283,13 +1415,19 @@ impl Interp<'_> {
 
     pub(crate) fn iter_of(&mut self, v: &Value) -> R<ValueIter> {
         Ok(match v {
-            Value::List(l) => ValueIter::List { list: l.clone(), i: 0 },
+            Value::List(l) => ValueIter::List {
+                list: l.clone(),
+                i: 0,
+            },
             Value::Tuple(t) => ValueIter::Seq {
                 items: t.clone(),
                 i: 0,
                 name: "tuple_iterator",
             },
-            Value::Str(s) => ValueIter::Str { s: s.clone(), pos: 0 },
+            Value::Str(s) => ValueIter::Str {
+                s: s.clone(),
+                pos: 0,
+            },
             Value::Range(r) => ValueIter::range(r.0, r.1, r.2),
             Value::Dict(d) => ValueIter::seq(d.borrow().keys(), "dict_keyiterator"),
             Value::Set(s) => ValueIter::seq(s.borrow().items(), "set_iterator"),
@@ -1324,7 +1462,9 @@ impl Interp<'_> {
                 Ok(Some(self.call_value(&f, Args::new(args))?))
             }
             ValueIter::Filter { f, inner } => loop {
-                let Some(v) = self.next(inner)? else { return Ok(None) };
+                let Some(v) = self.next(inner)? else {
+                    return Ok(None);
+                };
                 let keep = if matches!(f, Value::None) {
                     v.truthy()
                 } else {
@@ -1420,13 +1560,19 @@ impl Interp<'_> {
                 let (recv, name) = (&m.0, &m.1);
                 self.call_method(recv, name, args)
             }
-            other => Err(type_error(format!("'{}' object is not callable", other.type_name()))),
+            other => Err(type_error(format!(
+                "'{}' object is not callable",
+                other.type_name()
+            ))),
         }
     }
 
     fn call_native(&mut self, nf: &crate::host::NativeFunction, args: Args) -> R<Value> {
         self.tick()?;
-        let mut ctx = CallCtx { host: &mut *self.host };
+        let mut ctx = CallCtx {
+            host: &mut *self.host,
+            span: self.call_span,
+        };
         Ok((nf.f)(&mut ctx, args)?)
     }
 
@@ -1434,7 +1580,10 @@ impl Interp<'_> {
         match recv {
             Value::Object(o) => {
                 let o = o.clone();
-                let mut ctx = CallCtx { host: &mut *self.host };
+                let mut ctx = CallCtx {
+                    host: &mut *self.host,
+                    span: self.call_span,
+                };
                 match o.call_method(&mut ctx, name, args.clone()) {
                     Some(r) => Ok(r?),
                     None => {
@@ -1484,7 +1633,9 @@ impl Interp<'_> {
             Value::Function(func) if name == "__name__" => Ok(Value::Str(func.def.name.clone())),
             Value::Native(nf) if name == "__name__" => Ok(Value::Str(nf.name.clone())),
             Value::Builtin(i) if name == "__name__" => Ok(Value::str(builtins::NAMES[*i as usize])),
-            _ if methods::has(v, name) => Ok(Value::BoundMethod(Rc::new((v.clone(), Rc::from(name))))),
+            _ if methods::has(v, name) => {
+                Ok(Value::BoundMethod(Rc::new((v.clone(), Rc::from(name)))))
+            }
             _ => Err(self.no_attr(v, name)),
         }
     }
@@ -1493,7 +1644,10 @@ impl Interp<'_> {
         if self.depth >= self.limits.max_call_depth
             || self.stack_base.saturating_sub(stack_address()) > STACK_BUDGET
         {
-            return Err(err(ExcKind::RecursionError, "maximum recursion depth exceeded"));
+            return Err(err(
+                ExcKind::RecursionError,
+                "maximum recursion depth exceeded",
+            ));
         }
         #[cfg(test)]
         STACK_PEAK.with(|p| p.set(p.get().max(self.stack_base.saturating_sub(stack_address()))));
@@ -1562,10 +1716,12 @@ impl Interp<'_> {
         if let ExprKind::Attribute { value, attr } = &func.kind {
             let recv = self.eval(f, value)?;
             let a = self.eval_args(f, args)?;
+            self.call_span = func.span;
             return self.call_method(&recv, attr, a);
         }
         let fv = self.eval(f, func)?;
         let a = self.eval_args(f, args)?;
+        self.call_span = func.span;
         self.call_value(&fv, a)
     }
 
@@ -1581,6 +1737,7 @@ impl Interp<'_> {
                 Const::Str(s) => Value::Str(s.clone()),
                 Const::Ellipsis => Value::Ellipsis,
             }),
+            ExprKind::Name(n) if n.take => self.take(f, n),
             ExprKind::Name(n) => self.load(f, n),
             ExprKind::BinOp { left, op, right } => self.eval_binop(f, left, *op, right),
             ExprKind::Compare { left, ops } => self.compare_chain(f, left, ops),
@@ -1671,7 +1828,10 @@ impl Interp<'_> {
                 let mut acc = Acc::List(Vec::new());
                 self.comp(f, gens, 0, (elt, None), &mut acc)?;
                 let Acc::List(v) = acc else { unreachable!() };
-                Ok(Value::Iterator(Rc::new(RefCell::new(ValueIter::seq(v, "generator")))))
+                Ok(Value::Iterator(Rc::new(RefCell::new(ValueIter::seq(
+                    v,
+                    "generator",
+                )))))
             }
             ExprKind::SetComp { elt, gens } => {
                 let mut acc = Acc::Set(Set::default());
@@ -1706,26 +1866,48 @@ impl Interp<'_> {
             }
         }
         if let Value::Object(o) = a
-            && let Some(r) = o.binary_op(op, b, false) {
-                return Ok(r?);
-            }
+            && let Some(r) = o.binary_op(op, b, false)
+        {
+            return Ok(r?);
+        }
         if let Value::Object(o) = b
-            && let Some(r) = o.binary_op(op, a, true) {
-                return Ok(r?);
-            }
+            && let Some(r) = o.binary_op(op, a, true)
+        {
+            return Ok(r?);
+        }
         Ok(ops::binary(op, a, b, &self.limits)?)
     }
 
     fn compare_chain(&mut self, f: &mut Frame, left: &Expr, cmps: &[(CmpOp, Expr)]) -> R<Value> {
         let mut a = self.eval(f, left)?;
+        let mut last = Value::Bool(true);
         for (op, right) in cmps {
             let b = self.eval(f, right)?;
-            if !self.compare(*op, &a, &b)? {
-                return Ok(Value::Bool(false));
+            last = self.compare_value(*op, &a, &b)?;
+            if !last.truthy() {
+                return Ok(last);
             }
             a = b;
         }
-        Ok(Value::Bool(true))
+        Ok(last)
+    }
+
+    /// One comparison; a native object may answer with any value (an image
+    /// compared with a number gives a mask image).
+    fn compare_value(&mut self, op: CmpOp, a: &Value, b: &Value) -> R<Value> {
+        if !matches!(op, CmpOp::Is | CmpOp::IsNot | CmpOp::In | CmpOp::NotIn) {
+            if let Value::Object(o) = a
+                && let Some(r) = o.compare(op, b, false)
+            {
+                return Ok(r?);
+            }
+            if let Value::Object(o) = b
+                && let Some(r) = o.compare(op, a, true)
+            {
+                return Ok(r?);
+            }
+        }
+        Ok(Value::Bool(self.compare(op, a, b)?))
     }
 
     pub(crate) fn compare(&mut self, op: CmpOp, a: &Value, b: &Value) -> R<bool> {
@@ -1737,9 +1919,15 @@ impl Interp<'_> {
             CmpOp::In => self.contains(b, a)?,
             CmpOp::NotIn => !self.contains(b, a)?,
             CmpOp::Lt => ops::partial_cmp(a, b, op)? == Some(Ordering::Less),
-            CmpOp::LtE => matches!(ops::partial_cmp(a, b, op)?, Some(Ordering::Less | Ordering::Equal)),
+            CmpOp::LtE => matches!(
+                ops::partial_cmp(a, b, op)?,
+                Some(Ordering::Less | Ordering::Equal)
+            ),
             CmpOp::Gt => ops::partial_cmp(a, b, op)? == Some(Ordering::Greater),
-            CmpOp::GtE => matches!(ops::partial_cmp(a, b, op)?, Some(Ordering::Greater | Ordering::Equal)),
+            CmpOp::GtE => matches!(
+                ops::partial_cmp(a, b, op)?,
+                Some(Ordering::Greater | Ordering::Equal)
+            ),
         })
     }
 
@@ -1842,7 +2030,11 @@ impl Interp<'_> {
                         out.push_str(d);
                     }
                     let v = self.eval(f, expr)?;
-                    let conv = conversion.or(if debug.is_some() && spec.is_none() { Some('r') } else { None });
+                    let conv = conversion.or(if debug.is_some() && spec.is_none() {
+                        Some('r')
+                    } else {
+                        None
+                    });
                     let v = match conv {
                         Some('r') => Value::Str(Rc::from(format::repr(&v))),
                         Some('s') => Value::Str(Rc::from(format::to_str(&v))),
@@ -1886,12 +2078,20 @@ pub(crate) fn format_with(v: &Value, spec: &str) -> R<String> {
 }
 
 fn unary(op: UnaryOp, v: &Value) -> R<Value> {
-    let bad = |sym: &str| type_error(format!("bad operand type for unary {sym}: '{}'", v.type_name()));
+    let bad = |sym: &str| {
+        type_error(format!(
+            "bad operand type for unary {sym}: '{}'",
+            v.type_name()
+        ))
+    };
     Ok(match op {
         UnaryOp::Not => Value::Bool(!v.truthy()),
         UnaryOp::Neg => match v {
             Value::Int(i) => Value::Int(i.checked_neg().ok_or_else(|| {
-                err(ExcKind::OverflowError, "integer overflow (internal scripts use 64-bit integers)")
+                err(
+                    ExcKind::OverflowError,
+                    "integer overflow (internal scripts use 64-bit integers)",
+                )
             })?),
             Value::Bool(b) => Value::Int(-(*b as i64)),
             Value::Float(x) => Value::Float(-x),
@@ -1962,7 +2162,9 @@ fn bind_params(frame: &mut Frame, func: &Function, args: Args) -> R<()> {
     for (k, v) in args.keywords {
         if let Some(i) = p.args.iter().position(|a| a.name.id == k) {
             if bound[i].is_some() {
-                return Err(type_error(format!("{fname}() got multiple values for argument '{k}'")));
+                return Err(type_error(format!(
+                    "{fname}() got multiple values for argument '{k}'"
+                )));
             }
             bound[i] = Some(v);
         } else if let Some(i) = p.kwonly.iter().position(|a| a.name.id == k) {
@@ -1970,7 +2172,9 @@ fn bind_params(frame: &mut Frame, func: &Function, args: Args) -> R<()> {
         } else if p.kwarg.is_some() {
             kwextra.insert(crate::value::Key::Str(k.clone()), Value::Str(k), v);
         } else {
-            return Err(type_error(format!("{fname}() got an unexpected keyword argument '{k}'")));
+            return Err(type_error(format!(
+                "{fname}() got an unexpected keyword argument '{k}'"
+            )));
         }
     }
     let first_default = n_args - func.defaults.len();

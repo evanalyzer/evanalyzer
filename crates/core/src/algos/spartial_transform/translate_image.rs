@@ -4,7 +4,7 @@
 //! x − dx)`, as `scipy.ndimage.shift`), the same size as before - e.g. a
 //! fixed shift between two channels of a microscope, or a structure
 //! channel aligned to a spot channel before it is subtracted (a script
-//! runs it as `run("translate_image", image, #{ dy: 0.5, dx: -1.2 })`).
+//! runs it as `eva.translate_image(img, dy=0.5, dx=-1.2)`).
 //!
 //! The sampling itself (kernels, padding, one row buffer, no temporary
 //! image) is in [`crate::algos::libs::translate`], shared with Subtract
@@ -596,13 +596,13 @@ mod tests {
         Script {
             classes: vec![],
             source: r#"
-                let raw = image();
-                // The options as the structure subtraction will pass them.
-                let cubic = run("translate_image", raw, #{
-                    dy: 0.5, dx: -1.2, interpolation: "CUBIC", padding: "REPLICATE" });
-                let shifted = run("translate_image", raw, #{ dy: 1.0, dx: 0.0 });
-                set_image(shifted);
-            "#
+import evanalyzer as eva
+raw = eva.image()
+# The options as the structure subtraction will pass them.
+cubic = eva.translate_image(raw, dy=0.5, dx=-1.2, interpolation="CUBIC", padding="REPLICATE")
+shifted = eva.translate_image(raw, dy=1.0, dx=0.0)
+eva.set_image(shifted)
+"#
             .into(),
             values: Default::default(),
         }

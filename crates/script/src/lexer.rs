@@ -18,16 +18,16 @@ use crate::span::Span;
 use std::rc::Rc;
 
 pub const KEYWORDS: &[&str] = &[
-    "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class",
-    "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global",
-    "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return",
-    "try", "while", "with", "yield",
+    "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue",
+    "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import",
+    "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while",
+    "with", "yield",
 ];
 
 const OPERATORS: &[&str] = &[
-    "**=", "//=", ">>=", "<<=", "...", "**", "//", "<<", ">>", "<=", ">=", "==", "!=", "->",
-    ":=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "@=", "+", "-", "*", "/", "%", "@",
-    "&", "|", "^", "~", "<", ">", "(", ")", "[", "]", "{", "}", ",", ":", ".", ";", "=", "!",
+    "**=", "//=", ">>=", "<<=", "...", "**", "//", "<<", ">>", "<=", ">=", "==", "!=", "->", ":=",
+    "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "@=", "+", "-", "*", "/", "%", "@", "&", "|",
+    "^", "~", "<", ">", "(", ")", "[", "]", "{", "}", ",", ":", ".", ";", "=", "!",
 ];
 
 /// One part of an f-string.
@@ -199,11 +199,16 @@ impl<'a> Lexer<'a> {
                         self.bump();
                     }
                     if self.peek() != Some('\n') {
-                        return Err(self.err(start, "unexpected character after line continuation character"));
+                        return Err(self.err(
+                            start,
+                            "unexpected character after line continuation character",
+                        ));
                     }
                     self.bump();
                 }
-                c if c.is_ascii_digit() || (c == '.' && self.peek_at(1).is_some_and(|d| d.is_ascii_digit())) => {
+                c if c.is_ascii_digit()
+                    || (c == '.' && self.peek_at(1).is_some_and(|d| d.is_ascii_digit())) =>
+                {
                     self.number()?;
                 }
                 c if is_name_start(c) => {
@@ -262,7 +267,10 @@ impl<'a> Lexer<'a> {
         }
         let start = self.here();
         if self.depth > 0 {
-            return Err(self.err(start, "unexpected end of the script: a bracket is not closed"));
+            return Err(self.err(
+                start,
+                "unexpected end of the script: a bracket is not closed",
+            ));
         }
         if self.blocks {
             if !self.last_is_newline() {
@@ -322,7 +330,9 @@ impl<'a> Lexer<'a> {
             let (top, top_alt) = *self.indents.last().unwrap();
             if width > top {
                 if alt <= top_alt {
-                    return Err(self.err(start, "inconsistent use of tabs and spaces in indentation"));
+                    return Err(
+                        self.err(start, "inconsistent use of tabs and spaces in indentation")
+                    );
                 }
                 self.indents.push((width, alt));
                 self.push(Tok::Indent, start);
@@ -333,10 +343,14 @@ impl<'a> Lexer<'a> {
                 }
                 let (top, top_alt) = *self.indents.last().unwrap();
                 if top != width {
-                    return Err(self.err(start, "unindent does not match any outer indentation level"));
+                    return Err(
+                        self.err(start, "unindent does not match any outer indentation level")
+                    );
                 }
                 if top_alt != alt {
-                    return Err(self.err(start, "inconsistent use of tabs and spaces in indentation"));
+                    return Err(
+                        self.err(start, "inconsistent use of tabs and spaces in indentation")
+                    );
                 }
             } else if alt != top_alt {
                 return Err(self.err(start, "inconsistent use of tabs and spaces in indentation"));
@@ -374,8 +388,12 @@ impl<'a> Lexer<'a> {
             if digits.is_empty() {
                 return Err(self.err(start, "invalid number"));
             }
-            let v = i64::from_str_radix(&digits, radix)
-                .map_err(|_| self.err(start, "integer too large (internal scripts use 64-bit integers)"))?;
+            let v = i64::from_str_radix(&digits, radix).map_err(|_| {
+                self.err(
+                    start,
+                    "integer too large (internal scripts use 64-bit integers)",
+                )
+            })?;
             self.push(Tok::Int(v), start);
             return Ok(());
         }
@@ -420,13 +438,18 @@ impl<'a> Lexer<'a> {
         }
         if matches!(self.peek(), Some('j' | 'J')) {
             self.bump();
-            return Err(Diagnostic::unsupported(self.span_from(start), "a complex number"));
+            return Err(Diagnostic::unsupported(
+                self.span_from(start),
+                "a complex number",
+            ));
         }
         if self.peek().is_some_and(is_name_continue) {
             return Err(self.err(start, "invalid decimal literal"));
         }
         if is_float {
-            let v: f64 = text.parse().map_err(|_| self.err(start, "invalid number"))?;
+            let v: f64 = text
+                .parse()
+                .map_err(|_| self.err(start, "invalid number"))?;
             self.push(Tok::Float(v), start);
         } else {
             if text.len() > 1 && text.starts_with('0') && text.bytes().any(|b| b != b'0') {
@@ -435,9 +458,12 @@ impl<'a> Lexer<'a> {
                     "leading zeros in decimal integer literals are not permitted; use an 0o prefix for octal integers",
                 ));
             }
-            let v: i64 = text
-                .parse()
-                .map_err(|_| self.err(start, "integer too large (internal scripts use 64-bit integers)"))?;
+            let v: i64 = text.parse().map_err(|_| {
+                self.err(
+                    start,
+                    "integer too large (internal scripts use 64-bit integers)",
+                )
+            })?;
             self.push(Tok::Int(v), start);
         }
         Ok(())
@@ -446,7 +472,10 @@ impl<'a> Lexer<'a> {
     /// A string literal; `prefix` lower-cased (`r`, `f`, `rf`, `b`, ...).
     fn string(&mut self, start: (usize, u32, u32), prefix: &str) -> Result<(), Diagnostic> {
         if prefix.contains('b') {
-            return Err(Diagnostic::unsupported(self.span_from(start), "a bytes literal"));
+            return Err(Diagnostic::unsupported(
+                self.span_from(start),
+                "a bytes literal",
+            ));
         }
         let raw = prefix.contains('r');
         let fstr = prefix.contains('f');
@@ -603,7 +632,10 @@ impl<'a> Lexer<'a> {
                         }
                     }
                     'N' => {
-                        return Err(Diagnostic::unsupported(self.span_from(start), "a \\N{...} escape"));
+                        return Err(Diagnostic::unsupported(
+                            self.span_from(start),
+                            "a \\N{...} escape",
+                        ));
                     }
                     other => {
                         lit.push('\\');
@@ -686,7 +718,10 @@ impl<'a> Lexer<'a> {
             match self.bump() {
                 Some(c @ ('r' | 's' | 'a')) => conversion = Some(c),
                 _ => {
-                    return Err(self.err(start, "f-string: invalid conversion character: expected 's', 'r', or 'a'"));
+                    return Err(self.err(
+                        start,
+                        "f-string: invalid conversion character: expected 's', 'r', or 'a'",
+                    ));
                 }
             }
         }
@@ -755,6 +790,3 @@ fn is_string_prefix(word: &str) -> bool {
         "r" | "u" | "f" | "b" | "rf" | "fr" | "br" | "rb"
     )
 }
-
-#[cfg(test)]
-mod tests;

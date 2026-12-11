@@ -116,7 +116,10 @@ fn write_repr(out: &mut String, v: &Value) {
             out.push_str(&format!("<function {}>", f.def.name));
         }
         Value::Builtin(i) => {
-            out.push_str(&format!("<built-in function {}>", crate::builtins::NAMES[*i as usize]));
+            out.push_str(&format!(
+                "<built-in function {}>",
+                crate::builtins::NAMES[*i as usize]
+            ));
         }
         Value::Native(f) => out.push_str(&format!("<built-in function {}>", f.name)),
         Value::BoundMethod(m) => out.push_str(&format!(
@@ -330,7 +333,9 @@ fn parse_spec(spec: &str) -> Result<Spec, String> {
         i += 1;
     }
     if !w.is_empty() {
-        s.width = w.parse().map_err(|_| "Too many decimal digits in format string".to_string())?;
+        s.width = w
+            .parse()
+            .map_err(|_| "Too many decimal digits in format string".to_string())?;
     }
     if i < chars.len() && matches!(chars[i], ',' | '_') {
         s.grouping = Some(chars[i]);
@@ -346,7 +351,10 @@ fn parse_spec(spec: &str) -> Result<Spec, String> {
         if p.is_empty() {
             return Err("Format specifier missing precision".into());
         }
-        s.precision = Some(p.parse().map_err(|_| "Too many decimal digits in format string".to_string())?);
+        s.precision = Some(
+            p.parse()
+                .map_err(|_| "Too many decimal digits in format string".to_string())?,
+        );
     }
     if i < chars.len() {
         s.ty = Some(chars[i]);
@@ -370,16 +378,22 @@ pub fn format_value(v: &Value, spec: &str) -> Result<String, String> {
             match s.ty {
                 None | Some('d' | 'n' | 'b' | 'o' | 'x' | 'X' | 'c') => format_int(i, &s),
                 Some('e' | 'E' | 'f' | 'F' | 'g' | 'G' | '%') => format_float(i as f64, &s),
-                Some(t) => Err(format!("Unknown format code '{t}' for object of type 'int'")),
+                Some(t) => Err(format!(
+                    "Unknown format code '{t}' for object of type 'int'"
+                )),
             }
         }
         Value::Float(f) => match s.ty {
             None | Some('e' | 'E' | 'f' | 'F' | 'g' | 'G' | '%' | 'n') => format_float(*f, &s),
-            Some(t) => Err(format!("Unknown format code '{t}' for object of type 'float'")),
+            Some(t) => Err(format!(
+                "Unknown format code '{t}' for object of type 'float'"
+            )),
         },
         Value::Str(text) => {
             if let Some(t) = s.ty.filter(|t| *t != 's') {
-                return Err(format!("Unknown format code '{t}' for object of type 'str'"));
+                return Err(format!(
+                    "Unknown format code '{t}' for object of type 'str'"
+                ));
             }
             if s.sign.is_some() {
                 return Err("Sign not allowed in string format specifier".into());
@@ -501,7 +515,11 @@ fn format_float(f: f64, s: &Spec) -> Result<String, String> {
     let upper = matches!(ty, Some('E' | 'F' | 'G'));
     let mut body = if f.is_nan() || f.is_infinite() {
         let t = if f.is_nan() { "nan" } else { "inf" };
-        let t = if upper { t.to_uppercase() } else { t.to_string() };
+        let t = if upper {
+            t.to_uppercase()
+        } else {
+            t.to_string()
+        };
         if ty == Some('%') { format!("{t}%") } else { t }
     } else {
         match ty {
@@ -527,10 +545,19 @@ fn format_float(f: f64, s: &Spec) -> Result<String, String> {
                 None => float_repr(f),
                 Some(p) => general(f, p, s.alt, true),
             },
-            Some(t) => return Err(format!("Unknown format code '{t}' for object of type 'float'")),
+            Some(t) => {
+                return Err(format!(
+                    "Unknown format code '{t}' for object of type 'float'"
+                ));
+            }
         }
     };
-    if s.z && neg && body.chars().all(|c| matches!(c, '0' | '.' | '%' | 'e' | '+' | '-')) {
+    if s.z
+        && neg
+        && body
+            .chars()
+            .all(|c| matches!(c, '0' | '.' | '%' | 'e' | '+' | '-'))
+    {
         neg = false;
     }
     if let Some(g) = s.grouping {
@@ -562,7 +589,11 @@ fn general(f: f64, precision: usize, alt: bool, repr_style: bool) -> String {
     let (m, e) = sci.split_once('e').unwrap();
     let exp: i32 = e.parse().unwrap();
     let digits: String = m.chars().filter(|c| c.is_ascii_digit()).collect();
-    let switch = if repr_style { exp >= p as i32 - 1 } else { exp >= p as i32 };
+    let switch = if repr_style {
+        exp >= p as i32 - 1
+    } else {
+        exp >= p as i32
+    };
     if exp < -4 || switch {
         let mut d = digits.clone();
         if !alt {
@@ -698,7 +729,11 @@ pub fn percent_format(fmt: &str, args: &Value) -> Result<String, (bool, String)>
         py_spec.push_str(&width);
         let text = match conv {
             's' | 'r' | 'a' => {
-                let t = if conv == 's' { to_str(&arg) } else { repr(&arg) };
+                let t = if conv == 's' {
+                    to_str(&arg)
+                } else {
+                    repr(&arg)
+                };
                 let t = match prec.strip_prefix('.') {
                     Some(p) => t.chars().take(p.parse().unwrap_or(0)).collect(),
                     None => t,
@@ -718,7 +753,10 @@ pub fn percent_format(fmt: &str, args: &Value) -> Result<String, (bool, String)>
                     Value::Float(f) => f.trunc() as i64,
                     v => v.as_int().ok_or((
                         true,
-                        format!("%{conv} format: a real number is required, not {}", arg.type_name()),
+                        format!(
+                            "%{conv} format: a real number is required, not {}",
+                            arg.type_name()
+                        ),
                     ))?,
                 };
                 format_value(&Value::Int(n), &py_spec).map_err(|e| (false, e))?
@@ -726,7 +764,10 @@ pub fn percent_format(fmt: &str, args: &Value) -> Result<String, (bool, String)>
             'x' | 'X' | 'o' => {
                 let n = arg.as_int().ok_or((
                     true,
-                    format!("%{conv} format: an integer is required, not {}", arg.type_name()),
+                    format!(
+                        "%{conv} format: an integer is required, not {}",
+                        arg.type_name()
+                    ),
                 ))?;
                 format_value(&Value::Int(n), &format!("{py_spec}{conv}")).map_err(|e| (false, e))?
             }
@@ -735,8 +776,13 @@ pub fn percent_format(fmt: &str, args: &Value) -> Result<String, (bool, String)>
                     true,
                     format!("must be real number, not {}", arg.type_name()),
                 ))?;
-                let p = if prec.is_empty() { ".6".to_string() } else { prec.clone() };
-                format_value(&Value::Float(f), &format!("{py_spec}{p}{conv}")).map_err(|e| (false, e))?
+                let p = if prec.is_empty() {
+                    ".6".to_string()
+                } else {
+                    prec.clone()
+                };
+                format_value(&Value::Float(f), &format!("{py_spec}{p}{conv}"))
+                    .map_err(|e| (false, e))?
             }
             'c' => match &arg {
                 Value::Str(s) if s.chars().count() == 1 => s.to_string(),
@@ -748,20 +794,33 @@ pub fn percent_format(fmt: &str, args: &Value) -> Result<String, (bool, String)>
             other => {
                 return Err((
                     false,
-                    format!("unsupported format character '{other}' (0x{:x}) at index {}", other as u32, i - 1),
+                    format!(
+                        "unsupported format character '{other}' (0x{:x}) at index {}",
+                        other as u32,
+                        i - 1
+                    ),
                 ));
             }
         };
         out.push_str(&text);
     }
     if !used_dict && dict.is_none() && next < items.len() && matches!(args, Value::Tuple(_)) {
-        return Err((true, "not all arguments converted during string formatting".into()));
+        return Err((
+            true,
+            "not all arguments converted during string formatting".into(),
+        ));
     }
-    if !used_dict && dict.is_none() && next == 0 && !matches!(args, Value::Tuple(_)) && !items.is_empty() && !fmt.contains('%') {
-        return Err((true, "not all arguments converted during string formatting".into()));
+    if !used_dict
+        && dict.is_none()
+        && next == 0
+        && !matches!(args, Value::Tuple(_))
+        && !items.is_empty()
+        && !fmt.contains('%')
+    {
+        return Err((
+            true,
+            "not all arguments converted during string formatting".into(),
+        ));
     }
     Ok(out)
 }
-
-#[cfg(test)]
-mod tests;

@@ -132,7 +132,12 @@ pub fn value(i: u32) -> Value {
 
 /// Binds `args` to `params` (positional, then by name); the first
 /// `required` must be given.
-pub(crate) fn bind(args: Args, fname: &str, params: &[&str], required: usize) -> R<Vec<Option<Value>>> {
+pub(crate) fn bind(
+    args: Args,
+    fname: &str,
+    params: &[&str],
+    required: usize,
+) -> R<Vec<Option<Value>>> {
     let mut out: Vec<Option<Value>> = vec![None; params.len()];
     let given = args.positional.len();
     if given > params.len() {
@@ -141,7 +146,10 @@ pub(crate) fn bind(args: Args, fname: &str, params: &[&str], required: usize) ->
         } else if params.is_empty() {
             format!("{fname}() takes no arguments ({given} given)")
         } else {
-            format!("{fname}() takes at most {} arguments ({given} given)", params.len())
+            format!(
+                "{fname}() takes at most {} arguments ({given} given)",
+                params.len()
+            )
         }));
     }
     for (i, v) in args.positional.into_iter().enumerate() {
@@ -167,7 +175,11 @@ pub(crate) fn bind(args: Args, fname: &str, params: &[&str], required: usize) ->
         return Err(type_error(if required == 1 && params.len() == 1 {
             format!("{fname}() takes exactly one argument ({n} given)")
         } else {
-            format!("{fname}() missing required argument '{}' (pos {})", params[i], i + 1)
+            format!(
+                "{fname}() missing required argument '{}' (pos {})",
+                params[i],
+                i + 1
+            )
         }));
     }
     Ok(out)
@@ -208,7 +220,12 @@ fn overflow() -> Flow {
 
 /// Stable merge sort with Python's rule: only `<` is used, and `b < a`
 /// decides whether `b` moves before `a`. A failed comparison ends it.
-pub(crate) fn sort_values(it: &mut Interp, items: Vec<Value>, key: Option<&Value>, reverse: bool) -> R<Vec<Value>> {
+pub(crate) fn sort_values(
+    it: &mut Interp,
+    items: Vec<Value>,
+    key: Option<&Value>,
+    reverse: bool,
+) -> R<Vec<Value>> {
     let mut items = items;
     let mut keys = match key {
         Some(k) if !matches!(k, Value::None) => {
@@ -226,8 +243,13 @@ pub(crate) fn sort_values(it: &mut Interp, items: Vec<Value>, key: Option<&Value
     }
     let mut idx: Vec<usize> = (0..items.len()).collect();
     let mut buf = idx.clone();
-    merge_sort(&mut idx, &mut buf, &|a, b| ops::lt(&keys[a], &keys[b]).map_err(Flow::from))?;
-    let mut sorted: Vec<Value> = idx.into_iter().map(|i| std::mem::take(&mut items[i])).collect();
+    merge_sort(&mut idx, &mut buf, &|a, b| {
+        ops::lt(&keys[a], &keys[b]).map_err(Flow::from)
+    })?;
+    let mut sorted: Vec<Value> = idx
+        .into_iter()
+        .map(|i| std::mem::take(&mut items[i]))
+        .collect();
     if reverse {
         sorted.reverse();
     }
@@ -290,7 +312,11 @@ pub(crate) fn is_py_space(c: char) -> bool {
 
 /// Digits with single underscores between them.
 fn strip_underscores(s: &str, allow_leading: bool) -> Option<String> {
-    if s.is_empty() || s.ends_with('_') || (!allow_leading && s.starts_with('_')) || s.contains("__") {
+    if s.is_empty()
+        || s.ends_with('_')
+        || (!allow_leading && s.starts_with('_'))
+        || s.contains("__")
+    {
         return None;
     }
     Some(s.replace('_', ""))
@@ -343,14 +369,21 @@ pub(crate) fn parse_float(text: &str) -> Option<f64> {
         let b = t.as_bytes();
         for (i, c) in b.iter().enumerate() {
             if *c == b'_'
-                && (i == 0 || i + 1 == b.len() || !b[i - 1].is_ascii_digit() || !b[i + 1].is_ascii_digit())
+                && (i == 0
+                    || i + 1 == b.len()
+                    || !b[i - 1].is_ascii_digit()
+                    || !b[i + 1].is_ascii_digit())
             {
                 return None;
             }
         }
     }
     let clean = t.replace('_', "");
-    if clean.is_empty() || !clean.bytes().all(|c| c.is_ascii_digit() || b"+-.eE".contains(&c)) {
+    if clean.is_empty()
+        || !clean
+            .bytes()
+            .all(|c| c.is_ascii_digit() || b"+-.eE".contains(&c))
+    {
         return None;
     }
     clean.parse::<f64>().ok()
@@ -361,7 +394,10 @@ fn float_to_int(f: f64) -> R<i64> {
         return Err(value_error("cannot convert float NaN to integer"));
     }
     if f.is_infinite() {
-        return Err(err(ExcKind::OverflowError, "cannot convert float infinity to integer"));
+        return Err(err(
+            ExcKind::OverflowError,
+            "cannot convert float infinity to integer",
+        ));
     }
     let t = f.trunc();
     if !(-9.223_372_036_854_776e18..9.223_372_036_854_776e18).contains(&t) {
@@ -385,7 +421,9 @@ fn int_new(args: Args) -> R<Value> {
             return Err(value_error("int() base must be >= 2 and <= 36, or 0"));
         }
         let Value::Str(s) = x else {
-            return Err(type_error("int() can't convert non-string with explicit base"));
+            return Err(type_error(
+                "int() can't convert non-string with explicit base",
+            ));
         };
         return parse_int(s, b as u32).map(Value::Int).map_err(|too_big| {
             if too_big {
@@ -423,7 +461,10 @@ fn float_new(args: Args) -> R<Value> {
     match &a[0] {
         None => Ok(Value::Float(0.0)),
         Some(Value::Str(s)) => parse_float(s).map(Value::Float).ok_or_else(|| {
-            value_error(format!("could not convert string to float: {}", format::str_repr(s)))
+            value_error(format!(
+                "could not convert string to float: {}",
+                format::str_repr(s)
+            ))
         }),
         Some(v) => v.as_f64().map(Value::Float).ok_or_else(|| {
             type_error(format!(
@@ -450,7 +491,12 @@ fn dict_new(it: &mut Interp, mut args: Args) -> R<Value> {
 /// Adds a mapping or an iterable of pairs to `d`.
 pub(crate) fn dict_update(it: &mut Interp, d: &mut Dict, src: &Value) -> R<()> {
     if let Value::Dict(o) = src {
-        let entries: Vec<_> = o.borrow().map.iter().map(|(k, e)| (k.clone(), e.clone())).collect();
+        let entries: Vec<_> = o
+            .borrow()
+            .map
+            .iter()
+            .map(|(k, e)| (k.clone(), e.clone()))
+            .collect();
         for (k, (key, v)) in entries {
             d.insert(k, key, v);
         }
@@ -484,7 +530,11 @@ fn range_new(args: Args) -> R<Value> {
         2 => (int_arg(&p[0])?, int_arg(&p[1])?, 1),
         3 => (int_arg(&p[0])?, int_arg(&p[1])?, int_arg(&p[2])?),
         0 => return Err(type_error("range expected at least 1 argument, got 0")),
-        n => return Err(type_error(format!("range expected at most 3 arguments, got {n}"))),
+        n => {
+            return Err(type_error(format!(
+                "range expected at most 3 arguments, got {n}"
+            )));
+        }
     };
     if step == 0 {
         return Err(value_error("range() arg 3 must not be zero"));
@@ -540,7 +590,9 @@ pub(crate) fn construct(it: &mut Interp, t: &Ty, args: Args) -> R<Value> {
             no_keywords(&args, "type")?;
             match args.positional.as_slice() {
                 [v] => Ok(Value::Type(Rc::new(v.ty()))),
-                _ => Err(type_error("type() takes 1 argument (creating classes is not supported)")),
+                _ => Err(type_error(
+                    "type() takes 1 argument (creating classes is not supported)",
+                )),
             }
         }
         Ty::Exc(k) => {
@@ -550,7 +602,10 @@ pub(crate) fn construct(it: &mut Interp, t: &Ty, args: Args) -> R<Value> {
                 args: args.positional,
             })))
         }
-        other => Err(type_error(format!("cannot create '{}' instances", other.name()))),
+        other => Err(type_error(format!(
+            "cannot create '{}' instances",
+            other.name()
+        ))),
     }
 }
 
@@ -572,12 +627,14 @@ fn round(x: &Value, nd: Option<&Value>) -> R<Value> {
             let i = x.as_int().unwrap();
             match nd {
                 Some(n) if n < 0 => {
-                    let Some(p) = 10i64.checked_pow((-n).min(19) as u32).filter(|_| n >= -18) else {
+                    let Some(p) = 10i64.checked_pow((-n).min(19) as u32).filter(|_| n >= -18)
+                    else {
                         return Ok(Value::Int(0));
                     };
                     let q = i.div_euclid(p);
                     let r = i.rem_euclid(p);
-                    let up = 2 * (r as i128) > p as i128 || (2 * (r as i128) == p as i128 && q % 2 != 0);
+                    let up =
+                        2 * (r as i128) > p as i128 || (2 * (r as i128) == p as i128 && q % 2 != 0);
                     let q = if up { q + 1 } else { q };
                     Ok(Value::Int(q.checked_mul(p).ok_or_else(overflow)?))
                 }
@@ -612,14 +669,21 @@ fn round(x: &Value, nd: Option<&Value>) -> R<Value> {
 /// `sum(items, start)`; floats with Neumaier's compensation (CPython 3.12+).
 fn sum(it: &mut Interp, items: Vec<Value>, start: Value) -> R<Value> {
     if matches!(start, Value::Str(_)) {
-        return Err(type_error("sum() can't sum strings [use ''.join(seq) instead]"));
+        return Err(type_error(
+            "sum() can't sum strings [use ''.join(seq) instead]",
+        ));
     }
     let mut acc = start;
     let mut i = 0;
     while i < items.len() {
         match (&acc, &items[i]) {
             (Value::Int(_) | Value::Bool(_), Value::Int(_) | Value::Bool(_)) => {
-                acc = Value::Int(acc.as_int().unwrap().checked_add(items[i].as_int().unwrap()).ok_or_else(overflow)?);
+                acc = Value::Int(
+                    acc.as_int()
+                        .unwrap()
+                        .checked_add(items[i].as_int().unwrap())
+                        .ok_or_else(overflow)?,
+                );
                 i += 1;
             }
             (Value::Int(_) | Value::Bool(_) | Value::Float(_), Value::Float(_))
@@ -661,7 +725,11 @@ fn min_max(it: &mut Interp, mut args: Args, is_max: bool) -> R<Value> {
     let default = take_kw(&mut args, "default");
     no_keywords(&args, fname)?;
     let items = match args.positional.len() {
-        0 => return Err(type_error(format!("{fname} expected at least 1 argument, got 0"))),
+        0 => {
+            return Err(type_error(format!(
+                "{fname} expected at least 1 argument, got 0"
+            )));
+        }
         1 => it.collect(&args.positional[0])?,
         _ => {
             if default.is_some() {
@@ -682,7 +750,11 @@ fn min_max(it: &mut Interp, mut args: Args, is_max: bool) -> R<Value> {
             None => true,
             Some((bk, _)) => {
                 let op = if is_max { CmpOp::Gt } else { CmpOp::Lt };
-                let want = if is_max { Ordering::Greater } else { Ordering::Less };
+                let want = if is_max {
+                    Ordering::Greater
+                } else {
+                    Ordering::Less
+                };
                 ops::partial_cmp(&k, bk, op)? == Some(want)
             }
         };
@@ -724,7 +796,10 @@ fn reversed(it: &mut Interp, v: &Value) -> R<Value> {
             ValueIter::seq(keys, "dict_reversekeyiterator")
         }
         other => {
-            return Err(type_error(format!("'{}' object is not reversible", other.type_name())));
+            return Err(type_error(format!(
+                "'{}' object is not reversible",
+                other.type_name()
+            )));
         }
     };
     Ok(Value::Iterator(Rc::new(RefCell::new(iter))))
@@ -825,7 +900,7 @@ pub(crate) fn call(it: &mut Interp, i: u32, mut args: Args) -> R<Value> {
             }
             out.push_str(&end);
             ops::check_str_len(out.len(), &it.limits)?;
-            it.host.print(&out);
+            it.host.print(&out, it.call_span.line);
             Ok(Value::None)
         }
         "len" => {
@@ -879,10 +954,12 @@ pub(crate) fn call(it: &mut Interp, i: u32, mut args: Args) -> R<Value> {
                 None => 0,
             };
             let inner = it.iter_of(a[0].as_ref().unwrap())?;
-            Ok(Value::Iterator(Rc::new(RefCell::new(ValueIter::Enumerate {
-                i: start,
-                inner: Box::new(inner),
-            }))))
+            Ok(Value::Iterator(Rc::new(RefCell::new(
+                ValueIter::Enumerate {
+                    i: start,
+                    inner: Box::new(inner),
+                },
+            ))))
         }
         "zip" => {
             take_kw(&mut args, "strict");
@@ -890,13 +967,12 @@ pub(crate) fn call(it: &mut Interp, i: u32, mut args: Args) -> R<Value> {
             let mut inner = Vec::with_capacity(args.positional.len());
             for (n, v) in args.positional.iter().enumerate() {
                 inner.push(it.iter_of(v).map_err(|_| {
-                    type_error(format!(
-                        "zip argument #{} must support iteration",
-                        n + 1
-                    ))
+                    type_error(format!("zip argument #{} must support iteration", n + 1))
                 })?);
             }
-            Ok(Value::Iterator(Rc::new(RefCell::new(ValueIter::Zip(inner)))))
+            Ok(Value::Iterator(Rc::new(RefCell::new(ValueIter::Zip(
+                inner,
+            )))))
         }
         "map" => {
             no_keywords(&args, "map")?;
@@ -909,7 +985,10 @@ pub(crate) fn call(it: &mut Interp, i: u32, mut args: Args) -> R<Value> {
             for v in p {
                 inner.push(it.iter_of(&v)?);
             }
-            Ok(Value::Iterator(Rc::new(RefCell::new(ValueIter::Map { f, inner }))))
+            Ok(Value::Iterator(Rc::new(RefCell::new(ValueIter::Map {
+                f,
+                inner,
+            }))))
         }
         "filter" => {
             no_keywords(&args, "filter")?;
@@ -970,7 +1049,9 @@ pub(crate) fn call(it: &mut Interp, i: u32, mut args: Args) -> R<Value> {
                     ]))
                 }
                 _ => match (a.as_f64(), b.as_f64()) {
-                    (Some(_), Some(0.0)) => Err(err(ExcKind::ZeroDivisionError, "division by zero")),
+                    (Some(_), Some(0.0)) => {
+                        Err(err(ExcKind::ZeroDivisionError, "division by zero"))
+                    }
                     (Some(x), Some(y)) => {
                         let (q, r) = ops::float_divmod(x, y);
                         Ok(Value::tuple(vec![Value::Float(q), Value::Float(r)]))
@@ -1026,7 +1107,9 @@ pub(crate) fn call(it: &mut Interp, i: u32, mut args: Args) -> R<Value> {
             }
         }
         "repr" => Ok(Value::Str(Rc::from(format::repr(&one(args, "repr")?)))),
-        "ascii" => Ok(Value::Str(Rc::from(crate::interp::ascii(&format::repr(&one(args, "ascii")?))))),
+        "ascii" => Ok(Value::Str(Rc::from(crate::interp::ascii(&format::repr(
+            &one(args, "ascii")?,
+        ))))),
         "iter" => {
             let v = one(args, "iter")?;
             if let Value::Iterator(_) = v {
@@ -1042,7 +1125,10 @@ pub(crate) fn call(it: &mut Interp, i: u32, mut args: Args) -> R<Value> {
                 return Err(type_error("next expected 1 or 2 arguments"));
             };
             let Value::Iterator(rc) = &v else {
-                return Err(type_error(format!("'{}' object is not an iterator", v.type_name())));
+                return Err(type_error(format!(
+                    "'{}' object is not an iterator",
+                    v.type_name()
+                )));
             };
             let mut inner = ValueIter::Shared(rc.clone());
             match it.next(&mut inner)? {
@@ -1062,13 +1148,20 @@ pub(crate) fn call(it: &mut Interp, i: u32, mut args: Args) -> R<Value> {
                     )));
                 }
             };
-            Ok(Value::Str(Rc::from(format_with(a[0].as_ref().unwrap(), &spec)?)))
+            Ok(Value::Str(Rc::from(format_with(
+                a[0].as_ref().unwrap(),
+                &spec,
+            )?)))
         }
         "callable" => {
             let v = one(args, "callable")?;
             Ok(Value::Bool(matches!(
                 v,
-                Value::Function(_) | Value::Builtin(_) | Value::Native(_) | Value::BoundMethod(_) | Value::Type(_)
+                Value::Function(_)
+                    | Value::Builtin(_)
+                    | Value::Native(_)
+                    | Value::BoundMethod(_)
+                    | Value::Type(_)
             )))
         }
         "hash" => {
@@ -1131,7 +1224,9 @@ mod tests {
 
     #[test]
     fn round_is_half_even() {
-        let r = |x: Value, n: Option<i64>| format::repr(&round(&x, n.map(Value::Int).as_ref()).ok().unwrap());
+        let r = |x: Value, n: Option<i64>| {
+            format::repr(&round(&x, n.map(Value::Int).as_ref()).ok().unwrap())
+        };
         assert_eq!(r(Value::Float(2.5), None), "2");
         assert_eq!(r(Value::Float(-0.5), None), "0");
         assert_eq!(r(Value::Float(2.675), Some(2)), "2.67");

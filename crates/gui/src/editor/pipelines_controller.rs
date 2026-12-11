@@ -2522,7 +2522,7 @@ impl PipelinesController {
                         manager.show_warning_titled(
                             "Script parameters",
                             &format!(
-                                "A param line of the script has a problem, so the step shows no settings for its params:\n{problem}"
+                                "A param of the script has a problem, so the step shows no settings for its params:\n{problem}"
                             ),
                         );
                     }
@@ -11669,7 +11669,7 @@ mod tests {
         panel.invoke_param_changed(
             0,
             "source".into(),
-            "param rounds = 10;\nparam start = 800.0;".into(),
+            "import evanalyzer as eva\nrounds = eva.param(10)\nstart = eva.param(800.0)".into(),
         );
         drain_ui_queue();
         assert_eq!(ui_param(&ui, 0, "values.rounds").value, "10");
@@ -11680,7 +11680,7 @@ mod tests {
         panel.invoke_param_changed(
             0,
             "source".into(),
-            "param verbose = true;\nparam rounds = 10;\nparam start = 800.0;".into(),
+            "import evanalyzer as eva\nverbose = eva.param(True)\nrounds = eva.param(10)\nstart = eva.param(800.0)".into(),
         );
         drain_ui_queue();
         assert_eq!(
@@ -11707,10 +11707,14 @@ mod tests {
     }
 
     #[test]
-    fn a_script_with_a_wrong_param_line_says_so() {
+    fn a_script_with_a_wrong_param_says_so() {
         let (ui, _ui_state, _controller) = selected(vec![step("Script")]);
         let panel = ui.global::<PipelinesPanelState>();
-        panel.invoke_param_changed(0, "source".into(), "param n = 1 + 1;".into());
+        panel.invoke_param_changed(
+            0,
+            "source".into(),
+            "import evanalyzer as eva\nn = eva.param(1 + 1)".into(),
+        );
         drain_ui_queue();
         assert_eq!(active_dialog(&ui), DialogType::Warning);
     }

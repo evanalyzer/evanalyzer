@@ -36,6 +36,95 @@ pub struct Reference {
     pub module: Rc<str>,
     pub member: Rc<str>,
     pub span: Span,
+    /// When the use is called: what the call passes, as far as it is
+    /// known without running the script.
+    pub call: Option<Box<CallSite>>,
+}
+
+/// A call of a module member, as written.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CallSite {
+    pub args: Vec<Lit>,
+    /// `(name, value, span of the name)`.
+    pub keywords: Vec<(Rc<str>, Lit, Span)>,
+    /// `*args` or `**kwargs`: the arguments aren't all known.
+    pub has_splat: bool,
+    /// `name = member(...)`: the name assigned.
+    pub target: Option<Rc<str>>,
+    /// Inside a function or lambda (not at the module's top level).
+    pub in_function: bool,
+    /// The whole call.
+    pub span: Span,
+}
+
+/// An argument's value when it is written as a literal.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Lit {
+    None,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Str(Rc<str>),
+    List(Vec<Lit>),
+    Tuple(Vec<Lit>),
+    /// Keys and values; `**x` entries make it [`Lit::Other`].
+    Dict(Vec<(Lit, Lit)>),
+    /// A plain variable name.
+    Name(Rc<str>),
+    /// Anything else (computed at run time).
+    Other,
+}
+
+impl Lit {
+    fn of(e: &Expr) -> Lit {
+        match &e.kind {
+            ExprKind::Const(c) => match c {
+                Const::None => Lit::None,
+                Const::Bool(b) => Lit::Bool(*b),
+                Const::Int(i) => Lit::Int(*i),
+                Const::Float(x) => Lit::Float(*x),
+                Const::Str(s) => Lit::Str(s.clone()),
+                Const::Ellipsis => Lit::Other,
+            },
+            ExprKind::UnaryOp {
+                op: UnaryOp::Neg,
+                operand,
+            } => match Lit::of(operand) {
+                Lit::Int(i) => i.checked_neg().map_or(Lit::Other, Lit::Int),
+                Lit::Float(x) => Lit::Float(-x),
+                _ => Lit::Other,
+            },
+            ExprKind::UnaryOp {
+                op: UnaryOp::Pos,
+                operand,
+            } => match Lit::of(operand) {
+                l @ (Lit::Int(_) | Lit::Float(_)) => l,
+                _ => Lit::Other,
+            },
+            ExprKind::List(items) => Lit::List(items.iter().map(Lit::of).collect()),
+            ExprKind::Tuple(items) => Lit::Tuple(items.iter().map(Lit::of).collect()),
+            ExprKind::Dict(items) => {
+                let mut out = Vec::with_capacity(items.len());
+                for (k, v) in items {
+                    let Some(k) = k else { return Lit::Other };
+                    out.push((Lit::of(k), Lit::of(v)));
+                }
+                Lit::Dict(out)
+            }
+            ExprKind::Name(n) => Lit::Name(n.id.clone()),
+            _ => Lit::Other,
+        }
+    }
+
+    /// Whether the value is fully known (no names, nothing computed).
+    pub fn is_known(&self) -> bool {
+        match self {
+            Lit::Name(_) | Lit::Other => false,
+            Lit::List(v) | Lit::Tuple(v) => v.iter().all(Lit::is_known),
+            Lit::Dict(v) => v.iter().all(|(k, v)| k.is_known() && v.is_known()),
+            _ => true,
+        }
+    }
 }
 
 /// What a global name statically is, when it is bound exactly once by an
@@ -57,6 +146,8 @@ struct Frame {
     cells: BTreeSet<u32>,
     free: Vec<(Rc<str>, Res)>,
     loop_depth: usize,
+    /// `try` blocks around the statement being resolved.
+    try_depth: usize,
 }
 
 impl Frame {
@@ -176,15 +267,18 @@ fn collect_bindings(stmts: &[Stmt], modules: &Modules, out: &mut Vec<(Rc<str>, A
                     }
                 }
             }
-            StmtKind::ImportFrom { module, names, star } => {
-                if *star
-                    && let Some(m) = modules.get(module) {
-                        for k in m.members.keys() {
-                            if !k.starts_with('_') {
-                                out.push((k.clone(), Alias::Member(module.clone(), k.clone())));
-                            }
+            StmtKind::ImportFrom {
+                module,
+                names,
+                star,
+            } => {
+                if *star && let Some(m) = modules.get(module) {
+                    for k in m.members.keys() {
+                        if !k.starts_with('_') {
+                            out.push((k.clone(), Alias::Member(module.clone(), k.clone())));
                         }
                     }
+                }
                 for a in names {
                     let bound = a.asname.as_ref().or(a.bind.as_ref()).unwrap();
                     let full = format!("{module}.{}", a.name);
@@ -306,8 +400,12 @@ impl Resolver<'_> {
         }
         let suggestion = closest(name, self.visible_names().iter().map(|s| s.as_str()));
         self.diags.push(
-            Diagnostic::new(DiagnosticKind::Name, span, format!("name '{name}' is not defined"))
-                .with_suggestion(suggestion),
+            Diagnostic::new(
+                DiagnosticKind::Name,
+                span,
+                format!("name '{name}' is not defined"),
+            )
+            .with_suggestion(suggestion),
         );
         Res::Unresolved
     }
@@ -319,7 +417,12 @@ impl Resolver<'_> {
             return Res::Local(s);
         }
         if f.is_module {
-            return Res::Global(*self.globals.get(name).expect("module bindings are collected"));
+            return Res::Global(
+                *self
+                    .globals
+                    .get(name)
+                    .expect("module bindings are collected"),
+            );
         }
         // Collected with the function's locals; a binding missed there is
         // a local of its own.
@@ -339,9 +442,23 @@ impl Resolver<'_> {
         match &mut s.kind {
             StmtKind::Expr(e) => self.expr(e),
             StmtKind::Assign { targets, value } => {
+                let refs_before = self.refs.len();
                 self.expr(value);
-                for t in targets {
+                for t in targets.iter_mut() {
                     self.target(t);
+                }
+                if let [t] = &targets[..]
+                    && let ExprKind::Name(n) = &t.kind
+                {
+                    let (id, res) = (n.id.clone(), n.res);
+                    if let Some(r) = self.refs[refs_before..]
+                        .iter_mut()
+                        .rev()
+                        .find(|r| r.call.as_ref().is_some_and(|c| c.span == value.span))
+                    {
+                        r.call.as_mut().unwrap().target = Some(id.clone());
+                    }
+                    self.mark_take(&id, res, value);
                 }
             }
             StmtKind::AugAssign { target, value, .. } => {
@@ -367,8 +484,16 @@ impl Resolver<'_> {
             StmtKind::Pass => {}
             StmtKind::Break | StmtKind::Continue => {
                 if self.top().loop_depth == 0 {
-                    let what = if matches!(s.kind, StmtKind::Break) { "break" } else { "continue" };
-                    self.error(DiagnosticKind::Syntax, span, format!("'{what}' outside loop"));
+                    let what = if matches!(s.kind, StmtKind::Break) {
+                        "break"
+                    } else {
+                        "continue"
+                    };
+                    self.error(
+                        DiagnosticKind::Syntax,
+                        span,
+                        format!("'{what}' outside loop"),
+                    );
                 }
             }
             StmtKind::Return(v) => {
@@ -408,24 +533,34 @@ impl Resolver<'_> {
                     n.res = self.store(&id);
                 }
             }
-            StmtKind::ImportFrom { module, names, star } => {
+            StmtKind::ImportFrom {
+                module,
+                names,
+                star,
+            } => {
                 let module = module.clone();
                 let known = self.modules.get(&module).cloned();
                 if known.is_none() && !self.modules.exists(&module) {
                     self.unknown_module(&module, span);
                 }
                 if *star && !self.top().is_module {
-                    self.error(DiagnosticKind::Syntax, span, "import * only allowed at module level");
+                    self.error(
+                        DiagnosticKind::Syntax,
+                        span,
+                        "import * only allowed at module level",
+                    );
                 }
                 for a in names.iter_mut() {
                     let full = format!("{module}.{}", a.name);
                     let is_sub = self.modules.get(&full).is_some();
                     if !is_sub && (known.is_some() || self.modules.exists(&module)) {
-                        let has = known.as_ref().is_some_and(|m| m.members.contains_key(&a.name));
+                        let has = known
+                            .as_ref()
+                            .is_some_and(|m| m.members.contains_key(&a.name));
                         if !has {
-                            let suggestion = known.as_ref().and_then(|m| {
-                                closest(&a.name, m.members.keys().map(|k| &**k))
-                            });
+                            let suggestion = known
+                                .as_ref()
+                                .and_then(|m| closest(&a.name, m.members.keys().map(|k| &**k)));
                             self.diags.push(
                                 Diagnostic::new(
                                     DiagnosticKind::Name,
@@ -439,6 +574,7 @@ impl Resolver<'_> {
                                 module: module.clone(),
                                 member: a.name.clone(),
                                 span: a.span,
+                                call: None,
                             });
                         }
                     }
@@ -478,7 +614,9 @@ impl Resolver<'_> {
                 orelse,
                 finalbody,
             } => {
+                self.top().try_depth += 1;
                 self.block(body);
+                self.top().try_depth -= 1;
                 for h in handlers.iter_mut() {
                     if let Some(k) = &mut h.kind {
                         self.expr(k);
@@ -526,7 +664,8 @@ impl Resolver<'_> {
 
     fn check_dunder(&mut self, name: &str, span: Span) {
         if name.starts_with("__") && name.ends_with("__") && name.len() > 4 && name != "__name__" {
-            self.diags.push(Diagnostic::unsupported(span, &format!("the name '{name}'")));
+            self.diags
+                .push(Diagnostic::unsupported(span, &format!("the name '{name}'")));
         }
     }
 
@@ -672,6 +811,117 @@ impl Resolver<'_> {
         }
     }
 
+    /// Records what a call of a module member passes.
+    fn record_call(&mut self, func: &Expr, args: &[Arg], span: Span) {
+        let site = || {
+            Box::new(CallSite {
+                args: args
+                    .iter()
+                    .filter_map(|a| match a {
+                        Arg::Pos(x) => Some(Lit::of(x)),
+                        _ => None,
+                    })
+                    .collect(),
+                keywords: args
+                    .iter()
+                    .filter_map(|a| match a {
+                        Arg::Kw(k, x, s) => Some((k.clone(), Lit::of(x), *s)),
+                        _ => None,
+                    })
+                    .collect(),
+                has_splat: args
+                    .iter()
+                    .any(|a| matches!(a, Arg::Star(_) | Arg::StarStar(_))),
+                target: None,
+                in_function: self.frames.len() > 1,
+                span,
+            })
+        };
+        match &func.kind {
+            ExprKind::Attribute { .. } => {
+                // The attribute's reference was just recorded.
+                if let Some(r) = self.refs.last_mut()
+                    && r.span == func.span
+                    && r.call.is_none()
+                {
+                    r.call = Some(site());
+                }
+            }
+            ExprKind::Name(n) => {
+                if let (Res::Global(_), Some(Alias::Member(m, k))) =
+                    (n.res, self.aliases.get(&n.id))
+                {
+                    let (module, member) = (m.clone(), k.clone());
+                    self.refs.push(Reference {
+                        module,
+                        member,
+                        span: func.span,
+                        call: Some(site()),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `x = f(..., x, ...)`: marks the argument `x` as its last use, so the
+    /// value moves into the call instead of being shared (R19). Only when
+    /// nothing else can see the name until the assignment rebinds it: the
+    /// only use in the value, no `try` around it (a caught error would see
+    /// the name unbound), and for a global only at the top level, called on
+    /// a module member with no other call in the arguments.
+    fn mark_take(&mut self, id: &Rc<str>, res: Res, value: &mut Expr) {
+        let ExprKind::Call { func, args } = &mut value.kind else {
+            return;
+        };
+        let frame = self.frames.last().unwrap();
+        if frame.try_depth > 0 {
+            return;
+        }
+        // Only a native function: a script function could look at the
+        // name (a global, or a local shown by the debugger) meanwhile.
+        match res {
+            Res::Local(_) => {}
+            Res::Global(_) if frame.is_module => {}
+            _ => return,
+        }
+        if self.static_function(func).is_none() {
+            return;
+        }
+        let mut uses = Uses {
+            id,
+            names: 0,
+            calls: 0,
+            opaque: false,
+        };
+        uses.expr(func);
+        let mut arg_at = None;
+        for (i, a) in args.iter().enumerate() {
+            match a {
+                Arg::Pos(x) | Arg::Kw(_, x, _) => {
+                    if let ExprKind::Name(n) = &x.kind
+                        && n.id == *id
+                    {
+                        arg_at = Some(i);
+                    }
+                    uses.expr(x);
+                }
+                Arg::Star(x) | Arg::StarStar(x) => uses.expr(x),
+            }
+        }
+        let global = matches!(res, Res::Global(_));
+        if uses.names != 1 || uses.opaque || (global && uses.calls > 0) {
+            return;
+        }
+        let Some(i) = arg_at else { return };
+        if let Arg::Pos(x) | Arg::Kw(_, x, _) = &mut args[i]
+            && let ExprKind::Name(n) = &mut x.kind
+            && n.res == res
+        {
+            n.take = true;
+        }
+    }
+
     /// The native function a call target statically is.
     fn static_function(&self, e: &Expr) -> Option<(Rc<str>, Signature)> {
         let (module, member) = match &e.kind {
@@ -690,7 +940,9 @@ impl Resolver<'_> {
     }
 
     fn check_call(&mut self, fname: &str, sig: &Signature, args: &[Arg], span: Span) {
-        let splat = args.iter().any(|a| matches!(a, Arg::Star(_) | Arg::StarStar(_)));
+        let splat = args
+            .iter()
+            .any(|a| matches!(a, Arg::Star(_) | Arg::StarStar(_)));
         let n_pos = args.iter().filter(|a| matches!(a, Arg::Pos(_))).count();
         let normal: Vec<&Rc<str>> = sig
             .params
@@ -713,10 +965,9 @@ impl Resolver<'_> {
         let mut given: Vec<Rc<str>> = normal.iter().take(n_pos).map(|n| (*n).clone()).collect();
         for a in args {
             let Arg::Kw(k, _, kspan) = a else { continue };
-            let param = sig
-                .params
-                .iter()
-                .find(|p| p.name == *k && matches!(p.kind, ParamKind::Normal | ParamKind::KeywordOnly));
+            let param = sig.params.iter().find(|p| {
+                p.name == *k && matches!(p.kind, ParamKind::Normal | ParamKind::KeywordOnly)
+            });
             match param {
                 Some(_) if given.contains(k) => self.error(
                     DiagnosticKind::Call,
@@ -789,12 +1040,15 @@ impl Resolver<'_> {
                     let module = self.modules.get(&m).cloned();
                     let full = format!("{m}.{attr}");
                     let sub = self.modules.get(&full).is_some();
-                    let has = module.as_ref().is_some_and(|d| d.members.contains_key(&**attr));
+                    let has = module
+                        .as_ref()
+                        .is_some_and(|d| d.members.contains_key(&**attr));
                     if has {
                         self.refs.push(Reference {
                             module: m.clone(),
                             member: attr.clone(),
                             span,
+                            call: None,
                         });
                     } else if !sub {
                         let suggestion = module
@@ -824,12 +1078,15 @@ impl Resolver<'_> {
                 self.expr(func);
                 for a in args.iter_mut() {
                     match a {
-                        Arg::Pos(x) | Arg::Star(x) | Arg::Kw(_, x, _) | Arg::StarStar(x) => self.expr(x),
+                        Arg::Pos(x) | Arg::Star(x) | Arg::Kw(_, x, _) | Arg::StarStar(x) => {
+                            self.expr(x)
+                        }
                     }
                 }
                 if let Some((fname, sig)) = self.static_function(func) {
                     self.check_call(&fname, &sig, args, span);
                 }
+                self.record_call(func, args, span);
             }
             ExprKind::BinOp { left, right, .. } => {
                 self.expr(left);
@@ -880,13 +1137,107 @@ impl Resolver<'_> {
     }
 }
 
+// ------------------------------------------------------------ last use
+
+/// Counts the uses of a name and the calls in an expression (for
+/// [`Resolver::mark_take`]); nested scopes make it opaque.
+struct Uses<'a> {
+    id: &'a str,
+    names: usize,
+    calls: usize,
+    opaque: bool,
+}
+
+impl Uses<'_> {
+    fn expr(&mut self, e: &Expr) {
+        match &e.kind {
+            ExprKind::Const(_) => {}
+            ExprKind::Name(n) => {
+                if &*n.id == self.id {
+                    self.names += 1;
+                }
+            }
+            ExprKind::FString(parts) => self.fparts(parts),
+            ExprKind::List(items) | ExprKind::Tuple(items) | ExprKind::Set(items) => {
+                items.iter().for_each(|i| self.expr(i));
+            }
+            ExprKind::Dict(items) => {
+                for (k, v) in items {
+                    if let Some(k) = k {
+                        self.expr(k);
+                    }
+                    self.expr(v);
+                }
+            }
+            ExprKind::Starred(x)
+            | ExprKind::Attribute { value: x, .. }
+            | ExprKind::UnaryOp { operand: x, .. } => self.expr(x),
+            ExprKind::Subscript { value, index } => {
+                self.expr(value);
+                self.expr(index);
+            }
+            ExprKind::Slice { lower, upper, step } => {
+                [lower, upper, step]
+                    .into_iter()
+                    .flatten()
+                    .for_each(|p| self.expr(p));
+            }
+            ExprKind::Call { func, args } => {
+                self.calls += 1;
+                self.expr(func);
+                for a in args {
+                    match a {
+                        Arg::Pos(x) | Arg::Star(x) | Arg::Kw(_, x, _) | Arg::StarStar(x) => {
+                            self.expr(x)
+                        }
+                    }
+                }
+            }
+            ExprKind::BinOp { left, right, .. } => {
+                // An operator on a script object may run its own code.
+                self.calls += 1;
+                self.expr(left);
+                self.expr(right);
+            }
+            ExprKind::BoolOp { values, .. } => values.iter().for_each(|v| self.expr(v)),
+            ExprKind::Compare { left, ops } => {
+                self.calls += 1;
+                self.expr(left);
+                ops.iter().for_each(|(_, r)| self.expr(r));
+            }
+            ExprKind::IfExp { test, body, orelse } => {
+                self.expr(test);
+                self.expr(body);
+                self.expr(orelse);
+            }
+            ExprKind::Lambda(_)
+            | ExprKind::ListComp { .. }
+            | ExprKind::SetComp { .. }
+            | ExprKind::DictComp { .. }
+            | ExprKind::GenExp { .. } => self.opaque = true,
+        }
+    }
+
+    fn fparts(&mut self, parts: &[FStrPart]) {
+        for p in parts {
+            if let FStrPart::Field { expr, spec, .. } = p {
+                self.expr(expr);
+                if let Some(s) = spec {
+                    self.fparts(s);
+                }
+            }
+        }
+    }
+}
+
 // ------------------------------------------------------------ cell fix-up
 
 fn fix_name(n: &mut Name, cells: &BTreeSet<u32>) {
     if let Res::Local(s) = n.res
-        && cells.contains(&s) {
-            n.res = Res::Cell(s);
-        }
+        && cells.contains(&s)
+    {
+        n.res = Res::Cell(s);
+    }
 }
 
 fn fix_cells_stmt(s: &mut Stmt, cells: &BTreeSet<u32>) {
@@ -989,7 +1340,12 @@ fn fix_cells_stmt(s: &mut Stmt, cells: &BTreeSet<u32>) {
             fix_name(name, cells);
             // Only the defaults run in this frame.
             let def = Rc::get_mut(def).expect("a fresh function definition");
-            for p in def.params.args.iter_mut().chain(def.params.kwonly.iter_mut()) {
+            for p in def
+                .params
+                .args
+                .iter_mut()
+                .chain(def.params.kwonly.iter_mut())
+            {
                 if let Some(d) = &mut p.default {
                     fix_cells_expr(d, cells);
                 }
@@ -1032,7 +1388,9 @@ fn fix_cells_expr(e: &mut Expr, cells: &BTreeSet<u32>) {
             fix_cells_expr(func, cells);
             for a in args {
                 match a {
-                    Arg::Pos(x) | Arg::Star(x) | Arg::Kw(_, x, _) | Arg::StarStar(x) => fix_cells_expr(x, cells),
+                    Arg::Pos(x) | Arg::Star(x) | Arg::Kw(_, x, _) | Arg::StarStar(x) => {
+                        fix_cells_expr(x, cells)
+                    }
                 }
             }
         }
@@ -1059,13 +1417,20 @@ fn fix_cells_expr(e: &mut Expr, cells: &BTreeSet<u32>) {
         }
         ExprKind::Lambda(def) => {
             let def = Rc::get_mut(def).expect("a fresh lambda");
-            for p in def.params.args.iter_mut().chain(def.params.kwonly.iter_mut()) {
+            for p in def
+                .params
+                .args
+                .iter_mut()
+                .chain(def.params.kwonly.iter_mut())
+            {
                 if let Some(d) = &mut p.default {
                     fix_cells_expr(d, cells);
                 }
             }
         }
-        ExprKind::ListComp { elt, gens } | ExprKind::SetComp { elt, gens } | ExprKind::GenExp { elt, gens } => {
+        ExprKind::ListComp { elt, gens }
+        | ExprKind::SetComp { elt, gens }
+        | ExprKind::GenExp { elt, gens } => {
             fix_cells_expr(elt, cells);
             fix_cells_gens(gens, cells);
         }

@@ -36,14 +36,15 @@ mod resolve;
 mod span;
 mod value;
 
-pub use ast::BinOp;
+pub use ast::{BinOp, CmpOp};
 pub use diagnostic::{Diagnostic, DiagnosticKind};
 pub use host::{
-    Args, CallCtx, DebugAction, Doc, Host, Limits, Member, ModuleDef, Modules, NativeError, NativeFn,
-    NativeFunction, NativeObject, ParamKind, ParamSpec, Pause, PauseReason, RunOptions, Signature,
+    Args, CallCtx, DebugAction, Doc, Host, Limits, Member, ModuleDef, Modules, NativeError,
+    NativeFn, NativeFunction, NativeObject, ParamKind, ParamSpec, Pause, PauseReason, RunOptions,
+    Signature,
 };
 pub use interp::{FatalKind, ScriptError, ScriptErrorKind};
-pub use resolve::Reference;
+pub use resolve::{CallSite, Lit, Reference};
 pub use span::Span;
 pub use value::{Dict, ExcKind, Key, Set, Ty, Value};
 
@@ -65,7 +66,12 @@ impl Program {
     }
 
     /// Runs the script. `modules` must be the ones it was compiled with.
-    pub fn run(&self, host: &mut dyn Host, modules: &Modules, options: &RunOptions) -> Result<(), ScriptError> {
+    pub fn run(
+        &self,
+        host: &mut dyn Host,
+        modules: &Modules,
+        options: &RunOptions,
+    ) -> Result<(), ScriptError> {
         interp::run(&self.code, host, modules, options)
     }
 }

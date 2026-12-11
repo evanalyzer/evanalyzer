@@ -1,6 +1,16 @@
+//! # Tests: format
+//!
 //! Tests of repr/str and format specs against CPython's output.
+//!
+//! **Author:** Joachim Danmayr
+//! **Date:** 2026-12-11
+//!
+//! ## License
+//! Copyright 2026 Joachim Danmayr.
+//! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
-use super::*;
+use crate::format::*;
+use crate::value::Value;
 use std::rc::Rc;
 
 fn f(v: f64, spec: &str) -> String {
@@ -32,13 +42,20 @@ fn float_repr_is_shortest_round_trip() {
 
 #[test]
 fn repr_of_containers() {
-    let l = Value::list(vec![Value::Int(1), Value::str("a'b"), Value::None, Value::Bool(true)]);
+    let l = Value::list(vec![
+        Value::Int(1),
+        Value::str("a'b"),
+        Value::None,
+        Value::Bool(true),
+    ]);
     assert_eq!(repr(&l), "[1, \"a'b\", None, True]");
     assert_eq!(repr(&Value::tuple(vec![Value::Int(1)])), "(1,)");
     assert_eq!(repr(&Value::tuple(vec![])), "()");
     assert_eq!(str_repr("tab\t\u{1}é\\"), "'tab\\t\\x01é\\\\'");
     // A list holding itself prints [...].
-    let Value::List(inner) = &l else { unreachable!() };
+    let Value::List(inner) = &l else {
+        unreachable!()
+    };
     inner.borrow_mut().push(l.clone());
     assert!(repr(&l).ends_with("True, [...]]"));
     inner.borrow_mut().clear();
@@ -81,15 +98,40 @@ fn int_specs_match_cpython() {
 
 #[test]
 fn bad_specs_are_errors() {
-    assert!(format_value(&Value::Float(1.5), "d").unwrap_err().contains("Unknown format code 'd'"));
-    assert!(format_value(&Value::None, ".2f").unwrap_err().contains("NoneType.__format__"));
-    assert!(format_value(&Value::str("s"), "+").unwrap_err().contains("Sign not allowed"));
+    assert!(
+        format_value(&Value::Float(1.5), "d")
+            .unwrap_err()
+            .contains("Unknown format code 'd'")
+    );
+    assert!(
+        format_value(&Value::None, ".2f")
+            .unwrap_err()
+            .contains("NoneType.__format__")
+    );
+    assert!(
+        format_value(&Value::str("s"), "+")
+            .unwrap_err()
+            .contains("Sign not allowed")
+    );
 }
 
 #[test]
 fn percent_formatting() {
     let args = Value::tuple(vec![Value::str("Ann"), Value::Int(30), Value::Float(99.5)]);
-    assert_eq!(percent_format("%s is %d, %.2f%%", &args).unwrap(), "Ann is 30, 99.50%");
-    assert_eq!(percent_format("%5s|%-5s|", &Value::tuple(vec![Value::str("a"), Value::str("b")])).unwrap(), "    a|b    |");
-    assert_eq!(percent_format("%s %s", &Value::str("x")).unwrap_err().1, "not enough arguments for format string");
+    assert_eq!(
+        percent_format("%s is %d, %.2f%%", &args).unwrap(),
+        "Ann is 30, 99.50%"
+    );
+    assert_eq!(
+        percent_format(
+            "%5s|%-5s|",
+            &Value::tuple(vec![Value::str("a"), Value::str("b")])
+        )
+        .unwrap(),
+        "    a|b    |"
+    );
+    assert_eq!(
+        percent_format("%s %s", &Value::str("x")).unwrap_err().1,
+        "not enough arguments for format string"
+    );
 }

@@ -1,6 +1,16 @@
+//! # Tests: parser
+//!
 //! Tests of the parser: precedence, statements and refused constructs.
+//!
+//! **Author:** Joachim Danmayr
+//! **Date:** 2026-12-11
+//!
+//! ## License
+//! Copyright 2026 Joachim Danmayr.
+//! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
-use super::*;
+use crate::ast::*;
+use crate::parser::*;
 
 fn parse(src: &str) -> Vec<Stmt> {
     parse_module(src).unwrap_or_else(|d| panic!("{d}"))
@@ -20,13 +30,33 @@ fn expr(src: &str) -> Expr {
 #[test]
 fn precedence_follows_python() {
     // -2 ** 2 is -(2 ** 2); 1 + 2 * 3 multiplies first.
-    let ExprKind::UnaryOp { op: UnaryOp::Neg, operand } = expr("-2 ** 2").kind else { panic!() };
-    assert!(matches!(operand.kind, ExprKind::BinOp { op: BinOp::Pow, .. }));
-    let ExprKind::BinOp { op: BinOp::Add, right, .. } = expr("1 + 2 * 3").kind else { panic!() };
+    let ExprKind::UnaryOp {
+        op: UnaryOp::Neg,
+        operand,
+    } = expr("-2 ** 2").kind
+    else {
+        panic!()
+    };
+    assert!(matches!(
+        operand.kind,
+        ExprKind::BinOp { op: BinOp::Pow, .. }
+    ));
+    let ExprKind::BinOp {
+        op: BinOp::Add,
+        right,
+        ..
+    } = expr("1 + 2 * 3").kind
+    else {
+        panic!()
+    };
     assert!(matches!(right.kind, ExprKind::BinOp { op: BinOp::Mul, .. }));
-    let ExprKind::BoolOp { and: false, values } = expr("a or b and not c").kind else { panic!() };
+    let ExprKind::BoolOp { and: false, values } = expr("a or b and not c").kind else {
+        panic!()
+    };
     assert!(matches!(values[1].kind, ExprKind::BoolOp { and: true, .. }));
-    let ExprKind::Compare { ops, .. } = expr("a < b <= c is not d not in e").kind else { panic!() };
+    let ExprKind::Compare { ops, .. } = expr("a < b <= c is not d not in e").kind else {
+        panic!()
+    };
     let ops: Vec<CmpOp> = ops.iter().map(|o| o.0).collect();
     assert_eq!(ops, [CmpOp::Lt, CmpOp::LtE, CmpOp::IsNot, CmpOp::NotIn]);
 }
@@ -39,7 +69,9 @@ fn statements_parse() {
          def f(a, b=1, *args, k, **kw) -> int:\n    return a\nx: int = 3\ndel x[0], y\nwith open() as f:\n    pass\n",
     );
     assert_eq!(body.len(), 8);
-    let StmtKind::FunctionDef { def, .. } = &body[4].kind else { panic!() };
+    let StmtKind::FunctionDef { def, .. } = &body[4].kind else {
+        panic!()
+    };
     assert_eq!(def.params.args.len(), 2);
     assert!(def.params.vararg.is_some() && def.params.kwarg.is_some());
     assert_eq!(def.params.kwonly.len(), 1);
@@ -53,15 +85,24 @@ fn unsupported_constructs_are_refused_with_their_place() {
         ("async def f():\n    pass", "'async'"),
         ("def f():\n    global x", "'global'"),
         ("def f():\n    yield 1", "'yield'"),
-        ("match x:\n    case 1:\n        pass", "the 'match' statement"),
+        (
+            "match x:\n    case 1:\n        pass",
+            "the 'match' statement",
+        ),
         ("x = (y := 1)", "the walrus operator"),
         ("from . import x", "a relative import"),
-        ("def f(a, /):\n    pass", "a positional-only parameter marker"),
+        (
+            "def f(a, /):\n    pass",
+            "a positional-only parameter marker",
+        ),
         ("x = a @ b", "the '@' operator"),
         ("x.__class__", "__class__"),
     ] {
         let e = error(src);
-        assert!(e.contains(what) && e.contains("not supported internally"), "{src:?}: {e}");
+        assert!(
+            e.contains(what) && e.contains("not supported internally"),
+            "{src:?}: {e}"
+        );
     }
 }
 
@@ -74,14 +115,26 @@ fn match_as_a_name_still_works() {
 fn syntax_errors_name_the_place() {
     assert_eq!(error("x = (1, 2"), error("x = (1, 2"));
     assert!(error("if x\n    pass").starts_with("line 1"));
-    assert!(error("1 = x").contains("cannot assign"), "{}", error("1 = x"));
-    assert!(error("f(x=1, 2)").contains("positional argument follows keyword argument"), "{}", error("f(x=1, 2)"));
+    assert!(
+        error("1 = x").contains("cannot assign"),
+        "{}",
+        error("1 = x")
+    );
+    assert!(
+        error("f(x=1, 2)").contains("positional argument follows keyword argument"),
+        "{}",
+        error("f(x=1, 2)")
+    );
 }
 
 #[test]
 fn fstring_fields_are_parsed_in_place() {
-    let ExprKind::FString(parts) = expr("f'{a + b:>{w}}'").kind else { panic!() };
-    let FStrPart::Field { expr, spec, .. } = &parts[0] else { panic!() };
+    let ExprKind::FString(parts) = expr("f'{a + b:>{w}}'").kind else {
+        panic!()
+    };
+    let FStrPart::Field { expr, spec, .. } = &parts[0] else {
+        panic!()
+    };
     assert!(matches!(expr.kind, ExprKind::BinOp { op: BinOp::Add, .. }));
     assert_eq!(expr.span.col, 4);
     assert_eq!(spec.as_ref().unwrap().len(), 2);
@@ -91,14 +144,20 @@ fn fstring_fields_are_parsed_in_place() {
 
 #[test]
 fn implicit_concatenation_joins_strings() {
-    let ExprKind::Const(Const::Str(s)) = expr("'a' 'b' \"c\"").kind else { panic!() };
+    let ExprKind::Const(Const::Str(s)) = expr("'a' 'b' \"c\"").kind else {
+        panic!()
+    };
     assert_eq!(&*s, "abc");
 }
 
 #[test]
 fn deep_nesting_is_an_error_not_a_stack_overflow() {
     let deep = format!("x = {}1{}", "(".repeat(500), ")".repeat(500));
-    assert!(error(&deep).contains("too deeply nested"), "{}", error(&deep));
+    assert!(
+        error(&deep).contains("too deeply nested"),
+        "{}",
+        error(&deep)
+    );
     assert!(error(&format!("x = {}1", "-".repeat(500))).contains("too deeply nested"));
     assert!(error(&format!("x = {}1", "not ".repeat(500))).contains("too deeply nested"));
     let mut blocks = String::new();
@@ -108,7 +167,3 @@ fn deep_nesting_is_an_error_not_a_stack_overflow() {
     blocks.push_str(&format!("{}pass\n", " ".repeat(60)));
     assert!(error(&blocks).contains("too deeply nested"));
 }
-
-
-
-

@@ -1,6 +1,15 @@
+//! # Tests: lexer
+//!
 //! Tests of the lexer: tokens, indentation, numbers, strings, f-strings.
+//!
+//! **Author:** Joachim Danmayr
+//! **Date:** 2026-12-11
+//!
+//! ## License
+//! Copyright 2026 Joachim Danmayr.
+//! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
-use super::*;
+use crate::lexer::*;
 
 fn toks(src: &str) -> Vec<Tok> {
     tokenize(src).unwrap().into_iter().map(|t| t.tok).collect()
@@ -40,7 +49,11 @@ fn brackets_and_backslashes_join_lines() {
 
 #[test]
 fn inconsistent_dedent_is_an_error() {
-    assert!(error("if x:\n    y\n  z\n").contains("unindent does not match"), "{}", error("if x:\n    y\n  z\n"));
+    assert!(
+        error("if x:\n    y\n  z\n").contains("unindent does not match"),
+        "{}",
+        error("if x:\n    y\n  z\n")
+    );
 }
 
 #[test]
@@ -61,16 +74,26 @@ fn numbers_follow_python() {
             Tok::Eof,
         ]
     );
-    assert!(error("x = 012").contains("leading zeros"), "{}", error("x = 012"));
+    assert!(
+        error("x = 012").contains("leading zeros"),
+        "{}",
+        error("x = 012")
+    );
     assert!(error("x = 1j").contains("not supported internally"));
-    assert!(error("x = 99999999999999999999").contains("too large"), "{}", error("x = 99999999999999999999"));
+    assert!(
+        error("x = 99999999999999999999").contains("too large"),
+        "{}",
+        error("x = 99999999999999999999")
+    );
 }
 
 #[test]
 fn strings_decode_escapes() {
     assert_eq!(
-        toks(r#"'a\tb' "q\"" r'\n' '\x41\u00e9' """multi
-line""""#)[..5],
+        toks(
+            r#"'a\tb' "q\"" r'\n' '\x41\u00e9' """multi
+line""""#
+        )[..5],
         [
             Tok::Str("a\tb".into()),
             Tok::Str("q\"".into()),
@@ -80,13 +103,19 @@ line""""#)[..5],
         ]
     );
     assert!(error("b'x'").contains("not supported internally"));
-    assert!(error("'open").contains("unterminated"), "{}", error("'open"));
+    assert!(
+        error("'open").contains("unterminated"),
+        "{}",
+        error("'open")
+    );
 }
 
 #[test]
 fn fstrings_split_into_fields() {
     let t = toks("f'a{x!r:>{w}}b{{c}}{y=}'");
-    let Tok::FStr(parts) = &t[0] else { panic!("{t:?}") };
+    let Tok::FStr(parts) = &t[0] else {
+        panic!("{t:?}")
+    };
     assert_eq!(parts[0], FPart::Literal("a".into()));
     let FPart::Expr(e) = &parts[1] else { panic!() };
     assert_eq!((e.source.as_str(), e.conversion), ("x", Some('r')));

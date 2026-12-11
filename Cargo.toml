@@ -17,6 +17,7 @@ publish = false
 [workspace.dependencies]
 evanalyzer_core = { path = "crates/core" }
 evanalyzer_cfg = { path = "crates/cfg" }
+evanalyzer_script = { path = "crates/script" }
 evanalyzer_nn = { path = "crates/nn" }
 evanalyzer_app = { path = "crates/app" }
 evanalyzer_gui    = { path = "crates/gui" }
@@ -79,7 +80,6 @@ sha-crypt = "0.6.0"
 bcrypt = "0.19.3"
 argon2 = "0.6.0"
 yescrypt = { version = "0.1.0", default-features = false, features = ["password-hash"] }
-rhai = "1.27.0"
 libc = "0.2.191"
 
 

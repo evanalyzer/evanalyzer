@@ -16,6 +16,11 @@
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
 pub(crate) mod counting_allocator;
+mod script_bridge;
+mod script_executor;
+mod script_image_math;
+mod script_module;
+mod script_params;
 mod spot_pipeline;
 mod subtract_reference_channel;
 mod tile_ram;

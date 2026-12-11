@@ -5,11 +5,11 @@
 //! scale `a` of a structure channel `T` in a spot channel `S` (least
 //! squares: `a = <S, T> / <T, T>`):
 //!
-//! ```rhai
-//! let a = Sf.dot(T) / T.dot(T);
-//! let v = dot(Sf, T);                          // the same as Sf.dot(T)
-//! let v = Sf.dot(T, #{ margin: 4 });           // without a 4 px border
-//! let v = Sf.dot(T, #{ margin: 4, mask: M });  // only where M > 0
+//! ```python
+//! a = Sf.dot(T) / T.dot(T)
+//! v = eva.dot(Sf, T)                   # the same as Sf.dot(T)
+//! v = Sf.dot(T, margin=4)              # without a 4 px border
+//! v = Sf.dot(T, margin=4, mask=M)      # only where M > 0
 //! ```
 //!
 //! Options:
@@ -31,58 +31,7 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
-use crate::algos::script::script_bridge::ScriptImage;
 use crate::image::ImageContainer;
-use rhai::{Engine, EvalAltResult, Map};
-
-/// The options `dot` takes.
-const OPTIONS: [&str; 2] = ["margin", "mask"];
-
-/// Registers `dot(a, b)` and `dot(a, b, options)` - also as methods
-/// (`a.dot(b)`).
-pub(crate) fn register(engine: &mut Engine) {
-    engine
-        .register_fn("dot", |a: &mut ScriptImage, b: ScriptImage| {
-            dot_script(a, &b, &Map::new())
-        })
-        .register_fn(
-            "dot",
-            |a: &mut ScriptImage, b: ScriptImage, options: Map| dot_script(a, &b, &options),
-        );
-}
-
-fn dot_script(a: &ScriptImage, b: &ScriptImage, options: &Map) -> Result<f64, Box<EvalAltResult>> {
-    let mut margin = 0usize;
-    let mut mask: Option<ScriptImage> = None;
-    for (key, value) in options {
-        match key.as_str() {
-            "margin" => {
-                let m = value
-                    .as_int()
-                    .map_err(|_| "dot: option `margin` must be a whole number".to_string())?;
-                margin = usize::try_from(m)
-                    .map_err(|_| format!("dot: option `margin` must not be negative, got {m}"))?;
-            }
-            "mask" => {
-                mask = Some(
-                    value
-                        .clone()
-                        .try_cast::<ScriptImage>()
-                        .ok_or("dot: option `mask` must be an image")?,
-                );
-            }
-            other => {
-                return Err(format!(
-                    "dot: unknown option `{other}`; available: {}",
-                    OPTIONS.join(", ")
-                )
-                .into());
-            }
-        }
-    }
-    dot(&a.0, &b.0, margin, mask.as_ref().map(|m| m.0.as_ref()))
-        .map_err(|e| format!("dot: {e}").into())
-}
 
 /// The mask's values, one per pixel.
 #[derive(Clone, Copy)]
@@ -259,8 +208,6 @@ mod tests {
     use crate::ImageDimensionality;
     use crate::image::ManagedImage;
     use crate::image::{Image, ImageSize};
-    use rhai::Scope;
-    use std::sync::Arc;
 
     /// A grey image `width` x `height` (of all planes) of `depth` planes.
     fn gray(width: usize, height: usize, depth: u32, values: Vec<f32>) -> ImageContainer {
@@ -405,34 +352,5 @@ mod tests {
             ((got - expected) / expected).abs() < 1e-12,
             "{got} vs {expected}"
         );
-    }
-
-    #[test]
-    fn a_script_calls_it_as_a_function_and_as_a_method() {
-        let engine = crate::algos::script::script_executor::new_engine();
-        let mut scope = Scope::new();
-        scope.push("Sf", ScriptImage(Arc::new(a())));
-        scope.push("Ta", ScriptImage(Arc::new(b())));
-        scope.push(
-            "M",
-            ScriptImage(Arc::new(gray(4, 1, 1, vec![0.0, 1.0, 1.0, 0.0]))),
-        );
-        let eval = |scope: &mut Scope, source: &str| engine.eval_with_scope::<f64>(scope, source);
-
-        let expected = dot(&a(), &b(), 0, None).unwrap();
-        assert_eq!(eval(&mut scope, "Sf.dot(Ta)").unwrap(), expected);
-        assert_eq!(eval(&mut scope, "dot(Sf, Ta)").unwrap(), expected);
-        assert_eq!(eval(&mut scope, "Sf.dot(Ta) / Ta.dot(Ta)").unwrap(), 0.4);
-        // (40 + 10) / 2
-        assert_eq!(eval(&mut scope, "Sf.dot(Ta, #{ mask: M })").unwrap(), 25.0);
-        assert_eq!(
-            eval(&mut scope, "dot(Sf, Ta, #{ margin: 0 })").unwrap(),
-            expected
-        );
-
-        let err = eval(&mut scope, "Sf.dot(Ta, #{ margn: 4 })").unwrap_err();
-        assert!(err.to_string().contains("unknown option `margn`"), "{err}");
-        let err = eval(&mut scope, "Sf.dot(Ta, #{ margin: 1 })").unwrap_err();
-        assert!(err.to_string().contains("leaves no pixels"), "{err}");
     }
 }

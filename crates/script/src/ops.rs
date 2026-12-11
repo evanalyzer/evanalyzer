@@ -41,7 +41,10 @@ pub fn check_str_len(len: usize, limits: &Limits) -> Result<(), NativeError> {
     if len > limits.max_string_len {
         return Err(NativeError::new(
             ExcKind::OverflowError,
-            format!("string too long (the limit is {} characters)", limits.max_string_len),
+            format!(
+                "string too long (the limit is {} characters)",
+                limits.max_string_len
+            ),
         ));
     }
     Ok(())
@@ -51,7 +54,10 @@ pub fn check_len(len: usize, limits: &Limits) -> Result<(), NativeError> {
     if len > limits.max_collection_len {
         return Err(NativeError::new(
             ExcKind::OverflowError,
-            format!("collection too large (the limit is {} items)", limits.max_collection_len),
+            format!(
+                "collection too large (the limit is {} items)",
+                limits.max_collection_len
+            ),
         ));
     }
     Ok(())
@@ -76,7 +82,10 @@ pub fn int_floordiv(a: i64, b: i64) -> Result<i64, NativeError> {
 /// Python's modulo of ints (the sign of the divisor).
 pub fn int_mod(a: i64, b: i64) -> Result<i64, NativeError> {
     if b == 0 {
-        return Err(NativeError::new(ExcKind::ZeroDivisionError, "integer modulo by zero"));
+        return Err(NativeError::new(
+            ExcKind::ZeroDivisionError,
+            "integer modulo by zero",
+        ));
     }
     let r = a.checked_rem(b).unwrap_or(0);
     if r != 0 && ((r < 0) != (b < 0)) {
@@ -153,21 +162,30 @@ fn num_op(op: BinOp, a: &Value, b: &Value) -> Option<OpResult> {
         BinOp::Mul => Ok(Value::Float(x * y)),
         BinOp::Div => {
             if y == 0.0 {
-                Err(NativeError::new(ExcKind::ZeroDivisionError, "float division by zero"))
+                Err(NativeError::new(
+                    ExcKind::ZeroDivisionError,
+                    "float division by zero",
+                ))
             } else {
                 Ok(Value::Float(x / y))
             }
         }
         BinOp::FloorDiv => {
             if y == 0.0 {
-                Err(NativeError::new(ExcKind::ZeroDivisionError, "float floor division by zero"))
+                Err(NativeError::new(
+                    ExcKind::ZeroDivisionError,
+                    "float floor division by zero",
+                ))
             } else {
                 Ok(Value::Float(float_divmod(x, y).0))
             }
         }
         BinOp::Mod => {
             if y == 0.0 {
-                Err(NativeError::new(ExcKind::ZeroDivisionError, "float modulo by zero"))
+                Err(NativeError::new(
+                    ExcKind::ZeroDivisionError,
+                    "float modulo by zero",
+                ))
             } else {
                 Ok(Value::Float(float_divmod(x, y).1))
             }
@@ -184,7 +202,10 @@ fn int_op(op: BinOp, x: i64, y: i64) -> OpResult {
         BinOp::Mul => x.checked_mul(y).ok_or_else(overflow)?,
         BinOp::Div => {
             if y == 0 {
-                return Err(NativeError::new(ExcKind::ZeroDivisionError, "division by zero"));
+                return Err(NativeError::new(
+                    ExcKind::ZeroDivisionError,
+                    "division by zero",
+                ));
             }
             return Ok(Value::Float(int_true_div(x, y)));
         }
@@ -224,7 +245,11 @@ fn int_op(op: BinOp, x: i64, y: i64) -> OpResult {
             if y < 0 {
                 return Err(NativeError::value_error("negative shift count"));
             }
-            if y >= 64 { if x < 0 { -1 } else { 0 } } else { x >> y }
+            if y >= 64 {
+                if x < 0 { -1 } else { 0 }
+            } else {
+                x >> y
+            }
         }
         BinOp::BitAnd => x & y,
         BinOp::BitOr => x | y,
@@ -288,10 +313,14 @@ pub fn binary(op: BinOp, a: &Value, b: &Value, limits: &Limits) -> OpResult {
             "can only concatenate tuple (not \"{}\") to tuple",
             b.type_name()
         ))),
-        (BinOp::Mul, Value::Str(_) | Value::List(_) | Value::Tuple(_), n) if repeat_count(n).is_some() => {
+        (BinOp::Mul, Value::Str(_) | Value::List(_) | Value::Tuple(_), n)
+            if repeat_count(n).is_some() =>
+        {
             repeat(a, repeat_count(n).unwrap(), limits)
         }
-        (BinOp::Mul, n, Value::Str(_) | Value::List(_) | Value::Tuple(_)) if repeat_count(n).is_some() => {
+        (BinOp::Mul, n, Value::Str(_) | Value::List(_) | Value::Tuple(_))
+            if repeat_count(n).is_some() =>
+        {
             repeat(b, repeat_count(n).unwrap(), limits)
         }
         (BinOp::Mod, Value::Str(fmt), args) => crate::format::percent_format(fmt, args)
@@ -312,7 +341,9 @@ pub fn binary(op: BinOp, a: &Value, b: &Value, limits: &Limits) -> OpResult {
         ) => {
             let x = set_of(a).ok_or_else(|| unsupported(op, a, b))?;
             let y = set_of(b).ok_or_else(|| unsupported(op, a, b))?;
-            Ok(Value::Set(Rc::new(std::cell::RefCell::new(set_op(op, &x, &y)))))
+            Ok(Value::Set(Rc::new(std::cell::RefCell::new(set_op(
+                op, &x, &y,
+            )))))
         }
         (BinOp::BitOr, Value::Dict(x), Value::Dict(y)) => {
             let mut d = x.borrow().clone();
@@ -331,7 +362,11 @@ pub fn set_of(v: &Value) -> Option<Set> {
         Value::Set(s) => Some(s.borrow().clone()),
         Value::DictView(view) if view.0 != ViewKind::Values => {
             let d = view.1.borrow();
-            let items = if view.0 == ViewKind::Keys { d.keys() } else { d.items() };
+            let items = if view.0 == ViewKind::Keys {
+                d.keys()
+            } else {
+                d.items()
+            };
             let mut s = Set::default();
             for i in items {
                 s.insert(Key::of(&i)?, i);
@@ -416,7 +451,9 @@ pub fn eq(a: &Value, b: &Value) -> bool {
         (Value::Str(x), Value::Str(y)) => x == y,
         (Value::None, Value::None) => true,
         (Value::Float(x), Value::Float(y)) => x == y,
-        (Value::Bool(_) | Value::Int(_), Value::Bool(_) | Value::Int(_)) => a.as_int() == b.as_int(),
+        (Value::Bool(_) | Value::Int(_), Value::Bool(_) | Value::Int(_)) => {
+            a.as_int() == b.as_int()
+        }
         (Value::Float(f), i @ (Value::Int(_) | Value::Bool(_)))
         | (i @ (Value::Int(_) | Value::Bool(_)), Value::Float(f)) => {
             cmp_int_float(i.as_int().unwrap(), *f) == Some(Ordering::Equal)
@@ -435,13 +472,16 @@ pub fn eq(a: &Value, b: &Value) -> bool {
             }
             let (x, y) = (x.borrow().clone(), y.borrow().clone());
             x.len() == y.len()
-                && x.map.iter().all(|(k, (_, v))| y.get(k).is_some_and(|w| eq(v, w)))
+                && x.map
+                    .iter()
+                    .all(|(k, (_, v))| y.get(k).is_some_and(|w| eq(v, w)))
         }
         (Value::Set(_) | Value::DictView(_), Value::Set(_) | Value::DictView(_)) => {
             if let (Value::DictView(v), _) | (_, Value::DictView(v)) = (a, b)
-                && v.0 == ViewKind::Values {
-                    return a.is(b);
-                }
+                && v.0 == ViewKind::Values
+            {
+                return a.is(b);
+            }
             match (set_of(a), set_of(b)) {
                 (Some(x), Some(y)) => x.len() == y.len() && x.map.keys().all(|k| y.contains(k)),
                 _ => false,
@@ -469,7 +509,11 @@ pub fn cmp_int_float(i: i64, f: f64) -> Option<Ordering> {
         return None;
     }
     if f.is_infinite() {
-        return Some(if f > 0.0 { Ordering::Less } else { Ordering::Greater });
+        return Some(if f > 0.0 {
+            Ordering::Less
+        } else {
+            Ordering::Greater
+        });
     }
     let fl = f.floor();
     if fl >= 9.223_372_036_854_776e18 {
@@ -637,7 +681,10 @@ mod tests {
         assert_eq!(cmp_int_float(1, 1.5), Some(Ordering::Less));
         assert_eq!(cmp_int_float(2, 1.5), Some(Ordering::Greater));
         assert_eq!(cmp_int_float(-2, -1.5), Some(Ordering::Less));
-        assert_eq!(cmp_int_float(9007199254740993, 9007199254740992.0), Some(Ordering::Greater));
+        assert_eq!(
+            cmp_int_float(9007199254740993, 9007199254740992.0),
+            Some(Ordering::Greater)
+        );
         assert_eq!(cmp_int_float(0, f64::NAN), None);
     }
 

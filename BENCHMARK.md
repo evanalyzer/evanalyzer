@@ -2841,6 +2841,7 @@ graphics driver).
 | Viewer, 2048² RGB after a contrast drag / after another project opened (test process, 22 threads) | 138 / 87 MB above start (was 296 / 255 MB) | 2026-11-18 | Viewer and startup: work done once, RAM given back |
 | StarDist post-processing, 2048² tile, 590,000 candidates | 280 MB (was 1,494 MB) | 2026-11-04 | AI steps per thread and StarDist's candidates |
 | One U-Net / StarDist inference on a 4096² slide tile, CPU (above the model) | 2048² pieces: StarDist 2.4 GB, U-Net 32 / 64 filters 3.1 / 5.8 GB, joyful-pig 7.4 GB (was 6.3 / 10.6 / ~21 / 25.2 GB); 1024² pieces (8-16 GB computers): 1.3 / 1.2 GB; up to 2048² whole: 1.6 / 2.7 / 5.4 / 6.4 GB | 2026-11-04 | AI models: RAM per inference |
+| Script step (Python) in a pipeline, 1 thread: 32 images 1024² / one 8192² image | 120-147 MB / 520-521 MB (as Rhai) | 2026-12-11 | Script step: Python instead of Rhai |
 
 Temp disk space for the image cache's spill: see "Whole slide: one unnamed spill
 file" - up to width × height × channels × 4 bytes per plane when RAM is short.
@@ -3184,3 +3185,29 @@ A k-NN only stores the samples, so classifying the held-back ones is the
 new cost: +1.8-2.2 s on small sets, +29 % on large ones (its cover tree
 in 31 dimensions is slow to build and to search alike).
 
+
+## Script step: Python instead of Rhai (2026-12-11)
+
+`bench_pipeline --script FILE` puts a Script step with that source in place
+of the blur (then threshold, connected components, extract objects as
+always). Old = ab5a05c8 (Rhai), new = the internal Python subset
+(`crates/script`, P2 of `docs/python_scripting_plan.md`). Release
+(`cargo build-linux`), 1 thread, old and new alternated with 3 s pauses,
+5 rounds (small) / 3 rounds (large) each; same objects and rows hash in
+every run.
+
+- **blur**: one command - `eva.gaussian_blur(kernel_size=5, sigma=1.0)` /
+  `run("gaussian_blur", #{ kernel_size: 5, sigma: 1.0 })`.
+- **loop**: 50,000 loop rounds of integer maths, then a blur of a kept
+  image, `max()`/`mean()` and `set_image`.
+
+| Case | old: wall / CPU / peak RSS | new: wall / CPU / peak RSS |
+|---|---|---|
+| blur, 32 images 1024² | 0.81-0.84 s / 0.86-0.90 s / 120-145 MB | 0.80-0.86 s / 0.84-0.91 s / 120-147 MB |
+| loop, 32 images 1024² | 1.06-1.08 s / 1.09-1.17 s / 114-134 MB | 0.99-1.01 s / 1.03-1.05 s / 121-140 MB |
+| blur, 1 image 8192² (tiles) | 1.09-1.10 s / 1.18-1.32 s / 521-522 MB | 1.08-1.10 s / 1.17-1.20 s / 520-521 MB |
+| loop, 1 image 8192² (tiles) | 1.19-1.21 s / 1.28-1.29 s / 521 MB | 1.18-1.19 s / 1.27-1.28 s / 520-521 MB |
+
+A command run from a script costs the same as before; the interpreter
+itself is ~7 % faster on the loop (≈2 ms per tile for 50,000 rounds).
+Peak RSS is within the run-to-run spread of the small images (±15 MB).

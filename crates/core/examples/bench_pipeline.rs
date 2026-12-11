@@ -33,6 +33,8 @@
 // `--grow-source channel|step|memory`: what Grow Regions grows through -
 // channel 0 (the default, as before), the pipeline's image at its step, or
 // memory slot 1 an Image Cache step stores right before it.
+// `--script FILE`: a Script step with the source in FILE instead of the
+// blurs (for comparing script languages).
 // `--wavelet paper|finest|intensity|first2`: a Wavelet Spots step before
 // the spot pipeline (with `--spot-size`, `--blurs 0`); without
 // `--spot-size` the pipeline ends after it (no objects).
@@ -210,11 +212,20 @@ fn main() {
                     },
                 ))
             }))
-            .chain((0..blurs).map(|_| {
+            .chain((0..blurs).filter(|_| arg_text("--script").is_none()).map(|_| {
                 step(PipelineCommand::GaussianBlur(GaussianBlurSettings {
                     kernel_size: 5,
                     sigma: 1.0,
                 }))
+            }))
+            // `--script FILE`: a Script step with that source in place of the blurs.
+            .chain(arg_text("--script").map(|file| {
+                step(PipelineCommand::Script(
+                    evanalyzer_cfg::settings::pipeline_command_settings::ScriptSettings {
+                        source: std::fs::read_to_string(file).expect("script file"),
+                        ..Default::default()
+                    },
+                ))
             }))
             .chain(arg_text("--wavelet").map(|m| step(PipelineCommand::WaveletSpots(wavelet(&m)))))
             .chain(spot_size.iter().flat_map(|how| spot_steps(how)).map(step))
@@ -304,6 +315,7 @@ fn main() {
     let db = std::fs::read_dir(workdir.join("results"))
         .unwrap()
         .flatten()
+        .filter(|d| d.path().is_dir())
         .flat_map(|d| std::fs::read_dir(d.path()).unwrap().flatten())
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|e| e == "evadb"))

@@ -5404,19 +5404,23 @@ fn _serde_default_script_classes() -> Vec<ObjectClass> {
 fn _serde_default_script_values() -> BTreeMap<String, ParamValue> {
     <BTreeMap<String, ParamValue>>::default()
 }
-/// Runs a user-written [Rhai](https://rhai.rs) script as a pipeline step.
+/// Runs a user-written Python script as a pipeline step.
 ///
-/// The script sees the current tile as read-only constants:
-/// `image_width`, `image_height`, `tile_x`, `tile_y` and `image_bits`.
-/// `print(...)` writes to the log. `run(command, #{ params })` runs a
-/// pipeline command on the current image, with the parameter names of the
-/// step settings.
+/// The script imports the `evanalyzer` module: one function per pipeline
+/// command (`eva.gaussian_blur(img, kernel_size=5)`), the current image
+/// (`eva.image()`, `eva.set_image(img)`), the image's channels
+/// (`eva.channel(0)`), the object count (`eva.instance_count()`) and the
+/// step's own settings (`rounds = eva.param(10)`). `print(...)` writes to
+/// the log.
 ///
 /// # Examples
 ///
-/// ```rhai
-/// print(`Hello world from a ${image_width}x${image_height} tile`);
-/// run("gaussian_blur", #{ kernel_size: 5 });
+/// ```python
+/// import evanalyzer as eva
+///
+/// img = eva.image()
+/// print(f"Hello world from a {img.width}x{img.height} tile")
+/// img = eva.gaussian_blur(img, kernel_size=5)
 /// ```
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone)]
 #[serde(default)]
@@ -5429,9 +5433,9 @@ pub struct ScriptSettings {
     pub classes: Vec<ObjectClass>,
     /// Script source code
     pub source: String,
-    /// The values set for the script's `param`s, by name - only those that
+    /// The values set for the script's params, by name - only those that
     /// differ from the default the script gives. The script declares its
-    /// params (`param max_rounds = 10;`); a value for a name it doesn't
+    /// params (`max_rounds = eva.param(10)`); a value for a name it doesn't
     /// declare is ignored.
     #[serde(default = "_serde_default_script_values")]
     pub values: BTreeMap<String, ParamValue>,
@@ -5442,7 +5446,7 @@ impl Default for ScriptSettings {
         Self {
             classes: vec![],
             source: String::from(
-                "print(`Hello world from a ${image_width}x${image_height} tile`);\n",
+                "import evanalyzer as eva\n\nimg = eva.image()\nprint(f\"Hello world from a {img.width}x{img.height} tile\")\n",
             ),
             values: <BTreeMap<String, ParamValue>>::default(),
         }

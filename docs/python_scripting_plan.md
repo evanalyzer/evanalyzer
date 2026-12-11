@@ -401,7 +401,7 @@ Release build (`cargo build-linux`), old/new alternated, one thread per image:
 | Phase | Content | Done when |
 |---|---|---|
 | P1 | script crate: lexer, parser, static check, evaluator, built-ins, limits, sandbox host trait, line hooks for the debugger (R49) | language unit tests + first conformance scripts (no pandas) pass - *built 2026-12-11* (`crates/script`, 59 tests, 8 conformance scripts vs CPython 3.13) |
-| P2 | Script step on Python (`evanalyzer` module with command functions R17a, print → log R48, tile check R51, liveness, param reading, citations), Rhai removed | ported tests pass, benchmark gate met, `about.toml` without smartstring |
+| P2 | Script step on Python (`evanalyzer` module with command functions R17a, print → log R48, tile check R51, liveness, param reading, citations), Rhai removed | ported tests pass, benchmark gate met, `about.toml` without smartstring - *built 2026-12-11* (Rhai and smartstring gone; tests in `crates/core/src/tests/script_*.rs`; same speed and RAM as Rhai, loops ~7 % faster - BENCHMARK.md "Script step: Python instead of Rhai") |
 | P3 | Reusable editor (+ debugger R49, tile hint R51, run to cursor R47 last): Python lexer/indent/guides/check/find/format, command table generated per use, export to `.py`, completion / signature / hover / quick fixes / editing comforts (R28-R32), templates (R34), draft preview (R35-R41), steps fold (R43); used by the Script step | gui tests, looked at live with blur on |
 | P4 | Stdlib subset (R2) + pandas subset (R22) | conformance tables match CPython |
 | P5 | matplotlib subset (R23) on `charts` | figure-model conformance + visual check |

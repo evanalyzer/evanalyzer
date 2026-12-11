@@ -62,7 +62,7 @@ pub fn commands_meta_derive(input: TokenStream) -> TokenStream {
         // *without* this attribute (ParamType::FilePath, project-relative
         // storage). Optional; an empty/absent filter just allows any file.
         "file_extensions",
-        // `String` field holding a Rhai script - edited in the script editor.
+        // `String` field holding a Python script - edited in the script editor.
         "script",
         // `String` field holding a measurement's key - picked from the
         // measurements the project's steps make.

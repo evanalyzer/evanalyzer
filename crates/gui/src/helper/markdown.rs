@@ -167,8 +167,8 @@ mod tests {
     #[test]
     fn plain_drops_the_marks() {
         assert_eq!(
-            plain("Runs a [Rhai](https://rhai.rs) script on **every** `tile`,\n*fast*."),
-            "Runs a Rhai script on every tile, fast."
+            plain("Runs a [Python](https://python.org) script on **every** `tile`,\n*fast*."),
+            "Runs a Python script on every tile, fast."
         );
         assert_eq!(
             plain("output = input * contrast"),

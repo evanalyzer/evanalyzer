@@ -18,7 +18,7 @@ mod math;
 mod measure;
 mod morphology;
 mod object;
-mod script;
+pub(crate) mod script;
 mod segmentation;
 mod spartial_transform;
 
@@ -127,6 +127,7 @@ pub use self::object::transform_objects::{
     SpanMissingSide, SplitCount, SplitDirection, SplitPlacement, SplitShape, TransformFunction,
 };
 pub use self::object::voronoi::Voronoi;
+pub use self::script::script_bridge::keyword_name as script_keyword_name;
 pub use self::script::script_executor::{
     Script, apply_command_param, command_parameters, declared_script_params, script_syntax_error,
 };

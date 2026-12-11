@@ -861,7 +861,7 @@ struct FieldMetadata {
     /// File extensions (no leading dot) for `PathBuf` fields rendered with a
     /// "Browse…" button. Empty/absent means any file is selectable.
     file_extensions: Option<FileExtensions>,
-    /// `#[cmdsmeta(script)]` on a `String` field: a Rhai script, edited in
+    /// `#[cmdsmeta(script)]` on a `String` field: a Python script, edited in
     /// the script editor (`ParamType::Script`) instead of a text field.
     script: bool,
     /// `#[cmdsmeta(measurement)]` on a `String` field: a measurement's key,

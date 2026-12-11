@@ -2,7 +2,7 @@
 //!
 //! Backs the script editor dialog (`editor/script_editor_panel.slint`):
 //! syntax highlighting, formatting, syntax check and the Tab/Enter/closing
-//! bracket editing helpers for Rhai scripts.
+//! bracket editing helpers for the Script step's Python.
 //!
 //! Everything here is a pure function of the text, so the Slint callbacks are
 //! `pure` and re-run whenever the editor text changes. Cursor positions are
@@ -28,15 +28,23 @@ use std::rc::Rc;
 const INDENT: &str = "    ";
 const INDENT_WIDTH: usize = INDENT.len();
 
-/// Rhai keywords (incl. reserved ones) shown in the keyword color.
+/// Python keywords shown in the keyword color.
 const KEYWORDS: &[&str] = &[
-    "as", "break", "catch", "const", "continue", "do", "else", "export", "fn", "for", "global",
-    "if", "import", "in", "let", "loop", "private", "return", "switch", "this", "throw", "try",
-    "until", "while",
+    "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif",
+    "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda",
+    "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield",
 ];
 
 /// Literal constants shown in the number color.
-const CONSTANTS: &[&str] = &["true", "false"];
+const CONSTANTS: &[&str] = &["True", "False", "None"];
+
+/// Letters that may open a string (`f"..."`, `rb'...'`).
+fn is_string_prefix(word: &str) -> bool {
+    matches!(
+        word.to_ascii_lowercase().as_str(),
+        "f" | "r" | "b" | "u" | "rb" | "br" | "fr" | "rf"
+    )
+}
 
 pub struct ScriptEditorController {
     ui: slint::Weak<AppWindow>,
@@ -134,17 +142,11 @@ fn tokenize(src: &str) -> Vec<Token> {
                 i += n.len_utf8();
             }
             TokenKind::Whitespace
-        } else if src[i..].starts_with("//") {
+        } else if c == '#' {
             i = src[i..].find('\n').map_or(src.len(), |n| i + n);
             TokenKind::Comment
-        } else if src[i..].starts_with("/*") {
-            i = block_comment_end(src, i);
-            TokenKind::Comment
         } else if c == '"' || c == '\'' {
-            i = quoted_end(src, i, c, false);
-            TokenKind::String
-        } else if c == '`' {
-            i = quoted_end(src, i, '`', true);
+            i = quoted_end(src, i);
             TokenKind::String
         } else if c.is_ascii_digit() {
             i = number_end(src, i);
@@ -158,7 +160,10 @@ fn tokenize(src: &str) -> Vec<Token> {
                 i += n.len_utf8();
             }
             let word = &src[start..i];
-            if KEYWORDS.contains(&word) {
+            if is_string_prefix(word) && matches!(bytes.get(i), Some(b'"' | b'\'')) {
+                i = quoted_end(src, i);
+                TokenKind::String
+            } else if KEYWORDS.contains(&word) {
                 TokenKind::Keyword
             } else if CONSTANTS.contains(&word) {
                 TokenKind::Number
@@ -180,41 +185,22 @@ fn tokenize(src: &str) -> Vec<Token> {
     tokens
 }
 
-/// End of a (nestable, as in Rhai) block comment starting at `start`.
-fn block_comment_end(src: &str, start: usize) -> usize {
-    let bytes = src.as_bytes();
-    let mut depth = 0usize;
-    let mut i = start;
-    while i + 1 < bytes.len() {
-        match (bytes[i], bytes[i + 1]) {
-            (b'/', b'*') => {
-                depth += 1;
-                i += 2;
-            }
-            (b'*', b'/') => {
-                depth -= 1;
-                i += 2;
-                if depth == 0 {
-                    return i;
-                }
-            }
-            _ => i += 1,
-        }
-    }
-    src.len()
-}
-
-/// End of a string/char literal opened by `quote` at `start`. Only
-/// backtick strings may span lines.
-fn quoted_end(src: &str, start: usize, quote: char, multi_line: bool) -> usize {
-    let mut chars = src[start..].char_indices().skip(1);
+/// End of a string opened at `start` by `'`, `"` or a triple quote. Only
+/// a triple-quoted string spans lines.
+fn quoted_end(src: &str, start: usize) -> usize {
+    let rest = &src[start..];
+    let quote = &rest[..1];
+    let triple = rest.starts_with("\"\"\"") || rest.starts_with("'''");
+    let opener = if triple { 3 } else { 1 };
+    let close = quote.repeat(opener);
+    let mut chars = rest.char_indices().skip(opener);
     while let Some((offset, c)) = chars.next() {
         match c {
-            '\\' if quote != '`' => {
+            '\\' => {
                 chars.next();
             }
-            '\n' if !multi_line => return start + offset,
-            c if c == quote => return start + offset + c.len_utf8(),
+            '\n' if !triple => return start + offset,
+            _ if rest[offset..].starts_with(&close) => return start + offset + close.len(),
             _ => {}
         }
     }
@@ -222,7 +208,7 @@ fn quoted_end(src: &str, start: usize, quote: char, multi_line: bool) -> usize {
 }
 
 /// End of a number literal: decimal/hex/binary/octal digits, `_`
-/// separators, a fraction (but not the `..` range operator) and an exponent.
+/// separators, a fraction and an exponent.
 fn number_end(src: &str, start: usize) -> usize {
     let bytes = src.as_bytes();
     let is_radix = bytes.get(start) == Some(&b'0')
@@ -248,14 +234,9 @@ fn number_end(src: &str, start: usize) -> usize {
     i
 }
 
-/// A word followed by `(` (or `!(` for macro-like calls) is a function call
-/// or definition.
+/// A word followed by `(` is a function call or definition.
 fn is_call(bytes: &[u8], word_end: usize) -> bool {
-    match bytes.get(word_end) {
-        Some(b'(') => true,
-        Some(b'!') => bytes.get(word_end + 1) == Some(&b'('),
-        _ => false,
-    }
+    bytes.get(word_end) == Some(&b'(')
 }
 
 // ----------------------------------------------------------------------------
@@ -346,9 +327,8 @@ impl From<Diagnostic> for ScriptDiagnostic {
     }
 }
 
-/// Parses the script without running it, with the engine that runs it (so
-/// `param` lines are known). Unknown functions are not errors here - Rhai
-/// resolves calls at run time.
+/// Checks the script without running it, as the step does before it runs:
+/// syntax, names, calls of `evanalyzer` functions and the params.
 fn check_syntax(src: &str) -> Diagnostic {
     match evanalyzer_app::modules::script_syntax_error(src) {
         None => Diagnostic {
@@ -367,76 +347,57 @@ fn check_syntax(src: &str) -> Diagnostic {
 // ----------------------------------------------------------------------------
 // Formatting
 
-/// Re-indents the script by bracket depth (four spaces per level), trims
-/// trailing whitespace, collapses runs of blank lines into one and ends the
-/// text with a single newline. Lines inside block comments and multi-line
-/// backtick strings are kept exactly as they are.
+/// Tidies the script without changing what it means (Python's indentation
+/// is its structure): leading tabs become four spaces each, trailing
+/// whitespace goes, runs of more than two blank lines become two, and the
+/// text ends with a single newline. Lines inside triple-quoted strings are
+/// kept exactly as they are.
 fn format_script(src: &str) -> String {
     let tokens = tokenize(src);
     let mut out: Vec<String> = Vec::new();
-    let mut depth: usize = 0;
     let mut token_idx = 0;
     let mut line_start = 0;
-    let mut previous_blank = true; // drops leading blank lines
+    let mut blank_run = usize::MAX; // drops leading blank lines
 
     for line in src.split('\n') {
-        let line_end = line_start + line.len();
-
-        // Is the start of this line inside a token that began earlier
-        // (block comment / backtick string)?
+        // Is the start of this line inside a string that began earlier?
         while token_idx < tokens.len() && tokens[token_idx].end <= line_start {
             token_idx += 1;
         }
-        let inside_token = tokens.get(token_idx).is_some_and(|t| {
-            t.start < line_start && matches!(t.kind, TokenKind::Comment | TokenKind::String)
+        let inside_string = tokens
+            .get(token_idx)
+            .is_some_and(|t| t.start < line_start && t.kind == TokenKind::String);
+        let ends_inside_string = tokens.get(token_idx..).is_some_and(|rest| {
+            rest.iter()
+                .take_while(|t| t.start < line_start + line.len())
+                .any(|t| t.kind == TokenKind::String && t.end > line_start + line.len())
         });
+        line_start += line.len() + 1;
 
-        // Bracket depth change on this line, and closers leading it.
-        let mut leading_closers = 0;
-        let mut seen_other = false;
-        let mut delta: isize = 0;
-        for t in tokens[token_idx..]
-            .iter()
-            .take_while(|t| t.start < line_end)
-        {
-            if t.start < line_start {
-                continue;
-            }
-            match (t.kind, &src[t.start..t.end]) {
-                (TokenKind::Whitespace, _) => {}
-                (TokenKind::Punct, "(" | "[" | "{") => {
-                    delta += 1;
-                    seen_other = true;
-                }
-                (TokenKind::Punct, ")" | "]" | "}") => {
-                    delta -= 1;
-                    if !seen_other {
-                        leading_closers += 1;
-                    }
-                }
-                _ => seen_other = true,
-            }
-        }
-
-        if inside_token {
+        if inside_string {
             out.push(line.to_string());
-            previous_blank = false;
-        } else {
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                if !previous_blank {
-                    out.push(String::new());
-                }
-                previous_blank = true;
-            } else {
-                let level = depth.saturating_sub(leading_closers);
-                out.push(format!("{}{}", INDENT.repeat(level), trimmed));
-                previous_blank = false;
-            }
+            blank_run = 0;
+            continue;
         }
-
-        depth = (depth as isize + delta).max(0) as usize;
-        line_start = line_end + 1;
+        let line = if ends_inside_string {
+            line
+        } else {
+            line.trim_end()
+        };
+        if line.is_empty() {
+            if blank_run < 2 {
+                out.push(String::new());
+            }
+            blank_run = blank_run.saturating_add(1);
+            continue;
+        }
+        let body = line.trim_start_matches([' ', '\t']);
+        let indent: usize = line[..line.len() - body.len()]
+            .chars()
+            .map(|c| if c == '\t' { INDENT_WIDTH } else { 1 })
+            .sum();
+        out.push(format!("{}{body}", " ".repeat(indent)));
+        blank_run = 0;
     }
 
     while out.last().is_some_and(String::is_empty) {
@@ -453,7 +414,7 @@ fn format_script(src: &str) -> String {
 // ----------------------------------------------------------------------------
 // Command reference
 
-/// One command a script can `run`, for the editor's command list.
+/// One command a script can run, for the editor's command list.
 #[derive(Debug, Clone, PartialEq)]
 struct CommandDoc {
     key: &'static str,
@@ -564,7 +525,7 @@ fn param_type_doc(def: &ParameterDef) -> String {
         ParamType::Number | ParamType::Spinner | ParamType::Slider => {
             format!("number (default {default})")
         }
-        ParamType::Toggle => format!("true/false (default {default})"),
+        ParamType::Toggle => format!("True/False (default {default})"),
         ParamType::Dropdown | ParamType::PixelUnits | ParamType::SizeUnits => {
             format!("one of {} (default {default})", def.options.join(", "))
         }
@@ -581,35 +542,75 @@ fn param_type_doc(def: &ParameterDef) -> String {
     }
 }
 
-/// `run("key", #{ ... });` with every parameter at its default, indented
-/// for a cursor after `line_prefix`. `None` for an unknown key.
+/// `eva.key(...)` with every setting at its current value, one per line,
+/// indented for a cursor after `line_prefix`; a list setting gets one
+/// entry. `None` for an unknown key.
 fn run_snippet(key: &str, line_prefix: &str) -> Option<String> {
-    let cmd = PipelineCommand::default_for_key(key)?;
-    let params = snippet_params(&cmd);
-    if params.is_empty() {
-        return Some(format!("run(\"{key}\");"));
+    let mut cmd = PipelineCommand::default_for_key(key)?;
+    for p in cmd.to_parameters() {
+        if p.param_type == ParamType::Group && p.groups.is_empty() {
+            cmd.add_group_item(&p.name);
+        }
     }
     let base: String = line_prefix
         .chars()
         .take_while(|c| *c == ' ' || *c == '\t')
         .collect();
-    let mut out = format!("run(\"{key}\", #{{\n");
-    for (name, def) in &params {
-        let name = if name.contains('.') {
-            format!("\"{name}\"")
-        } else {
-            name.clone()
-        };
-        out.push_str(&format!("{base}{INDENT}{name}: {},\n", script_literal(def)));
+    let mut args = Vec::new();
+    for p in cmd.to_parameters() {
+        match p.param_type {
+            ParamType::Label | ParamType::Script => {}
+            ParamType::Group => {
+                let entries: Vec<String> = p
+                    .groups
+                    .iter()
+                    .map(|item| {
+                        let fields: Vec<String> = item
+                            .iter()
+                            .filter(|f| {
+                                !matches!(
+                                    f.param_type,
+                                    ParamType::Label | ParamType::Script | ParamType::Group
+                                )
+                            })
+                            .map(|f| format!("{}: {}", python_text(&f.name), script_literal(f)))
+                            .collect();
+                        format!("{{{}}}", fields.join(", "))
+                    })
+                    .collect();
+                args.push(format!(
+                    "{}=[{}]",
+                    evanalyzer_app::modules::script_keyword_name(&p.name),
+                    entries.join(", ")
+                ));
+            }
+            _ => args.push(format!(
+                "{}={}",
+                evanalyzer_app::modules::script_keyword_name(&p.name),
+                script_literal(&p)
+            )),
+        }
     }
-    out.push_str(&format!("{base}}});"));
+    let function = format!("eva.{key}");
+    if args.is_empty() {
+        return Some(format!("{function}()"));
+    }
+    let mut out = format!("{function}(\n");
+    for arg in &args {
+        out.push_str(&format!("{base}{INDENT}{arg},\n"));
+    }
+    out.push_str(&format!("{base})"));
     Some(out)
 }
 
-/// A parameter's current value as a script literal.
+/// `text` as a Python string literal.
+fn python_text(text: &str) -> String {
+    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// A setting's current value as a Python literal.
 fn script_literal(def: &ParameterDef) -> String {
     let value = def.value.as_str();
-    let quoted = || format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""));
     match def.param_type {
         ParamType::Number
         | ParamType::Spinner
@@ -623,7 +624,7 @@ fn script_literal(def: &ParameterDef) -> String {
                 "0".to_string()
             }
         }
-        ParamType::Toggle => if value == "true" { "true" } else { "false" }.to_string(),
+        ParamType::Toggle => if value == "true" { "True" } else { "False" }.to_string(),
         ParamType::MultiObjClass | ParamType::MultiSegClass => {
             let ids: Vec<&str> = value
                 .split(',')
@@ -632,7 +633,7 @@ fn script_literal(def: &ParameterDef) -> String {
                 .collect();
             format!("[{}]", ids.join(", "))
         }
-        _ => quoted(),
+        _ => python_text(value),
     }
 }
 
@@ -676,9 +677,9 @@ fn indent(text: &str, cursor: usize) -> Edit {
     insert(text, cursor, &spaces, spaces.len())
 }
 
-/// Enter: keeps the current line's indentation, one level deeper after an
-/// opening bracket. Between a pair like `{|}` the closer moves to its own
-/// line, back at the outer indentation.
+/// Enter: keeps the current line's indentation, one level deeper after a
+/// `:` (a block) or an opening bracket. Between a pair like `(|)` the
+/// closer moves to its own line, back at the outer indentation.
 fn newline(text: &str, cursor: usize) -> Edit {
     let start = line_start(text, cursor);
     let before = &text[start..cursor];
@@ -687,7 +688,7 @@ fn newline(text: &str, cursor: usize) -> Edit {
         .take_while(|c| *c == ' ' || *c == '\t')
         .collect();
     let opener = before.trim_end().chars().last();
-    let opens = matches!(opener, Some('{' | '(' | '['));
+    let opens = matches!(opener, Some('{' | '(' | '[' | ':'));
     if !opens {
         return insert(text, cursor, &format!("\n{base}"), 1 + base.len());
     }
@@ -739,7 +740,7 @@ mod tests {
 
     #[test]
     fn tokens_cover_the_whole_source() {
-        let src = "let x = foo(1.5e-3, \"a\\\"b\", `x\n${y}`); // done\n/* a /* nested */ b */ ä";
+        let src = "x = foo(1.5e-3, \"a\\\"b\", '''x\n{y}''')  # done\nä = f\"{x}\"";
         let tokens = tokenize(src);
         let mut expected_start = 0;
         for t in &tokens {
@@ -750,13 +751,14 @@ mod tests {
     }
 
     #[test]
-    fn tokenizer_classifies_rhai_constructs() {
+    fn tokenizer_classifies_python_constructs() {
         use TokenKind::*;
         assert_eq!(
-            kinds(r#"let n = len("ab") + 0x1F; // c"#),
+            kinds(r#"if n := len("ab") + 0x1F:  # c"#),
             vec![
-                (Keyword, "let"),
+                (Keyword, "if"),
                 (Ident, "n"),
+                (Punct, ":"),
                 (Punct, "="),
                 (Function, "len"),
                 (Punct, "("),
@@ -764,27 +766,27 @@ mod tests {
                 (Punct, ")"),
                 (Punct, "+"),
                 (Number, "0x1F"),
-                (Punct, ";"),
-                (Comment, "// c"),
+                (Punct, ":"),
+                (Comment, "# c"),
             ]
         );
     }
 
     #[test]
-    fn range_is_not_part_of_a_number() {
+    fn string_prefixes_belong_to_the_string() {
         use TokenKind::*;
         assert_eq!(
-            kinds("1..10"),
-            vec![(Number, "1"), (Punct, "."), (Punct, "."), (Number, "10")]
+            kinds("f\"{a}\" rb'x' fr"),
+            vec![(String, "f\"{a}\""), (String, "rb'x'"), (Ident, "fr")]
         );
     }
 
     #[test]
-    fn nested_block_comment_is_one_token() {
+    fn a_triple_quoted_string_spans_lines() {
         assert_eq!(
-            kinds("/* a /* b */ c */ x"),
+            kinds("\"\"\"a\n\"b\"\n\"\"\" x"),
             vec![
-                (TokenKind::Comment, "/* a /* b */ c */"),
+                (TokenKind::String, "\"\"\"a\n\"b\"\n\"\"\""),
                 (TokenKind::Ident, "x")
             ]
         );
@@ -793,14 +795,14 @@ mod tests {
     #[test]
     fn unterminated_string_stops_at_line_end() {
         assert_eq!(
-            kinds("\"abc\nlet"),
-            vec![(TokenKind::String, "\"abc"), (TokenKind::Keyword, "let")]
+            kinds("\"abc\nif"),
+            vec![(TokenKind::String, "\"abc"), (TokenKind::Keyword, "if")]
         );
     }
 
     #[test]
     fn highlight_layers_keep_the_layout() {
-        let src = "let a = \"ä\";\n\tprint(a); // hi";
+        let src = "for a in \"ä\":\n\tprint(a)  # hi";
         let h = highlight(src);
         for layer in [
             &h.keywords,
@@ -813,65 +815,61 @@ mod tests {
             assert_eq!(layer.matches('\n').count(), 1);
             assert_eq!(layer.matches('\t').count(), 1);
         }
-        assert_eq!(h.keywords.trim_end(), "let");
+        assert_eq!(
+            h.keywords.split_whitespace().collect::<Vec<_>>(),
+            ["for", "in"]
+        );
         assert_eq!(h.strings.trim(), "\"ä\"");
         assert_eq!(h.functions.trim(), "print");
-        assert_eq!(h.comments.trim(), "// hi");
+        assert_eq!(h.comments.trim(), "# hi");
         assert_eq!(h.line_numbers, "1\n2");
     }
 
     #[test]
     fn check_accepts_valid_and_reports_line_of_invalid_scripts() {
-        assert!(check_syntax("let a = 1;\nprint(a);").ok);
-        let d = check_syntax("let a = 1;\nlet = ;");
+        assert!(check_syntax("a = 1\nprint(a)").ok);
+        let d = check_syntax("a = 1\nb = = 2");
         assert!(!d.ok);
         assert_eq!(d.line, 2);
         assert!(!d.message.is_empty());
     }
 
     #[test]
-    fn check_knows_param_lines() {
-        assert!(check_syntax("param start = 100;\nparam end = 1000;\nlet a = start;").ok);
-        let d = check_syntax("param start = 100;\nparam n = 1 + 1;");
+    fn check_knows_params() {
+        assert!(
+            check_syntax(
+                "import evanalyzer as eva\nstart = eva.param(100)\nend = eva.param(1000)\na = start"
+            )
+            .ok
+        );
+        let d =
+            check_syntax("import evanalyzer as eva\nstart = eva.param(100)\nn = eva.param(1 + 1)");
         assert!(!d.ok);
-        assert_eq!(d.line, 2);
-        assert!(d.message.contains("followed by `;`"), "{}", d.message);
+        assert_eq!(d.line, 3);
+        assert!(d.message.contains("plain value"), "{}", d.message);
     }
 
     #[test]
-    fn format_reindents_by_bracket_depth() {
-        let src = "\n\nif a {\nlet b = [\n1,\n2\n];\n   }   \n\n\n\nprint(b);";
+    fn format_keeps_indentation_and_tidies_whitespace() {
+        let src = "\n\nif a:   \n\tb = [\n        1,\n    ]\n\n\n\n\nprint(b)";
         assert_eq!(
             format_script(src),
-            "if a {\n    let b = [\n        1,\n        2\n    ];\n}\n\nprint(b);\n"
+            "if a:\n    b = [\n        1,\n    ]\n\n\nprint(b)\n"
         );
     }
 
     #[test]
-    fn format_handles_else_on_closing_line() {
+    fn format_keeps_multi_line_strings_verbatim() {
+        let src = "s = \"\"\"a  \n\tb  \n\n\n\nc\"\"\"\n# x  \n";
         assert_eq!(
-            format_script("if a {\nx();\n} else {\ny();\n}"),
-            "if a {\n    x();\n} else {\n    y();\n}\n"
+            format_script(src),
+            "s = \"\"\"a  \n\tb  \n\n\n\nc\"\"\"\n# x\n"
         );
-    }
-
-    #[test]
-    fn format_ignores_brackets_in_strings_and_comments() {
-        assert_eq!(
-            format_script("if a {\nprint(\"{\"); // {\n}"),
-            "if a {\n    print(\"{\"); // {\n}\n"
-        );
-    }
-
-    #[test]
-    fn format_keeps_multi_line_strings_and_comments_verbatim() {
-        let src = "let s = `a\n   b  \nc`;\n/*\n   x\n*/\n";
-        assert_eq!(format_script(src), src);
     }
 
     #[test]
     fn format_is_idempotent() {
-        let once = format_script("fn f(x) {\nif x {\nreturn [1,\n2];\n}\n}\n");
+        let once = format_script("def f(x):\n\tif x:\n\t\treturn [1,\n2]\n\n\n\n");
         assert_eq!(format_script(&once), once);
     }
 
@@ -896,35 +894,35 @@ mod tests {
     #[test]
     fn newline_keeps_and_extends_indentation() {
         assert_eq!(
-            newline("    a;", 6),
+            newline("    a", 5),
             Edit {
-                text: "    a;\n    ".into(),
-                cursor: 11
+                text: "    a\n    ".into(),
+                cursor: 10
             }
         );
         assert_eq!(
-            newline("if a {", 6),
+            newline("if a:", 5),
             Edit {
-                text: "if a {\n    ".into(),
-                cursor: 11
+                text: "if a:\n    ".into(),
+                cursor: 10
             }
         );
     }
 
     #[test]
     fn newline_between_brackets_moves_closer_down() {
-        let edit = newline("  f({})", 5);
-        assert_eq!(edit.text, "  f({\n      \n  })");
+        let edit = newline("  f([])", 5);
+        assert_eq!(edit.text, "  f([\n      \n  ])");
         assert_eq!(edit.cursor, 12);
     }
 
     #[test]
     fn close_bracket_dedents_blank_line() {
         assert_eq!(
-            close_bracket("if a {\n        ", 15, '}'),
+            close_bracket("f(\n        ", 11, ')'),
             Edit {
-                text: "if a {\n    }".into(),
-                cursor: 12
+                text: "f(\n    )".into(),
+                cursor: 8
             }
         );
         assert_eq!(
@@ -958,12 +956,15 @@ mod tests {
         assert!(!blur.matches("watershed"));
     }
 
+    /// Every snippet passes the check the step makes before it runs: the
+    /// names and every value it writes.
     #[test]
-    fn every_snippet_is_valid_rhai() {
+    fn every_snippet_is_a_valid_call() {
         for doc in command_docs() {
             let snippet = run_snippet(doc.key, "    ").unwrap();
-            let d = check_syntax(&snippet);
-            assert!(d.ok, "{}: {}\n{snippet}", doc.key, d.message);
+            let src = format!("import evanalyzer as eva\nif True:\n    {snippet}\n");
+            let d = check_syntax(&src);
+            assert!(d.ok, "{}: {}\n{src}", doc.key, d.message);
         }
     }
 
@@ -971,13 +972,13 @@ mod tests {
     fn snippet_lists_defaults_and_list_entries() {
         let blur = run_snippet("gaussian_blur", "").unwrap();
         assert!(
-            blur.starts_with("run(\"gaussian_blur\", #{\n    kernel_size: 3,\n"),
+            blur.starts_with("eva.gaussian_blur(\n    kernel_size=3,\n"),
             "{blur}"
         );
-        assert!(blur.ends_with("});"), "{blur}");
+        assert!(blur.ends_with("\n)"), "{blur}");
         let threshold = run_snippet("threshold", "").unwrap();
         assert!(
-            threshold.contains("\"thresholds.0.method\": \"Manual\""),
+            threshold.contains("thresholds=[{\"method\": \"Manual\""),
             "{threshold}"
         );
         assert!(run_snippet("no_such_command", "").is_none());
@@ -991,25 +992,25 @@ mod tests {
     }
 
     #[test]
-    fn tokenizer_handles_constants_macro_calls_and_unterminated_literals() {
+    fn tokenizer_handles_constants_and_unterminated_literals() {
         use TokenKind::*;
         assert_eq!(
-            kinds("true false"),
-            vec![(Number, "true"), (Number, "false")]
+            kinds("True False None"),
+            vec![(Number, "True"), (Number, "False"), (Number, "None")]
         );
         assert_eq!(
-            kinds("print!(0b101)"),
+            kinds("print(0b101)"),
             vec![
                 (Function, "print"),
-                (Punct, "!"),
                 (Punct, "("),
                 (Number, "0b101"),
-                (Punct, ")"),
+                (Punct, ")")
             ]
         );
-        assert_eq!(kinds("x!y"), vec![(Ident, "x"), (Punct, "!"), (Ident, "y")]);
-        assert_eq!(kinds("/* open"), vec![(Comment, "/* open")]);
-        assert_eq!(kinds("`never\nclosed"), vec![(String, "`never\nclosed")]);
+        assert_eq!(
+            kinds("'''never\nclosed"),
+            vec![(String, "'''never\nclosed")]
+        );
     }
 
     /// The first numeric settable parameter of `key`'s snippet.
@@ -1056,24 +1057,24 @@ mod tests {
         let ui = attached_state();
         let state = ui.global::<ScriptEditorState>();
 
-        let shown = state.invoke_highlight("let x = f(1); // c".into());
-        let expected: ScriptHighlight = highlight("let x = f(1); // c").into();
+        let shown = state.invoke_highlight("x = f(1)  # c".into());
+        let expected: ScriptHighlight = highlight("x = f(1)  # c").into();
         assert_eq!(shown.keywords, expected.keywords);
         assert_eq!(shown.functions, expected.functions);
         assert_eq!(shown.numbers, expected.numbers);
         assert_eq!(shown.comments, expected.comments);
         assert_eq!(shown.line_numbers, expected.line_numbers);
 
-        let ok = state.invoke_check("let x = 1;".into());
+        let ok = state.invoke_check("x = 1".into());
         assert!(ok.ok);
-        let bad = state.invoke_check("let x = ;".into());
+        let bad = state.invoke_check("x = ".into());
         assert!(!bad.ok);
         assert_eq!(bad.line, 1);
         assert!(!bad.message.is_empty());
 
         assert_eq!(
-            state.invoke_format("if x {\ny();\n}".into()),
-            format_script("if x {\ny();\n}")
+            state.invoke_format("if x:\n\ty()   ".into()),
+            format_script("if x:\n\ty()   ")
         );
     }
 

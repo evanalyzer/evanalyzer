@@ -1,15 +1,26 @@
+//! # Tests: run
+//!
 //! Tests of the whole pipeline (source to output), the static check, the
 //! limits and the debugger hooks, plus the conformance suite: every
 //! script in `tests/conformance/` must print exactly what CPython printed
 //! (`<name>.out`, made by the ignored `regenerate_conformance_outputs`).
+//!
+//! **Author:** Joachim Danmayr
+//! **Date:** 2026-12-11
+//!
+//! ## License
+//! Copyright 2026 Joachim Danmayr.
+//! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
-use super::*;
+use crate::*;
 use std::any::Any;
 use std::path::PathBuf;
 
 #[derive(Default)]
 struct TestHost {
     out: String,
+    /// The line of every `print`.
+    lines: Vec<u32>,
     cancel_after: Option<u32>,
     polls: u32,
     pauses: Vec<(u32, PauseReason, String, Vec<String>)>,
@@ -17,8 +28,9 @@ struct TestHost {
 }
 
 impl Host for TestHost {
-    fn print(&mut self, text: &str) {
+    fn print(&mut self, text: &str, line: u32) {
         self.out.push_str(text);
+        self.lines.push(line);
     }
 
     fn cancelled(&mut self) -> bool {
@@ -32,7 +44,8 @@ impl Host for TestHost {
             .iter()
             .map(|(n, v)| format!("{n}={}", format::repr(v)))
             .collect();
-        self.pauses.push((pause.line, pause.reason, pause.function.to_string(), vars));
+        self.pauses
+            .push((pause.line, pause.reason, pause.function.to_string(), vars));
         if self.actions.is_empty() {
             DebugAction::Continue
         } else {
@@ -41,6 +54,33 @@ impl Host for TestHost {
     }
 
     fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+}
+
+/// A native object answering comparisons with text.
+struct Probe;
+
+impl NativeObject for Probe {
+    fn type_name(&self) -> &str {
+        "Probe"
+    }
+
+    fn compare(
+        &self,
+        op: CmpOp,
+        other: &Value,
+        reflected: bool,
+    ) -> Option<Result<Value, NativeError>> {
+        let other = format::repr(other);
+        Some(Ok(Value::str(&if reflected {
+            format!("{other} {op:?} probe")
+        } else {
+            format!("probe {op:?} {other}")
+        })))
+    }
+
+    fn as_any(&self) -> &dyn Any {
         self
     }
 }
@@ -76,14 +116,34 @@ fn test_modules() -> Modules {
         |ctx, args| {
             let n = ctx.host::<TestHost>().map_or(0, |h| h.out.len());
             let a = args.bind(&Signature::new(vec![ParamSpec::required("name")]), "count")?;
-            Ok(Value::tuple(vec![a[0].clone().unwrap(), Value::Int(n as i64)]))
+            Ok(Value::tuple(vec![
+                a[0].clone().unwrap(),
+                Value::Int(n as i64),
+            ]))
         },
     );
     m.constant("VERSION", Value::Int(1));
+    m.function("probe", Signature::any(), Doc::default(), |_, _| {
+        Ok(Value::Object(std::rc::Rc::new(Probe)))
+    });
+    // How many references the first argument has: 1 when it was moved in.
+    m.function("refs", Signature::any(), Doc::default(), |ctx, args| {
+        let line = ctx.span.line as i64;
+        let n = match &args.positional[0] {
+            Value::Object(o) => std::rc::Rc::strong_count(o) as i64,
+            _ => -1,
+        };
+        Ok(Value::tuple(vec![Value::Int(n), Value::Int(line)]))
+    });
+    m.function("keep", Signature::any(), Doc::default(), |_, mut args| {
+        Ok(args.positional.swap_remove(0))
+    });
     let mut mods = Modules::new();
     mods.register(m);
     let mut pyplot = ModuleDef::new("matplotlib.pyplot");
-    pyplot.function("plot", Signature::any(), Doc::default(), |_, _| Ok(Value::None));
+    pyplot.function("plot", Signature::any(), Doc::default(), |_, _| {
+        Ok(Value::None)
+    });
     mods.register(pyplot);
     mods
 }
@@ -93,7 +153,10 @@ fn run_with(src: &str, host: &mut TestHost, options: &RunOptions) -> Result<(), 
     let p = compile(src, &modules).unwrap_or_else(|d| {
         panic!(
             "does not compile: {}",
-            d.iter().map(|x| x.to_string()).collect::<Vec<_>>().join("; ")
+            d.iter()
+                .map(|x| x.to_string())
+                .collect::<Vec<_>>()
+                .join("; ")
         )
     });
     p.run(host, &modules, options)
@@ -117,15 +180,24 @@ fn run_err(src: &str) -> String {
 }
 
 fn diagnostics(src: &str) -> Vec<String> {
-    check(src, &test_modules()).iter().map(|d| d.to_string()).collect()
+    check(src, &test_modules())
+        .iter()
+        .map(|d| d.to_string())
+        .collect()
 }
 
 // ------------------------------------------------------------ language
 
 #[test]
 fn arithmetic_and_printing() {
-    assert_eq!(run("print(1 + 2 * 3, 7 // 2, -7 % 3, 2 ** 10, 10 / 4)"), "7 3 2 1024 2.5\n");
-    assert_eq!(run("print(0.1 + 0.2, 1e16, 1/3)"), "0.30000000000000004 1e+16 0.3333333333333333\n");
+    assert_eq!(
+        run("print(1 + 2 * 3, 7 // 2, -7 % 3, 2 ** 10, 10 / 4)"),
+        "7 3 2 1024 2.5\n"
+    );
+    assert_eq!(
+        run("print(0.1 + 0.2, 1e16, 1/3)"),
+        "0.30000000000000004 1e+16 0.3333333333333333\n"
+    );
     assert_eq!(run("print('a', 'b', sep='-', end='!')"), "a-b!");
 }
 
@@ -162,7 +234,10 @@ print([f() for f in fs])
 print({k: v for k, v in zip('ab', [1, 2])}, {c for c in 'aab'})
 print(sum(i for i in range(5) if i % 2))
 ";
-    assert_eq!(run(src), "outer [0, 2, 4]\n[2, 2, 2]\n{'a': 1, 'b': 2} {'a', 'b'}\n4\n");
+    assert_eq!(
+        run(src),
+        "outer [0, 2, 4]\n[2, 2, 2]\n{'a': 1, 'b': 2} {'a', 'b'}\n4\n"
+    );
 }
 
 #[test]
@@ -187,12 +262,18 @@ except ArithmeticError:
 else:
     print('no')
 ";
-    assert_eq!(run(src), "missing 'x'\nfinally\nValueError ('bad',)\narith\n");
+    assert_eq!(
+        run(src),
+        "missing 'x'\nfinally\nValueError ('bad',)\narith\n"
+    );
 }
 
 #[test]
 fn uncaught_errors_name_the_line() {
-    assert_eq!(run_err("x = 1\ny = [1][5]"), "line 2: IndexError: list index out of range");
+    assert_eq!(
+        run_err("x = 1\ny = [1][5]"),
+        "line 2: IndexError: list index out of range"
+    );
     assert_eq!(
         run_err("def f():\n    return x\n    x = 1\nf()"),
         "line 2: UnboundLocalError: cannot access local variable 'x' where it is not associated with a value"
@@ -240,7 +321,10 @@ x[1:4] = ['a']
 del x[::2]
 print(x, 'héllo'[1:3], 'abc'[::-1])
 ";
-    assert_eq!(run(src), "0 [1, 2, 3] 4\n[0, 3, 6, 9] [7, 8, 9] [8, 6, 4]\n['a', 5, 7, 9] él cba\n");
+    assert_eq!(
+        run(src),
+        "0 [1, 2, 3] 4\n[0, 3, 6, 9] [7, 8, 9] [8, 6, 4]\n['a', 5, 7, 9] él cba\n"
+    );
 }
 
 // ------------------------------------------------------------ modules
@@ -257,18 +341,26 @@ except ValueError as e:
     print('error:', e)
 print(eva.count('x'))
 ";
-    assert_eq!(run(src), "blurred(5) blurred(3) 1\nerror: kernel_size must be odd\n('x', 55)\n");
+    assert_eq!(
+        run(src),
+        "blurred(5) blurred(3) 1\nerror: kernel_size must be odd\n('x', 55)\n"
+    );
 }
 
 #[test]
 fn star_import_binds_public_members() {
-    assert_eq!(run("from evanalyzer import *\nprint(gaussian_blur(kernel_size=7))"), "blurred(7)\n");
+    assert_eq!(
+        run("from evanalyzer import *\nprint(gaussian_blur(kernel_size=7))"),
+        "blurred(7)\n"
+    );
 }
 
 #[test]
 fn packages_resolve_to_submodules() {
     assert_eq!(
-        run("import matplotlib.pyplot as plt\nimport matplotlib.pyplot\nprint(plt.plot(1), matplotlib.pyplot.plot())"),
+        run(
+            "import matplotlib.pyplot as plt\nimport matplotlib.pyplot\nprint(plt.plot(1), matplotlib.pyplot.plot())"
+        ),
         "None None\n"
     );
 }
@@ -276,8 +368,17 @@ fn packages_resolve_to_submodules() {
 #[test]
 fn references_list_the_commands_used() {
     let m = test_modules();
-    let p = compile("import evanalyzer as eva\neva.gaussian_blur()\nx = eva.VERSION", &m).ok().unwrap();
-    let names: Vec<String> = p.references().iter().map(|r| format!("{}.{}", r.module, r.member)).collect();
+    let p = compile(
+        "import evanalyzer as eva\neva.gaussian_blur()\nx = eva.VERSION",
+        &m,
+    )
+    .ok()
+    .unwrap();
+    let names: Vec<String> = p
+        .references()
+        .iter()
+        .map(|r| format!("{}.{}", r.module, r.member))
+        .collect();
     assert_eq!(names, ["evanalyzer.gaussian_blur", "evanalyzer.VERSION"]);
 }
 
@@ -302,7 +403,10 @@ fn static_check_finds_every_problem_before_running() {
 
 #[test]
 fn unsupported_syntax_is_refused_with_its_place() {
-    assert_eq!(diagnostics("class A:\n    pass"), ["line 1, column 1: 'class' is not supported internally"]);
+    assert_eq!(
+        diagnostics("class A:\n    pass"),
+        ["line 1, column 1: 'class' is not supported internally"]
+    );
     let d = diagnostics("x = 1\ndef f():\n    global x\n");
     assert_eq!(d.len(), 1);
     assert!(d[0].starts_with("line 3"), "{d:?}");
@@ -312,14 +416,23 @@ fn unsupported_syntax_is_refused_with_its_place() {
 
 #[test]
 fn control_flow_errors_are_static() {
-    assert_eq!(diagnostics("break"), ["line 1, column 1: 'break' outside loop"]);
-    assert_eq!(diagnostics("return 1"), ["line 1, column 1: 'return' outside function"]);
+    assert_eq!(
+        diagnostics("break"),
+        ["line 1, column 1: 'break' outside loop"]
+    );
+    assert_eq!(
+        diagnostics("return 1"),
+        ["line 1, column 1: 'return' outside function"]
+    );
     assert!(diagnostics("for i in range(3):\n    def f():\n        continue").len() == 1);
 }
 
 #[test]
 fn names_defined_later_in_a_function_are_fine() {
-    assert_eq!(run("def f():\n    return g()\ndef g():\n    return 1\nprint(f())"), "1\n");
+    assert_eq!(
+        run("def f():\n    return g()\ndef g():\n    return 1\nprint(f())"),
+        "1\n"
+    );
 }
 
 // ------------------------------------------------------------ limits
@@ -339,8 +452,12 @@ fn the_operation_cap_is_not_catchable() {
     let mut h = TestHost::default();
     let mut o = RunOptions::default();
     o.limits.max_operations = Some(1000);
-    let e = run_with("try:\n    while True:\n        pass\nexcept Exception:\n    print('caught')", &mut h, &o)
-        .unwrap_err();
+    let e = run_with(
+        "try:\n    while True:\n        pass\nexcept Exception:\n    print('caught')",
+        &mut h,
+        &o,
+    )
+    .unwrap_err();
     assert_eq!(e.kind, ScriptErrorKind::Fatal(FatalKind::OperationLimit));
     assert_eq!(h.out, "");
 }
@@ -361,7 +478,10 @@ fn cancelling_ends_the_run() {
 #[test]
 fn deep_recursion_is_a_recursion_error() {
     let e = run_err("def f(n):\n    return f(n + 1)\nf(0)");
-    assert_eq!(e, "line 2: RecursionError: maximum recursion depth exceeded");
+    assert_eq!(
+        e,
+        "line 2: RecursionError: maximum recursion depth exceeded"
+    );
     assert_eq!(
         run("def f(n):\n    return 0 if n == 0 else 1 + f(n - 1)\nprint(f(60))"),
         "60\n"
@@ -451,7 +571,14 @@ fn breakpoints_in_functions_show_locals() {
 
 #[test]
 fn step_over_stays_in_the_frame_and_step_into_enters_calls() {
-    let h = debug(&[6], &[DebugAction::StepOver, DebugAction::StepOver, DebugAction::Continue]);
+    let h = debug(
+        &[6],
+        &[
+            DebugAction::StepOver,
+            DebugAction::StepOver,
+            DebugAction::Continue,
+        ],
+    );
     let lines: Vec<u32> = h.pauses.iter().map(|p| p.0).collect();
     // 6 (bp), step over -> 5 (next iteration), step over -> 6, continue.
     assert_eq!(lines, [6, 5, 6]);
@@ -513,7 +640,11 @@ fn conformance_scripts_print_what_cpython_prints() {
                     },
                 )
                 .map_err(|e| e.to_string()),
-            Err(d) => Err(d.iter().map(|x| x.to_string()).collect::<Vec<_>>().join("; ")),
+            Err(d) => Err(d
+                .iter()
+                .map(|x| x.to_string())
+                .collect::<Vec<_>>()
+                .join("; ")),
         };
         let name = script.file_name().unwrap().to_string_lossy().to_string();
         if let Err(e) = result {
@@ -548,7 +679,118 @@ fn regenerate_conformance_outputs() {
             .arg(&script)
             .output()
             .expect("python3 runs");
-        assert!(out.status.success(), "{}: {}", script.display(), String::from_utf8_lossy(&out.stderr));
+        assert!(
+            out.status.success(),
+            "{}: {}",
+            script.display(),
+            String::from_utf8_lossy(&out.stderr)
+        );
         std::fs::write(script.with_extension("out"), out.stdout).unwrap();
     }
+}
+
+#[test]
+fn print_and_native_calls_know_their_line() {
+    let mut h = TestHost::default();
+    run_with(
+        "import evanalyzer as eva\nprint('a')\n\nx = eva.refs(eva.probe())\nprint(x)\n",
+        &mut h,
+        &RunOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(h.out, "a\n(1, 4)\n");
+    assert_eq!(h.lines, vec![2, 5]);
+}
+
+#[test]
+fn a_value_moves_into_a_call_on_its_last_use() {
+    let src = "import evanalyzer as eva
+p = eva.probe()
+p = eva.refs(p)
+print(p)
+q = eva.probe()
+r = eva.refs(q)
+print(r[0])
+def f():
+    a = eva.probe()
+    a = eva.refs(a)
+    b = eva.probe()
+    b = eva.refs(b, b)
+    c = eva.probe()
+    try:
+        c = eva.refs(c)
+    except ValueError:
+        pass
+    return a[0], b[0], c[0]
+print(f())
+";
+    // Moved; kept (other target); moved in a function, used twice, in try.
+    assert_eq!(run(src), "(1, 3)\n2\n(1, 3, 2)\n");
+}
+
+#[test]
+fn a_global_moves_only_when_nothing_else_runs() {
+    let src = "import evanalyzer as eva
+def g():
+    return 0
+p = eva.probe()
+p = eva.refs(p, g())
+print(p[0])
+p = eva.probe()
+p = eva.keep(p)
+print(type(p).__name__)
+";
+    assert_eq!(run(src), "2\nProbe\n");
+}
+
+#[test]
+fn native_objects_answer_comparisons() {
+    let src = "import evanalyzer as eva
+p = eva.probe()
+print(p < 5)
+print(2 >= p)
+print(p == p, p is p)
+";
+    assert_eq!(
+        run(src),
+        "probe Lt 5\n2 GtE probe\nprobe Eq <Probe object> True\n"
+    );
+}
+
+#[test]
+fn references_record_what_a_call_passes() {
+    let src = "import evanalyzer as eva
+from evanalyzer import gaussian_blur
+x = eva.gaussian_blur(None, kernel_size=-5)
+y = gaussian_blur(kernel_size=[1, (2.5, 'a')])
+eva.gaussian_blur(*[x])
+def f(v):
+    return eva.gaussian_blur(v, kernel_size=v + 1)
+";
+    let p = compile(src, &test_modules()).unwrap();
+    let calls: Vec<&CallSite> = p
+        .references()
+        .iter()
+        .filter_map(|r| r.call.as_deref())
+        .collect();
+    assert_eq!(calls.len(), 4);
+    assert_eq!(calls[0].args, vec![Lit::None]);
+    assert_eq!(calls[0].keywords[0].0.as_ref(), "kernel_size");
+    assert_eq!(calls[0].keywords[0].1, Lit::Int(-5));
+    assert_eq!(calls[0].target.as_deref(), Some("x"));
+    assert!(!calls[0].in_function);
+    assert_eq!(
+        calls[1].keywords[0].1,
+        Lit::List(vec![
+            Lit::Int(1),
+            Lit::Tuple(vec![Lit::Float(2.5), Lit::Str("a".into())])
+        ])
+    );
+    assert_eq!(calls[1].target.as_deref(), Some("y"));
+    assert!(calls[1].keywords[0].1.is_known());
+    assert!(calls[2].has_splat);
+    assert_eq!(calls[2].target, None);
+    assert!(calls[3].in_function);
+    assert_eq!(calls[3].args, vec![Lit::Name("v".into())]);
+    assert_eq!(calls[3].keywords[0].1, Lit::Other);
 }

@@ -22,23 +22,83 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 const STR: &[&str] = &[
-    "capitalize", "casefold", "center", "count", "endswith", "find", "format", "index", "isalnum", "isalpha",
-    "isascii", "isdecimal", "isdigit", "isidentifier", "islower", "isnumeric", "isspace", "istitle", "isupper",
-    "join", "ljust", "lower", "lstrip", "partition", "removeprefix", "removesuffix", "replace", "rfind", "rindex",
-    "rjust", "rpartition", "rsplit", "rstrip", "split", "splitlines", "startswith", "strip", "swapcase", "title",
-    "upper", "zfill",
+    "capitalize",
+    "casefold",
+    "center",
+    "count",
+    "endswith",
+    "find",
+    "format",
+    "index",
+    "isalnum",
+    "isalpha",
+    "isascii",
+    "isdecimal",
+    "isdigit",
+    "isidentifier",
+    "islower",
+    "isnumeric",
+    "isspace",
+    "istitle",
+    "isupper",
+    "join",
+    "ljust",
+    "lower",
+    "lstrip",
+    "partition",
+    "removeprefix",
+    "removesuffix",
+    "replace",
+    "rfind",
+    "rindex",
+    "rjust",
+    "rpartition",
+    "rsplit",
+    "rstrip",
+    "split",
+    "splitlines",
+    "startswith",
+    "strip",
+    "swapcase",
+    "title",
+    "upper",
+    "zfill",
 ];
 const LIST: &[&str] = &[
-    "append", "clear", "copy", "count", "extend", "index", "insert", "pop", "remove", "reverse", "sort",
+    "append", "clear", "copy", "count", "extend", "index", "insert", "pop", "remove", "reverse",
+    "sort",
 ];
 const TUPLE: &[&str] = &["count", "index"];
 const DICT: &[&str] = &[
-    "clear", "copy", "get", "items", "keys", "pop", "popitem", "setdefault", "update", "values",
+    "clear",
+    "copy",
+    "get",
+    "items",
+    "keys",
+    "pop",
+    "popitem",
+    "setdefault",
+    "update",
+    "values",
 ];
 const SET: &[&str] = &[
-    "add", "clear", "copy", "difference", "difference_update", "discard", "intersection", "intersection_update",
-    "isdisjoint", "issubset", "issuperset", "pop", "remove", "symmetric_difference", "symmetric_difference_update",
-    "union", "update",
+    "add",
+    "clear",
+    "copy",
+    "difference",
+    "difference_update",
+    "discard",
+    "intersection",
+    "intersection_update",
+    "isdisjoint",
+    "issubset",
+    "issuperset",
+    "pop",
+    "remove",
+    "symmetric_difference",
+    "symmetric_difference_update",
+    "union",
+    "update",
 ];
 const INT: &[&str] = &["bit_length", "is_integer"];
 const FLOAT: &[&str] = &["is_integer"];
@@ -97,7 +157,9 @@ pub(crate) fn call(it: &mut Interp, recv: &Value, name: &str, args: Args) -> R<V
 
 fn seq_method(items: &[Value], name: &str, x: &Value, missing: &str) -> R<Value> {
     match name {
-        "count" => Ok(Value::Int(items.iter().filter(|v| v.is(x) || ops::eq(v, x)).count() as i64)),
+        "count" => Ok(Value::Int(
+            items.iter().filter(|v| v.is(x) || ops::eq(v, x)).count() as i64,
+        )),
         _ => items
             .iter()
             .position(|v| v.is(x) || ops::eq(v, x))
@@ -111,7 +173,10 @@ fn seq_method(items: &[Value], name: &str, x: &Value, missing: &str) -> R<Value>
 fn str_arg(v: &Value, what: &str) -> R<Rc<str>> {
     match v {
         Value::Str(s) => Ok(s.clone()),
-        other => Err(type_error(format!("{what} must be str, not {}", other.type_name()))),
+        other => Err(type_error(format!(
+            "{what} must be str, not {}",
+            other.type_name()
+        ))),
     }
 }
 
@@ -148,7 +213,11 @@ fn str_range(s: &str, start: &Option<Value>, end: &Option<Value>) -> R<(usize, u
 }
 
 fn char_count(s: &str) -> usize {
-    if s.is_ascii() { s.len() } else { s.chars().count() }
+    if s.is_ascii() {
+        s.len()
+    } else {
+        s.chars().count()
+    }
 }
 
 fn pad(s: &str, width: i64, fill: char, align: char) -> String {
@@ -176,7 +245,9 @@ fn fill_char(v: &Option<Value>) -> R<char> {
     match v {
         None => Ok(' '),
         Some(Value::Str(s)) if s.chars().count() == 1 => Ok(s.chars().next().unwrap()),
-        Some(_) => Err(type_error("The fill character must be exactly one character long")),
+        Some(_) => Err(type_error(
+            "The fill character must be exactly one character long",
+        )),
     }
 }
 
@@ -216,7 +287,9 @@ fn split_whitespace(s: &str, maxsplit: i64, from_right: bool) -> Vec<Value> {
                 out.push(Value::str(rest));
                 break;
             }
-            let start = rest.rfind(is_py_space).map_or(0, |i| i + rest[i..].chars().next().unwrap().len_utf8());
+            let start = rest
+                .rfind(is_py_space)
+                .map_or(0, |i| i + rest[i..].chars().next().unwrap().len_utf8());
             out.push(Value::str(&rest[start..]));
             rest = rest[..start].trim_end_matches(is_py_space);
         }
@@ -275,14 +348,17 @@ fn str_method(it: &mut Interp, s: &Rc<str>, name: &str, args: Args) -> R<Value> 
                 _ => {
                     let mut chars = s.chars();
                     match chars.next() {
-                        Some(c) => c.to_uppercase().chain(chars.as_str().to_lowercase().chars()).collect(),
+                        Some(c) => c
+                            .to_uppercase()
+                            .chain(chars.as_str().to_lowercase().chars())
+                            .collect(),
                         None => String::new(),
                     }
                 }
             }))
         }
-        "isalnum" | "isalpha" | "isascii" | "isdecimal" | "isdigit" | "isnumeric" | "isspace" | "islower"
-        | "isupper" | "istitle" | "isidentifier" => {
+        "isalnum" | "isalpha" | "isascii" | "isdecimal" | "isdigit" | "isnumeric" | "isspace"
+        | "islower" | "isupper" | "istitle" | "isidentifier" => {
             bind(args, name, &[], 0)?;
             let all = |f: fn(char) -> bool| !s.is_empty() && s.chars().all(f);
             Ok(Value::Bool(match name {
@@ -292,8 +368,12 @@ fn str_method(it: &mut Interp, s: &Rc<str>, name: &str, args: Args) -> R<Value> 
                 "isdecimal" | "isdigit" => all(|c| c.is_ascii_digit()),
                 "isnumeric" => all(char::is_numeric),
                 "isspace" => all(is_py_space),
-                "islower" => s.chars().any(char::is_lowercase) && !s.chars().any(char::is_uppercase),
-                "isupper" => s.chars().any(char::is_uppercase) && !s.chars().any(char::is_lowercase),
+                "islower" => {
+                    s.chars().any(char::is_lowercase) && !s.chars().any(char::is_uppercase)
+                }
+                "isupper" => {
+                    s.chars().any(char::is_uppercase) && !s.chars().any(char::is_lowercase)
+                }
                 "istitle" => !s.is_empty() && title(s) == **s && s.chars().any(char::is_alphabetic),
                 _ => {
                     let mut c = s.chars();
@@ -306,7 +386,11 @@ fn str_method(it: &mut Interp, s: &Rc<str>, name: &str, args: Args) -> R<Value> 
             let a = bind(args, name, &["chars"], 0)?;
             let chars = opt_str(&a[0], &format!("{name} arg"))?;
             let r = strip(s, chars.as_deref(), name != "rstrip", name != "lstrip");
-            Ok(if r.len() == s.len() { Value::Str(s.clone()) } else { Value::str(r) })
+            Ok(if r.len() == s.len() {
+                Value::Str(s.clone())
+            } else {
+                Value::str(r)
+            })
         }
         "split" | "rsplit" => {
             let a = bind(args, name, &["sep", "maxsplit"], 0)?;
@@ -400,7 +484,13 @@ fn str_method(it: &mut Interp, s: &Rc<str>, name: &str, args: Args) -> R<Value> 
             let a = bind(args, name, &["prefix", "start", "end"], 1)?;
             let (x, y) = str_range(s, &a[1], &a[2])?;
             let part = &s[x..y];
-            let test = |p: &str| if name == "startswith" { part.starts_with(p) } else { part.ends_with(p) };
+            let test = |p: &str| {
+                if name == "startswith" {
+                    part.starts_with(p)
+                } else {
+                    part.ends_with(p)
+                }
+            };
             match a[0].as_ref().unwrap() {
                 Value::Str(p) => Ok(Value::Bool(test(p))),
                 Value::Tuple(ps) => {
@@ -423,10 +513,18 @@ fn str_method(it: &mut Interp, s: &Rc<str>, name: &str, args: Args) -> R<Value> 
             let (x, y) = str_range(s, &a[1], &a[2])?;
             let part = &s[x..y];
             if name == "count" {
-                let n = if sub.is_empty() { char_count(part) + 1 } else { part.matches(&*sub).count() };
+                let n = if sub.is_empty() {
+                    char_count(part) + 1
+                } else {
+                    part.matches(&*sub).count()
+                };
                 return Ok(Value::Int(n as i64));
             }
-            let found = if name.starts_with('r') { part.rfind(&*sub) } else { part.find(&*sub) };
+            let found = if name.starts_with('r') {
+                part.rfind(&*sub)
+            } else {
+                part.find(&*sub)
+            };
             match found {
                 Some(b) => Ok(Value::Int(char_count(&s[..x + b]) as i64)),
                 None if name.ends_with("find") => Ok(Value::Int(-1)),
@@ -465,21 +563,31 @@ fn str_method(it: &mut Interp, s: &Rc<str>, name: &str, args: Args) -> R<Value> 
             if sep.is_empty() {
                 return Err(value_error("empty separator"));
             }
-            let found = if name == "partition" { s.find(&*sep) } else { s.rfind(&*sep) };
+            let found = if name == "partition" {
+                s.find(&*sep)
+            } else {
+                s.rfind(&*sep)
+            };
             Ok(Value::tuple(match found {
                 Some(i) => vec![
                     Value::str(&s[..i]),
                     Value::Str(sep.clone()),
                     Value::str(&s[i + sep.len()..]),
                 ],
-                None if name == "partition" => vec![Value::Str(s.clone()), Value::str(""), Value::str("")],
+                None if name == "partition" => {
+                    vec![Value::Str(s.clone()), Value::str(""), Value::str("")]
+                }
                 None => vec![Value::str(""), Value::str(""), Value::Str(s.clone())],
             }))
         }
         "removeprefix" | "removesuffix" => {
             let a = bind(args, name, &["fix"], 1)?;
             let fix = str_arg(a[0].as_ref().unwrap(), &format!("{name}() argument"))?;
-            let r = if name == "removeprefix" { s.strip_prefix(&*fix) } else { s.strip_suffix(&*fix) };
+            let r = if name == "removeprefix" {
+                s.strip_prefix(&*fix)
+            } else {
+                s.strip_suffix(&*fix)
+            };
             Ok(r.map_or_else(|| Value::Str(s.clone()), Value::str))
         }
         "format" => Ok(text(str_format(s, &args)?)),
@@ -528,7 +636,9 @@ fn format_field(name: &str, args: &Args, auto: &mut Option<usize>) -> R<Value> {
     };
     while !rest.is_empty() {
         if let Some(r) = rest.strip_prefix('[') {
-            let close = r.find(']').ok_or_else(|| value_error("Missing ']' in format string"))?;
+            let close = r
+                .find(']')
+                .ok_or_else(|| value_error("Missing ']' in format string"))?;
             let key = &r[..close];
             let k = match key.parse::<i64>() {
                 Ok(i) => Value::Int(i),
@@ -549,13 +659,18 @@ fn format_field(name: &str, args: &Args, auto: &mut Option<usize>) -> R<Value> {
                     let items: Vec<Value> = match &v {
                         Value::List(l) => l.borrow().clone(),
                         Value::Tuple(t) => t.to_vec(),
-                        Value::Str(s) => s.chars().map(|c| Value::str(c.encode_utf8(&mut [0; 4]))).collect(),
+                        Value::Str(s) => s
+                            .chars()
+                            .map(|c| Value::str(c.encode_utf8(&mut [0; 4])))
+                            .collect(),
                         _ => unreachable!(),
                     };
-                    items
-                        .get(i as usize)
-                        .cloned()
-                        .ok_or_else(|| err(ExcKind::IndexError, format!("{} index out of range", v.type_name())))?
+                    items.get(i as usize).cloned().ok_or_else(|| {
+                        err(
+                            ExcKind::IndexError,
+                            format!("{} index out of range", v.type_name()),
+                        )
+                    })?
                 }
                 other => {
                     return Err(type_error(format!(
@@ -619,7 +734,9 @@ fn format_inner(template: &str, args: &Args, auto: &mut Option<usize>, depth: u3
                 };
                 let field = &template[i + 1..end];
                 let (head, spec) = match field.find(':') {
-                    Some(k) if !field[..k].contains('[') || field[..k].contains(']') => (&field[..k], &field[k + 1..]),
+                    Some(k) if !field[..k].contains('[') || field[..k].contains(']') => {
+                        (&field[..k], &field[k + 1..])
+                    }
                     _ => (field, ""),
                 };
                 let (fname, conv) = match head.rfind('!') {
@@ -654,7 +771,13 @@ fn format_inner(template: &str, args: &Args, auto: &mut Option<usize>, depth: u3
 
 // ------------------------------------------------------------ list
 
-fn list_method(it: &mut Interp, recv: &Value, l: &Rc<RefCell<Vec<Value>>>, name: &str, mut args: Args) -> R<Value> {
+fn list_method(
+    it: &mut Interp,
+    recv: &Value,
+    l: &Rc<RefCell<Vec<Value>>>,
+    name: &str,
+    mut args: Args,
+) -> R<Value> {
     match name {
         "append" => {
             let a = bind(args, name, &["object"], 1)?;
@@ -733,7 +856,12 @@ fn list_method(it: &mut Interp, recv: &Value, l: &Rc<RefCell<Vec<Value>>>, name:
                 }
                 return Err(value_error(format!("{} is not in list", format::repr(x))));
             }
-            seq_method(&items, name, x, &format!("{} is not in list", format::repr(x)))
+            seq_method(
+                &items,
+                name,
+                x,
+                &format!("{} is not in list", format::repr(x)),
+            )
         }
         "reverse" => {
             bind(args, name, &[], 0)?;
@@ -886,7 +1014,9 @@ fn set_method(it: &mut Interp, s: &Rc<RefCell<Set>>, name: &str, args: Args) -> 
         "pop" => {
             bind(args, name, &[], 0)?;
             let first = s.borrow_mut().map.shift_remove_index(0);
-            first.map(|(_, v)| v).ok_or_else(|| key_error(Value::str("pop from an empty set")))
+            first
+                .map(|(_, v)| v)
+                .ok_or_else(|| key_error(Value::str("pop from an empty set")))
         }
         "clear" => {
             bind(args, name, &[], 0)?;
@@ -897,10 +1027,18 @@ fn set_method(it: &mut Interp, s: &Rc<RefCell<Set>>, name: &str, args: Args) -> 
             bind(args, name, &[], 0)?;
             Ok(new(s.borrow().clone()))
         }
-        "union" | "intersection" | "difference" | "symmetric_difference" | "update" | "intersection_update"
-        | "difference_update" | "symmetric_difference_update" => {
+        "union"
+        | "intersection"
+        | "difference"
+        | "symmetric_difference"
+        | "update"
+        | "intersection_update"
+        | "difference_update"
+        | "symmetric_difference_update" => {
             if !args.keywords.is_empty() {
-                return Err(type_error(format!("set.{name}() takes no keyword arguments")));
+                return Err(type_error(format!(
+                    "set.{name}() takes no keyword arguments"
+                )));
             }
             let op = match name {
                 "union" | "update" => BinOp::BitOr,
