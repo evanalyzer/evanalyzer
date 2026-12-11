@@ -190,6 +190,7 @@ fn main() {
         id: StepId::UNASSIGNED,
         enabled: true,
         content: StepContent::Command(command),
+        note: String::new(),
     };
     project.pipelines.push(PipelineSettings {
         id: PipelineId(1),

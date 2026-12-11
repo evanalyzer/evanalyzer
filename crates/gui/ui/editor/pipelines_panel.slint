@@ -53,6 +53,7 @@ import { InkPopupSurface } from "../ink/ink.slint";
 
 import { FocusModeButton } from "pipeline_focus.slint";
 import { PipelineRow, InsertBar } from "pipeline_rows.slint";
+import { StepNoteField } from "step_note.slint";
 import { CommandPaletteState } from "../api/command_palette.slint";
 import {
     Ink,
@@ -2084,6 +2085,19 @@ component PipelineSectionHead inherits Rectangle {
     height: col.preferred-height;
     accessible-role: groupbox;
     accessible-label: "Section " + step.section-title;
+    // The card's head (canvas "Sections"): a lighter band, hovered as a
+    // step's line; rounded with the card above, the steps under a hairline.
+    background: head-ta.has-hover ? Ink.row-hover : Ink.field;
+    border-top-left-radius: Ink.radius-md - 1px;
+    border-top-right-radius: Ink.radius-md - 1px;
+    border-bottom-left-radius: step.section-folded ? Ink.radius-md - 1px : 0px;
+    border-bottom-right-radius: step.section-folded ? Ink.radius-md - 1px : 0px;
+
+    if !step.section-folded: Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Ink.border-soft;
+    }
 
     head-ta := TouchArea {
         mouse-cursor: pointer;
@@ -2092,14 +2106,14 @@ component PipelineSectionHead inherits Rectangle {
         }
 
         col := VerticalLayout {
-            padding-top: 6px;
-            padding-bottom: 2px;
+            padding-top: 7px;
+            padding-bottom: 8px;
             spacing: 0px;
 
             HorizontalLayout {
-                height: 26px;
-                spacing: 6px;
-                padding-left: 9px;
+                height: 22px;
+                spacing: 7px;
+                padding-left: 8px;
                 padding-right: 4px;
 
                 VerticalLayout {
@@ -2158,11 +2172,10 @@ component PipelineSectionHead inherits Rectangle {
                 }
             }
 
-            // Under the title, the caret's width in.
+            // Under the title, the caret's width in (8 + 10 + 7).
             if step.section-note != "": HorizontalLayout {
                 padding-left: 25px;
                 padding-right: 8px;
-                padding-bottom: 2px;
                 Text {
                     text: step.section-note;
                     font-size: Ink.fs-secondary;
@@ -2264,6 +2277,14 @@ component StepRow inherits Rectangle {
     callback toggle-breakpoint;
     callback open-settings;
 
+    // Opens the card and its note field (⋯ › Add note, N).
+    public function edit-note() {
+        if !root.step.expanded {
+            root.toggle-expanded();
+        }
+        PipelinesPanelState.note-editing-step = root.step.step-id;
+    }
+
     // Collapsed: a line. Expanded: a card around the settings.
         property <bool> hovered: head-ta.has-hover;
     // ⤢ and ⋯ on hover or open, in the values' place (the values hide,
@@ -2274,6 +2295,12 @@ component StepRow inherits Rectangle {
     property <float> dim: step.enabled ? 1.0 : 0.5;
     // EVA › View › "Step values on a second line": the values under the name.
     property <bool> values-below: LayoutState.step-values-below && step.summary != "";
+    // The note on a line under the name (and the values), in italics -
+    // open, the card shows it in full instead. EVA › View › Show step
+    // notes off: a mark after the name, the note on hover.
+    property <bool> has-note: LayoutState.step-notes && step.note-line != "" && !step.expanded;
+    property <bool> note-mark: !LayoutState.step-notes && step.note != "" && !step.expanded;
+    property <int> lines: 1 + (root.values-below ? 1 : 0) + (root.has-note ? 1 : 0);
     property <bool> editable: !PipelinesPanelState.steps-read-only;
         // 0 = off, 1 = stop, 2 = snapshot - for this step.
         property <int> bp-state: (PipelinesPanelState.breakpoint-pipeline-id == root.pipeline-id && PipelinesPanelState.breakpoint-step-id == PipelinesPanelState.breakpoint-prefix + root.step.step-id) ? PipelinesPanelState.breakpoint-mode : 0;
@@ -2293,7 +2320,7 @@ component StepRow inherits Rectangle {
 
         // -- The line --
             Rectangle {
-            height: root.values-below ? 48px : 34px;
+            height: 34px + (root.lines - 1) * 14px;
                 // The keyboard's ring (a click doesn't focus it).
                 border-radius: Ink.radius-md;
             border-width: line-keys.has-focus ? 2px : 0px;
@@ -2384,7 +2411,7 @@ component StepRow inherits Rectangle {
                         width: 3px;
                         opacity: root.dim;
                         Rectangle {
-                            height: root.values-below ? 32px : 18px;
+                            height: 18px + (root.lines - 1) * 14px;
                             width: 3px;
                             border-radius: 1.5px;
                             background: Cat.color(step.category);
@@ -2419,6 +2446,34 @@ component StepRow inherits Rectangle {
                                     height: 100%;
                                     wanted: head-ta.has-hover && step-name.preferred-width > step-name.width + 0.5px;
                                     text: step.name;
+                                    side: InkTipSide.right;
+                                }
+                            }
+
+                            // A note, while the notes aren't shown: on
+                            // hover, the note (a click opens the step).
+                            if root.note-mark: Rectangle {
+                                width: 12px;
+                                opacity: root.dim;
+                                accessible-role: text;
+                                accessible-label: "Has a note";
+                                Image {
+                                    width: 12px;
+                                    height: 12px;
+                                    source: InkIcons.note-blank;
+                                    colorize: Ink.text-mute;
+                                }
+                                mark-ta := TouchArea {
+                                    clicked => {
+                                        PipelinesPanelState.selected-step-id = root.idx;
+                                        root.toggle-expanded();
+                                    }
+                                }
+                                InkTipZone {
+                                    width: 100%;
+                                    height: 100%;
+                                    wanted: mark-ta.has-hover;
+                                    text: step.note;
                                     side: InkTipSide.right;
                                 }
                             }
@@ -2473,6 +2528,24 @@ component StepRow inherits Rectangle {
                             text: step.summary;
                             opacity: root.dim;
                         }
+
+                        // Why it's there (canvas "Step notes", A).
+                        if root.has-note: note-line := Text {
+                            text: step.note-line;
+                            opacity: root.dim;
+                            color: Ink.text-dim;
+                            font-size: Ink.fs-secondary;
+                            font-italic: true;
+                            overflow: elide;
+                            // Cut off: the whole note in a tip.
+                            InkTipZone {
+                                width: 100%;
+                                height: 100%;
+                                wanted: head-ta.has-hover && note-line.preferred-width > note-line.width + 0.5px;
+                                text: step.note;
+                                side: InkTipSide.right;
+                            }
+                        }
                     }
 
                     // -- The buttons: ⤢ and ⋯ on hover or open, the eye
@@ -2481,6 +2554,20 @@ component StepRow inherits Rectangle {
                     HorizontalLayout {
                         padding-left: 2px;
                         padding-right: 4px;
+
+                        // Open without a note: a note (the field at the
+                        // card's top) - no line of its own.
+                        if step.expanded && root.editable && step.note == "" && PipelinesPanelState.note-editing-step != step.step-id: InkIconButton {
+                            y: (parent.height - self.height) / 2;
+                            size: 22px;
+                            on-row: true;
+                            icon: InkIcons.note-blank;
+                            label: "Add a note";
+                            keys: ["N"];
+                            clicked => {
+                                root.edit-note();
+                            }
+                        }
 
                         // The settings in the larger dialog.
                         if root.controls-shown && (step.parameters.length > 0 || step.advanced-count > 0): InkIconButton {
@@ -2544,6 +2631,25 @@ component StepRow inherits Rectangle {
                 padding-top: 12px;
                 padding-bottom: 12px;
                 spacing: 10px;
+
+                // Its note, at the top (canvas "Step notes", C); none:
+                // nothing (the head's icon adds one).
+                if step.note != "" || PipelinesPanelState.note-editing-step == step.step-id: StepNoteField {
+                    note: step.note;
+                    editable: root.editable;
+                    offer-add: false;
+                    editing: PipelinesPanelState.note-editing-step == step.step-id;
+                    edit => {
+                        PipelinesPanelState.note-editing-step = step.step-id;
+                    }
+                    save(text) => {
+                        PipelinesPanelState.note-editing-step = "";
+                        PipelinesPanelState.set-step-note(root.idx, text);
+                    }
+                    cancel => {
+                        PipelinesPanelState.note-editing-step = "";
+                    }
+                }
 
                 if step.problems.length > 0: VerticalLayout {
                     spacing: 6px;
@@ -2786,12 +2892,13 @@ component StepRow inherits Rectangle {
     }
 
     step-menu := PopupWindow {
-        x: root.width - 250px;
+        x: root.width - 280px;
         y: 32px;
         InkMenuFrame {
             open-y: root.absolute-position.y + 32px;
-            // "Pin settings to Tuning" and its shortcuts fit.
-            menu-width: 250px;
+            // "Pin settings to Tuning", "Create module" and their
+            // shortcuts fit.
+            menu-width: 280px;
             InkMenuCaption {
                 text: root.step.name;
             }
@@ -2812,6 +2919,16 @@ component StepRow inherits Rectangle {
                 shortcut: "Enter";
                 clicked => {
                     root.open-settings();
+                }
+            }
+
+            InkMenuItem {
+                icon: InkIcons.note-blank;
+                text: root.step.note == "" ? "Add note" : "Edit note";
+                shortcut: "N";
+                enabled: root.editable;
+                clicked => {
+                    root.edit-note();
                 }
             }
 
@@ -2891,7 +3008,7 @@ component StepRow inherits Rectangle {
 
             // Sections are the pipeline's own (not inside a module).
             if PipelinesPanelState.open-module-name == "": InkMenuItem {
-                icon: InkIcons.steps;
+                icon: InkIcons.rows;
                 text: "Group into section";
                 shortcut: "Ctrl G";
                 enabled: root.editable;
@@ -3526,13 +3643,39 @@ export component PipelinesPanel inherits Rectangle {
                     }
                 }
 
-                for cmd[i] in PipelinesPanelState.active-commands: VerticalLayout {
+                // A section is a card around its steps (canvas "Sections"):
+                // each step draws its piece of it - the sides, the rounded
+                // top with the header above its first step, the rounded
+                // bottom under its last one (folded: under the header).
+                for cmd[i] in PipelinesPanelState.active-commands: piece := Rectangle {
+                    property <bool> in-section: cmd.section >= 0;
+                    property <bool> card-top: self.in-section && cmd.section-first;
+                    property <bool> card-bottom: self.in-section && (cmd.section-folded ? cmd.section-first : cmd.section-last);
+                    property <length> gap-top: self.card-top ? 6px : 0px;
+                    property <length> gap-bottom: self.card-bottom ? 4px : 0px;
+                    // The ends outside it are cut off: a step in the middle
+                    // shows only the sides.
+                    clip: self.in-section;
+
+                    if piece.in-section: Rectangle {
+                        y: piece.card-top ? piece.gap-top : -8px;
+                        height: piece.height - self.y - (piece.card-bottom ? piece.gap-bottom : -8px);
+                        border-width: 1px;
+                        border-color: Ink.border;
+                        border-radius: Ink.radius-md;
+                    }
+
+                    VerticalLayout {
+                    padding-top: piece.gap-top;
+                    padding-bottom: piece.gap-bottom;
+                    padding-left: piece.in-section ? 1px : 0px;
+                    padding-right: piece.in-section ? 1px : 0px;
+
                     if cmd.section >= 0 && cmd.section-first: PipelineSectionHead {
                         step: cmd;
                     }
 
-                    // Folded: only the header (and the insert line under
-                    // the section's last step).
+                    // Folded: only the header.
                     if !(cmd.section >= 0 && cmd.section-folded): StepRow {
                         step: cmd;
                         idx: i;
@@ -3586,7 +3729,7 @@ export component PipelinesPanel inherits Rectangle {
                         }
                     }
 
-                    if !PipelinesPanelState.steps-read-only && !(cmd.section >= 0 && cmd.section-folded && !cmd.section-last): InsertBar {
+                    if !PipelinesPanelState.steps-read-only && !(cmd.section >= 0 && cmd.section-folded): InsertBar {
                         height: 8px;
                         // The step number (the breakpoint's circle) starts
                         // 8 px into the 34 px line: 5 px stay off it.
@@ -3600,17 +3743,6 @@ export component PipelinesPanel inherits Rectangle {
                     if PipelinesPanelState.steps-read-only && i >= PipelinesPanelState.active-commands.length - 1: Rectangle {
                         height: 6px;
                     }
-                    // A section followed by steps of none: a line where it
-                    // ends (under the insert line, which still adds to it).
-                    if cmd.section >= 0 && cmd.section-last && i + 1 < PipelinesPanelState.active-commands.length && PipelinesPanelState.active-commands[i + 1].section < 0: Rectangle {
-                        height: 9px;
-                        Rectangle {
-                            x: 12px;
-                            y: 4px;
-                            width: parent.width - 24px;
-                            height: 1px;
-                            background: Ink.border;
-                        }
                     }
                 }
 
@@ -4120,6 +4252,10 @@ export component StepSettingsDialog inherits InkDialog {
     card-width: 490px;
     content-padding: 0px;
     close-on-backdrop: true;
+    // A note half written on the card is left (the dialog shows its own).
+    init => {
+        PipelinesPanelState.note-editing-step = "";
+    }
 
     // The open sections, "\n<step>\n<section>\n" each - the list is rebuilt
     // after each change, so what's open lives out here.
@@ -4160,6 +4296,32 @@ export component StepSettingsDialog inherits InkDialog {
             if cmd.step-id == PipelinesPanelState.settings-step-id: VerticalLayout {
                 // Never a section name (those have no line break).
                 property <string> advanced-key: "\nadvanced";
+
+                // -- Its note, under the head (canvas "Step notes", D) --
+                if cmd.note != "" || !PipelinesPanelState.steps-read-only: VerticalLayout {
+                    vertical-stretch: 0;
+                    padding-left: Ink.pad-dialog;
+                    padding-right: Ink.pad-dialog;
+                    padding-top: 2px;
+                    padding-bottom: 4px;
+                    StepNoteField {
+                        note: cmd.note;
+                        editable: !PipelinesPanelState.steps-read-only;
+                        // Its own key: the card behind stays as it is.
+                        editing: PipelinesPanelState.note-editing-step == "dialog \{cmd.step-id}";
+                        divider: false;
+                        edit => {
+                            PipelinesPanelState.note-editing-step = "dialog \{cmd.step-id}";
+                        }
+                        save(text) => {
+                            PipelinesPanelState.note-editing-step = "";
+                            PipelinesPanelState.set-step-note(cmd.id, text);
+                        }
+                        cancel => {
+                            PipelinesPanelState.note-editing-step = "";
+                        }
+                    }
+                }
 
                 // -- The search (the step is in the head) --
                 VerticalLayout {

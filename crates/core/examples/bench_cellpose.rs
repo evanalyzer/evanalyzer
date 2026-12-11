@@ -178,6 +178,7 @@ fn main() {
         id: evanalyzer_cfg::core_types::StepId::UNASSIGNED,
         enabled: true,
         content: evanalyzer_cfg::settings::pipeline_settings::StepContent::Command(command),
+        note: String::new(),
     };
     project.pipelines.push(PipelineSettings {
         id: evanalyzer_cfg::core_types::PipelineId(1),

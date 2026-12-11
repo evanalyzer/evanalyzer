@@ -440,6 +440,7 @@ mod tests {
             id: evanalyzer_cfg::core_types::StepId(1),
             enabled: true,
             content: StepContent::Command(PipelineCommand::Blur(Default::default())),
+            note: String::new(),
         }];
         let dir = tempfile::tempdir().unwrap();
 

@@ -426,6 +426,7 @@ mod tests {
             id: StepId(id),
             enabled: true,
             content: StepContent::Command(PipelineCommand::Blur(BlurSettings { kernel_size })),
+            note: String::new(),
         }
     }
 
@@ -437,6 +438,7 @@ mod tests {
                 key: key.into(),
                 values: Default::default(),
             }),
+            note: String::new(),
         }
     }
 
@@ -596,6 +598,7 @@ mod tests {
                     ..Default::default()
                 },
             )),
+            note: String::new(),
         }];
 
         let template = saved_pipeline(&project, dir.path(), meta(1)).unwrap();

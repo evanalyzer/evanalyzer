@@ -300,6 +300,7 @@ mod tests {
                     segmentation_class: SegmentationClass(4),
                     ..Default::default()
                 })),
+                note: String::new(),
             }],
             sections: Vec::new(),
         });

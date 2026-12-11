@@ -229,6 +229,7 @@ mod tests {
                         ..Default::default()
                     }),
                 ),
+                note: String::new(),
             }],
             sections: Vec::new(),
         }

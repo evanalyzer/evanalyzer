@@ -1,0 +1,374 @@
+# Plan: one script language - internal Python replaces Rhai
+
+Status: requirements draft for review (2026-12-10). Nothing built. Design canvas:
+https://claude.ai/artifact/FqsK8cFin1vkuR5kc5K9d1 (see "GUI").
+
+## Why
+
+- Users run R scripts after an analysis, but R must be installed - and shipping R
+  means shipping GPL software, relocating it on macOS and six builds.
+- Pipeline scripts are Rhai today: a third language nobody knows.
+- Goal: **one language everywhere** - pipeline scripts and export scripts - that runs
+  **inside the app with nothing installed**, and whose export scripts run unchanged in
+  real Python when a user outgrows the internal subset.
+
+Python over R: more common overall and in bioimage analysis, regular semantics (no
+lazy evaluation / non-standard evaluation / factors), so "a strict subset gives the
+same result" is far easier to keep. The indentation risk is handled by the editor
+(R7-R10).
+
+## Decisions taken (2026-12-10)
+
+| # | Decision |
+|---|---|
+| T1 | Internal language = a **strict subset of Python 3**: whatever runs internally gives the same result in CPython (float rounding aside), anything else is refused *before* running with "not supported internally". Never silently different. |
+| T2 | Rhai is removed. Rhai scripts were never used: **no migration, no compatibility**. |
+| T3 | Own interpreter in Rust, clean-room from the Python language reference + black-box behaviour of CPython. No GPL code read. CPython (PSF) / pandas / matplotlib (BSD) docs may be read. |
+| T4 | Export script entries get three runners: **Internal** (code stored in the project file), **Python** (file in `scripts/`, installed interpreter), **R** (file in `scripts/`, installed `Rscript`, as today). |
+| T5 | Internal scripts are stored in the project file, like every other setting. |
+| T6 | One reusable script editor for pipeline scripts and export scripts, with a command table whose content depends on the use. |
+| T7 | The editor exports a script to a `.py` file. |
+| T8 | R stays "bring your own"; nothing GPL is shipped. |
+
+## Non-goals
+
+- Full Python, full pandas, full matplotlib, numpy, C extensions, `pip`.
+- Pixel-identical matplotlib output: it looks like matplotlib (Q5), but anti-aliasing
+  and text rendering may differ slightly.
+- Running pipeline scripts in real Python (they need the app's commands; a pip package
+  driving `serve` is a possible later idea, not planned).
+- Per-pixel Python loops being fast (vectorized image maths is the documented way).
+
+## Requirements
+
+### Language engine
+
+- **R1 Subset**: `def`/`return`/`lambda`, `if`/`elif`/`else`, `for`/`while`/`break`/
+  `continue`, `try`/`except`/`raise` (built-in exceptions only), `with` (files only),
+  comprehensions (list/dict/set, generator expressions as lists), f-strings, slicing,
+  tuple unpacking, `*args`/`**kwargs`, `import` / `from … import` of supported modules
+  only, `int` (arbitrary size not needed: i64, overflow is an error), `float`, `bool`,
+  `str`, `None`, `list`, `tuple`, `dict` (insertion order), `set`, `range`.
+  Not in the subset (refused): `class`, `global`/`nonlocal`, `yield`/generators,
+  `async`, decorators, `eval`/`exec`, `__dunder__` access, walrus. Each refusal names
+  the construct and the line.
+- **R2 Standard library subset**: `math`, `statistics`, `re` (on the `regex` crate;
+  unsupported regex features are refused, not reinterpreted), `pathlib.Path`, `os.path`
+  (join/basename/splitext/exists), `argparse` (`--name value`, `required`, `default`,
+  `type=float/int/str`), `warnings.warn`, `sys.argv`/`sys.exit`, `print`, `json`, `csv`.
+- **R3 Static check before running**: parse + resolve every name; unsupported syntax,
+  modules, functions and keyword arguments are listed with line and column, without
+  running anything. Same check in the editor (live), `project validate` and before a run.
+- **R4 Sandbox per use**:
+  - pipeline scripts: no file, network, process or clock access;
+  - export scripts: read only inside `--input`, write only inside `--output`; no
+    network, no processes.
+  An internal script therefore runs **without a trust prompt** (decided, Q3).
+- **R5 Limits**: operation counter, call depth, string/list/dict size caps, cancel
+  check (today's constants: 1 000 000 operations for pipeline scripts, check every 256
+  operations); export scripts have no operation cap, only cancel (Q4). Errors carry line and column.
+- **R6 Hardware independent**: results never depend on thread count, RAM or platform
+  beyond float rounding (dict/set order is insertion order, no hash randomisation).
+
+### Editor (reusable)
+
+- **R7** One Slint component + one Rust controller, configured by a *use*:
+  `PipelineScript`, `ExportInternal`, `ExportFilePython`, `ExportFileR`. The use
+  decides language, check, command table and buttons. Replaces
+  `script_editor_panel.slint` / `script_editor_controller.rs`.
+- **R8 Python editing**: Python lexer (keywords, built-ins, strings incl. f-strings and
+  triple quotes, numbers, comments, decorators refused but highlighted), Tab = 4 spaces
+  (tabs never stored; pasted tabs converted), Shift+Tab / Backspace at indent = one level
+  back, Enter keeps the indent and adds one after `:`, block indent/outdent of a
+  selection, `Ctrl+/` toggles comments.
+- **R9 Seeing the structure**: indent guides (one vertical line per level), the current
+  block's guide highlighted, a faint end-of-block marker (`╰ for lane in lanes`) drawn
+  after a dedent - drawn only, never stored.
+- **R10 Live check**: errors and "not supported internally" marked in the gutter and
+  under the token; the status line names the first problem; a click jumps to it.
+- **R11 Command table** (right side): searchable, grouped by category, one row per
+  function with signature, one-line description and - for export scripts - whether it
+  also runs in real Python (always yes for internal ones by T1). Selecting a row shows
+  its documentation; double-click or *Insert* inserts a snippet with defaults at the
+  cursor (today's `insert-command`). Content per use: see "Command table" below.
+- **R12 Export to `.py`** (and `.R` for R files: *Save as…*): writes the script to a
+  file the user picks (default `scripts/<entry name>.py`). For internal export scripts
+  the dialog offers "Switch this entry to Python (file)" afterwards. Pipeline scripts
+  export too (for versioning / reading in VS Code), with a header comment that they need
+  EVAnalyzer to run.
+- **R13 Find** (`Ctrl+F`, next/previous) and **Format** (`Ctrl+Shift+F`: normalize
+  indentation to 4 spaces, trailing blanks; no reflow).
+- **R14 Test run** for export scripts: runs the script on the newest analysis into a
+  temporary folder, shows its printed output, warnings and written files (images as
+  thumbnails) under the code. Pipeline scripts are tried the usual way (run the
+  pipeline / breakpoints).
+- **R15 External files**: R and Python files in `scripts/` open in the same editor (R:
+  highlight + bracket indent only, no check). Saving writes the file; the trust entry of
+  a changed file asks again, as today.
+- **R16 Blur**: the editor is a floating sheet → `Ink.panel-blur ? Ink.glass : Ink.panel`
+  + `backdrop-blur`, checked with blur on in the running app.
+
+### Editor: modern features (review 2026-12-10, canvas boards A, B, E)
+
+- **R28 Completion**: opens by itself while typing an identifier, after `.` and inside
+  `"…"` where the value set is known, `Ctrl+Space` by hand. Sources, all from the static
+  analysis of R3 - no code is run:
+  - names in scope (variables, functions, imports) and members of the module / type
+    (`pd.`, `df.`, `ax.`, `Path(...).`);
+  - pipeline scripts: command keys in `run("…")`, then the command's settings as keyword
+    arguments with type and default (board A); class names and channel numbers;
+  - export scripts: file names of this export's entries in `Path(args.input) / "…"`,
+    and **column names** after `df["` for a frame read from such a file (board B).
+  `↵`/`Tab` insert, `Esc` closes.
+- **R29 Signature help**: inside a call the signature is shown above the line with the
+  current argument bold (`Ctrl+Shift+Space`).
+- **R30 Docs on hover / F1**: the same text as the command table's documentation,
+  including "✓ the same in real Python" (board E2).
+- **R31 Quick fixes** (`Ctrl+.`, and on the problem line): e.g. "Remove this import",
+  "Switch this entry to Python file", "Did you mean `intensity_mean_gray_ch0`?" for an
+  unknown column or name (board B, E3).
+- **R32 Editing comforts**: brackets and quotes close by themselves, the matching bracket
+  is marked, the current line is tinted, move lines (`Alt+↑/↓`), duplicate / delete line,
+  replace (`Ctrl+H`, with case and regex switches), go to line (`Ctrl+G`), next problem
+  (`F8`), undo / redo across helper edits, code size with `Ctrl+wheel` (user setting),
+  `Ctrl+K` lists the keys (board E5).
+- **R33 Test run, variables**: after a test run a *Variables* tab lists the top-level
+  names with type and short value; a DataFrame shows its first rows. A runtime error
+  names the line, offers "Go to line" and a did-you-mean where it fits (board E3).
+  Values are kept only until the editor closes (no RAM held otherwise).
+- **R34 Templates**: a new script starts from a template picked in the empty editor
+  ("Plot per image", "Compare groups", "Threshold with fallback", "Empty"); templates
+  are files shipped with the app, filtered by use (board E4).
+- **Not planned**: code folding, multiple cursors, minimap (expensive on Slint's
+  `TextInput`, little gain for scripts of a few hundred lines).
+
+### Editor: preview while editing (proposal 2026-12-11, canvas boards F, G, H)
+
+The same comfort as with step settings: change the code, the preview follows.
+
+- **R35 Real viewport**: a pipeline script's preview goes to the normal viewport (zoom,
+  channels, overlays, object card), never to a second image inside the editor (F4
+  rejected).
+- **R36 Making room**: the sheet has a compact width (~560 px) with the command table
+  folded into a rail (Ctrl+Shift+C slides it over the code); its edge can be dragged, the
+  width is remembered in the user settings; "Wide" gives the 900 px sheet (F1).
+  **Peek**: holding Alt alone, or holding the "Peek" button, fades the sheet to an
+  outline until released - for laptops where no width leaves room (F2). "Minimize to a
+  bar" (F3) is optional, later.
+- **R37 Draft preview**: the preview runs the editor's text, not yet applied; the image
+  pill says "draft, not applied". Cancel drops the draft; the next preview uses the
+  applied script again. The draft never reaches the project file before Apply.
+- **R38 Trigger**: the top bar's Auto preview switch (mirrored in the editor footer). On:
+  a run starts after a 600 ms pause (settings: 400 ms), only if the check passes and
+  the code differs from the last run's when comments, blank lines and formatting are
+  ignored (compare the token stream). A new edit cancels a running preview (cancel
+  flag, checked every 256 operations). Ctrl+Enter runs at once, also with auto off.
+- **R39 Last good image**: while the check fails, nothing runs; the last good result
+  stays, dimmed and marked outdated - no flicker to an error image.
+- **R40 What is shown**: the image after the Script step (as "View from this step").
+  Each `show(img, "name")` becomes a chip on the image ("Result | blurred · line 6 |
+  mask · line 8"); a ◉ in the gutter beside a `show()` line picks the same image.
+  Shown images are kept only for the current preview (the existing breakpoint
+  buffers), never cached beyond it.
+- **R41 Footer states**: one footer line shared by the check and the preview: up to
+  date (time, objects), typing, running (Stop/Esc), not run (check error, Go to line),
+  failed (run error at a line, Go to line), auto preview off (Turn on, Ctrl+Enter).
+- **R42 Export scripts**: no viewport; the test run (R14, R33) is the preview. It reruns
+  by itself only if the last run took under 1 s, else on Ctrl+Enter.
+
+### Pipeline scripts
+
+- **R17** The Script step runs Python. API module `evanalyzer` (explicit import, so an
+  exported `.py` reads correctly):
+  `param(default, name=…)`, `param_channel`, `param_class`, `param_choice`,
+  `channel(i)` (numbered as the UI shows channels, Q2), `image()`, `set_image(img)`, `run(command, img=None, **settings)`,
+  `instance_count()`, `show(img, label)`; images support `+ - * /`, comparisons,
+  `.width/.height`, `mean/min/max`, `dot`.
+- **R18** Command names, classes and channels in `run`/`channel`/`param_class` must be
+  literals - read statically for planning (today's `referenced_commands`,
+  `check_referenced_commands`, citations). Settings are keyword arguments with nested
+  values for list settings (`thresholds=[{"method": "otsu"}]`); `class` → `object_class`.
+- **R19 Same speed and RAM as steps**: compiled once per thread and source (today's
+  cache); images freed after their last use (liveness from the parse tree), so a command
+  can write in place instead of copy-on-write. Acceptance: see "Benchmarks".
+- **R20** "Copy pipeline as Python" (steps → script, always works) and "Convert script to
+  steps" (straight-line scripts only, otherwise refused with the reason). *Later phase.*
+
+### Export scripts
+
+- **R21 Runners** (T4). An internal script gets exactly the same call contract as an
+  external one: `--input <export folder>` (sees everything the entries before it wrote)
+  and `--output <export folder>/<output>`, `sys.argv` filled the same way - so the
+  exported `.py` runs unchanged with `python script.py --input … --output …`.
+- **R22 pandas subset**: `read_csv`/`to_csv` (format 1/2 tables), `DataFrame(dict|list)`,
+  column access, boolean masks, `.loc` (label + mask), `.iloc` (scalar/row), `assign`,
+  `sort_values`, `groupby` (iteration, `agg`/`mean`/`median`/`sum`/`count`/`std`/`size`),
+  `dropna`, `fillna`, `isin`, `between`, `str.strip/contains/startswith/replace`, `diff`,
+  `cumsum`, `shift`, `rank`, `unique`, `nunique`, `value_counts`, `merge`, `concat`,
+  `pivot_table`, `describe`, `to_list`, `len`, `.columns`, `.empty`, `pd.isna`,
+  `pd.api.types.is_numeric_dtype`. Index: default range index + groupby keys only (no
+  MultiIndex manipulation).
+- **R23 matplotlib subset**: `pyplot` state API + `Figure`/`Axes`: `figure`, `subplots`,
+  `add_subplot`, `plot` (format strings), `scatter`, `bar`/`barh`, `hist`, `boxplot`,
+  `errorbar`, `fill_between`, `axhline`/`axvline`, `text`, `legend`, `set_*`
+  (title/labels/limits/ticks/scale log), `grid`, `tight_layout`, `savefig` (`.png`
+  with `dpi`, `.svg`), `close`. Unknown keyword arguments are refused, never ignored.
+- **R24 Statistics** (phase 7): `scipy.stats` subset `ttest_ind`, `ttest_rel`,
+  `mannwhitneyu`, `wilcoxon`, `f_oneway`, `kruskal`, `pearsonr`, `spearmanr`,
+  `linregress`; `statsmodels` Tukey HSD maybe later. Results compared to SciPy in the
+  conformance suite.
+
+### Project file
+
+- **R25 Script entry** (next schema version + migration step `language` → `runner`):
+  ```json
+  { "kind": "SCRIPT", "runner": "INTERNAL", "code": "import pandas as pd\n…", "output": "lanes" }
+  { "kind": "SCRIPT", "runner": "PYTHON",   "file": "scripts/stats.py", "output": "" }
+  { "kind": "SCRIPT", "runner": "R",        "file": "scripts/stats.R",  "output": "" }
+  ```
+  `code` only with `INTERNAL`, `file` only with the others (check error otherwise).
+  No name field (Q6): the code sits in the entry like a Script step's `source`; an
+  empty `output` means the automatic name `script` (`script_2`, … when taken), and
+  the entry card shows the output folder as its title.
+  `docs/exports.md` + `docs/project.schema.json` updated.
+- **R26** Pipeline Script step: the `source` setting holds Python; nothing else changes.
+  An old Rhai text simply fails the check with its line (T2).
+
+### CLI / server
+
+- **R27** `export run` runs internal scripts without `--allow-scripts` (sandboxed, decided Q3);
+  `script check <file|--project …>` prints the R3 report; remote workers run internal
+  scripts without the `allow_scripts` switch (it stays for external ones).
+
+## Architecture
+
+```
+gui ─┐
+cli ─┼─ app ──── core ──── script        (new crate evanalyzer_script)
+srv ─┘   │        │         ├─ lexer, parser (own, indentation-aware), AST + static check
+         │        │         ├─ evaluator (tree-walking, Rc values, copy-on-write)
+         │        │         ├─ builtins + stdlib subset (R2)
+         │        │         ├─ pandas subset (columnar frames: f64 / i64 / bool / str + NA)
+         │        │         └─ Host trait: modules, file sandbox, limits, docs for the table
+         │        └─ `evanalyzer` module (R17), Script step
+         └─ `matplotlib` module: figure model → layout → charts/svg.rs → resvg PNG
+            `scipy.stats` module (R24), export runner (R21)
+```
+
+- **Native modules** are registered by the host (`core` registers `evanalyzer`, `app`
+  registers `matplotlib.pyplot`, `scipy.stats`). Each module brings its functions'
+  docs (signature, summary, category, snippet), so the **command table is generated**
+  from what the use actually registers - it can't drift from what runs.
+- **Plots** reuse the low-level parts of `crates/app/src/charts` (`svg.rs` builder,
+  resvg rendering in `export.rs`): no new crate. Layout, ticks and style follow
+  matplotlib's defaults (Q5), not the app's chart theme, so they are their own code;
+  DejaVu Sans is embedded for plot text (~0.7 MB, Bitstream Vera licence, permissive).
+  A figure is recorded and drawn only at `savefig`.
+- **Values**: `Rc` + `make_mut` copy-on-write; images wrap today's
+  `Arc<ImageContainer>` (`ScriptImage`). Liveness pass marks each name's last use;
+  the evaluator drops the value there (R19).
+- **Dependencies**: `regex` (already used), nothing else new. Rhai and its MPL
+  transitive dependency `smartstring` leave `about.toml`.
+- **RAM**: nothing allocated while idle; a per-thread compiled-script cache (as today).
+
+## Command table
+
+Generated from the registered modules (see Architecture), grouped like this:
+
+| Use | Categories (top to bottom) |
+|---|---|
+| Pipeline script | **Commands** (every tile command, `run("key", …)` with its settings - today's list), **Images** (`channel`, `image`, `set_image`, `show`, image maths), **Objects** (`instance_count`, …), **Step settings** (`param*`), **Python** (built-ins, `math`, `statistics`) |
+| Export script (internal) | **Read & write** (`pd.read_csv`, `to_csv`, `Path`, `argparse` boilerplate), **Tables** (pandas subset), **Plots** (pyplot subset), **Statistics** (`scipy.stats` subset), **Python** (built-ins, `math`, `re`, …), **This export's files** (the tables the entries before it write, with their columns - inserts `pd.read_csv(Path(args.input) / "objects.csv")`) |
+| Export script (Python file) | same as internal - a hint says the installed Python may offer more |
+| Export script (R file) | **This export's files** only (with `read.csv(...)` snippets) |
+
+## GUI
+
+Design canvas https://claude.ai/artifact/FqsK8cFin1vkuR5kc5K9d1 - boards A editor
+for a pipeline script, B editor for an internal export script with test run and a
+"not in the app" problem, C Exports tab with the Script entry on *In the app*, D the
+Python file / R file runners, the Script step in the steps panel and the
+export-to-file dialog.
+
+- The Exports tab keeps its three columns (exports list 300 px | export 520 px | entry
+  panel 400-440 px). The Script entry's panel gets: runner segmented control
+  *Internal | Python file | R file*; Internal shows a code preview card + *Edit script*
+  (opens the editor) + output folder; file runners keep today's file picker and output
+  folder plus *Open in editor*. The entry card's badge shows `Py` (internal: `Py` with
+  a small "in app" mark), `Py file`, `R`.
+- The editor stays a docked sheet (`InkDialogPlacement.sheet`) like today, wider
+  (≥ 1100 px when room), code left, command table right (300 px), problems/test-run
+  strip at the bottom.
+
+## Conformance and tests
+
+- Every interpreter feature has unit tests in the script crate (parse, check, evaluate).
+- **Conformance suite** `tests/conformance/*.py` of the script crate: each script runs internally
+  and - in dev/CI only, never shipped - in CPython with pinned pandas/matplotlib/SciPy
+  versions; printed output and written CSVs must match (floats with a relative
+  tolerance). Plots compare the recorded figure model (artists, data, limits, labels),
+  not pixels. The lane script from the 2026-12-10 discussion is the first case.
+- Today's Rhai Script step tests are ported 1:1 to Python.
+- Editor helpers (lexer, indent, check, snippets) keep unit tests like today's
+  controller.
+
+## Benchmarks (acceptance)
+
+Release build (`cargo build-linux`), old/new alternated, one thread per image:
+- Script step vs. Rhai (phase 2) and vs. the same pipeline as steps: many 1024²-2048²
+  images + one whole slide; wall, CPU, peak RAM. Straight-line script ≤ steps + noise,
+  and ≤ Rhai. A slowdown or more RAM on small images rejects the phase.
+- Export: lane script on the blot test data and a 100k-object table: wall + peak RAM,
+  internal vs. CPython (information, no gate).
+- Idle RAM of the app unchanged.
+
+## Phases
+
+| Phase | Content | Done when |
+|---|---|---|
+| P1 | script crate: lexer, parser, static check, evaluator, built-ins, limits, sandbox host trait | language unit tests + first conformance scripts (no pandas) pass |
+| P2 | Script step on Python (`evanalyzer` module, liveness, param reading, citations), Rhai removed | ported tests pass, benchmark gate met, `about.toml` without smartstring |
+| P3 | Reusable editor: Python lexer/indent/guides/check/find/format, command table generated per use, export to `.py`, completion / signature / hover / quick fixes / editing comforts (R28-R32), templates (R34), draft preview (R35-R41); used by the Script step | gui tests, looked at live with blur on |
+| P4 | Stdlib subset (R2) + pandas subset (R22) | conformance tables match CPython |
+| P5 | matplotlib subset (R23) on `charts` | figure-model conformance + visual check |
+| P6 | Export runners (R21, R25 schema + migration), Exports tab UI, editor use for exports, test run (R14) with variables (R33) and auto rerun (R42), CLI/server (R27), `docs/exports.md` | lane script runs internally from the Exports tab and the CLI; exported `.py` runs in CPython with the same CSV |
+| P7 | `scipy.stats` subset (R24) | matches SciPy within tolerance |
+| P8 (later) | steps ↔ script conversion (R20), seaborn subset, numpy subset, breakpoints on script lines | - |
+
+The user reviews and commits each phase.
+
+## Questions answered (review 2026-12-10)
+
+- **Q1 Crate name** - decided: `evanalyzer_script` (`crates/script`). Doesn't clash
+  with Python bindings later; today's `core::algos::script` module (the Script step)
+  stays and uses the crate.
+- **Q2 Channel numbers** - decided: the same numbers the UI shows (0-based today; to be
+  checked once in P2 against the channel list and the 0…9 channel shortcuts).
+- **Q3 Trust prompt** - decided: internal scripts never ask (sandboxed, R4); Python and
+  R files keep today's trust rules.
+- **Q4 Operation cap** - decided: pipeline scripts keep today's cap (1 000 000
+  operations per tile); export scripts have **no operation cap** - only Stop / cancel
+  and a server's job time limit, like an external script today.
+- **Q5 Plot look** - decided: **look like real matplotlib** - its default colour cycle,
+  sizes, margins, tick placement, white background and DejaVu Sans (embedded,
+  permissive licence), so a plot looks the same internally and in real Python.
+  `plt.rcParams[...]` styles it. Checked by rendering the conformance plots in both and
+  comparing them side by side (visual review, no pixel gate).
+- **Q6 Name of an internal script** - decided: no name field (see R25).
+
+## Risks
+
+- **pandas semantics** (index alignment, dtype rules, NA handling) are the largest
+  source of silent differences → keep the index model minimal (R22), refuse what isn't
+  modelled, lean on the conformance suite.
+- **Editor in Slint**: indent guides and gutter markers over a `TextInput` follow
+  today's highlight-layer trick (monospace layers); large scripts may need the layers
+  limited to the visible lines - measure typing latency on a 2 000-line script.
+  Popups (completion, signature, hover) are placed from `cursor-position-changed` /
+  the monospace grid; completion must answer within one frame (static analysis is
+  incremental per edit or debounced, measured on the 2 000-line script).
+- **Preview cost while typing**: a preview per pause may run often - the gates (check,
+  token-stream compare, cancel) keep it to real changes; measure CPU while typing on a
+  whole slide with auto preview on.
+- **Scope creep**: every new function is added only with a conformance test and a
+  real user script asking for it.

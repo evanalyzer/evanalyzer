@@ -948,6 +948,7 @@ mod tests {
             content: evanalyzer_cfg::settings::pipeline_settings::StepContent::Command(
                 PipelineCommand::Blur(BlurSettings::default()),
             ),
+            note: String::new(),
         }
     }
 
@@ -1173,6 +1174,7 @@ mod tests {
                     },
                 ),
             ),
+            note: String::new(),
         }
     }
 
@@ -1190,6 +1192,7 @@ mod tests {
                     ..Default::default()
                 }),
             ),
+            note: String::new(),
         };
         let mut pipeline = named(1, "Cells", ImageAddress::Channel(0), true);
         pipeline.steps = vec![
@@ -1235,6 +1238,7 @@ mod tests {
                     ..Default::default()
                 }),
             ),
+            note: String::new(),
         };
         let mut pipeline = named(1, "Spots", ImageAddress::Channel(0), true);
         pipeline.steps = vec![
@@ -1680,6 +1684,7 @@ mod tests {
                 evanalyzer_cfg::settings::pipeline_command_settings::TrackNearestNeighborSettings::default(
                 ),
             )),
+            note: String::new(),
         }
     }
 
@@ -1707,6 +1712,7 @@ mod tests {
                     values: Default::default(),
                 },
             ),
+            note: String::new(),
         }
     }
 
@@ -1824,6 +1830,7 @@ mod tests {
             content: evanalyzer_cfg::settings::pipeline_settings::StepContent::Command(
                 PipelineCommand::ClassifyObjects(Default::default()),
             ),
+            note: String::new(),
         }
     }
 
@@ -1848,6 +1855,7 @@ mod tests {
             id: evanalyzer_cfg::core_types::StepId(id),
             enabled,
             content: StepContent::Command(PipelineCommand::default_for_key(key).unwrap()),
+            note: String::new(),
         };
         let image_root = tempfile::tempdir().unwrap();
         let project = project_with(
@@ -1903,6 +1911,7 @@ mod tests {
                 growth_channel,
                 ..Default::default()
             })),
+            note: String::new(),
         };
         assert_eq!(Source::default(), Source::PipelineStep);
         let image_root = tempfile::tempdir().unwrap();
@@ -1960,6 +1969,7 @@ mod tests {
             content: StepContent::Command(
                 PipelineCommand::default_for_key("grow_regions").unwrap(),
             ),
+            note: String::new(),
         }];
         let project = project_with(Some(image_root.path().to_path_buf()), vec![pipeline]);
         let Err(error) =
@@ -2185,6 +2195,7 @@ mod tests {
                 id: evanalyzer_cfg::core_types::StepId::UNASSIGNED,
                 enabled: true,
                 content: evanalyzer_cfg::settings::pipeline_settings::StepContent::Command(command),
+                note: String::new(),
             }
         };
         let project = project_with(

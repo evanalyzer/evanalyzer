@@ -32,6 +32,9 @@ export global LayoutState {
     /// The step rows' values on a second line under the name (not
     /// beside it, cut at the row's end).
     in-out property <bool> step-values-below: false;
+    /// The step notes on a second line under the name; off, a mark after
+    /// the name (the note on hover). Section notes always show.
+    in-out property <bool> step-notes: true;
     /// Tab: every panel away (the Z / T bar and Tuning stay).
     in-out property <bool> panels-hidden: false;
     /// The objects as a wide table at the bottom (design K), not as a list

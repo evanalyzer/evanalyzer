@@ -202,6 +202,9 @@ pub struct PanelSettings {
     pub navigator: NavigatorMode,
     /// The step rows' values on a second line under the name (EVA › View).
     pub step_values_below: bool,
+    /// The step notes on a second line under the name (EVA › View); off,
+    /// a mark after the name with the note on hover.
+    pub step_notes: bool,
 }
 
 /// When the image's navigator (the mini-map) shows.
@@ -232,6 +235,7 @@ impl Default for PanelSettings {
             pipelines_list_open: true,
             navigator: NavigatorMode::Auto,
             step_values_below: false,
+            step_notes: true,
         }
     }
 }

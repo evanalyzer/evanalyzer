@@ -1427,6 +1427,16 @@ export component TopBar inherits Rectangle {
                     }
                 }
 
+                InkMenuItem {
+                    text: "Show step notes";
+                    checked: LayoutState.step-notes;
+                    shortcut: "Ctrl Shift N";
+                    clicked => {
+                        LayoutState.step-notes = !LayoutState.step-notes;
+                        LayoutState.panels-changed();
+                    }
+                }
+
                 InkMenuSeparator { }
                 // The navigator: by itself (only zoomed in), always, never.
                 HorizontalLayout {

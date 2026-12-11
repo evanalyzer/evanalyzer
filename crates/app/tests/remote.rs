@@ -321,6 +321,7 @@ fn remote_preview_returns_its_measurements_too() {
             id: StepId(1),
             enabled: true,
             content: StepContent::Command(pearson),
+            note: String::new(),
         }],
         sections: Vec::new(),
     });

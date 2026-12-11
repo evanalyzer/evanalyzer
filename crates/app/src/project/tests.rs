@@ -927,6 +927,7 @@ fn save_project_as_stores_ai_model_paths_relative_to_the_project_dir() {
                 ..Default::default()
             }),
         ),
+        note: String::new(),
     });
     project.add_pipeline(step_pipeline);
     project.save_project_as(&fs(), &path).unwrap();
@@ -1044,6 +1045,7 @@ fn enable_pipeline_step_toggles_only_the_matching_step() {
             content: evanalyzer_cfg::settings::pipeline_settings::StepContent::Command(
                 PipelineCommand::Blur(Default::default()),
             ),
+            note: String::new(),
         },
         PipelineStepSettings {
             id: evanalyzer_cfg::core_types::StepId::UNASSIGNED,
@@ -1051,6 +1053,7 @@ fn enable_pipeline_step_toggles_only_the_matching_step() {
             content: evanalyzer_cfg::settings::pipeline_settings::StepContent::Command(
                 PipelineCommand::Blur(Default::default()),
             ),
+            note: String::new(),
         },
     ];
     project.add_pipeline(p);
@@ -1093,6 +1096,7 @@ fn apply_project_template_replaces_classification_plate_and_pipelines() {
                 id: evanalyzer_cfg::core_types::StepId::UNASSIGNED,
                 enabled: true,
                 content: evanalyzer_cfg::settings::pipeline_settings::StepContent::Command(PipelineCommand::Blur(Default::default())),
+                note: String::new(),
             }],
             parameters: vec![],
             origin: None,
@@ -1567,6 +1571,7 @@ fn focus_test_pipeline(id: u32, source: ImageAddress, input: u32, output: u32) -
                     ..Default::default()
                 }),
             ),
+            note: String::new(),
         }],
         sections: Vec::new(),
     }
@@ -1622,6 +1627,7 @@ fn focus_shows_the_classes_used_inside_a_pipelines_modules() {
                 values: Default::default(),
             },
         ),
+        note: String::new(),
     }];
     project.pipelines.push(pipeline);
 
@@ -1652,6 +1658,7 @@ fn focus_on_a_pipeline_without_an_image_source_shows_the_channels_it_loads() {
                     },
                 ),
             ),
+            note: String::new(),
         },
     );
     project.pipelines.push(pipeline);
@@ -2808,6 +2815,7 @@ fn module_with_steps(ids: &[u32]) -> evanalyzer_cfg::settings::modules::ModuleDe
                 content: evanalyzer_cfg::settings::pipeline_settings::StepContent::Command(
                     PipelineCommand::Blur(Default::default()),
                 ),
+                note: String::new(),
             })
             .collect(),
         parameters: vec![],
@@ -2848,6 +2856,7 @@ fn load_project_opens_a_project_with_module_mistakes() {
                 values: Default::default(),
             },
         ),
+        note: String::new(),
     });
     settings.pipelines.push(pipeline);
     std::fs::write(&path, serde_json::to_string(&settings).unwrap()).unwrap();

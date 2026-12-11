@@ -164,6 +164,7 @@ pub fn pipeline_for_model(
         id: Default::default(),
         enabled: true,
         content: StepContent::Command(command),
+        note: String::new(),
     };
     let name = format!(
         "AI · {}",
@@ -251,6 +252,7 @@ pub fn pipeline_for_network(
         id: Default::default(),
         enabled: true,
         content: StepContent::Command(command),
+        note: String::new(),
     };
     let class = match spot_class {
         ObjectClass::Global(n) => SegmentationClass(n),
@@ -457,6 +459,7 @@ mod tests {
             id: Default::default(),
             enabled: true,
             content: StepContent::Command(command),
+            note: String::new(),
         };
         let pipeline = |id, enabled, steps| PipelineSettings {
             id: PipelineId(id),
@@ -560,6 +563,7 @@ mod tests {
                         ..Default::default()
                     },
                 )),
+                note: String::new(),
             }],
             id: evanalyzer_cfg::core_types::PipelineId(1),
             name: "Nuclei".into(),

@@ -467,6 +467,7 @@ mod tests {
                 id: StepId(1),
                 enabled: true,
                 content: StepContent::Command(command),
+                note: String::new(),
             }],
             sections: Vec::new(),
         });

@@ -26,6 +26,11 @@ pub struct PipelineStepSettings {
     /// What the step runs: one command, or a module.
     #[serde(flatten)]
     pub content: StepContent,
+
+    /// Why the step is there, for readers ("Tuned on the faint blots of
+    /// image 2"). A run doesn't see it. Not written when empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
 }
 
 impl PipelineStepSettings {
@@ -117,6 +122,21 @@ mod step_content_tests {
             "still written as `command`"
         );
         assert!(written.get("content").is_none());
+    }
+
+    #[test]
+    fn a_step_note_round_trips_and_is_not_written_when_empty() {
+        let json = r#"{"id":3,"enabled":true,"command":{"type":"BLUR","kernelSize":3}}"#;
+        let raw: serde_json::Value = serde_json::from_str(json).unwrap();
+        let mut step: PipelineStepSettings = serde_json::from_value(raw).unwrap();
+        assert_eq!(step.note, "");
+        assert!(serde_json::to_value(&step).unwrap().get("note").is_none());
+
+        step.note = "Removes the camera noise".into();
+        let written = serde_json::to_value(&step).unwrap();
+        assert_eq!(written["note"], "Removes the camera noise");
+        let back: PipelineStepSettings = serde_json::from_value(written).unwrap();
+        assert_eq!(back.note, "Removes the camera noise");
     }
 
     #[test]

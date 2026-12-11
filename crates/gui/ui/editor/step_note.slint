@@ -1,0 +1,111 @@
+// Copyright 2026 Joachim Danmayr.
+// Licensed under the PolyForm Noncommercial License 1.0.0.
+
+// editor/step_note.slint
+// A step's note - why the step is there - in its open card and the settings
+// dialog's head (canvas "Step notes", C and D): the note in italics with
+// Edit, "+ Add a note" without one, or the field while it's written (Enter
+// keeps it, Shift Enter starts a new line, Esc cancels).
+import { TextEdit } from "std-widgets.slint";
+import { Ink } from "../ink/palette.slint";
+import { InkButton, InkButtonKind } from "../ink/button.slint";
+
+export component StepNoteField inherits VerticalLayout {
+    in property <string> note;
+    in property <bool> editable: true;
+    // Being written (the host keeps which step's note that is).
+    in property <bool> editing;
+    // A hairline under it, before the settings (the card; not the dialog's
+    // head, which has its own line).
+    in property <bool> divider: true;
+    // "+ Add a note" without one (the dialog; the card has an icon in its
+    // head instead).
+    in property <bool> offer-add: true;
+    callback edit();
+    callback save(string);
+    callback cancel();
+
+    spacing: 6px;
+
+    if !root.editing && root.note == "" && root.editable && root.offer-add: HorizontalLayout {
+        alignment: start;
+        InkButton {
+            kind: InkButtonKind.quiet;
+            small: true;
+            text: "+ Add a note";
+            clicked => {
+                root.edit();
+            }
+        }
+    }
+
+    if !root.editing && root.note != "": HorizontalLayout {
+        spacing: 8px;
+        Text {
+            horizontal-stretch: 1;
+            text: root.note;
+            font-size: Ink.fs-secondary;
+            font-italic: true;
+            color: Ink.text;
+            wrap: word-wrap;
+            vertical-alignment: center;
+        }
+
+        if root.editable: InkButton {
+            kind: InkButtonKind.quiet;
+            small: true;
+            text: "Edit";
+            clicked => {
+                root.edit();
+            }
+        }
+    }
+
+    if root.editing: VerticalLayout {
+        spacing: 4px;
+        Text {
+            text: "Note";
+            font-size: Ink.fs-secondary;
+            color: Ink.text-dim;
+        }
+
+        FocusScope {
+            height: 52px;
+            capture-key-pressed(e) => {
+                if e.text == Key.Return && !e.modifiers.shift {
+                    root.save(field.text);
+                    return accept;
+                }
+                if e.text == Key.Escape {
+                    root.cancel();
+                    return accept;
+                }
+                reject
+            }
+            field := TextEdit {
+                width: 100%;
+                height: 100%;
+                wrap: word-wrap;
+                font-size: Ink.fs-secondary;
+                text: root.note;
+                placeholder-text: "Why this step is there";
+                init => {
+                    self.focus();
+                    // The cursor after the note (offsets are clamped to it).
+                    self.set-selection-offsets(1000000, 1000000);
+                }
+            }
+        }
+
+        Text {
+            text: "Enter saves · Shift Enter new line · Esc cancels";
+            font-size: Ink.fs-caption;
+            color: Ink.text-dim;
+        }
+    }
+
+    if root.divider && (root.editing || root.note != "" || (root.editable && root.offer-add)): Rectangle {
+        height: 1px;
+        background: Ink.border-soft;
+    }
+}

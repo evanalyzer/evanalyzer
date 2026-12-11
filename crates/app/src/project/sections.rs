@@ -349,6 +349,7 @@ mod tests {
                     id: StepId(id),
                     enabled: true,
                     content: StepContent::Command(PipelineCommand::Blur(BlurSettings::default())),
+                    note: String::new(),
                 })
                 .collect(),
             sections: Vec::new(),
@@ -472,6 +473,7 @@ mod tests {
             id: StepId(id),
             enabled: true,
             content: StepContent::Command(PipelineCommand::Blur(BlurSettings::default())),
+            note: String::new(),
         };
         // Under its last step.
         p.steps.insert(3, new(9));

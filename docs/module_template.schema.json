@@ -5438,6 +5438,10 @@
         "id": {
           "$ref": "#/$defs/StepId",
           "default": 0
+        },
+        "note": {
+          "description": "Why the step is there, for readers (\"Tuned on the faint blots of\nimage 2\"). A run doesn't see it. Not written when empty.",
+          "type": "string"
         }
       },
       "oneOf": [

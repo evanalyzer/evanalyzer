@@ -131,6 +131,12 @@ export component GlobalShortcuts inherits FocusScope {
         }
 
         // -- File --
+        // EVA › View › Show step notes.
+        if (e.modifiers.control && e.modifiers.shift && (e.text == "n" || e.text == "N")) {
+            LayoutState.step-notes = !LayoutState.step-notes;
+            LayoutState.panels-changed();
+            return accept;
+        }
         if (e.modifiers.control && e.text == "s") {
             if (e.modifiers.shift) {
                 ToolbarState.save_as_file_clicked();
@@ -198,6 +204,15 @@ export component GlobalShortcuts inherits FocusScope {
             }
             if (e.modifiers.control && !e.modifiers.shift && e.text == "g" && PipelinesPanelState.open-module-name == "") {
                 PipelinesPanelState.group-into-section(root.step.id);
+                return accept;
+            }
+            // N: its note (opens the card and the field) - before the
+            // image's note (below), which N opens when no step is selected.
+            if (!e.modifiers.control && !e.modifiers.alt && (e.text == "n" || e.text == "N")) {
+                if !root.step.expanded {
+                    PipelinesPanelState.expand-step(root.step.id);
+                }
+                PipelinesPanelState.note-editing-step = root.step.step-id;
                 return accept;
             }
             if (e.modifiers.control && e.text == "d") {

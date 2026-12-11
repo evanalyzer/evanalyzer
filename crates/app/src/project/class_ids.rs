@@ -330,6 +330,7 @@ mod tests {
             id: StepId(id),
             enabled: true,
             content: StepContent::Command(command),
+            note: String::new(),
         }
     }
 

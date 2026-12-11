@@ -499,6 +499,7 @@ fn module_step(key: &str) -> PipelineStepSettings {
             key: key.to_string(),
             values: Default::default(),
         }),
+        note: String::new(),
     }
 }
 
@@ -2380,6 +2381,7 @@ mod tests {
             id: StepId(id),
             enabled: true,
             content: StepContent::Command(command),
+            note: String::new(),
         }
     }
 
@@ -2726,6 +2728,7 @@ mod tests {
                 key: "STORE".into(),
                 values: Default::default(),
             }),
+            note: String::new(),
         });
         expand_module(&mut project, PipelineId(2), 1).unwrap();
         let PipelineCommand::ImageCache(cache) = project.pipelines[1].steps[1].command().unwrap()
@@ -3478,6 +3481,7 @@ mod tests {
                 key: key.into(),
                 values: Default::default(),
             }),
+            note: String::new(),
         };
         let mut middle = project.modules[0].clone();
         middle.key = "MIDDLE".into();
@@ -3963,6 +3967,7 @@ mod tests {
                 key: key.into(),
                 values: Default::default(),
             }),
+            note: String::new(),
         };
         // OUTER is used by nothing; INNER only by OUTER.
         project
@@ -4075,6 +4080,7 @@ mod tests {
                     .map(|(k, v)| (ModuleParamKey::from(*k), v.clone()))
                     .collect(),
             }),
+            note: String::new(),
         }
     }
 

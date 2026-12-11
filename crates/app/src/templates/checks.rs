@@ -77,6 +77,7 @@ pub fn check_module_template(
             key: key.to_string(),
             values: Default::default(),
         }),
+        note: String::new(),
     };
     let wrapper = (1..)
         .map(|n| format!("TWICE_{n}"))

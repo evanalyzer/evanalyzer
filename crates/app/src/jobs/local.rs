@@ -157,6 +157,7 @@ mod tests {
                 id: StepId(1),
                 enabled: true,
                 content: StepContent::Command(pearson),
+                note: String::new(),
             }],
             sections: Vec::new(),
         });

@@ -161,6 +161,7 @@ mod tests {
             id: StepId::default(),
             enabled: true,
             content: StepContent::Command(command(key)),
+            note: String::new(),
         }
     }
 
@@ -179,6 +180,7 @@ mod tests {
                 key: key.into(),
                 values: Default::default(),
             }),
+            note: String::new(),
         }
     }
 

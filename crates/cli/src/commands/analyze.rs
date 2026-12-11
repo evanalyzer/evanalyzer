@@ -486,6 +486,7 @@ mod tests {
                             }],
                         }),
                     ),
+                    note: String::new(),
                 },
                 PipelineStepSettings {
                     id: evanalyzer_cfg::core_types::StepId::UNASSIGNED,
@@ -493,6 +494,7 @@ mod tests {
                     content: evanalyzer_cfg::settings::pipeline_settings::StepContent::Command(
                         PipelineCommand::ConnectedComponents(ConnectedComponentsSettings::default()),
                     ),
+                    note: String::new(),
                 },
                 PipelineStepSettings {
                     id: evanalyzer_cfg::core_types::StepId::UNASSIGNED,
@@ -500,6 +502,7 @@ mod tests {
                     content: evanalyzer_cfg::settings::pipeline_settings::StepContent::Command(
                         PipelineCommand::ExtractObjects(ExtractObjectsSettings::default()),
                     ),
+                    note: String::new(),
                 },
             ],
             sections: Vec::new(),
@@ -779,6 +782,7 @@ mod tests {
             id: StepId(id),
             enabled: true,
             content: StepContent::Command(command),
+            note: String::new(),
         };
         let settings = ProjectSettings {
             pipelines: vec![PipelineSettings {

@@ -1122,6 +1122,7 @@ fn check_definition(
             key: definition.key.clone(),
             values: Default::default(),
         }),
+        note: String::new(),
     };
     if let Err(e) = expand_step(&at_defaults, &project.modules, &mut ScopeCounter::default()) {
         problems.push(error(e.to_string()));
@@ -1312,6 +1313,7 @@ mod tests {
             id: StepId(id),
             enabled: true,
             content: StepContent::Command(command),
+            note: String::new(),
         }
     }
 
@@ -1326,6 +1328,7 @@ mod tests {
                     .map(|(k, v)| (ModuleParamKey(k.to_string()), v.clone()))
                     .collect(),
             }),
+            note: String::new(),
         }
     }
 

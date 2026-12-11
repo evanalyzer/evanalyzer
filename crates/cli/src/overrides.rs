@@ -259,6 +259,7 @@ mod tests {
             id: StepId(id),
             enabled: true,
             content: StepContent::Command(command),
+            note: String::new(),
         }
     }
 
@@ -446,6 +447,7 @@ mod tests {
                 key: "SEGMENT".into(),
                 values: Default::default(),
             }),
+            note: String::new(),
         });
 
         let lines = set(&mut project, &["Varroa detection.12.minSize=40"]).unwrap();

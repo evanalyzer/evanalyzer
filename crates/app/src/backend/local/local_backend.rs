@@ -371,6 +371,7 @@ mod home_tests {
                     model_path: model.to_path_buf(),
                     ..Default::default()
                 })),
+                note: String::new(),
             }]
         };
         let in_pipeline = |model: &std::path::Path| {

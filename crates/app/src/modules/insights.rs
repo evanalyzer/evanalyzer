@@ -661,6 +661,7 @@ mod tests {
             id: StepId(id),
             enabled: true,
             content: StepContent::Command(command),
+            note: String::new(),
         }
     }
 
@@ -675,6 +676,7 @@ mod tests {
                     .map(|(k, v)| (ModuleParamKey::from(*k), v.clone()))
                     .collect(),
             }),
+            note: String::new(),
         }
     }
 

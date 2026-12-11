@@ -239,6 +239,10 @@ export struct PipelineCommand {
         section-count: int,
         section-enabled: int,
         section-folded: bool,
+        // Why the step is there (the user's words) - in full for the open
+        // card and the settings dialog, on one line for the row.
+        note: string,
+        note-line: string,
     }
 
 export struct Pipeline {
@@ -563,6 +567,11 @@ export global PipelinesPanelState {
         in-out property <string> settings-step-name;
         // Opens the settings dialog for a step (step-id).
         callback open-step-settings(string);
+        // The step (step-id) whose note is being written on its open card,
+        // "dialog <step-id>" in the settings dialog; empty for none.
+        in-out property <string> note-editing-step;
+        // Sets the note of the step at this index (empty removes it).
+        callback set-step-note(int, string);
 
         callback run-all();
         callback dry-run();

@@ -173,6 +173,7 @@ fn main() {
         id: evanalyzer_cfg::core_types::StepId::UNASSIGNED,
         enabled: true,
         content: evanalyzer_cfg::settings::pipeline_settings::StepContent::Command(command),
+        note: String::new(),
     };
     project.pipelines.push(PipelineSettings {
         id: evanalyzer_cfg::core_types::PipelineId(1),
@@ -253,6 +254,7 @@ fn main() {
                         values: Default::default(),
                     },
                 ),
+                note: String::new(),
             }))
             .collect(),
         sections: Vec::new(),
@@ -487,6 +489,7 @@ fn internal_objects_module() -> evanalyzer_cfg::settings::modules::ModuleDefinit
                     ..Default::default()
                 }),
             ),
+            note: String::new(),
         }
     };
     let local_class = |id: u32| evanalyzer_cfg::settings::classification_settings::Class {

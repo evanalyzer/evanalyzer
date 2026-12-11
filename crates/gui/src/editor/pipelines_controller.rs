@@ -3747,6 +3747,30 @@ impl PipelinesController {
         use evanalyzer_app::project::sections;
         let panel = ui.global::<PipelinesPanelState>();
 
+        // A step's note (the pipeline's or an opened module's step): only
+        // for readers, so no preview again.
+        let manager = self.clone();
+        panel.on_set_step_note(move |step_idx, text| {
+            let Some(ui) = manager.ui.upgrade() else {
+                return;
+            };
+            let pipeline_id = ui.global::<PipelinesPanelState>().get_active_pipeline_id() as u32;
+            let note = text.trim().to_owned();
+            let changed = {
+                let mut project = manager.app_state.get_project_write();
+                manager
+                    .shown_steps_mut(&mut project, pipeline_id)
+                    .and_then(|steps| steps.get_mut(step_idx as usize))
+                    .filter(|step| step.note != note)
+                    .map(|step| step.note = note)
+                    .is_some()
+            };
+            if changed {
+                manager.app_state.mark_dirty();
+            }
+            manager.sync_steps_of_selected_pipeline_to_slint(PipelineId(pipeline_id), false);
+        });
+
         // Fold / unfold: only how the list shows it.
         let manager = self.clone();
         panel.on_toggle_section_fold(move |n| {
@@ -5342,6 +5366,7 @@ impl PipelinesController {
                     key,
                     values: Default::default(),
                 }),
+                note: String::new(),
             }]
         } else if command_id >= MODULE_PICKER_ID_BASE {
             // A module: one step using it, at its defaults.
@@ -5358,6 +5383,7 @@ impl PipelinesController {
                     key: definition.key.clone(),
                     values: Default::default(),
                 }),
+                note: String::new(),
             }]
         } else {
             let Some(cmd) = default_command(command_id) else {
@@ -5368,6 +5394,7 @@ impl PipelinesController {
                 id: evanalyzer_cfg::core_types::StepId::UNASSIGNED,
                 enabled: true,
                 content: evanalyzer_cfg::settings::pipeline_settings::StepContent::Command(cmd),
+                note: String::new(),
             }]
         };
 
@@ -5607,6 +5634,8 @@ impl PipelinesController {
             notes: std::collections::HashMap<String, ParamNote>,
             /// An AI segmentation step: what its model file is.
             model_card: Option<model_file::ModelFileNote>,
+            /// Why the step is there (the user's note).
+            note: String,
         }
         // The opened module's name, or empty. A module that's gone (e.g. undone)
         // is closed - and the ones opened inside it.
@@ -5857,6 +5886,7 @@ impl PipelinesController {
                                 StepData {
                                     idx: idx as i32,
                                     id: step.id,
+                                    note: step.note.clone(),
                                     name: command.name().to_owned(),
                                     // What a run would refuse (e.g. a module's class
                                     // outside a module), else the settings' summary.
@@ -5921,6 +5951,7 @@ impl PipelinesController {
                                 StepData {
                                     idx: idx as i32,
                                     id: step.id,
+                                    note: step.note.clone(),
                                     name: project
                                         .modules
                                         .iter()
@@ -6383,6 +6414,8 @@ impl PipelinesController {
                                 d.problems.into_iter().map(problem_item).collect::<Vec<_>>(),
                             )),
                             model_problem: model_file_card_problem(model_card.as_ref()),
+                            note_line: note_line(&d.note).into(),
+                            note: d.note.into(),
                             ..section_fields(section_rows.get(d.idx as usize).cloned().flatten())
                         }
                     })
@@ -7957,6 +7990,11 @@ struct SectionRow {
 
 /// The section fields of a shown step (`section` -1 for none); the others
 /// at their defaults.
+/// A note on the step's row: its lines joined into one.
+fn note_line(note: &str) -> String {
+    note.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 fn section_fields(row: Option<SectionRow>) -> SlintPipelineCommand {
     match row {
         Some(row) => SlintPipelineCommand {
@@ -8694,6 +8732,7 @@ mod tests {
                             ..Default::default()
                         }),
                     ),
+                    note: String::new(),
                 }],
                 sections: Vec::new(),
             });
@@ -8746,6 +8785,7 @@ mod tests {
                             ..Default::default()
                         }),
                     ),
+                    note: String::new(),
                 }],
                 sections: Vec::new(),
             });
@@ -9235,6 +9275,7 @@ mod tests {
             content: evanalyzer_cfg::settings::pipeline_settings::StepContent::Command(
                 default_command(meta.id).unwrap(),
             ),
+            note: String::new(),
         }
     }
 
@@ -10049,6 +10090,33 @@ mod tests {
     }
 
     #[test]
+    fn a_step_note_is_kept_trimmed_and_shown_on_one_line() {
+        let (ui, ui_state, _controller) = selected(vec![step("Threshold"), step("Watershed")]);
+        let panel = ui.global::<PipelinesPanelState>();
+        panel.invoke_set_step_note(1, "  Splits touching nuclei\nTuned on image 2 \n".into());
+        drain_ui_queue();
+        let project = ui_state.get_project();
+        assert_eq!(
+            project.pipelines[0].steps[1].note,
+            "Splits touching nuclei\nTuned on image 2"
+        );
+        assert_eq!(project.pipelines[0].steps[0].note, "");
+        drop(project);
+        let row = panel.get_active_commands().row_data(1).unwrap();
+        assert_eq!(row.note, "Splits touching nuclei\nTuned on image 2");
+        assert_eq!(row.note_line, "Splits touching nuclei Tuned on image 2");
+
+        // Empty removes it.
+        panel.invoke_set_step_note(1, "   ".into());
+        drain_ui_queue();
+        assert_eq!(ui_state.get_project().pipelines[0].steps[1].note, "");
+        assert_eq!(
+            panel.get_active_commands().row_data(1).unwrap().note_line,
+            ""
+        );
+    }
+
+    #[test]
     fn removing_the_breakpoints_step_clears_the_breakpoint() {
         let (ui, ui_state, controller) =
             selected(vec![step("Threshold"), step("Colocalize Objects")]);
@@ -10081,6 +10149,7 @@ mod tests {
                 key: "CELL_RECONSTRUCTION".into(),
                 values: Default::default(),
             }),
+            note: String::new(),
         };
         let (ui, ui_state, controller) = selected(vec![step("Threshold"), module]);
         ui_state.get_project_write().modules.push(
@@ -10122,6 +10191,7 @@ mod tests {
                 key: "SMOOTH".into(),
                 values: Default::default(),
             }),
+            note: String::new(),
         };
         let (ui, ui_state, controller) = selected(vec![module]);
         ui_state.get_project_write().modules.push(ModuleDefinition {
@@ -10132,6 +10202,7 @@ mod tests {
                 id: evanalyzer_cfg::core_types::StepId(1),
                 enabled: true,
                 content: StepContent::Command(PipelineCommand::Blur(BlurSettings::default())),
+                note: String::new(),
             }],
             parameters: vec![ModuleParameterDef {
                 key: ModuleParamKey::from("1"),
@@ -10186,6 +10257,7 @@ mod tests {
                 key: "SMOOTH".into(),
                 values: Default::default(),
             }),
+            note: String::new(),
         };
         let (ui, ui_state, controller) = selected(vec![module]);
         let parameter = |key: &str, label: &str, section: &str| ModuleParameterDef {
@@ -10207,6 +10279,7 @@ mod tests {
                 id: evanalyzer_cfg::core_types::StepId(1),
                 enabled: true,
                 content: StepContent::Command(PipelineCommand::Blur(BlurSettings::default())),
+                note: String::new(),
             }],
             parameters: vec![
                 parameter("1", "Smoothing", "Filtering"),
@@ -11825,6 +11898,7 @@ mod tests {
                     key,
                     values: Default::default(),
                 }),
+                note: String::new(),
             });
         }
         let (_, mut v2) = library_file(2);
@@ -12654,6 +12728,7 @@ mod tests {
             id: StepId::UNASSIGNED,
             enabled: true,
             content: StepContent::Command(pearson),
+            note: String::new(),
         }]);
         let panel = ui.global::<PipelinesPanelState>();
         panel.invoke_toggle_step(0);
@@ -14013,6 +14088,7 @@ mod tests {
                         ..Default::default()
                     },
                 )),
+                note: String::new(),
             };
             let parameter =
                 |key: &str, section: &str, default: i64, step: u32| ModuleParameterDef {
@@ -14051,6 +14127,7 @@ mod tests {
                     )]
                     .into(),
                 }),
+                note: String::new(),
             }];
         }
         controller.sync_steps_of_selected_pipeline_to_slint(PipelineId(1), true);
@@ -14995,6 +15072,7 @@ mod breakpoint_path_tests {
             id: StepId(id),
             enabled: true,
             content: StepContent::Command(PipelineCommand::Blur(BlurSettings::default())),
+            note: String::new(),
         }
     }
 
@@ -15006,6 +15084,7 @@ mod breakpoint_path_tests {
                 key: key.into(),
                 values: Default::default(),
             }),
+            note: String::new(),
         }
     }
 

@@ -1038,6 +1038,7 @@ mod tests {
                 id: StepId(3),
                 enabled: true,
                 content: StepContent::Command(texture),
+                note: String::new(),
             }],
             sections: Vec::new(),
         };

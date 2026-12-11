@@ -543,6 +543,7 @@ mod tests {
                 id: StepId::UNASSIGNED,
                 enabled: true,
                 content: StepContent::Command(command),
+                note: String::new(),
             }
         };
         let mut project = ProjectSettings::default();
@@ -761,6 +762,7 @@ mod tests {
                     content: evanalyzer_cfg::settings::pipeline_settings::StepContent::Command(
                         command,
                     ),
+                    note: String::new(),
                 },
             ],
             description: None,
@@ -1062,6 +1064,7 @@ mod tests {
             content: evanalyzer_cfg::settings::pipeline_settings::StepContent::Command(
                 PipelineCommand::Blur(BlurSettings::default()),
             ),
+            note: String::new(),
         };
         // A hand-written list: two without an id, a copied block with 3.
         let mut steps = vec![step(3), step(0), step(3), step(0), step(1)];
@@ -1083,6 +1086,7 @@ mod tests {
             content: evanalyzer_cfg::settings::pipeline_settings::StepContent::Command(
                 PipelineCommand::Blur(BlurSettings::default()),
             ),
+            note: String::new(),
         };
         let mut module = ModuleDefinition {
             key: "CELL_RECONSTRUCTION".into(),

@@ -197,6 +197,7 @@ mod tests {
                     id: evanalyzer_cfg::core_types::StepId::UNASSIGNED,
                     enabled: true,
                     content: StepContent::Command(c),
+                    note: String::new(),
                 })
                 .collect(),
             sections: Vec::new(),

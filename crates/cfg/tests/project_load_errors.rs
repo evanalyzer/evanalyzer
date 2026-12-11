@@ -26,6 +26,7 @@ fn step(id: u32, key: &str) -> PipelineStepSettings {
         id: StepId(id),
         enabled: true,
         content: StepContent::Command(PipelineCommand::default_for_key(key).unwrap()),
+        note: String::new(),
     }
 }
 

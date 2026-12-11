@@ -1338,6 +1338,7 @@ pub(crate) fn apply_panels(ui: &AppWindow, ui_state: &UiState) {
         evanalyzer_app::user::NavigatorMode::Never => 2,
     });
     layout.set_step_values_below(panels.step_values_below);
+    layout.set_step_notes(panels.step_notes);
 }
 
 fn panels_from_ui(ui: &AppWindow) -> evanalyzer_app::user::PanelSettings {
@@ -1361,6 +1362,7 @@ fn panels_from_ui(ui: &AppWindow) -> evanalyzer_app::user::PanelSettings {
             _ => evanalyzer_app::user::NavigatorMode::Auto,
         },
         step_values_below: layout.get_step_values_below(),
+        step_notes: layout.get_step_notes(),
     }
 }
 
@@ -2327,6 +2329,7 @@ mod ui_state_tests {
         layout.set_classes_open(false);
         layout.set_navigator_mode(2);
         layout.set_step_values_below(true);
+        layout.set_step_notes(false);
         layout.invoke_panels_changed();
         let saved = ui_state.load_app_settings().panels;
         assert!(saved.image_folded && saved.image_bar_folded && !saved.classes_open);
@@ -2343,6 +2346,7 @@ mod ui_state_tests {
         assert!(!layout.get_classes_open() && layout.get_objects_open());
         assert_eq!(layout.get_navigator_mode(), 2);
         assert!(layout.get_step_values_below());
+        assert!(!layout.get_step_notes());
     }
 
     #[test]

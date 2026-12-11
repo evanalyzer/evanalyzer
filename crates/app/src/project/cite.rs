@@ -283,6 +283,7 @@ mod tests {
                     }],
                 }),
             ),
+            note: String::new(),
         };
         let mut config = ProjectSettings::default();
         config
@@ -312,6 +313,7 @@ mod tests {
                         values: Default::default(),
                     },
                 ),
+                note: String::new(),
             }],
             description: None,
             sections: Vec::new(),
@@ -355,6 +357,7 @@ mod tests {
                         ],
                     }),
                 ),
+                note: String::new(),
             }],
             description: None,
             sections: Vec::new(),
@@ -419,6 +422,7 @@ mod tests {
                     content: evanalyzer_cfg::settings::pipeline_settings::StepContent::Command(
                         PipelineCommand::RollingBall(RollingBallSettings::default()),
                     ),
+                    note: String::new(),
                 },
                 PipelineStepSettings {
                     id: evanalyzer_cfg::core_types::StepId::UNASSIGNED,
@@ -426,6 +430,7 @@ mod tests {
                     content: evanalyzer_cfg::settings::pipeline_settings::StepContent::Command(
                         PipelineCommand::GaussianBlur(GaussianBlurSettings::default()),
                     ),
+                    note: String::new(),
                 },
                 PipelineStepSettings {
                     id: evanalyzer_cfg::core_types::StepId::UNASSIGNED,
@@ -433,6 +438,7 @@ mod tests {
                     content: evanalyzer_cfg::settings::pipeline_settings::StepContent::Command(
                         PipelineCommand::Blur(BlurSettings { kernel_size: 3 }),
                     ),
+                    note: String::new(),
                 },
             ],
             description: None,

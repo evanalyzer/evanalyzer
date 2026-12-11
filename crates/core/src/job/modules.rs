@@ -1093,6 +1093,7 @@ mod tests {
             id: StepId(id),
             enabled: true,
             content: StepContent::Command(command),
+            note: String::new(),
         }
     }
 
@@ -1107,6 +1108,7 @@ mod tests {
                     .map(|(k, v)| (ModuleParamKey(k.to_string()), v.clone()))
                     .collect::<BTreeMap<_, _>>(),
             }),
+            note: String::new(),
         }
     }
 
@@ -1518,6 +1520,7 @@ mod tests {
                 id: StepId(1),
                 enabled: true,
                 content: StepContent::Module(instance),
+                note: String::new(),
             },
             &definitions,
             &mut ScopeCounter::default(),
