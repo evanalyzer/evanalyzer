@@ -20,10 +20,18 @@ fn every_builtin_but_the_exceptions_is_documented() {
             continue;
         }
         let doc = builtin_doc(name).unwrap_or_else(|| panic!("{name} has no doc"));
-        assert!(doc.signature.starts_with(&format!("{name}(")), "{}", doc.signature);
+        assert!(
+            doc.signature.starts_with(&format!("{name}(")),
+            "{}",
+            doc.signature
+        );
         assert!(doc.summary.ends_with('.'), "{}", doc.summary);
     }
     for doc in BUILTIN_DOCS {
-        assert!(builtin_names().contains(&doc.name), "{} is not a built-in", doc.name);
+        assert!(
+            builtin_names().contains(&doc.name),
+            "{} is not a built-in",
+            doc.name
+        );
     }
 }

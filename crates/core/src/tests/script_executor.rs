@@ -311,12 +311,24 @@ fn the_editor_lists_the_module_functions_by_category() {
     assert_eq!(blur.command_key, Some("gaussian_blur"));
     assert_eq!(blur.category, "Commands");
     assert!(!blur.group.is_empty() && !blur.summary.is_empty());
-    assert!(blur.signature.starts_with("gaussian_blur(img=None, *, kernel_size="), "{}", blur.signature);
-    assert!(blur.params.iter().any(|(p, _)| p.starts_with("kernel_size=")));
+    assert!(
+        blur.signature
+            .starts_with("gaussian_blur(img=None, *, kernel_size="),
+        "{}",
+        blur.signature
+    );
+    assert!(
+        blur.params
+            .iter()
+            .any(|(p, _)| p.starts_with("kernel_size="))
+    );
     // Whole-image commands can't run in a script.
     assert!(all.iter().all(|f| f.name != "voronoi"));
     let image = all.iter().find(|f| f.name == "image").unwrap();
-    assert_eq!((image.category.as_str(), image.command_key), ("Images", None));
+    assert_eq!(
+        (image.category.as_str(), image.command_key),
+        ("Images", None)
+    );
     assert!(!image.summary.is_empty());
     for category in ["Images", "Objects", "Step settings"] {
         assert!(all.iter().any(|f| f.category == category), "{category}");

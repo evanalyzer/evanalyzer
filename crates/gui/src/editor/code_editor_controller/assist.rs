@@ -1214,9 +1214,15 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let found = fix("t = stats.ttest_ind|([1, 2], [3, 4])");
-        assert!(found.contains(&"Add `from scipy import stats`".to_string()), "{found:?}");
+        assert!(
+            found.contains(&"Add `from scipy import stats`".to_string()),
+            "{found:?}"
+        );
         let found = fix("x = pd.read_csv|('a.csv')");
-        assert!(found.contains(&"Add `import pandas as pd`".to_string()), "{found:?}");
+        assert!(
+            found.contains(&"Add `import pandas as pd`".to_string()),
+            "{found:?}"
+        );
         let found = fix("plt.plot|([1])");
         assert!(
             found.contains(&"Add `import matplotlib.pyplot as plt`".to_string()),
