@@ -69,6 +69,25 @@ fn cell_text(v: &Value) -> String {
             .replace('\t', "\\t")
             .replace('\r', "\\r")
             .replace('\n', "\\n"),
+        Value::List(_) | Value::Tuple(_) => seq_text(v),
+        other => crate::format::to_str(other),
+    }
+}
+
+/// pandas' `pprint_thing` for a list or tuple in a cell: items as `str`,
+/// so texts lose their quotes (`[a, b]`); dicts keep their repr.
+fn seq_text(v: &Value) -> String {
+    let item = |x: &Value| match x {
+        Value::List(_) | Value::Tuple(_) => seq_text(x),
+        other => crate::format::to_str(other),
+    };
+    match v {
+        Value::List(l) => format!(
+            "[{}]",
+            l.borrow().iter().map(item).collect::<Vec<_>>().join(", ")
+        ),
+        Value::Tuple(t) if t.len() == 1 => format!("({},)", item(&t[0])),
+        Value::Tuple(t) => format!("({})", t.iter().map(item).collect::<Vec<_>>().join(", ")),
         other => crate::format::to_str(other),
     }
 }

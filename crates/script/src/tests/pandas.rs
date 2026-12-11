@@ -397,7 +397,7 @@ print(pd.Series([10, 20]).apply(lambda v: v * 2).tolist())
 "#);
     assert_eq!(
         out,
-        lines("\n0     ab\n1     cd\n2    NaN\ndtype: object\n[20, 40]\n")
+        lines("\n0      ab\n1      cd\n2    None\ndtype: object\n[20, 40]\n")
     );
 }
 
@@ -454,19 +454,24 @@ fn pandas_conformance_scripts_print_what_pandas_prints() {
             continue;
         };
         if h.out != expected {
-            let line = h
-                .out
-                .lines()
-                .zip(expected.lines())
-                .position(|(a, b)| a != b)
-                .unwrap_or(h.out.lines().count().min(expected.lines().count()));
-            failures.push(format!(
-                "{name}: output differs at line {}\n  got:      {:?}\n  expected: {:?}",
-                line + 1,
-                h.out.lines().nth(line).unwrap_or("<end>"),
-                expected.lines().nth(line).unwrap_or("<end>"),
-            ));
+            failures.push(format!("{name}:\n{}", line_diff(&h.out, &expected)));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Every line that differs (by position), for the conformance runner.
+fn line_diff(got: &str, want: &str) -> String {
+    let (g, w): (Vec<&str>, Vec<&str>) = (got.lines().collect(), want.lines().collect());
+    let mut out = format!("  {} lines, want {}\n", g.len(), w.len());
+    for i in 0..g.len().max(w.len()) {
+        let (a, b) = (
+            g.get(i).copied().unwrap_or("<none>"),
+            w.get(i).copied().unwrap_or("<none>"),
+        );
+        if a != b {
+            out += &format!("  {:>4} got:  {a}\n       want: {b}\n", i + 1);
+        }
+    }
+    out
 }

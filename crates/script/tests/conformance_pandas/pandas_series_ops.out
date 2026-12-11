@@ -1,0 +1,110 @@
+0    3.5
+1    2.0
+2    NaN
+3    3.5
+4    5.0
+5    1.0
+Name: area, dtype: float64
+0    2.0
+1    4.0
+2    NaN
+3    2.0
+4    1.0
+5    5.0
+Name: area, dtype: float64
+0      NaN
+1    -2.25
+2      NaN
+3      NaN
+4     6.50
+5   -12.00
+Name: area, dtype: float64
+0     NaN
+1     NaN
+2    3.50
+3    1.25
+4     NaN
+5    3.50
+Name: area, dtype: float64
+0     3.50
+1     4.75
+2      NaN
+3     8.25
+4    18.25
+5    16.25
+Name: area, dtype: float64
+0     True
+1    False
+2    False
+3     True
+4    False
+5     True
+Name: area, dtype: bool
+0     True
+1     True
+2    False
+3     True
+4    False
+5    False
+Name: area, dtype: bool
+0.1   -0.7
+0.5    3.5
+0.9    7.4
+Name: area, dtype: float64
+count     5.000000
+mean      3.250000
+std       4.394599
+min      -2.000000
+25%       1.250000
+50%       3.500000
+75%       3.500000
+max      10.000000
+Name: area, dtype: float64
+area
+ 3.50     2
+ 1.25     1
+ 10.00    1
+-2.00     1
+Name: count, dtype: int64
+4 5 6
+cls
+a    3
+b    2
+c    1
+Name: count, dtype: int64
+            area      mean
+count   6.000000  5.000000
+mean   35.000000  1.475000
+std    18.708287  1.193734
+min    10.000000  0.125000
+25%    22.500000  0.500000
+50%    35.000000  1.500000
+75%    47.500000  2.250000
+max    60.000000  3.000000
+  cls  area   mean
+0   a    10  0.500
+2   a    30    NaN
+3   c    40  2.250
+5   a    60  0.125
+  cls  area   mean
+5   a    60  0.125
+2   a    30    NaN
+0   a    10  0.500
+4   b    50  3.000
+1   b    20  1.500
+3   c    40  2.250
+0    0.166667
+1    0.333333
+2    0.500000
+3    0.666667
+4    0.833333
+5    1.000000
+Name: area, dtype: float64
+cls,area,mean
+a,10,0.5
+b,20,1.5
+a,30,
+c,40,2.25
+b,50,3.0
+a,60,0.125
+

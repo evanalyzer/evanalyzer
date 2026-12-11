@@ -105,6 +105,8 @@ pub(crate) struct AxisLayout {
     pub lim: (f64, f64),
     pub scale: Scale,
     pub major: Vec<(f64, TickLabel)>,
+    /// The labels keep their text but are not drawn (inner axes of shared ones).
+    pub labels_hidden: bool,
     pub minor: Vec<f64>,
     /// Offset / power of ten at the axis end.
     pub end_text: String,
@@ -387,14 +389,6 @@ fn axis_layout(
     } else {
         major
     };
-    let major = if spec.hide_labels {
-        major
-            .into_iter()
-            .map(|(v, _)| (v, TickLabel::plain(String::new())))
-            .collect()
-    } else {
-        major
-    };
     let end_text = if spec.hide_labels {
         String::new()
     } else {
@@ -404,6 +398,7 @@ fn axis_layout(
         lim,
         scale: spec.scale,
         major,
+        labels_hidden: spec.hide_labels,
         minor,
         end_text,
         label_size,
@@ -536,7 +531,7 @@ pub(crate) fn decorations(ax: &AxesData, l: &AxesLayout, rc: &RcParams) -> Decor
         l.x.rotation,
     );
     for (v, lab) in &l.x.major {
-        if lab.text.is_empty() {
+        if lab.text.is_empty() || l.x.labels_hidden {
             continue;
         }
         let x = r.x0 + l.x.frac(*v) * r.w();
@@ -546,7 +541,7 @@ pub(crate) fn decorations(ax: &AxesData, l: &AxesLayout, rc: &RcParams) -> Decor
     let ys = l.y.label_size;
     let xright = r.x0 - TICK_LEN - TICK_PAD;
     for (v, lab) in &l.y.major {
-        if lab.text.is_empty() {
+        if lab.text.is_empty() || l.y.labels_hidden {
             continue;
         }
         let y = r.y0 + l.y.frac(*v) * r.h();
@@ -740,8 +735,9 @@ fn tight_pars(
     let margin_right = hspaces.iter().map(|r| r[cols]).fold(0.0, f64::max) + pad / fw;
     let mut margin_top = vspaces[0].iter().copied().fold(0.0, f64::max) + pad / fh;
     let margin_bottom = vspaces[rows].iter().copied().fold(0.0, f64::max) + pad / fh;
+    // matplotlib: the suptitle's height plus another pad.
     if let Some((p, _, _)) = suptitle_place(fig, rc) {
-        margin_top += (fh - p.bbox.y0) / fh;
+        margin_top += p.bbox.h() / fh + pad / fh;
     }
     let mut out = SubplotPars {
         left: margin_left,

@@ -1,0 +1,38 @@
+figure 6.4x4.8 dpi=100 axes=1
+axes 0
+  pos 0.125 0.110 0.775 0.770
+  title 'A title'
+  xlabel 'x' ylabel 'value'
+  xlim 0.43 4.17 linear
+  ylim 0 16.8 linear
+  xticks 0.5:'0.5' 1:'1.0' 1.5:'1.5' 2:'2.0' 2.5:'2.5' 3:'3.0' 3.5:'3.5' 4:'4.0'
+  yticks 0:'0' 2:'2' 4:'4' 6:'6' 8:'8' 10:'10' 12:'12' 14:'14' 16:'16'
+  line color=#1f77b4 ls=- marker=o lw=1.5 label='squares' x=[1, 2, 3, 4] y=[1, 4, 9, 16]
+  line color=#d62728 ls=-- marker=None lw=2 label='other' x=[1, 2, 3, 4] y=[2, 3, 5, 4]
+  line color=#000000 ls=- marker=None lw=0.8 label=None x=[0, 1] y=[8, 8]
+  rect color=#1f77b4 x=0.6 y=0 w=0.8 h=3
+  rect color=#1f77b4 x=1.6 y=0 w=0.8 h=5
+  rect color=#1f77b4 x=2.6 y=0 w=0.8 h=2
+  text 'note' at 1.5 12
+  legend 'squares':line 'other':line 'bars':patch
+figure 4x3 dpi=100 axes=1
+axes 0
+  pos 0.125 0.110 0.775 0.770
+  title ''
+  xlabel '' ylabel ''
+  xlim 0.0009 0.0031 linear
+  ylim -2.45e-06 7.45e-06 linear
+  xticks 0.001:'0.0010' 0.0015:'0.0015' 0.002:'0.0020' 0.0025:'0.0025' 0.003:'0.0030'
+  yticks -2e-06:'−2' 0:'0' 2e-06:'2' 4e-06:'4' 6e-06:'6'
+  line color=#1f77b4 ls=- marker=None lw=1.5 label=None x=[0.001, 0.003] y=[-2e-06, 7e-06]
+  scatter color=#1f77b4 label=None offsets=[(0.001, 1e-06), (0.002, 5e-06), (0.003, 2e-06)]
+figure 6.4x4.8 dpi=100 axes=1
+axes 0
+  pos 0.125 0.110 0.775 0.770
+  title ''
+  xlabel '' ylabel ''
+  xlim -0.1 2.1 linear
+  ylim 900000 3.1e+06 linear
+  xticks 0:'zero' 1:'one' 2:'two'
+  yticks 1e+06:'1.00' 1.25e+06:'1.25' 1.5e+06:'1.50' 1.75e+06:'1.75' 2e+06:'2.00' 2.25e+06:'2.25' 2.5e+06:'2.50' 2.75e+06:'2.75' 3e+06:'3.00'
+  line color=#1f77b4 ls=: marker=s lw=1.5 label=None x=[0, 1, 2] y=[1e+06, 3e+06, 2e+06]

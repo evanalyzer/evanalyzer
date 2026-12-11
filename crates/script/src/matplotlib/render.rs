@@ -384,10 +384,16 @@ fn draw_artist(svg: &mut Svg, l: &AxesLayout, a: &Artist) {
                 .map(|(x, y)| l.point(*x, *y, Coords::Data, Coords::Data))
                 .collect();
             let mut d = svg.path(&pts);
-            d.push('Z');
+            if p.closed {
+                d.push('Z');
+            }
+            let stroke = match p.edge {
+                Some((c, lw)) if lw > 0.0 => Svg::stroke(c, p.alpha, lw, LineStyle::Solid, "butt"),
+                _ => String::new(),
+            };
             let _ = write!(
                 svg.out,
-                "<path d=\"{d}\"{}/>",
+                "<path d=\"{d}\"{}{stroke}/>",
                 Svg::paint(p.face, p.alpha, "fill")
             );
         }

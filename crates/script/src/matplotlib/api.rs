@@ -932,6 +932,30 @@ pub(crate) fn histogram(
     Ok((counts, edges))
 }
 
+/// matplotlib's step outline of a histogram: up and down every bin edge
+/// from 0, then back along 0; "step" keeps the first `2 * edges` points
+/// (open), "stepfilled" all but the last (closed).
+fn step_outline(edges: &[f64], counts: &[f64], fill: bool) -> Vec<(f64, f64)> {
+    let nb = edges.len();
+    let len = 4 * nb - 3;
+    let (mut x, mut y) = (vec![0.0; len], vec![0.0; len]);
+    for k in 0..nb {
+        x[2 * k] = edges[k];
+    }
+    for k in 0..nb - 1 {
+        x[2 * k + 1] = edges[k];
+    }
+    for k in 0..2 * nb - 2 {
+        x[2 * nb - 1 + k] = x[2 * nb - 2 - k];
+    }
+    for (k, c) in counts.iter().enumerate() {
+        y[2 * k + 1] = *c;
+        y[2 * k + 2] = *c;
+    }
+    let keep = if fill { len - 1 } else { 2 * nb };
+    x.into_iter().zip(y).take(keep).collect()
+}
+
 pub(crate) fn hist(
     ctx: &mut CallCtx<'_>,
     ax: &mut AxesData,
@@ -965,9 +989,10 @@ pub(crate) fn hist(
             *c /= total * (w[1] - w[0]);
         }
     }
+    // hist takes its colour from the line cycle, as matplotlib does.
     let color = match b.get("color") {
         Some(c) => colors::parse(c)?,
-        None => ax.next_patch_color(),
+        None => ax.next_line_color(),
     };
     let alpha = b.f64(&["alpha"])?;
     let edge = b.color(&["edgecolor"])?;
@@ -977,82 +1002,56 @@ pub(crate) fn hist(
     let zorder = b.f64(&["zorder"])?.unwrap_or(1.0);
     let rwidth = b.f64(&["rwidth"])?.unwrap_or(1.0);
     let label = b.text(&["label"])?;
-    match b.text(&["histtype"])?.as_deref() {
-        None | Some("bar") | Some("stepfilled") => {
-            let filled_step = b.text(&["histtype"])?.as_deref() == Some("stepfilled");
-            if filled_step {
-                let mut pts = vec![(edges[0], 0.0)];
-                for (k, c) in counts.iter().enumerate() {
-                    pts.push((edges[k], *c));
-                    pts.push((edges[k + 1], *c));
-                }
-                pts.push((edges[edges.len() - 1], 0.0));
-                let p = Poly {
-                    patch: true,
-                    points: pts,
+    let histtype = b.text(&["histtype"])?;
+    match histtype.as_deref() {
+        None | Some("bar") => {
+            for (k, c) in counts.iter().enumerate() {
+                let w = (edges[k + 1] - edges[k]) * rwidth;
+                let x = edges[k] + (edges[k + 1] - edges[k] - w) / 2.0;
+                let r = Rect {
+                    x,
+                    y: 0.0,
+                    w,
+                    h: *c,
                     face: color,
+                    edge,
+                    lw,
                     alpha,
-                    label: label.clone(),
                     zorder,
                 };
-                let entry = label
-                    .clone()
-                    .map(|l| (l, Handle::Patch(color, None, alpha)));
-                ax.add(Artist::Poly(p), entry);
-            } else {
-                for (k, c) in counts.iter().enumerate() {
-                    let w = (edges[k + 1] - edges[k]) * rwidth;
-                    let x = edges[k] + (edges[k + 1] - edges[k] - w) / 2.0;
-                    let r = Rect {
-                        x,
-                        y: 0.0,
-                        w,
-                        h: *c,
-                        face: color,
-                        edge,
-                        lw,
-                        alpha,
-                        zorder,
-                    };
-                    let entry = if k == 0 {
-                        label
-                            .clone()
-                            .map(|l| (l, Handle::Patch(color, edge.filter(|_| lw > 0.0), alpha)))
-                    } else {
-                        None
-                    };
-                    ax.add(Artist::Rect(r), entry);
-                }
+                let entry = if k == 0 {
+                    label
+                        .clone()
+                        .map(|l| (l, Handle::Patch(color, edge.filter(|_| lw > 0.0), alpha)))
+                } else {
+                    None
+                };
+                ax.add(Artist::Rect(r), entry);
             }
         }
-        Some("step") => {
-            let mut xs = vec![edges[0]];
-            let mut ys = vec![0.0];
-            for (k, c) in counts.iter().enumerate() {
-                xs.extend([edges[k], edges[k + 1]]);
-                ys.extend([*c, *c]);
-            }
-            xs.push(edges[edges.len() - 1]);
-            ys.push(0.0);
-            let line = Line {
-                x: xs,
-                y: ys,
-                xcoords: Coords::Data,
-                ycoords: Coords::Data,
-                color,
-                lw: b.f64(&["linewidth"])?.unwrap_or(1.0),
-                ls: LineStyle::Solid,
-                marker: None,
-                ms: 0.0,
-                mfc: color,
-                mec: color,
-                mew: 0.0,
+        Some(t @ ("step" | "stepfilled")) => {
+            let fill = t == "stepfilled";
+            let p = Poly {
+                patch: true,
+                points: step_outline(&edges, &counts, fill),
+                face: if fill { color } else { Rgba::NONE },
+                edge: if fill {
+                    edge.map(|e| (e, lw))
+                } else {
+                    Some((edge.unwrap_or(color), b.f64(&["linewidth"])?.unwrap_or(1.0)))
+                },
+                closed: fill,
                 alpha,
                 label: label.clone(),
-                zorder,
+                // matplotlib draws the outline at a line's zorder.
+                zorder: b.f64(&["zorder"])?.unwrap_or(if fill { 1.0 } else { 2.0 }),
             };
-            let entry = label.map(|l| (l, Handle::Patch(Rgba::NONE, Some(color), alpha)));
-            ax.add(Artist::Line(line), entry);
+            let handle = if fill {
+                Handle::Patch(color, edge.filter(|_| lw > 0.0), alpha)
+            } else {
+                Handle::Patch(Rgba::NONE, Some(color), alpha)
+            };
+            ax.add(Artist::Poly(p), label.map(|l| (l, handle)));
         }
         Some(o) => {
             return Err(NativeError::value_error(format!(
@@ -1206,6 +1205,16 @@ pub(crate) fn boxplot(
         let cap = 0.5 * w;
         let (cl, cr) = (pos - cap * 0.5, pos + cap * 0.5);
         let black = Rgba::BLACK;
+        // matplotlib's order: box, whiskers, caps, median, fliers.
+        ax.add(
+            Artist::Line(mk(
+                vec![bl, br, br, bl, bl],
+                vec![q1, q1, q3, q3, q1],
+                black,
+                None,
+            )),
+            None,
+        );
         ax.add(
             Artist::Line(mk(vec![pos, pos], vec![q1, whislo], black, None)),
             None,
@@ -1220,15 +1229,6 @@ pub(crate) fn boxplot(
         );
         ax.add(
             Artist::Line(mk(vec![cl, cr], vec![whishi, whishi], black, None)),
-            None,
-        );
-        ax.add(
-            Artist::Line(mk(
-                vec![bl, br, br, bl, bl],
-                vec![q1, q1, q3, q3, q1],
-                black,
-                None,
-            )),
             None,
         );
         ax.add(
@@ -1306,12 +1306,20 @@ pub(crate) fn fill_between(
         Some(c) => c,
         None => ax.next_patch_color(),
     };
-    let mut pts: Vec<(f64, f64)> = x.iter().zip(&y1).map(|(a, b)| (*a, *b)).collect();
-    pts.extend(x.iter().zip(&y2).rev().map(|(a, b)| (*a, *b)));
+    // matplotlib's polygon: start on y2, along y1, end on y2, back along y2.
+    let mut pts: Vec<(f64, f64)> = Vec::with_capacity(2 * n + 2);
+    if n > 0 {
+        pts.push((x[0], y2[0]));
+        pts.extend(x.iter().zip(&y1).map(|(a, b)| (*a, *b)));
+        pts.push((x[n - 1], y2[n - 1]));
+        pts.extend(x.iter().zip(&y2).rev().map(|(a, b)| (*a, *b)));
+    }
     let p = Poly {
         patch: false,
         points: pts,
         face,
+        edge: None,
+        closed: true,
         alpha: b.f64(&["alpha"])?,
         label: b.text(&["label"])?,
         zorder: b.f64(&["zorder"])?.unwrap_or(1.0),

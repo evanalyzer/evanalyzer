@@ -274,7 +274,12 @@ pub(crate) struct Poly {
     #[cfg_attr(not(test), allow(dead_code))]
     pub patch: bool,
     pub points: Vec<(f64, f64)>,
+    /// `Rgba::NONE` for an outline only (`histtype="step"`).
     pub face: Rgba,
+    /// Outline colour and width.
+    pub edge: Option<(Rgba, f64)>,
+    /// Drawn back to the first point (not for `histtype="step"`).
+    pub closed: bool,
     pub alpha: Option<f64>,
     pub label: Option<String>,
     pub zorder: f64,

@@ -34,6 +34,13 @@ pub struct StdlibOptions {
     pub argv: Vec<String>,
 }
 
+/// Registers `math` and `statistics` only: pure computations, no files or
+/// arguments - what a pipeline script gets.
+pub fn register_math_statistics(modules: &mut Modules) {
+    modules.register(math::module());
+    modules.register(statistics::module());
+}
+
 /// Registers every standard-library module.
 pub fn register_stdlib(modules: &mut Modules, options: &StdlibOptions) {
     modules.register(math::module());

@@ -159,13 +159,16 @@ pub fn declared_script_params(source: &str) -> Result<Vec<ParamDecl>, String> {
 /// table shows it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScriptFunctionDoc {
+    /// The module it belongs to: `evanalyzer`, `math` or `statistics`.
+    pub module: String,
     /// The Python name (`gaussian_blur`).
     pub name: String,
     /// The pipeline command it runs.
     pub command_key: Option<&'static str>,
     /// What the table lists: the command's name, else the function's.
     pub title: String,
-    /// "Commands", "Images", "Objects" or "Step settings".
+    /// "Commands", "Images", "Objects", "Step settings", "Math" or
+    /// "Statistics".
     pub category: String,
     /// A command's own category ("Preprocess", ...); empty otherwise.
     pub group: String,
@@ -177,66 +180,78 @@ pub struct ScriptFunctionDoc {
 }
 
 /// Every function a pipeline script can call on `evanalyzer`, in the
-/// module's order; commands that can't run per tile are left out.
+/// module's order (commands that can't run per tile are left out), then
+/// those of `math` and `statistics`.
 pub fn script_functions() -> Vec<ScriptFunctionDoc> {
     use evanalyzer_cfg::settings::pipeline_command::all_command_meta;
     use evanalyzer_script::{Member, ParamKind};
     let meta = all_command_meta();
     MODULES.with(|modules| {
-        let Some(module) = modules.get(MODULE) else {
-            return Vec::new();
-        };
         let mut out = Vec::new();
-        for (name, member) in &module.members {
-            let Member::Function(f) = member else {
+        for (module_name, section) in [
+            (MODULE, None),
+            ("math", Some("Math")),
+            ("statistics", Some("Statistics")),
+        ] {
+            let Some(module) = modules.get(module_name) else {
                 continue;
             };
-            let key = command_key(name);
-            if key.is_some_and(|k| check_command(k).is_err()) {
-                continue;
-            }
-            let mut parts = Vec::new();
-            let mut star = false;
-            let mut params = Vec::new();
-            for p in &f.sig.params {
-                let shown = match (&p.kind, &p.default) {
-                    (ParamKind::VarArgs, _) => format!("*{}", p.name),
-                    (ParamKind::VarKw, _) => format!("**{}", p.name),
-                    (_, Some(d)) => format!("{}={d}", p.name),
-                    (_, None) => p.name.to_string(),
+            for (name, member) in &module.members {
+                let Member::Function(f) = member else {
+                    continue;
                 };
-                if p.kind == ParamKind::KeywordOnly && !star {
-                    parts.push("*".to_string());
+                let key = if section.is_some() {
+                    None
+                } else {
+                    command_key(name)
+                };
+                if key.is_some_and(|k| check_command(k).is_err()) {
+                    continue;
                 }
-                star |= matches!(p.kind, ParamKind::KeywordOnly | ParamKind::VarArgs);
-                parts.push(shown.clone());
-                params.push((shown, p.doc.clone()));
+                let mut parts = Vec::new();
+                let mut star = false;
+                let mut params = Vec::new();
+                for p in &f.sig.params {
+                    let shown = match (&p.kind, &p.default) {
+                        (ParamKind::VarArgs, _) => format!("*{}", p.name),
+                        (ParamKind::VarKw, _) => format!("**{}", p.name),
+                        (_, Some(d)) => format!("{}={d}", p.name),
+                        (_, None) => p.name.to_string(),
+                    };
+                    if p.kind == ParamKind::KeywordOnly && !star {
+                        parts.push("*".to_string());
+                    }
+                    star |= matches!(p.kind, ParamKind::KeywordOnly | ParamKind::VarArgs);
+                    parts.push(shown.clone());
+                    params.push((shown, p.doc.clone()));
+                }
+                let command = key.and_then(PipelineCommand::default_for_key);
+                let (title, summary) = match &command {
+                    Some(cmd) => (
+                        cmd.name().to_string(),
+                        meta.iter()
+                            .find(|m| m.name == cmd.name())
+                            .map_or(String::new(), |m| m.summary.to_string()),
+                    ),
+                    None => (name.to_string(), f.doc.summary.clone()),
+                };
+                let (category, group) = match (section, &command) {
+                    (Some(s), _) => (s.to_string(), String::new()),
+                    (None, Some(_)) => ("Commands".to_string(), f.doc.category.clone()),
+                    (None, None) => (f.doc.category.clone(), String::new()),
+                };
+                out.push(ScriptFunctionDoc {
+                    module: module_name.to_string(),
+                    name: name.to_string(),
+                    command_key: key,
+                    title,
+                    category,
+                    group,
+                    signature: format!("{name}({})", parts.join(", ")),
+                    summary,
+                    params,
+                });
             }
-            let command = key.and_then(PipelineCommand::default_for_key);
-            let (title, summary) = match &command {
-                Some(cmd) => (
-                    cmd.name().to_string(),
-                    meta.iter()
-                        .find(|m| m.name == cmd.name())
-                        .map_or(String::new(), |m| m.summary.to_string()),
-                ),
-                None => (name.to_string(), f.doc.summary.clone()),
-            };
-            let (category, group) = if command.is_some() {
-                ("Commands".to_string(), f.doc.category.clone())
-            } else {
-                (f.doc.category.clone(), String::new())
-            };
-            out.push(ScriptFunctionDoc {
-                name: name.to_string(),
-                command_key: key,
-                title,
-                category,
-                group,
-                signature: format!("{name}({})", parts.join(", ")),
-                summary,
-                params,
-            });
         }
         out
     })

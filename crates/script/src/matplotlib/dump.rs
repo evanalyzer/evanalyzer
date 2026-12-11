@@ -63,6 +63,17 @@ pub(crate) fn dump(fig: &FigureData, rc: &RcParams) -> String {
             crate::format::repr(&Value::Str(t.as_ref().map_or("", |t| t.0.as_str()).into()))
         };
         let _ = writeln!(out, "axes {i}");
+        // Position as figure fractions, to 3 decimals (text extents differ by
+        // hinting in the last digits).
+        let (fw, fh) = (fig.size.0 * 72.0, fig.size.1 * 72.0);
+        let _ = writeln!(
+            out,
+            "  pos {:.3} {:.3} {:.3} {:.3}",
+            l.rect.x0 / fw,
+            l.rect.y0 / fh,
+            l.rect.w() / fw,
+            l.rect.h() / fh
+        );
         let _ = writeln!(out, "  title {}", s(&ax.title));
         let _ = writeln!(out, "  xlabel {} ylabel {}", s(&ax.x.label), s(&ax.y.label));
         let _ = writeln!(
@@ -134,8 +145,8 @@ pub(crate) fn dump(fig: &FigureData, rc: &RcParams) -> String {
                     let _ = writeln!(
                         out,
                         "  polygon color={} n={}",
-                        p.face.to_hex(),
-                        p.points.len()
+                        p.face.or_else(p.edge.map(|e| e.0)).to_hex(),
+                        p.points.len() + usize::from(p.closed)
                     );
                 }
                 _ => {}
@@ -157,13 +168,14 @@ pub(crate) fn dump(fig: &FigureData, rc: &RcParams) -> String {
                         pts.join(", ")
                     );
                 }
+                // n counts the closing vertex, as matplotlib's path does.
                 Artist::Poly(p) if !p.patch => {
                     let _ = writeln!(
                         out,
                         "  fill color={} label={} n={}",
                         p.face.to_hex(),
                         label(&p.label),
-                        p.points.len()
+                        p.points.len() + 1
                     );
                 }
                 Artist::Segments(sg) => {

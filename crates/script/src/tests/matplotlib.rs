@@ -292,20 +292,48 @@ fn matplotlib_conformance_scripts_dump_what_matplotlib_draws() {
             );
             continue;
         };
-        if h.out != expected {
-            let line = h
-                .out
-                .lines()
-                .zip(expected.lines())
-                .position(|(a, b)| a != b)
-                .unwrap_or(h.out.lines().count().min(expected.lines().count()));
-            failures.push(format!(
-                "{name}: differs at line {}\n  got:  {:?}\n  want: {:?}",
-                line + 1,
-                h.out.lines().nth(line).unwrap_or(""),
-                expected.lines().nth(line).unwrap_or("")
-            ));
+        if !same_dump(&h.out, &expected) {
+            failures.push(format!("{name}:\n{}", line_diff(&h.out, &expected)));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Every line that differs (by position), for the conformance runner.
+fn line_diff(got: &str, want: &str) -> String {
+    let (g, w): (Vec<&str>, Vec<&str>) = (got.lines().collect(), want.lines().collect());
+    let mut out = format!("  {} lines, want {}\n", g.len(), w.len());
+    for i in 0..g.len().max(w.len()) {
+        let (a, b) = (
+            g.get(i).copied().unwrap_or("<none>"),
+            w.get(i).copied().unwrap_or("<none>"),
+        );
+        if a != b {
+            out += &format!("  {:>4} got:  {a}\n       want: {b}\n", i + 1);
+        }
+    }
+    out
+}
+
+/// Equal dumps; `pos` lines within 0.01 of the figure size, since
+/// matplotlib measures text in hinted whole pixels (its heights jump by a
+/// pixel between font sizes), the script crate in unhinted points.
+fn same_dump(got: &str, want: &str) -> bool {
+    let (g, w): (Vec<&str>, Vec<&str>) = (got.lines().collect(), want.lines().collect());
+    g.len() == w.len()
+        && g.iter().zip(&w).all(|(a, b)| {
+            a == b
+                || match (a.trim().strip_prefix("pos "), b.trim().strip_prefix("pos ")) {
+                    (Some(x), Some(y)) => {
+                        let n = |t: &str| {
+                            t.split(' ')
+                                .map(|v| v.parse::<f64>().unwrap_or(f64::NAN))
+                                .collect::<Vec<_>>()
+                        };
+                        let (x, y) = (n(x), n(y));
+                        x.len() == y.len() && x.iter().zip(&y).all(|(p, q)| (p - q).abs() <= 0.01)
+                    }
+                    _ => false,
+                }
+        })
 }

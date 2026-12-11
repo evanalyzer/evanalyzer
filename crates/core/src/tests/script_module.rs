@@ -325,3 +325,49 @@ fn show_takes_an_image_and_does_nothing_in_an_analysis() {
             .contains("must be an image")
     );
 }
+
+#[test]
+fn a_step_script_can_use_math_and_statistics() {
+    run(r#"
+import math
+import statistics as st
+from math import pi
+img = eva.image()
+r = math.sqrt(img.max() * 4)
+assert r == 2.0
+assert math.isclose(pi * r ** 2, 4 * math.pi)
+assert st.median([3, 1, 2]) == 2
+assert st.mean([1.5, 2.5]) == 2.0
+"#)
+    .unwrap();
+    // The check knows them too (no "No module named"), and files stay out.
+    let problems = crate::algos::script::script_executor::script_problems(
+        "import evanalyzer as eva\nimport math\nimport statistics\nx = math.log(statistics.stdev([1, 2, 3]))\n",
+    );
+    assert!(problems.is_empty(), "{problems:?}");
+    let problems = crate::algos::script::script_executor::script_problems("import json\n");
+    assert!(
+        problems.iter().any(|p| p.message.contains("json")),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn the_function_list_has_math_and_statistics_after_the_module() {
+    let f = crate::algos::script::script_executor::script_functions();
+    let sqrt = f
+        .iter()
+        .find(|f| f.module == "math" && f.name == "sqrt")
+        .unwrap();
+    assert_eq!(sqrt.category, "Math");
+    assert!(sqrt.signature.starts_with("sqrt(x"), "{}", sqrt.signature);
+    assert!(!sqrt.summary.is_empty());
+    let median = f
+        .iter()
+        .find(|f| f.module == "statistics" && f.name == "median")
+        .unwrap();
+    assert_eq!(median.category, "Statistics");
+    assert!(median.command_key.is_none());
+    let first_other = f.iter().position(|f| f.module != "evanalyzer").unwrap();
+    assert!(f[first_other..].iter().all(|f| f.module != "evanalyzer"));
+}

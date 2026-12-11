@@ -61,12 +61,27 @@ pub(super) struct SignatureHelp {
 /// How the script names the module and what it imported from it.
 #[derive(Debug, Default)]
 struct Imports {
-    /// Names bound to the module (`eva`, or `evanalyzer` itself).
-    aliases: Vec<String>,
-    /// `from evanalyzer import *`.
-    star: bool,
-    /// `from evanalyzer import image as im`: (local name, function).
-    names: Vec<(String, String)>,
+    /// Names bound to a module: (local name, module) - `eva` for
+    /// evanalyzer, `math` for math.
+    aliases: Vec<(String, String)>,
+    /// Modules imported with `from m import *`.
+    star: Vec<String>,
+    /// `from evanalyzer import image as im`: (local name, module, function).
+    names: Vec<(String, String, String)>,
+}
+
+impl Imports {
+    /// The module `alias` names.
+    fn module_of(&self, alias: &str) -> Option<&str> {
+        self.aliases
+            .iter()
+            .find(|(a, _)| a == alias)
+            .map(|(_, m)| m.as_str())
+    }
+
+    fn has_alias(&self, alias: &str) -> bool {
+        self.module_of(alias).is_some()
+    }
 }
 
 fn imports(src: &str) -> Imports {
@@ -75,29 +90,66 @@ fn imports(src: &str) -> Imports {
         if let Some(rest) = line.strip_prefix("import ") {
             for part in rest.split(',').map(str::trim) {
                 let mut words = part.split_whitespace();
-                if words.next() != Some(MODULE) {
+                let Some(module) = words.next() else {
                     continue;
-                }
+                };
                 match (words.next(), words.next()) {
-                    (Some("as"), Some(alias)) => out.aliases.push(alias.to_string()),
-                    (None, _) => out.aliases.push(MODULE.to_string()),
+                    (Some("as"), Some(alias)) => {
+                        out.aliases.push((alias.to_string(), module.to_string()))
+                    }
+                    (None, _) => out.aliases.push((module.to_string(), module.to_string())),
                     _ => {}
                 }
             }
-        } else if let Some(rest) = line.strip_prefix(&format!("from {MODULE} import ")) {
+        } else if let Some((module, rest)) = line
+            .strip_prefix("from ")
+            .and_then(|r| r.split_once(" import "))
+        {
+            let module = module.trim().to_string();
             let rest = rest.trim_matches(|c| c == '(' || c == ')' || c == ' ');
             for part in rest.split(',').map(str::trim).filter(|p| !p.is_empty()) {
                 let words: Vec<&str> = part.split_whitespace().collect();
                 match words.as_slice() {
-                    ["*"] => out.star = true,
-                    [name] => out.names.push((name.to_string(), name.to_string())),
-                    [name, "as", local] => out.names.push((local.to_string(), name.to_string())),
+                    ["*"] => out.star.push(module.clone()),
+                    [name] => out
+                        .names
+                        .push((name.to_string(), module.clone(), name.to_string())),
+                    [name, "as", local] => {
+                        out.names
+                            .push((local.to_string(), module.clone(), name.to_string()))
+                    }
                     _ => {}
                 }
             }
         }
     }
     out
+}
+
+/// The function `module.name`.
+fn find_function<'f>(
+    functions: &'f [ScriptFunctionDoc],
+    module: &str,
+    name: &str,
+) -> Option<&'f ScriptFunctionDoc> {
+    functions
+        .iter()
+        .find(|f| f.module == module && f.name == name)
+}
+
+/// The function a bare `name` calls: imported by name or with `*`.
+fn imported_function<'f>(
+    imports: &Imports,
+    functions: &'f [ScriptFunctionDoc],
+    name: &str,
+) -> Option<&'f ScriptFunctionDoc> {
+    if let Some((_, m, f)) = imports.names.iter().find(|(local, ..)| local == name) {
+        return find_function(functions, m, f);
+    }
+    imports
+        .star
+        .iter()
+        .find_map(|m| find_function(functions, m, name))
 }
 
 /// The text's tokens without blanks and comments, and the text of each.
@@ -166,10 +218,8 @@ fn names(code: &Code, imports: &Imports, functions: &[ScriptFunctionDoc]) -> Nam
             list.push(name.to_string());
         }
     };
-    let returns_image = |f: &str| {
-        functions
-            .iter()
-            .any(|d| d.name == f && (d.command_key.is_some() || f == "image" || f == "channel"))
+    let returns_image = |d: &ScriptFunctionDoc| {
+        d.module == MODULE && (d.command_key.is_some() || d.name == "image" || d.name == "channel")
     };
     let n = code.tokens.len();
     let mut depth = 0usize;
@@ -206,19 +256,18 @@ fn names(code: &Code, imports: &Imports, functions: &[ScriptFunctionDoc]) -> Nam
                 let called = |k: usize| code.is(k + 1, "(");
                 if code.is_name(k)
                     && code.is(k + 1, ".")
-                    && imports.aliases.iter().any(|a| a == code.text(k))
+                    && let Some(module) = imports.module_of(code.text(k))
                 {
-                    if k + 2 < n && called(k + 2) && returns_image(code.text(k + 2)) {
+                    if k + 2 < n
+                        && called(k + 2)
+                        && find_function(functions, module, code.text(k + 2))
+                            .is_some_and(returns_image)
+                    {
                         image = true;
                     }
                 } else if code.is_name(k) && !code.is(k.wrapping_sub(1), ".") {
                     let name = code.text(k);
-                    let imported = imports
-                        .names
-                        .iter()
-                        .find(|(local, _)| local == name)
-                        .map(|(_, f)| f.as_str())
-                        .or(imports.star.then_some(name));
+                    let imported = imported_function(imports, functions, name);
                     if called(k) && imported.is_some_and(returns_image) {
                         image = true;
                     }
@@ -357,8 +406,12 @@ impl<'a> Scope<'a> {
         }
     }
 
-    fn function(&self, name: &str) -> Option<&'a ScriptFunctionDoc> {
-        self.functions.iter().find(|f| f.name == name)
+    fn function(&self, module: &str, name: &str) -> Option<&'a ScriptFunctionDoc> {
+        find_function(self.functions, module, name)
+    }
+
+    fn imported(&self, name: &str) -> Option<&'a ScriptFunctionDoc> {
+        imported_function(&self.imports, self.functions, name)
     }
 
     fn module_callable(&self, label: String, f: &ScriptFunctionDoc) -> Callable {
@@ -383,8 +436,10 @@ impl<'a> Scope<'a> {
     /// What `object.name` or `name` calls.
     fn callable(&self, object: Option<&str>, name: &str) -> Option<Callable> {
         match object {
-            Some(obj) if self.imports.aliases.iter().any(|a| a == obj) => self
-                .function(name)
+            Some(obj) if self.imports.has_alias(obj) => self
+                .imports
+                .module_of(obj)
+                .and_then(|m| self.function(m, name))
                 .map(|f| self.module_callable(format!("{obj}.{name}"), f)),
             Some(obj) if self.names.images.iter().any(|n| n == obj) => SCRIPT_IMAGE_MEMBERS
                 .iter()
@@ -396,14 +451,7 @@ impl<'a> Scope<'a> {
                 }),
             Some(_) => None,
             None => {
-                let imported = self
-                    .imports
-                    .names
-                    .iter()
-                    .find(|(local, _)| local == name)
-                    .map(|(_, f)| f.as_str())
-                    .or(self.imports.star.then_some(name));
-                if let Some(f) = imported.and_then(|f| self.function(f)) {
+                if let Some(f) = self.imported(name) {
                     return Some(self.module_callable(name.to_string(), f));
                 }
                 BUILTIN_DOCS
@@ -564,8 +612,8 @@ pub(super) fn complete(
             .into_iter()
             .rev()
             .collect();
-        if scope.imports.aliases.contains(&object) {
-            for f in functions {
+        if let Some(module) = scope.imports.module_of(&object) {
+            for f in functions.iter().filter(|f| f.module == module) {
                 let detail = if f.command_key.is_some() {
                     format!("{} · {}", f.title, f.group)
                 } else {
@@ -626,22 +674,22 @@ pub(super) fn complete(
             };
             found.push((name.clone(), kind.to_string(), name.clone(), name.len(), 1));
         }
-        for alias in &scope.imports.aliases {
+        for (alias, module) in &scope.imports.aliases {
             found.push((
                 alias.clone(),
-                "module evanalyzer".into(),
+                format!("module {module}"),
                 alias.clone(),
                 alias.len(),
                 1,
             ));
         }
-        for (local, f) in &scope.imports.names {
-            if let Some(doc) = scope.function(f) {
+        for (local, module, f) in &scope.imports.names {
+            if let Some(doc) = scope.function(module, f) {
                 found.push(callable(local, short(&doc.summary), 1));
             }
         }
-        if scope.imports.star {
-            for f in functions {
+        for module in &scope.imports.star {
+            for f in functions.iter().filter(|f| &f.module == module) {
                 found.push(callable(&f.name, short(&f.summary), 1));
             }
         }
@@ -811,14 +859,13 @@ pub(super) fn doc_at(
         let rev: String = b.chars().rev().take_while(|c| is_word_char(*c)).collect();
         rev.chars().rev().collect()
     });
-    let entry = |f: &ScriptFunctionDoc| match f.command_key {
-        Some(key) => format!("cmd:{key}"),
-        None => format!("fn:{}", f.name),
-    };
+    let entry = |f: &ScriptFunctionDoc| super::commands::entry_id(f);
     match object.as_deref() {
-        Some(obj) if scope.imports.aliases.iter().any(|a| a == obj) => {
-            scope.function(name).map(|f| DocTarget::Entry(entry(f)))
-        }
+        Some(obj) if scope.imports.has_alias(obj) => scope
+            .imports
+            .module_of(obj)
+            .and_then(|m| scope.function(m, name))
+            .map(|f| DocTarget::Entry(entry(f))),
         Some(obj) if scope.names.images.iter().any(|n| n == obj) => SCRIPT_IMAGE_MEMBERS
             .iter()
             .find(|(n, ..)| *n == name)
@@ -832,14 +879,7 @@ pub(super) fn doc_at(
             }),
         Some(_) => None,
         None => {
-            let imported = scope
-                .imports
-                .names
-                .iter()
-                .find(|(local, _)| local == name)
-                .map(|(_, f)| f.as_str())
-                .or(scope.imports.star.then_some(name));
-            if let Some(f) = imported.and_then(|f| scope.function(f)) {
+            if let Some(f) = scope.imported(name) {
                 return Some(DocTarget::Entry(entry(f)));
             }
             BUILTIN_DOCS
@@ -890,18 +930,38 @@ pub(super) fn fixes(
         }
         let undefined = p.message.contains("is not defined");
         if undefined && !wrong.is_empty() {
-            if let (Some(alias), Some(_)) = (scope.imports.aliases.first(), scope.function(wrong)) {
+            if let Some((alias, module)) = scope
+                .imports
+                .aliases
+                .iter()
+                .find(|(_, m)| scope.function(m, wrong).is_some())
+            {
                 let insert = format!("{alias}.{wrong}");
                 out.push(Item {
                     label: format!("Use `{insert}`"),
-                    detail: "a function of evanalyzer".into(),
+                    detail: format!("a function of {module}"),
                     cursor: insert.len(),
                     insert,
                     start: ns,
                     end: ne,
                 });
             }
-            if scope.imports.aliases.is_empty() && (wrong == "eva" || wrong == MODULE) {
+            let module_imported = |m: &str| scope.imports.aliases.iter().any(|(_, x)| x == m);
+            if wrong != MODULE
+                && !module_imported(wrong)
+                && scope.functions.iter().any(|f| f.module == wrong)
+            {
+                let insert = format!("import {wrong}\n");
+                out.push(Item {
+                    label: format!("Add `import {wrong}`"),
+                    detail: "at the start of the script".into(),
+                    cursor: 0,
+                    insert,
+                    start: 0,
+                    end: 0,
+                });
+            }
+            if !module_imported(MODULE) && (wrong == "eva" || wrong == MODULE) {
                 let insert = if wrong == MODULE {
                     format!("import {MODULE}\n")
                 } else {
@@ -1086,6 +1146,7 @@ mod tests {
     fn a_long_signature_shows_the_parameters_around_the_current_one() {
         let params: Vec<String> = (0..10).map(|i| format!("p{i}=0")).collect();
         let f = vec![ScriptFunctionDoc {
+            module: MODULE.into(),
             name: "many".into(),
             command_key: None,
             title: "many".into(),
@@ -1193,5 +1254,42 @@ mod tests {
             ["a", "b=(1, 2)", "c=3"]
         );
         assert!(!p[1].keyword_only && p[2].keyword_only);
+    }
+
+    #[test]
+    fn math_and_statistics_complete_sign_and_offer_their_import() {
+        let f = script_functions();
+        let items = complete_at("import math\nr = math.sq|", false);
+        assert!(
+            items.iter().any(|i| i.label == "sqrt"),
+            "{:?}",
+            items.iter().map(|i| &i.label).collect::<Vec<_>>()
+        );
+        // Only math's functions after `math.`, none of evanalyzer's.
+        assert!(!items.iter().any(|i| i.label == "gaussian_blur"));
+        let items = complete_at("import statistics as st\nm = st.med|", false);
+        assert!(items.iter().any(|i| i.label == "median"));
+        let items = complete_at("from math import *\nx = hyp|", false);
+        assert!(items.iter().any(|i| i.label == "hypot"));
+
+        let (src, cursor) = at("import math\nx = math.log(2, |)");
+        let s = signature(&src, cursor, &f).unwrap();
+        assert!(s.head.starts_with("math.log("), "{}", s.head);
+
+        let (src, cursor) = at("import math as m\nm.sq|rt(2)");
+        assert!(
+            matches!(doc_at(&src, cursor, &f), Some(DocTarget::Entry(id)) if id == "fn:math.sqrt")
+        );
+
+        let (src, cursor) = at("x = math|.sqrt(2)");
+        let p = problems(&src, CodeEditorUse::PipelineScript);
+        let fixed: Vec<String> = fixes(&src, cursor, &p, &f)
+            .into_iter()
+            .map(|i| format!("{}{}{}", &src[..i.start], i.insert, &src[i.end..]))
+            .collect();
+        assert!(
+            fixed.iter().any(|t| t == "import math\nx = math.sqrt(2)"),
+            "{fixed:?}"
+        );
     }
 }

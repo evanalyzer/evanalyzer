@@ -66,6 +66,15 @@ impl Rgba {
         format!("#{:02x}{:02x}{:02x}", c(self.r), c(self.g), c(self.b))
     }
 
+    /// `other` when this colour is `none` (an outline-only patch shows its edge).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn or_else(self, other: Option<Rgba>) -> Rgba {
+        match other {
+            Some(o) if self.a <= 0.0 => o,
+            _ => self,
+        }
+    }
+
     /// With `alpha` (when given) replacing the colour's own.
     pub(crate) fn with_alpha(self, alpha: Option<f64>) -> Rgba {
         match alpha {

@@ -424,7 +424,7 @@ fn runtime(e: String) -> NativeError {
     NativeError::runtime_error(e)
 }
 
-/// The `evanalyzer` module.
+/// The `evanalyzer` module, plus `math` and `statistics`.
 pub(crate) fn modules() -> Modules {
     let mut m = ModuleDef::new(MODULE);
     m.doc = "The pipeline commands and the Script step's images and settings.".into();
@@ -442,6 +442,8 @@ pub(crate) fn modules() -> Modules {
     add_params(&mut m);
     let mut modules = Modules::new();
     modules.register(m);
+    // Pure computations a step may need (no files, no arguments).
+    evanalyzer_script::register_math_statistics(&mut modules);
     modules
 }
 

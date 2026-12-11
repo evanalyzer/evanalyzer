@@ -54,7 +54,7 @@ pub use matplotlib::register_matplotlib;
 pub use pandas::register_pandas;
 pub use resolve::{CallSite, Lit, Reference};
 pub use span::Span;
-pub use stdlib::{StdlibOptions, register_stdlib};
+pub use stdlib::{StdlibOptions, register_math_statistics, register_stdlib};
 pub use value::{Dict, ExcKind, Key, Set, Ty, Value};
 
 /// The built-in names (for completion and highlighting).

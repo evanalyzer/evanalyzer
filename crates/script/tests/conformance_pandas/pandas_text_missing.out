@@ -1,0 +1,45 @@
+['A', None, nan, nan]
+0       A
+1    None
+2     NaN
+3     NaN
+dtype: object
+[True, None, nan, nan]
+0    True
+1    None
+2     NaN
+3     NaN
+dtype: object
+[1.0, nan, nan, nan]
+0    1.0
+1    NaN
+2    NaN
+3    NaN
+dtype: float64
+[['', ''], None, nan, nan]
+0    [, ]
+1    None
+2     NaN
+3     NaN
+dtype: object
+[True, None, nan, nan]
+0    True
+1    None
+2     NaN
+3     NaN
+dtype: object
+['b', None, nan, nan]
+0       b
+1    None
+2     NaN
+3     NaN
+dtype: object
+0         [a, b]
+1    [1.5, None]
+2         (x, 2)
+3           (y,)
+4     {'k': 'v'}
+5       [[1, q]]
+dtype: object
+        a     b
+0  [a, b]  (x,)

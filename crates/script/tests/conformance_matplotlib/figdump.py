@@ -32,7 +32,7 @@ def visible(locs, lim):
 
 def ticks(axis, lim):
     locs = axis.get_majorticklocs()
-    texts = [t.get_text() for t in axis.get_majorticklabels()]
+    texts = [t.label1.get_text() for t in axis.get_major_ticks(len(locs))]
     return " ".join(f"{g(locs[i])}:{texts[i]!r}" for i in visible(locs, lim))
 
 
@@ -44,6 +44,8 @@ def dump(fig):
         print(f"suptitle {fig._suptitle.get_text()!r}")
     for i, ax in enumerate(fig.axes):
         print(f"axes {i}")
+        p = ax.get_position()
+        print(f"  pos {p.x0:.3f} {p.y0:.3f} {p.width:.3f} {p.height:.3f}")
         print(f"  title {ax.get_title()!r}")
         print(f"  xlabel {ax.get_xlabel()!r} ylabel {ax.get_ylabel()!r}")
         x0, x1 = ax.get_xlim()
@@ -53,8 +55,12 @@ def dump(fig):
         print(f"  xticks {ticks(ax.xaxis, (x0, x1))}")
         print(f"  yticks {ticks(ax.yaxis, (y0, y1))}")
         for ln in ax.lines:
+            # A line drawn only as markers shows its marker edge colour.
+            ls = ln.get_linestyle()
+            color = ln.get_markeredgecolor() if ls == "None" else ln.get_color()
+            marker = ln.get_marker() or "None"
             print(
-                f"  line color={hexc(ln.get_color())} ls={ln.get_linestyle()} marker={ln.get_marker()}"
+                f"  line color={hexc(color)} ls={ls} marker={marker}"
                 f" lw={g(ln.get_linewidth())} label={label(ln.get_label())}"
                 f" x={lst(ln.get_xdata(orig=False))} y={lst(ln.get_ydata(orig=False))}"
             )

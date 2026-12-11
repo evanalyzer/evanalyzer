@@ -19,7 +19,34 @@ use evanalyzer_cfg::settings::parameter_def::{ParamType, ParameterDef};
 use evanalyzer_cfg::settings::pipeline_command::PipelineCommand;
 
 /// The order of the table's sections; others follow in the order found.
-const CATEGORY_ORDER: &[&str] = &["Commands", "Images", "Objects", "Step settings", "Python"];
+const CATEGORY_ORDER: &[&str] = &[
+    "Commands",
+    "Images",
+    "Objects",
+    "Step settings",
+    "Math",
+    "Statistics",
+    "Python",
+];
+
+/// How a script names `f`'s module: `eva` for evanalyzer, else the module.
+pub(super) fn module_prefix(f: &ScriptFunctionDoc) -> &str {
+    if f.module == "evanalyzer" {
+        "eva"
+    } else {
+        &f.module
+    }
+}
+
+/// The table's id of `f`: `cmd:<key>`, `fn:<name>` for evanalyzer,
+/// `fn:<module>.<name>` for the others.
+pub(super) fn entry_id(f: &ScriptFunctionDoc) -> String {
+    match f.command_key {
+        Some(key) => format!("cmd:{key}"),
+        None if f.module == "evanalyzer" => format!("fn:{}", f.name),
+        None => format!("fn:{}.{}", f.module, f.name),
+    }
+}
 
 /// One row of the command table.
 #[derive(Debug, Clone, PartialEq)]
@@ -57,7 +84,7 @@ pub(super) fn entries(functions: &[ScriptFunctionDoc]) -> Vec<Entry> {
             let mut doc = String::new();
             let command = f.command_key.and_then(PipelineCommand::default_for_key);
             if command.is_none() {
-                doc.push_str(&format!("eva.{}\n\n", f.signature));
+                doc.push_str(&format!("{}.{}\n\n", module_prefix(&f), f.signature));
             }
             if !f.summary.is_empty() {
                 doc.push_str(&f.summary);
@@ -86,12 +113,9 @@ pub(super) fn entries(functions: &[ScriptFunctionDoc]) -> Vec<Entry> {
                 }
             }
             Entry {
-                id: match f.command_key {
-                    Some(key) => format!("cmd:{key}"),
-                    None => format!("fn:{}", f.name),
-                },
+                id: entry_id(&f),
+                call: format!("{}.{}", module_prefix(&f), f.name),
                 title: f.title,
-                call: format!("eva.{}", f.name),
                 category: f.category,
                 tag: f.group,
                 doc: doc.trim_end().to_string(),
@@ -159,17 +183,17 @@ pub(super) fn snippet(id: &str, line_prefix: &str) -> Option<(String, usize)> {
         let len = s.len();
         return Some((s, len));
     }
-    if let Some(name) = id.strip_prefix("fn:") {
+    if id.starts_with("fn:") {
         let f = evanalyzer_app::modules::script_functions()
             .into_iter()
-            .find(|f| f.name == name)?;
+            .find(|f| f.command_key.is_none() && entry_id(f) == id)?;
         // With arguments to give the cursor goes between the brackets
         // (names as placeholders would be undefined names).
         let needs_args = f
             .params
             .iter()
             .any(|(p, _)| !p.contains('=') && !p.starts_with('*'));
-        let s = format!("eva.{name}()");
+        let s = format!("{}.{}()", module_prefix(&f), f.name);
         let cursor = if needs_args { s.len() - 1 } else { s.len() };
         return Some((s, cursor));
     }
@@ -437,5 +461,30 @@ mod tests {
         assert_eq!(script_literal(&def), "0");
         def.value = "2.5".into();
         assert_eq!(script_literal(&def), "2.5");
+    }
+
+    #[test]
+    fn the_table_lists_math_and_statistics_before_python() {
+        let all = entries(&evanalyzer_app::modules::script_functions());
+        let pos = |c: &str| all.iter().position(|e| e.category == c).unwrap();
+        assert!(
+            pos("Step settings") < pos("Math")
+                && pos("Math") < pos("Statistics")
+                && pos("Statistics") < pos("Python")
+        );
+        let sqrt = all.iter().find(|e| e.id == "fn:math.sqrt").unwrap();
+        assert_eq!(sqrt.call, "math.sqrt");
+        assert!(sqrt.doc.starts_with("math.sqrt("), "{}", sqrt.doc);
+        assert!(sqrt.matches("math.sq"));
+        assert_eq!(
+            snippet("fn:math.sqrt", ""),
+            Some(("math.sqrt()".into(), 10))
+        );
+        assert_eq!(
+            snippet("fn:statistics.median", ""),
+            Some(("statistics.median()".into(), 18))
+        );
+        // evanalyzer's own ids stay as they were.
+        assert_eq!(snippet("fn:image", ""), Some(("eva.image()".into(), 11)));
     }
 }

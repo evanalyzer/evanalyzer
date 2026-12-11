@@ -32,7 +32,8 @@ impl StrAccessor {
         for v in self.0.col.values() {
             out.push(match &v {
                 Value::Str(s) => f(s)?,
-                x if is_missing(x) => nan(),
+                // pandas keeps None as None; NaN and non-texts give NaN.
+                Value::None => Value::None,
                 _ => nan(),
             });
         }
