@@ -17,7 +17,7 @@
 //! `apply_param_change`), so a script and a step behave the same: a dotted
 //! name becomes `_` (`size.width` -> `size_width`), a list setting takes a
 //! list of dicts (`thresholds=[{"method": "otsu"}]`, keys as in the GUI,
-//! dotted ones too). Every value is checked before it is applied:
+//! dotted ones too; `[]` for no entries). Every value is checked before it is applied:
 //! `apply_param_change` silently ignores unknown names and values it can't
 //! parse, which in a script would hide typos.
 //!
@@ -325,6 +325,13 @@ fn apply_checked(cmd: &mut PipelineCommand, name: &str, value: &str) -> Result<(
             available.join(", ")
         )
     })?;
+    // `thresholds=[]`: no entries.
+    if def.param_type == ParamType::Group && value.is_empty() {
+        for i in (0..def.groups.len()).rev() {
+            cmd.remove_group_item(name, i);
+        }
+        return Ok(());
+    }
     let value = checked_value(def, value).map_err(|e| format!("parameter `{name}`: {e}"))?;
     cmd.apply_param_change(name, &value);
     Ok(())

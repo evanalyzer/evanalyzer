@@ -64,6 +64,18 @@ pub fn builtin_names() -> &'static [&'static str] {
     builtins::NAMES
 }
 
+/// A statement at a script's top level, see [`Program::top_level`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TopLevel {
+    /// `import ...` or `from ... import ...`.
+    Import,
+    /// A call on its own (`eva.gaussian_blur(...)`), its span as the call's
+    /// [`CallSite`] records it.
+    Call(Span),
+    /// Anything else: an assignment, a loop, a branch, a function.
+    Other(Span),
+}
+
 /// A checked script, ready to run (any number of times).
 pub struct Program {
     code: ast::ModuleCode,
@@ -74,6 +86,22 @@ impl Program {
     /// Every use of a module member (`eva.gaussian_blur`), in source order.
     pub fn references(&self) -> &[Reference] {
         &self.references
+    }
+
+    /// What each statement at the script's top level is, in order - to
+    /// tell a straight-line script (imports and calls) from one with logic.
+    pub fn top_level(&self) -> Vec<TopLevel> {
+        self.code
+            .body
+            .iter()
+            .map(|stmt| match &stmt.kind {
+                ast::StmtKind::Import(_) | ast::StmtKind::ImportFrom { .. } => TopLevel::Import,
+                ast::StmtKind::Expr(e) if matches!(e.kind, ast::ExprKind::Call { .. }) => {
+                    TopLevel::Call(e.span)
+                }
+                _ => TopLevel::Other(stmt.span),
+            })
+            .collect()
     }
 
     /// Runs the script. `modules` must be the ones it was compiled with.

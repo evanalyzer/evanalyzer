@@ -266,7 +266,19 @@ The same comfort as with step settings: change the code, the preview follows.
   the static check (commands, citations, planning) of every script that imports them.
   "Export to .py" writes the libraries the script imports next to it.
 - **R20** "Copy pipeline as Python" (steps → script, always works) and "Convert script to
-  steps" (straight-line scripts only, otherwise refused with the reason). *Later phase.*
+  steps" (straight-line scripts only, otherwise refused with the reason). *Built
+  2026-12-11* (canvas B, `core::script_convert` + `app::project::script_steps`): pipeline ⋯
+  "Copy as Python" (note: copied, or what can't run in a Script step); step ⋯ "Convert to
+  Script step" takes the step to its section's end (outside one: to the next section),
+  section ⋯ the whole section - one undo step, the Script step stays in the section and gets
+  the classes its commands use; a module or a command that needs the whole image (or a
+  dataset step) is refused with the step and the reason. Script step ⋯ "Convert to steps",
+  greyed with the line and reason when the code isn't straight-line. Rules: every setting
+  written out; `# --- Title ---` ↔ section (comments under it its note, `# ---` ends it),
+  comments right above a call ↔ the step's note, `# off: ` before each line ↔ a step that
+  is off; a module is its steps under `# Module "Name"`; a Script step in the range is
+  copied in with its params at their set values. Straight-line = imports, `eva.<command>(…)`
+  calls with plain values (no image argument, nothing computed), comments.
 
 ### Export scripts
 
@@ -407,7 +419,7 @@ Release build (`cargo build-linux`), old/new alternated, one thread per image:
 | P5 | matplotlib subset (R23) on `charts` | figure-model conformance + visual check - *built 2026-12-11*, differing from the architecture sketch: the figure model, layout (MaxNLocator, ScalarFormatter with offset, log decades, margins + sticky edges, tight_layout, `bbox_inches="tight"`, legend `best`) and SVG writer live in the script crate (`register_matplotlib`), text measured with a generated DejaVu Sans advance table; PNG goes through `Host::render_png`, which the app implements with `app::charts::export::plot_png` (resvg + DejaVu Sans) - wired into a host in P6. Looked at as PNG (line/legend/grid, 2×2 bars + error bars + hist + boxes + log errorbar + fill, categories + offset, shared y, scatter). Figure-model conformance: `tests/conformance_matplotlib/` with `figdump.py` for real matplotlib; 3 scripts match matplotlib 3.10.9 (axes positions within 0.01: matplotlib measures text in hinted pixels) |
 | P6 | Export runners (R21, R25 schema + migration), Exports tab UI, editor use for exports, test run (R14) with variables (R33) and auto rerun (R42), CLI/server (R27), `docs/exports.md` | lane script runs internally from the Exports tab and the CLI; exported `.py` runs in CPython with the same CSV - *built 2026-12-11*: schema 7 (`language` → `runner` INTERNAL\|PYTHON\|R, `code` for INTERNAL), `app::exports::internal_script` (sandboxed host: reads below `--input`, writes below `--output`; no trust prompt; skipped only with `--no-scripts`), automatic output folders `script`, `script_2`…; Exports tab "Runs: In the app \| Python file \| R file" with a code card; editor use `export-script` (check, pandas/matplotlib table with `pd`/`plt`, alias quick fixes, 3 templates checked against CPython); test run in the editor (entries before it once into a temporary folder, Output/Files/Variables strip, auto rerun after 600 ms only while a run takes < 1 s, local only, folder deleted on close); CLI `script check <file.py> [--pipeline]`. Acceptance: `crates/app/tests/conformance_exports/lanes.py` (lane numbering + normalisation to lane 1) prints and writes byte for byte what CPython + pandas 2.2 does |
 | P7 | `scipy.stats` subset (R24) | matches SciPy within tolerance - *built 2026-12-11*: `register_scipy` in the script crate (`scipy/special.rs`: Lanczos log-gamma, incomplete beta and gamma by DLMF continued fractions/series; `scipy/stats.rs`: the nine tests with SciPy 1.18's statistics, exact Mann-Whitney (Gaussian binomial counts) and signed-rank distributions, Wilcoxon permutation test over all sign patterns with ties or zeros (≤ 13 values), tie and continuity corrections, `alternative`, `nan_policy`, `method`); results unpack and show like SciPy's (`TtestResult(statistic=np.float64(…), …)`); `zero_method` other than `wilcox`, `axis`, permutations refused. Checked against an independent plain-Python reference (numeric integration, enumeration) within 1e-9; `tests/conformance_scipy/` (3 scripts, 39 printed lines) matches CPython + SciPy 1.18.1 to the 10 printed digits |
-| P8 (later) | steps ↔ script conversion (R20), seaborn subset, time per line (R50), script libraries (R52) | - |
+| P8 (later) | steps ↔ script conversion (R20), seaborn subset, time per line (R50), script libraries (R52) | - *R20 built 2026-12-11* (pulled forward; canvas B): every tile command round-trips steps → Python → steps with the same settings (`tests/script_convert.rs`); seaborn not planned (decided 2026-12-11: random bootstrap intervals, little over matplotlib) |
 | P9 (later, own project) | Python bindings (R46): pip package, `.pyi` stubs, `run_script_main` (R45) | an exported pipeline script gives the same objects in CPython as in the app |
 
 The user reviews and commits each phase.

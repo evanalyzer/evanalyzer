@@ -17,6 +17,7 @@
 
 pub(crate) mod counting_allocator;
 mod script_bridge;
+mod script_convert;
 mod script_executor;
 mod script_image_math;
 mod script_module;

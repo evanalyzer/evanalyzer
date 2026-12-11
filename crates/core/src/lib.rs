@@ -35,6 +35,7 @@ pub use crate::ai_devices::gpus;
 /// What an AI step's model file is - for its card in the step settings.
 pub use crate::algos::ai_segmentation::model_file;
 pub use crate::algos::libs::linear_filters::resize_nearest;
+pub use crate::algos::script::script_convert;
 pub use crate::algos::script::script_debug::{
     DebugSession, DebugStep, PausedVariable, ScriptPaused,
 };

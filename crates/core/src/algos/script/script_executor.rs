@@ -415,7 +415,7 @@ type Problems = Vec<ScriptProblem>;
 /// Compiles `source` and checks what the pipeline must know before it runs:
 /// every command it names can run per tile (R51) with the settings it
 /// writes literally, and its params.
-fn check_script(source: &str) -> Result<Compiled, Problems> {
+pub(crate) fn check_script(source: &str) -> Result<Compiled, Problems> {
     let program = MODULES
         .with(|m| evanalyzer_script::compile(source, m))
         .map_err(|diags| diagnostic_problems(&diags))?;
@@ -496,7 +496,7 @@ fn literal_command(
     command_from_settings(key, paths).map_err(|e| (call.span, e))
 }
 
-type LiteralSettings<'a> = Vec<(
+pub(crate) type LiteralSettings<'a> = Vec<(
     &'a str,
     Result<crate::algos::script::script_bridge::SettingValue, String>,
     evanalyzer_script::Span,
@@ -504,7 +504,7 @@ type LiteralSettings<'a> = Vec<(
 
 /// Every keyword argument of `call` as a setting value; `None` when one of
 /// them is computed.
-fn literal_settings(call: &CallSite) -> Option<LiteralSettings<'_>> {
+pub(crate) fn literal_settings(call: &CallSite) -> Option<LiteralSettings<'_>> {
     call.keywords
         .iter()
         .map(|(k, lit, span)| literal_setting(lit).map(|v| (&**k, v, *span)))

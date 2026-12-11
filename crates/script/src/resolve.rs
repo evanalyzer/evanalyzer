@@ -839,10 +839,13 @@ impl Resolver<'_> {
         };
         match &func.kind {
             ExprKind::Attribute { .. } => {
-                // The attribute's reference was just recorded.
-                if let Some(r) = self.refs.last_mut()
-                    && r.span == func.span
-                    && r.call.is_none()
+                // The attribute's reference, recorded before the
+                // arguments' own (`eva.blur(eva.channel(0))`).
+                if let Some(r) = self
+                    .refs
+                    .iter_mut()
+                    .rev()
+                    .find(|r| r.span == func.span && r.call.is_none())
                 {
                     r.call = Some(site());
                 }

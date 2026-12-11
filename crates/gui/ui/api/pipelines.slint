@@ -477,6 +477,25 @@ export global PipelinesPanelState {
         callback section-create-module(int);
         // Opens "Group into section" starting at this step (its index).
         callback group-into-section(int);
+        // Steps ↔ script (R20, canvas B): the steps from this one to its
+        // section's end (outside one: to the next section) as one Script
+        // step; a section's steps (its index) as one; a Script step's code
+        // as steps. Refused with a warning that says why.
+        callback convert-to-script-step(int);
+        callback section-convert-to-script-step(int);
+        callback convert-script-to-steps(int);
+        // Whether the step (its index) is a Script step.
+        pure callback is-script-step(int) -> bool;
+        // Why that Script step's code can't become steps - under the
+        // greyed "Convert to steps"; empty: it can.
+        pure callback script-to-steps-problem(int) -> string;
+        // "Copy as Python": the pipeline's code, every setting written out;
+        // then `python-copied` sets the note (`python-toast`, a warning
+        // when something in it can't run in a Script step).
+        pure callback pipeline-python(int) -> string;
+        callback python-copied(int);
+        in-out property <string> python-toast;
+        in-out property <bool> python-toast-warn;
         /// Opens "Create module" starting at this step (its index).
         callback create-module(int);
         /// The module opened in the panel (its steps are shown), or

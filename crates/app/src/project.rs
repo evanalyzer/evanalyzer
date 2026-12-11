@@ -26,6 +26,7 @@ pub(crate) mod owner;
 pub(crate) mod pipelines;
 pub(crate) mod plate_layout;
 pub(crate) mod results_images;
+pub mod script_steps;
 pub mod sections;
 #[cfg(test)]
 mod tests;

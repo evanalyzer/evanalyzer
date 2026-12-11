@@ -768,6 +768,40 @@ print(p == p, p is p)
 }
 
 #[test]
+fn a_call_with_module_calls_in_its_arguments_is_recorded_too() {
+    let src = "import evanalyzer as eva\neva.gaussian_blur(eva.gaussian_blur(), kernel_size=5)\n";
+    let p = compile(src, &test_modules()).unwrap();
+    let outer = p
+        .references()
+        .iter()
+        .find(|r| r.span.col == 1 && r.span.line == 2)
+        .unwrap();
+    let call = outer.call.as_deref().expect("the outer call is recorded");
+    assert_eq!(call.keywords[0].1, Lit::Int(5));
+    assert_eq!(call.args, vec![Lit::Other]);
+}
+
+#[test]
+fn top_level_tells_calls_from_other_statements() {
+    let src = "import evanalyzer as eva\nfrom evanalyzer import count\neva.gaussian_blur()\nx = 1\nif x:\n    count(\"a\")\n";
+    let p = compile(src, &test_modules()).unwrap();
+    let top = p.top_level();
+    assert_eq!(top.len(), 5);
+    assert_eq!(&top[..2], &[TopLevel::Import, TopLevel::Import]);
+    let TopLevel::Call(span) = top[2] else {
+        panic!("{top:?}")
+    };
+    // The span its CallSite has.
+    assert!(
+        p.references()
+            .iter()
+            .any(|r| r.call.as_ref().is_some_and(|c| c.span == span))
+    );
+    assert!(matches!(top[3], TopLevel::Other(s) if s.line == 4));
+    assert!(matches!(top[4], TopLevel::Other(s) if s.line == 5));
+}
+
+#[test]
 fn references_record_what_a_call_passes() {
     let src = "import evanalyzer as eva
 from evanalyzer import gaussian_blur

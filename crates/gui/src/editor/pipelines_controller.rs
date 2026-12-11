@@ -3919,6 +3919,120 @@ impl PipelinesController {
             manager.refresh_module_plan(&ui, from, to);
         });
 
+        // Steps ↔ script (R20, canvas B).
+        let manager = self.clone();
+        panel.on_is_script_step(move |idx| {
+            manager
+                .pipeline_step(idx, |step| {
+                    matches!(step.command(), Some(PipelineCommand::Script(_)))
+                })
+                .unwrap_or(false)
+        });
+
+        let manager = self.clone();
+        panel.on_script_to_steps_problem(move |idx| {
+            manager
+                .pipeline_step(idx, |step| {
+                    step.command()
+                        .and_then(evanalyzer_app::project::script_steps::script_to_steps_problem)
+                })
+                .flatten()
+                .unwrap_or_default()
+                .into()
+        });
+
+        let manager = self.clone();
+        panel.on_convert_to_script_step(move |idx| {
+            manager.convert_steps("Cannot convert to a Script step", |project, pipeline_id| {
+                let pipeline = project
+                    .pipelines
+                    .iter()
+                    .find(|p| p.id == pipeline_id)
+                    .ok_or("no such pipeline")?;
+                let range = usize::try_from(idx)
+                    .ok()
+                    .and_then(|i| evanalyzer_app::project::script_steps::convert_range(pipeline, i))
+                    .ok_or("no such step")?;
+                evanalyzer_app::project::script_steps::convert_to_script_step(
+                    project,
+                    pipeline_id,
+                    range,
+                )
+            });
+        });
+
+        let manager = self.clone();
+        panel.on_section_convert_to_script_step(move |n| {
+            let Some((from, to)) = manager.section_range(n) else {
+                return;
+            };
+            manager.convert_steps("Cannot convert to a Script step", |project, pipeline_id| {
+                evanalyzer_app::project::script_steps::convert_to_script_step(
+                    project,
+                    pipeline_id,
+                    from as usize..=to as usize,
+                )
+            });
+        });
+
+        let manager = self.clone();
+        panel.on_convert_script_to_steps(move |idx| {
+            manager.convert_steps("Cannot convert to steps", |project, pipeline_id| {
+                evanalyzer_app::project::script_steps::convert_script_to_steps(
+                    project,
+                    pipeline_id,
+                    usize::try_from(idx).map_err(|_| "no such step")?,
+                )
+                .map(|_| idx as usize)
+            });
+        });
+
+        let manager = self.clone();
+        panel.on_pipeline_python(move |id| {
+            let project = manager.app_state.get_project();
+            u32::try_from(id)
+                .ok()
+                .and_then(|id| {
+                    evanalyzer_app::project::script_steps::pipeline_python(&project, PipelineId(id))
+                })
+                .map(|p| p.text)
+                .unwrap_or_default()
+                .into()
+        });
+
+        let manager = self.clone();
+        panel.on_python_copied(move |id| {
+            let Some(ui) = manager.ui.upgrade() else {
+                return;
+            };
+            let (name, warnings) = {
+                let project = manager.app_state.get_project();
+                let Some(pipeline) = project
+                    .pipelines
+                    .iter()
+                    .find(|p| i64::from(p.id.0) == i64::from(id))
+                else {
+                    return;
+                };
+                let warnings =
+                    evanalyzer_app::project::script_steps::pipeline_python(&project, pipeline.id)
+                        .map(|p| p.warnings)
+                        .unwrap_or_default();
+                (pipeline.name.clone(), warnings)
+            };
+            let state = ui.global::<PipelinesPanelState>();
+            let text = match warnings.as_slice() {
+                [] => format!("“{name}” copied as Python"),
+                [one] => format!("“{name}” copied as Python - {one}"),
+                more => format!(
+                    "“{name}” copied as Python - {} steps can't run in a Script step",
+                    more.len()
+                ),
+            };
+            state.set_python_toast_warn(!warnings.is_empty());
+            state.set_python_toast(text.into());
+        });
+
         let manager = self.clone();
         panel.on_group_into_section(move |step_idx| {
             manager.open_section_dialog(-1, step_idx, step_idx, "", "");
@@ -4031,6 +4145,59 @@ impl PipelinesController {
         if changed {
             self.pipeline_settings_changed();
             self.sync_steps_of_selected_pipeline_to_slint(PipelineId(pipeline_id), false);
+        }
+    }
+
+    /// `f` of the step at `idx` of the shown pipeline (its own steps, no
+    /// module opened); `None` for none.
+    fn pipeline_step<R>(
+        &self,
+        idx: i32,
+        f: impl FnOnce(&evanalyzer_cfg::settings::pipeline_settings::PipelineStepSettings) -> R,
+    ) -> Option<R> {
+        let pipeline_id = self.sections_pipeline()?;
+        let project = self.app_state.get_project();
+        let pipeline = project.pipelines.iter().find(|p| p.id.0 == pipeline_id)?;
+        pipeline.steps.get(usize::try_from(idx).ok()?).map(f)
+    }
+
+    /// One steps ↔ script change of the shown pipeline (R20) as an undo
+    /// step of its own: `edit` returns the step to select, or why it can't
+    /// (a warning titled `title`; nothing changed).
+    fn convert_steps(
+        self: &Arc<Self>,
+        title: &str,
+        edit: impl FnOnce(
+            &mut evanalyzer_cfg::settings::project_settings::ProjectSettings,
+            PipelineId,
+        ) -> Result<usize, String>,
+    ) {
+        let Some(ui) = self.ui.upgrade() else {
+            return;
+        };
+        let Some(pipeline_id) = self.sections_pipeline() else {
+            return;
+        };
+        self.app_state.begin_undo_step();
+        let result = {
+            let mut project = self.app_state.get_project_write();
+            edit(&mut project, PipelineId(pipeline_id))
+        };
+        match result {
+            Ok(at) => {
+                self.pipeline_settings_changed();
+                self.sync_steps_of_selected_pipeline_to_slint(PipelineId(pipeline_id), false);
+                ui.global::<PipelinesPanelState>()
+                    .set_selected_step_id(at as i32);
+            }
+            Err(e) => {
+                let warning = ui.global::<WarningState>();
+                warning.set_info(false);
+                warning.set_title(title.into());
+                warning.set_message(e.into());
+                ui.global::<GlobalAppState>()
+                    .set_active_dialog(DialogType::Warning);
+            }
         }
     }
 
@@ -10638,6 +10805,83 @@ pub(crate) mod tests {
             .row_data(1)
             .unwrap();
         assert_eq!(card.name, "Smooth twice");
+    }
+
+    /// Steps ↔ script (R20): the steps from one to the pipeline's end as
+    /// one Script step and back, each one undo step; "Copy as Python" with
+    /// its note; a Script step with logic says why it can't.
+    #[test]
+    fn steps_become_a_script_step_and_back() {
+        let (ui, ui_state, _controller) =
+            selected(vec![step("Threshold"), step("Blur"), step("Blur")]);
+        let panel = ui.global::<PipelinesPanelState>();
+        let commands_before: Vec<serde_json::Value> = ui_state.get_project().pipelines[0]
+            .steps
+            .iter()
+            .map(|s| serde_json::to_value(s.command().unwrap()).unwrap())
+            .collect();
+        assert!(!panel.invoke_is_script_step(1));
+
+        panel.invoke_convert_to_script_step(1);
+        drain_ui_queue();
+        assert_eq!(active_dialog(&ui), DialogType::None);
+        {
+            let project = ui_state.get_project();
+            let steps = &project.pipelines[0].steps;
+            assert_eq!(steps.len(), 2);
+            let Some(PipelineCommand::Script(s)) = steps[1].command() else {
+                panic!("{:?}", steps[1]);
+            };
+            assert_eq!(s.source.matches("eva.blur(").count(), 2, "{}", s.source);
+        }
+        assert!(panel.invoke_is_script_step(1));
+        assert_eq!(panel.invoke_script_to_steps_problem(1), "");
+        assert_eq!(panel.get_selected_step_id(), 1);
+
+        panel.invoke_convert_script_to_steps(1);
+        drain_ui_queue();
+        let commands_after: Vec<serde_json::Value> = ui_state.get_project().pipelines[0]
+            .steps
+            .iter()
+            .map(|s| serde_json::to_value(s.command().unwrap()).unwrap())
+            .collect();
+        assert_eq!(commands_after, commands_before);
+
+        // One undo each.
+        ui_state.undo();
+        assert_eq!(ui_state.get_project().pipelines[0].steps.len(), 2);
+        ui_state.undo();
+        assert_eq!(ui_state.get_project().pipelines[0].steps.len(), 3);
+
+        // Copied: the code, and the note.
+        let code = panel.invoke_pipeline_python(1);
+        assert!(code.starts_with("import evanalyzer as eva\n"), "{code}");
+        assert!(code.contains("eva.threshold("), "{code}");
+        panel.invoke_python_copied(1);
+        assert!(panel.get_python_toast().contains("copied as Python"));
+        assert!(!panel.get_python_toast_warn());
+
+        // Logic: greyed with the reason; converting anyway is refused.
+        {
+            let mut project = ui_state.get_project_write();
+            project.pipelines[0].steps[0].content = StepContent::Command(PipelineCommand::Script(
+                evanalyzer_cfg::settings::pipeline_command_settings::ScriptSettings {
+                    classes: vec![],
+                    source: "import evanalyzer as eva\nfor _ in range(2):\n    eva.fill_holes()\n"
+                        .into(),
+                    values: Default::default(),
+                },
+            ));
+        }
+        assert!(
+            panel
+                .invoke_script_to_steps_problem(0)
+                .starts_with("line 2: ")
+        );
+        panel.invoke_convert_script_to_steps(0);
+        drain_ui_queue();
+        assert_eq!(active_dialog(&ui), DialogType::Warning);
+        assert_eq!(ui_state.get_project().pipelines[0].steps.len(), 3);
     }
 
     /// A pipeline whose steps 2-3 (two blurs) are made the module "Smooth".

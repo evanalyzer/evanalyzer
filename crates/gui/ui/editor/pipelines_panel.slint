@@ -2226,6 +2226,15 @@ component PipelineSectionHead inherits Rectangle {
                 }
             }
 
+            InkMenuItem {
+                icon: InkIcons.edit;
+                text: "Convert to Script step";
+                enabled: root.editable;
+                clicked => {
+                    PipelinesPanelState.section-convert-to-script-step(step.section);
+                }
+            }
+
             InkMenuSeparator { }
 
             InkMenuItem {
@@ -3006,6 +3015,39 @@ component StepRow inherits Rectangle {
                 clicked => {
                     root.create-module();
                 }
+            }
+
+            // Steps ↔ script (R20): the pipeline's own steps only.
+            if PipelinesPanelState.open-module-name == "" && !PipelinesPanelState.is-script-step(root.idx): InkMenuItem {
+                icon: InkIcons.edit;
+                // From this step to its section's end (outside one: to the
+                // next section).
+                text: "Convert to Script step";
+                enabled: root.editable;
+                clicked => {
+                    PipelinesPanelState.convert-to-script-step(root.idx);
+                }
+            }
+
+            if PipelinesPanelState.open-module-name == "" && PipelinesPanelState.is-script-step(root.idx): InkMenuItem {
+                icon: InkIcons.steps;
+                text: "Convert to steps";
+                enabled: root.editable && PipelinesPanelState.script-to-steps-problem(root.idx) == "";
+                clicked => {
+                    PipelinesPanelState.convert-script-to-steps(root.idx);
+                }
+            }
+
+            // Why not, under the greyed item.
+            if PipelinesPanelState.open-module-name == "" && PipelinesPanelState.is-script-step(root.idx) && PipelinesPanelState.script-to-steps-problem(root.idx) != "": Text {
+                x: 34px;
+                // The menu's width less the item's icon column (no binding
+                // to the menu's own size).
+                width: 280px - 42px;
+                text: PipelinesPanelState.script-to-steps-problem(root.idx);
+                font-size: Ink.fs-caption;
+                color: Ink.text-mute;
+                wrap: word-wrap;
             }
 
             // Sections are the pipeline's own (not inside a module).
@@ -4079,6 +4121,13 @@ export component PipelinesPanel inherits Rectangle {
         pipeline-menu.show();
     }
 
+    // "Copy as Python" copies through it (Slint has no clipboard API).
+    python-clip := TextInput {
+        visible: false;
+        width: 0;
+        height: 0;
+    }
+
     pipeline-menu := PopupWindow {
         x: root.width - 250px - 8px;
         y: root.menu-y;
@@ -4122,6 +4171,19 @@ export component PipelinesPanel inherits Rectangle {
                 text: "Save as module…";
                 clicked => {
                     PipelinesPanelState.save-as-module(root.menu-pipeline-id);
+                }
+            }
+
+            InkMenuItem {
+                icon: InkIcons.copy;
+                text: "Copy as Python";
+                clicked => {
+                    python-clip.text = PipelinesPanelState.pipeline-python(root.menu-pipeline-id);
+                    python-clip.select-all();
+                    python-clip.copy();
+                    python-clip.clear-selection();
+                    python-clip.text = "";
+                    PipelinesPanelState.python-copied(root.menu-pipeline-id);
                 }
             }
 

@@ -705,6 +705,18 @@ export component Workspace inherits Rectangle {
             }
         }
     }
+    // -- "Copy as Python" (pipeline ⋯): copied, or copied with what can't
+    // run in a Script step --
+    if PipelinesPanelState.python-toast != "": InkToast {
+        x: (parent.width - self.width) / 2;
+        y: Float.gap + (LayoutState.annotate ? 52px : 0px) + (LayoutState.panels-hidden && root.on-image ? 42px : 0px);
+        tone: PipelinesPanelState.python-toast-warn ? InkTone.warn : InkTone.ok;
+        auto-close: PipelinesPanelState.python-toast-warn ? 0ms : 4s;
+        text: PipelinesPanelState.python-toast;
+        closed => {
+            PipelinesPanelState.python-toast = "";
+        }
+    }
     if ExportsState.after-shown: InkToast {
         x: (parent.width - self.width) / 2;
         y: Float.gap + (LayoutState.annotate ? 52px : 0px) + (LayoutState.panels-hidden && root.on-image ? 42px : 0px);

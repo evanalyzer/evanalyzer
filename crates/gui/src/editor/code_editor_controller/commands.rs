@@ -12,7 +12,6 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
-use super::INDENT;
 use crate::CodeCommandDoc;
 use evanalyzer_app::modules::ScriptFunctionDoc;
 use evanalyzer_cfg::settings::parameter_def::{ParamType, ParameterDef};
@@ -272,7 +271,7 @@ fn param_type_doc(def: &ParameterDef) -> String {
     }
 }
 
-/// `eva.key(...)` with every setting at its current value, one per line,
+/// `eva.key(...)` with every setting at its default, one per line,
 /// indented for a cursor after `line_prefix`; a list setting gets one
 /// entry. `None` for an unknown key.
 fn run_snippet(key: &str, line_prefix: &str) -> Option<String> {
@@ -286,85 +285,9 @@ fn run_snippet(key: &str, line_prefix: &str) -> Option<String> {
         .chars()
         .take_while(|c| *c == ' ' || *c == '\t')
         .collect();
-    let mut args = Vec::new();
-    for p in cmd.to_parameters() {
-        match p.param_type {
-            ParamType::Label | ParamType::Script => {}
-            ParamType::Group => {
-                let entries: Vec<String> = p
-                    .groups
-                    .iter()
-                    .map(|item| {
-                        let fields: Vec<String> = item
-                            .iter()
-                            .filter(|f| {
-                                !matches!(
-                                    f.param_type,
-                                    ParamType::Label | ParamType::Script | ParamType::Group
-                                )
-                            })
-                            .map(|f| format!("{}: {}", python_text(&f.name), script_literal(f)))
-                            .collect();
-                        format!("{{{}}}", fields.join(", "))
-                    })
-                    .collect();
-                args.push(format!(
-                    "{}=[{}]",
-                    evanalyzer_app::modules::script_keyword_name(&p.name),
-                    entries.join(", ")
-                ));
-            }
-            _ => args.push(format!(
-                "{}={}",
-                evanalyzer_app::modules::script_keyword_name(&p.name),
-                script_literal(&p)
-            )),
-        }
-    }
-    let function = format!("eva.{key}");
-    if args.is_empty() {
-        return Some(format!("{function}()"));
-    }
-    let mut out = format!("{function}(\n");
-    for arg in &args {
-        out.push_str(&format!("{base}{INDENT}{arg},\n"));
-    }
-    out.push_str(&format!("{base})"));
-    Some(out)
-}
-
-/// `text` as a Python string literal.
-fn python_text(text: &str) -> String {
-    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
-}
-
-/// A setting's current value as a Python literal.
-fn script_literal(def: &ParameterDef) -> String {
-    let value = def.value.as_str();
-    match def.param_type {
-        ParamType::Number
-        | ParamType::Spinner
-        | ParamType::Slider
-        | ParamType::ObjClass
-        | ParamType::SegClass
-        | ParamType::ImageChannel => {
-            if value.parse::<f64>().is_ok() {
-                value.to_string()
-            } else {
-                "0".to_string()
-            }
-        }
-        ParamType::Toggle => if value == "true" { "True" } else { "False" }.to_string(),
-        ParamType::MultiObjClass | ParamType::MultiSegClass => {
-            let ids: Vec<&str> = value
-                .split(',')
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .collect();
-            format!("[{}]", ids.join(", "))
-        }
-        _ => python_text(value),
-    }
+    Some(evanalyzer_app::project::script_steps::command_call(
+        &cmd, &base,
+    ))
 }
 
 #[cfg(test)]
@@ -483,9 +406,9 @@ mod tests {
     fn a_number_parameter_that_is_not_a_number_becomes_zero() {
         let mut def = numeric_param("gaussian_blur");
         def.value = "not a number".into();
-        assert_eq!(script_literal(&def), "0");
+        assert_eq!(evanalyzer_app::project::script_steps::literal(&def), "0");
         def.value = "2.5".into();
-        assert_eq!(script_literal(&def), "2.5");
+        assert_eq!(evanalyzer_app::project::script_steps::literal(&def), "2.5");
     }
 
     #[test]
