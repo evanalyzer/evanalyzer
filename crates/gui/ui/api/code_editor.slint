@@ -5,6 +5,7 @@
 // sets, the callbacks it answers (src/editor/code_editor_controller.rs).
 
 import { DialogType, GlobalAppState } from "state.slint";
+import { Places } from "layout.slint";
 
 // What a script is for: decides the check and the command table.
 export enum CodeEditorUse {
@@ -202,6 +203,24 @@ export global CodeEditorState {
     in-out property <int> font-size: 0;
     // The user changed it - for Rust to remember.
     callback font-size-changed(int);
+    // The editor's width in pixels (its edge dragged, Wide; a user setting,
+    // R36); 0: compact.
+    in-out property <int> width-px: 0;
+    callback width-changed(int);
+    out property <length> sheet-width: self.width-px > 0 ? self.width-px * 1px : 560px;
+    // Narrower than this the command table is a rail beside the code.
+    out property <length> table-inline-from: 800px;
+
+    out property <bool> is-open: GlobalAppState.active_dialog == DialogType.code-editor;
+    // R43: while a Script step's script is edited the steps panel folds to
+    // a rail; its caret or Ctrl+B shows the steps until the next move in
+    // the code.
+    in-out property <bool> steps-out: false;
+    out property <bool> steps-rail: self.is-open && self.use == CodeEditorUse.pipeline-script && !self.steps-out;
+    // The edited step's `step-id` - lifted in the rail.
+    in-out property <string> edited-step;
+    // Where the sheet starts: next to the rail, or next to the steps.
+    out property <length> sheet-x: self.steps-rail ? 2 * Places.gap + 48px : Places.beside-left;
 
     pure callback highlight(string) -> CodeHighlight;
     pure callback check(string, CodeEditorUse) -> CodeCheck;
@@ -263,6 +282,7 @@ export global CodeEditorState {
         self.source = text;
         self.request-token = token;
         self.notice = "";
+        self.steps-out = false;
         self.reset-history(text);
         GlobalAppState.active_dialog = DialogType.code-editor;
     }

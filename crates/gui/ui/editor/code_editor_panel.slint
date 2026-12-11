@@ -37,8 +37,8 @@ component HighlightLayer inherits Text {
 }
 
 export component CodeEditorPanel inherits InkDialog {
-    // Next to the steps panel.
-    anchor-x: Places.beside-left;
+    // Next to the steps panel, or to its rail (R43).
+    anchor-x: CodeEditorState.sheet-x;
     // Docked on the right; the image stays usable.
     placement: InkDialogPlacement.sheet;
     // Syntax colors, readable on both themes.
@@ -65,6 +65,16 @@ export component CodeEditorPanel inherits InkDialog {
     property <CodeStructure> shape: CodeEditorState.structure(editor.text, editor.cursor-position-byte-offset);
     property <[CodeCommandDoc]> commands: CodeEditorState.filter-commands(search.text);
     property <string> selected-key;
+    // R36: the command table beside the code (a wide sheet), or a rail
+    // whose list slides over the code (a click, Ctrl+Shift+C).
+    property <bool> table-inline: CodeEditorState.sheet-width >= CodeEditorState.table-inline-from;
+    property <bool> table-open;
+    property <bool> table-shown: root.table-inline || root.table-open;
+    // Peek: Alt held alone, or the Peek button held - the sheet fades so
+    // the image behind it shows.
+    property <bool> peek-armed;
+    property <bool> peek-held;
+    property <bool> peeking: root.peek-held || peek-button.pressed;
     property <string> selected-doc;
     // A problem mark under the mouse: its message replaces the status.
     property <string> hovered-problem;
@@ -267,6 +277,10 @@ export component CodeEditorPanel inherits InkDialog {
 
     changed cursor => {
         root.note = "";
+        // The next move in the code folds the steps again (R43) and closes
+        // the function list over the code.
+        CodeEditorState.steps-out = false;
+        root.table-open = false;
         root.keys-open = false;
         if (root.items.length > 0 && (root.cursor < root.items-from || root.cursor > root.items-to)) {
             root.close-items();
@@ -376,13 +390,32 @@ export component CodeEditorPanel inherits InkDialog {
     }
 
     title: CodeEditorState.title;
-    card-width: 900px;
+    card-width: CodeEditorState.sheet-width;
+    card-opacity: root.peeking ? 0.12 : 1;
+    // Its right edge: wider or narrower, remembered (R36).
+    width-grip: true;
+    width-dragged(d) => {
+        CodeEditorState.width-px = Math.round(Math.max(480, Math.min(1400, CodeEditorState.sheet-width / 1px + d / 1px)));
+    }
+    width-drag-ended => {
+        CodeEditorState.width-changed(CodeEditorState.width-px);
+    }
     card-height: 800px;
     // Deliberately no cancel on a click outside or Esc: neither may throw
     // away an edited script. ✕ is Cancel.
     close-on-escape: false;
     close => {
         CodeEditorState.cancel();
+    }
+
+    // Alt held alone starts a Peek after a moment (Alt+↑ moves lines).
+    Timer {
+        interval: 300ms;
+        running: root.peek-armed;
+        triggered => {
+            root.peek-armed = false;
+            root.peek-held = true;
+        }
     }
 
     metric := Text {
@@ -437,6 +470,21 @@ export component CodeEditorPanel inherits InkDialog {
             clicked => {
                 root.format-script();
             }
+        }
+
+        InkIconButton {
+            icon: root.table-inline ? InkIcons.collapse : InkIcons.expand;
+            label: root.table-inline ? "Compact - the functions in a rail" : "Wide - the functions beside the code";
+            clicked => {
+                CodeEditorState.width-px = root.table-inline ? 0 : 900;
+                CodeEditorState.width-changed(CodeEditorState.width-px);
+                root.table-open = false;
+            }
+        }
+
+        peek-button := InkIconButton {
+            icon: InkIcons.visible;
+            label: "Peek at the image - hold (or hold Alt)";
         }
     }
 
@@ -738,7 +786,37 @@ export component CodeEditorPanel inherits InkDialog {
                             root.complete(false);
                         }
 
+                        key-released(e) => {
+                            if (e.text == Key.Alt) {
+                                root.peek-armed = false;
+                                root.peek-held = false;
+                            }
+                            reject
+                        }
+
                         key-pressed(e) => {
+                            // Alt alone: Peek; any other key ends it.
+                            if (e.text == Key.Alt) {
+                                root.peek-armed = !root.peek-held;
+                                return accept;
+                            }
+                            root.peek-armed = false;
+                            root.peek-held = false;
+                            if (e.text == Key.Escape && root.table-open) {
+                                root.table-open = false;
+                                return accept;
+                            }
+                            if (e.modifiers.control && !e.modifiers.alt && (e.text == "b" || e.text == "B") && !e.modifiers.shift) {
+                                CodeEditorState.steps-out = !CodeEditorState.steps-out;
+                                return accept;
+                            }
+                            if (e.modifiers.control && e.modifiers.shift && !e.modifiers.alt && (e.text == "c" || e.text == "C") && !root.table-inline) {
+                                root.table-open = !root.table-open;
+                                if (root.table-open) {
+                                    search.focus();
+                                }
+                                return accept;
+                            }
                             // The open list takes the arrows, Enter, Tab and Esc.
                             if (root.items.length > 0 && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift) {
                                 if (e.text == Key.UpArrow) {
@@ -1219,9 +1297,67 @@ export component CodeEditorPanel inherits InkDialog {
             }
         }
 
-        // -- Command reference --
+        // -- Command reference: beside the code, or a rail whose list
+        // slides over the code (R36) --
+        Rectangle {
+            width: root.table-inline ? 280px : 28px;
+
+            Rectangle {
+                visible: !root.table-inline;
+                border-radius: 6px;
+                border-width: 1px;
+                border-color: Ink.border;
+                background: rail-ta.has-hover || root.table-open ? Ink.raised : transparent;
+                rail-text := Text {
+                    x: (parent.width - self.width) / 2;
+                    y: 12px + self.width / 2 - self.height / 2;
+                    text: "Functions";
+                    font-size: Ink.fs-caption;
+                    color: root.table-open ? Ink.text : Ink.text-dim;
+                    transform-rotation: -90deg;
+                }
+
+                rail-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    accessible-role: button;
+                    accessible-label: "Functions (Ctrl+Shift+C)";
+                    clicked => {
+                        root.table-open = !root.table-open;
+                        if (root.table-open) {
+                            search.focus();
+                        } else {
+                            editor.focus();
+                        }
+                    }
+                }
+            }
+
+            InkPopupSurface {
+                visible: root.table-shown;
+                x: root.table-inline ? 0px : -self.width - 6px;
+                width: root.table-inline ? parent.width : 300px;
+                background: root.table-inline ? transparent : Ink.panel-blur ? Ink.glass : Ink.panel;
+                backdrop-blur: root.table-inline ? 0px : Ink.backdrop;
+                border-width: root.table-inline ? 0px : 1px;
+                drop-shadow-blur: root.table-inline ? 0px : 20px;
+
+                // Clicks on its free parts stay on it.
+                TouchArea { }
+
+        // Esc in its search closes it (over the code).
+        FocusScope {
+            width: 100%;
+            height: 100%;
+            key-pressed(e) => {
+                if (e.text == Key.Escape && root.table-open) {
+                    root.table-open = false;
+                    editor.focus();
+                    return accept;
+                }
+                reject
+            }
         VerticalLayout {
-            width: 280px;
+            padding: root.table-inline ? 0px : 8px;
             spacing: 6px;
 
             search := LineEdit {
@@ -1310,6 +1446,9 @@ export component CodeEditorPanel inherits InkDialog {
                 clicked => {
                     root.insert-command(root.selected-key);
                 }
+            }
+        }
+        }
             }
         }
     }

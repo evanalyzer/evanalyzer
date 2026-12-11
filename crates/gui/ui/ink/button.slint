@@ -154,6 +154,8 @@ export component InkIconButton inherits Rectangle {
     in property <bool> on-row: false;
     /// The pointer is over it - e.g. to keep a button shown only on hover.
     out property <bool> has-hover: ta.has-hover;
+    // Held down (a button that acts while held, like the code editor's Peek).
+    out property <bool> pressed: ta.pressed;
     callback clicked;
 
     width: root.size;

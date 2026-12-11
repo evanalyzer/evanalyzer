@@ -325,7 +325,14 @@ export component InkDialog inherits Rectangle {
     in property <bool> modal: false;
     /// Padding around the content; 0px for content that fills the card.
     in property <length> content-padding: Ink.pad-dialog;
+    /// A grip on the card's right edge: dragging it reports the change of
+    /// width (`width-dragged`), letting go `width-drag-ended`.
+    in property <bool> width-grip: false;
+    /// Below 1: the card fades (the code editor's Peek).
+    in property <float> card-opacity: 1;
     callback close;
+    callback width-dragged(length);
+    callback width-drag-ended();
 
     // Moved by its head.
     property <length> drag-x;
@@ -345,6 +352,7 @@ export component InkDialog inherits Rectangle {
         x: clamp((root.anchor-x >= 0 ? (root.from-right ? parent.width - self.width - root.anchor-x : root.anchor-x) : root.sheet ? parent.width - self.width - 12px : (parent.width - self.width) / 2) + root.drag-x, 0px, max(0px, parent.width - self.width));
         y: clamp((root.anchor-y >= 0 ? (root.from-bottom ? parent.height - self.height - root.anchor-y : root.anchor-y) : root.modal ? (parent.height - self.height) / 2 : root.top) + root.drag-y, 0px, max(0px, parent.height - self.height));
         clip: true;
+        opacity: root.card-opacity;
         accessible-role: groupbox;
         accessible-label: root.title;
 
@@ -396,6 +404,26 @@ export component InkDialog inherits Rectangle {
                     padding-top: root.content-padding > 0 ? 12px : 0px;
                     spacing: 10px;
                     @children
+                }
+            }
+        }
+
+        if root.width-grip: TouchArea {
+            x: parent.width - self.width;
+            width: 6px;
+            mouse-cursor: MouseCursor.ew-resize;
+            property <length> start-x;
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down {
+                    self.start-x = self.mouse-x;
+                }
+                if e.kind == PointerEventKind.up {
+                    root.width-drag-ended();
+                }
+            }
+            moved => {
+                if self.pressed {
+                    root.width-dragged(self.mouse-x - self.start-x);
                 }
             }
         }

@@ -58,6 +58,11 @@ impl PipelinesController {
                 .and_then(|steps| steps.get(step_idx))
                 .map(|step| step.id)
         };
+        // The rail of the folded steps panel lifts it (R43).
+        if let Some(ui) = self.ui.upgrade() {
+            ui.global::<crate::CodeEditorState>()
+                .set_edited_step(step_id.map_or(String::new(), |id| id.0.to_string()).into());
+        }
         *self.script_draft.lock().unwrap() = step_id.map(|step_id| ScriptDraft {
             pipeline_id,
             module: self.open_module_key(pipeline_id),

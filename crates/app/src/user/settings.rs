@@ -120,6 +120,9 @@ pub struct EditorSettings {
     /// The code's font size in pixels (Ctrl+wheel in the editor); 0: the
     /// interface's body size.
     pub font_size: u16,
+    /// The editor's width in pixels (its edge dragged, *Wide*); 0: the
+    /// compact width.
+    pub width: u16,
 }
 
 /// The GUI's size in percent: one of [`InterfaceSize::PRESETS`]. A value
@@ -580,6 +583,7 @@ mod tests {
         assert_eq!(json["editor"]["fontSize"], 15);
         let back: AppSettings = serde_json::from_value(json).unwrap();
         assert_eq!(back.editor.font_size, 15);
+        assert_eq!(back.editor.width, 0);
     }
 
     /// Settings saved before there were limits load without them.

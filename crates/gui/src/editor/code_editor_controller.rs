@@ -239,13 +239,20 @@ impl CodeEditorController {
         state.on_error_line(|message| error_line(&message) as i32);
         state.on_templates(|use_| ModelRc::new(VecModel::from(templates::templates(use_))));
 
-        // The code size is a user setting.
+        // The code size and the editor's width are user settings.
         if let Some(app_state) = &self.app_state {
-            state.set_font_size(i32::from(app_state.load_app_settings().editor.font_size));
-            let app_state = app_state.clone();
+            let editor = app_state.load_app_settings().editor;
+            state.set_font_size(i32::from(editor.font_size));
+            state.set_width_px(i32::from(editor.width));
+            let settings = app_state.clone();
             state.on_font_size_changed(move |size| {
                 let size = size.clamp(0, i32::from(u16::MAX)) as u16;
-                app_state.update_app_settings(|settings| settings.editor.font_size = size);
+                settings.update_app_settings(|settings| settings.editor.font_size = size);
+            });
+            let settings = app_state.clone();
+            state.on_width_changed(move |width| {
+                let width = width.clamp(0, i32::from(u16::MAX)) as u16;
+                settings.update_app_settings(|settings| settings.editor.width = width);
             });
         }
 
