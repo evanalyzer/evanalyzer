@@ -282,6 +282,28 @@ The same comfort as with step settings: change the code, the preview follows.
   is off; a module is its steps under `# Module "Name"`; a Script step in the range is
   copied in with its params at their set values. Straight-line = imports, `eva.<command>(…)`
   calls with plain values (no image argument, nothing computed), comments.
+- **R53 Whole-image commands in straight-line scripts** (proposed 2026-12-11, not
+  decided): a Script step whose code is straight-line (R20's rule, after its params are
+  put in at their set values - `kernel_size=eva.param(9, name="Size")` stays
+  straight, `size = eva.param(...)` on its own line doesn't) may call whole-image
+  commands. The job never runs such a step as Python: `expand_step` turns it into its
+  commands, as it does a module, and the job generator sorts them into the tile and the
+  whole-image phase with kept images like any steps. Only a script with a whole-image
+  call is expanded; every other script runs as today. The check allows a whole-image
+  call only in straight-line code and else says why at the first line that isn't
+  ("whole-image commands need a script of plain command calls - line 4 is code"), with
+  "Convert to steps" as the way out. Use: Copy as Python of a whole pipeline pasted into
+  a Script step runs; pipelines kept as text (diff, review, generated) stay one step.
+  - Same order rule as steps: whole-image commands run after every tile command of the
+    pipeline, also those written below them. The editor marks a tile call after a
+    whole-image call ("runs before line N").
+  - Errors and the preview's breakpoints name the script's line (each command keeps
+    its call's line); the debugger (R49) and `show()` (R40) don't apply - no Python
+    runs - so the editor head says "Runs as steps (whole-image commands)".
+  - Classes, measurement IDs, citations: as for the commands as steps; the Script
+    step's classes are those of the commands (as R20's conversion sets them).
+  - No cost: no Python at run time, one parse when the job is made (the step is
+    compiled today anyway); no RAM.
 
 ### Export scripts
 
