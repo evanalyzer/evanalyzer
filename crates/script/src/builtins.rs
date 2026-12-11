@@ -858,6 +858,7 @@ fn len_of(v: &Value) -> R<usize> {
         Value::Set(s) => s.borrow().len(),
         Value::Range(r) => range_len(r.0, r.1, r.2) as usize,
         Value::DictView(view) => view.1.borrow().len(),
+        Value::Object(o) if let Some(n) = o.len() => n,
         other => {
             return Err(type_error(format!(
                 "object of type '{}' has no len()",

@@ -1,0 +1,11 @@
+['name', 'area', 'label']
+['lane 1', '12.5', 'a, b']
+['lane 2', '7', 'say "hi"']
+[]
+['lane 3', '', 'x']
+{'name': 'lane 1', 'area': '12.5', 'label': 'a, b'}
+{'name': 'lane 2', 'area': '7', 'label': 'say "hi"'}
+{'name': 'lane 3', 'area': '', 'label': 'x'}
+[['a', 'b', 'c'], ['1', '2', '3']]
+[{'x': '1', 'y': '2'}, {'x': '3', 'y': '4', None: ['5']}]
+[['a,b', 'c']]

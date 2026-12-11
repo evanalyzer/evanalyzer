@@ -43,6 +43,8 @@ pub enum FatalKind {
     Cancelled,
     /// The debugger's Stop.
     Stopped,
+    /// `sys.exit(code)` - 0 is success.
+    Exit(i32),
 }
 
 /// The error path of the evaluator.
@@ -56,7 +58,49 @@ pub(crate) type R<T> = Result<T, Flow>;
 
 impl From<NativeError> for Flow {
     fn from(e: NativeError) -> Self {
-        err(e.kind, e.message)
+        match e.raised {
+            Some(crate::host::Raised::Exc(exc)) => Flow::Exc(exc, 0),
+            Some(crate::host::Raised::Fatal(kind)) => Flow::Fatal(kind, 0),
+            None => err(e.kind, e.message),
+        }
+    }
+}
+
+impl From<Flow> for NativeError {
+    fn from(f: Flow) -> Self {
+        match f {
+            Flow::Exc(exc, _) => NativeError {
+                kind: exc.kind,
+                message: exc.message(),
+                raised: Some(crate::host::Raised::Exc(exc)),
+            },
+            Flow::Fatal(kind, _) => NativeError {
+                kind: ExcKind::RuntimeError,
+                message: String::new(),
+                raised: Some(crate::host::Raised::Fatal(kind)),
+            },
+        }
+    }
+}
+
+impl crate::host::Calls for Interp<'_> {
+    fn host(&mut self) -> &mut dyn Host {
+        &mut *self.host
+    }
+
+    fn call(&mut self, f: &Value, args: Args) -> Result<Value, NativeError> {
+        let span = self.call_span;
+        let r = self.call_value(f, args);
+        self.call_span = span;
+        Ok(r?)
+    }
+
+    fn collect(&mut self, v: &Value) -> Result<Vec<Value>, NativeError> {
+        Ok(Interp::collect(self, v)?)
+    }
+
+    fn limits(&self) -> &Limits {
+        &self.limits
     }
 }
 
@@ -253,6 +297,7 @@ pub(crate) fn run(
                 ),
                 FatalKind::Cancelled => "cancelled".to_string(),
                 FatalKind::Stopped => "stopped in the debugger".to_string(),
+                FatalKind::Exit(code) => format!("exit code {code}"),
             },
             line,
         }),
@@ -1258,6 +1303,11 @@ impl Interp<'_> {
         u: Option<i64>,
         s: Option<i64>,
     ) -> R<Value> {
+        if let Value::Object(o) = v
+            && let Some(r) = o.get_slice(l, u, s)
+        {
+            return Ok(r?);
+        }
         match v {
             Value::List(list) => {
                 let list = list.borrow();
@@ -1337,6 +1387,7 @@ impl Interp<'_> {
                     .cloned()
                     .ok_or_else(|| key_error(i.clone()))
             }
+            Value::Object(o) if let Some(r) = o.get_item(i) => Ok(r?),
             other => Err(type_error(format!(
                 "'{}' object is not subscriptable",
                 other.type_name()
@@ -1363,6 +1414,7 @@ impl Interp<'_> {
                 ops::check_len(d.len(), &self.limits)?;
                 Ok(())
             }
+            Value::Object(o) if let Some(r) = o.set_item(i.clone(), v.clone()) => Ok(r?),
             other => Err(type_error(format!(
                 "'{}' object does not support item assignment",
                 other.type_name()
@@ -1440,6 +1492,7 @@ impl Interp<'_> {
                 }
             }
             Value::Iterator(it) => ValueIter::Shared(it.clone()),
+            Value::Object(o) if let Some(items) = o.iter() => ValueIter::seq(items?, "iterator"),
             other => return Err(not_iterable(other)),
         })
     }
@@ -1540,10 +1593,13 @@ impl Interp<'_> {
                 }
                 Ok(false)
             }
-            Value::Object(o) => Err(type_error(format!(
-                "argument of type '{}' is not iterable",
-                o.type_name()
-            ))),
+            Value::Object(o) => match o.contains(x) {
+                Some(r) => Ok(r?),
+                None => {
+                    let items = self.collect(container)?;
+                    Ok(items.iter().any(|v| v.is(x) || ops::eq(v, x)))
+                }
+            },
             _ => Ok(ops::contains(container, x)?),
         }
     }
@@ -1569,10 +1625,8 @@ impl Interp<'_> {
 
     fn call_native(&mut self, nf: &crate::host::NativeFunction, args: Args) -> R<Value> {
         self.tick()?;
-        let mut ctx = CallCtx {
-            host: &mut *self.host,
-            span: self.call_span,
-        };
+        let span = self.call_span;
+        let mut ctx = CallCtx { calls: self, span };
         Ok((nf.f)(&mut ctx, args)?)
     }
 
@@ -1580,10 +1634,8 @@ impl Interp<'_> {
         match recv {
             Value::Object(o) => {
                 let o = o.clone();
-                let mut ctx = CallCtx {
-                    host: &mut *self.host,
-                    span: self.call_span,
-                };
+                let span = self.call_span;
+                let mut ctx = CallCtx { calls: self, span };
                 match o.call_method(&mut ctx, name, args.clone()) {
                     Some(r) => Ok(r?),
                     None => {
@@ -1786,6 +1838,12 @@ impl Interp<'_> {
 
     fn eval_unary(&mut self, f: &mut Frame, op: UnaryOp, operand: &Expr) -> R<Value> {
         let v = self.eval(f, operand)?;
+        if let Value::Object(o) = &v
+            && op != UnaryOp::Not
+            && let Some(r) = o.unary(op)
+        {
+            return Ok(r?);
+        }
         unary(op, &v)
     }
 
@@ -1817,7 +1875,21 @@ impl Interp<'_> {
             }
             ExprKind::Dict(items) => self.dict_display(f, items),
             ExprKind::Starred(_) => Err(type_error("can't use starred expression here")),
-            ExprKind::Slice { .. } => Err(type_error("slices are only allowed in subscripts")),
+            // In a tuple subscript (`df.loc[:, "a"]`): a slice value.
+            ExprKind::Slice { lower, upper, step } => {
+                let mut part = |e: &Option<Box<Expr>>| -> R<Value> {
+                    match e {
+                        Some(e) => self.eval(f, e),
+                        None => Ok(Value::None),
+                    }
+                };
+                let (lower, upper, step) = (part(lower)?, part(upper)?, part(step)?);
+                Ok(Value::Object(Rc::new(crate::value::SliceValue {
+                    lower,
+                    upper,
+                    step,
+                })))
+            }
             ExprKind::ListComp { elt, gens } => {
                 let mut acc = Acc::List(Vec::new());
                 self.comp(f, gens, 0, (elt, None), &mut acc)?;

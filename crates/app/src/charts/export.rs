@@ -55,20 +55,42 @@ pub fn png(
     dpi: f64,
     fonts: &[&[u8]],
 ) -> Result<Vec<u8>, String> {
+    let pixels_per_cm = dpi / 2.54;
+    let width = (width_cm * pixels_per_cm).round().max(1.0) as u32;
+    let height = (height_cm * pixels_per_cm).round().max(1.0) as u32;
+    render_png(svg, width, height, dpi, fonts, "IBM Plex Sans")
+}
+
+/// DejaVu Sans, the font of script plots (matplotlib's default; Bitstream
+/// Vera / DejaVu licence, permissive). In the binary, read only when a
+/// plot is drawn.
+const DEJAVU_SANS: &[u8] = include_bytes!("../../assets/fonts/DejaVuSans.ttf");
+
+/// A script's plot (`savefig("….png")`): `svg` drawn at `width` × `height`
+/// pixels in DejaVu Sans, with `dpi` written into the file.
+pub fn plot_png(svg: &str, width: u32, height: u32, dpi: f64) -> Result<Vec<u8>, String> {
+    render_png(svg, width, height, dpi, &[DEJAVU_SANS], "DejaVu Sans")
+}
+
+fn render_png(
+    svg: &str,
+    width: u32,
+    height: u32,
+    dpi: f64,
+    fonts: &[&[u8]],
+    sans_serif: &str,
+) -> Result<Vec<u8>, String> {
     let mut database = usvg::fontdb::Database::new();
     for font in fonts {
         database.load_font_data(font.to_vec());
     }
-    database.set_sans_serif_family("IBM Plex Sans");
+    database.set_sans_serif_family(sans_serif);
     let options = usvg::Options {
         fontdb: Arc::new(database),
         ..usvg::Options::default()
     };
     let tree = usvg::Tree::from_str(svg, &options)
         .map_err(|e| format!("the chart could not be read: {e}"))?;
-    let pixels_per_cm = dpi / 2.54;
-    let width = (width_cm * pixels_per_cm).round().max(1.0) as u32;
-    let height = (height_cm * pixels_per_cm).round().max(1.0) as u32;
     if u64::from(width) * u64::from(height) > MAX_PNG_PIXELS {
         return Err(format!(
             "{width} × {height} pixels is too large a picture: lower the dpi or the size"
@@ -200,6 +222,24 @@ mod tests {
             svg.contains("viewBox=\"0 0 321.26 226.77\""),
             "{}",
             &svg[..200]
+        );
+    }
+
+    #[test]
+    fn a_plot_png_has_its_pixels_and_dpi_and_draws_its_text_in_dejavu() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="72pt" height="36pt" viewBox="0 0 72 36"><rect width="72" height="36" fill="#ffffff"/><text x="4" y="24" font-family="DejaVu Sans" font-size="20" fill="#000000">Ag</text></svg>"##;
+        let bytes = plot_png(svg, 200, 100, 200.0).expect("png");
+        let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+        let mut reader = decoder.read_info().unwrap();
+        let info = reader.info();
+        assert_eq!((info.width, info.height), (200, 100));
+        assert_eq!(info.pixel_dims.expect("its dpi").xppu, 7874, "200 dpi");
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        reader.next_frame(&mut pixels).unwrap();
+        let dark = pixels.chunks(4).filter(|p| p[0] < 100).count();
+        assert!(
+            dark > 200,
+            "the text is drawn (font found): {dark} dark pixels"
         );
     }
 

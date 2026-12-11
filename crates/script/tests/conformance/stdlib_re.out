@@ -1,0 +1,23 @@
+12-34 12 34 ('12', '34') (5, 10) 5 10
+12-34 12 ('12', '34')
+None abc
+<re.Match object; span=(0, 3), match='abc'> None
+C 07 {'well': 'C', 'col': '07'} C
+['1', '22', '333']
+[('a', '1'), ('b', '2'), ('c', '3')]
+['a', 'b', 'c']
+['Alpha', 'Gamma', 'Delta']
+a b c
+home at me work at you
+a<1>b<2>
+a2b4c6
+('f00 b00', 4) f00 boo
+-a-b--d-
+['a', 'b', 'c', 'd'] ['a', ',', 'b', ',', 'c'] ['a', 'b,c']
+['', 'a', 'b', '']
+2 ['1', '2', '3'] ch(\d+) 1
+['a', 'b', 'c'] ['a\nb'] []
+a\.b\*c\ \(1\) x_y\-z
+(3, 5) 2
+False (None, 'b') ('-', 'b')
+<re.Match object; span=(2, 4), match='12'>

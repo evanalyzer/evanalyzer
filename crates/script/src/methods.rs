@@ -312,7 +312,7 @@ fn split_sep(s: &str, sep: &str, maxsplit: i64, from_right: bool) -> Vec<Value> 
     }
 }
 
-fn title(s: &str) -> String {
+pub(crate) fn title(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut prev_cased = false;
     for c in s.chars() {

@@ -570,6 +570,28 @@ pub fn partial_cmp(a: &Value, b: &Value, op: CmpOp) -> Result<Option<Ordering>, 
                 (false, false) => None,
             })
         }
+        (Value::Object(_), _) | (_, Value::Object(_)) => object_cmp(a, b, op),
+        _ => Err(not_supported(op, a, b)),
+    }
+}
+
+/// The order of two values one of which is a native object, by its `<`
+/// and `>` (sorting, `min`, `max`).
+fn object_cmp(a: &Value, b: &Value, op: CmpOp) -> Result<Option<Ordering>, NativeError> {
+    let ask = |op: CmpOp| -> Option<Result<bool, NativeError>> {
+        let r = match (a, b) {
+            (Value::Object(o), _) => o.compare(op, b, false),
+            (_, Value::Object(o)) => o.compare(op, a, true),
+            _ => None,
+        }?;
+        Some(r.map(|v| v.truthy()))
+    };
+    match (ask(CmpOp::Lt), ask(CmpOp::Gt)) {
+        (Some(lt), Some(gt)) => Ok(Some(match (lt?, gt?) {
+            (true, _) => Ordering::Less,
+            (_, true) => Ordering::Greater,
+            _ => Ordering::Equal,
+        })),
         _ => Err(not_supported(op, a, b)),
     }
 }

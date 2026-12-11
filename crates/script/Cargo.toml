@@ -8,6 +8,8 @@ publish = { workspace = true }
 
 [dependencies]
 indexmap = { workspace = true }
+regex = { workspace = true }
+serde_json = { workspace = true }
 
 [lib]
 name = "evanalyzer_script"

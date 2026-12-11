@@ -518,3 +518,30 @@ impl Set {
         self.map.values().cloned().collect()
     }
 }
+
+/// `a:b:c` inside a tuple subscript (`df.loc[:, "a"]`); a plain `x[a:b]`
+/// goes to `get_slice`.
+pub struct SliceValue {
+    pub lower: Value,
+    pub upper: Value,
+    pub step: Value,
+}
+
+impl crate::host::NativeObject for SliceValue {
+    fn type_name(&self) -> &str {
+        "slice"
+    }
+
+    fn repr(&self) -> String {
+        format!(
+            "slice({}, {}, {})",
+            crate::format::repr(&self.lower),
+            crate::format::repr(&self.upper),
+            crate::format::repr(&self.step)
+        )
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}

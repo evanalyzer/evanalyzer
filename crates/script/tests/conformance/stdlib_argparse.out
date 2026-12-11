@@ -1,0 +1,5 @@
+Namespace(input='in', output='out', threshold=0.25, count=3, verbose=True, mode='median', name='lanes')
+in out 0.25 3 True median lanes
+int float
+True
+done

@@ -15,7 +15,8 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
-use crate::value::{ExcKind, Value};
+use crate::interp::FatalKind;
+use crate::value::{ExcKind, ExcValue, Value};
 use indexmap::IndexMap;
 use std::any::Any;
 use std::fmt;
@@ -26,6 +27,26 @@ use std::rc::Rc;
 pub struct NativeError {
     pub kind: ExcKind,
     pub message: String,
+    /// What a script function called back ([`CallCtx::call`]) raised or
+    /// why it ended - passed on unchanged.
+    pub(crate) raised: Option<Raised>,
+}
+
+/// An exception or the end of a run, from a callback.
+#[derive(Debug, Clone)]
+pub(crate) enum Raised {
+    Exc(Rc<ExcValue>),
+    Fatal(FatalKind),
+}
+
+impl PartialEq for Raised {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Raised::Exc(a), Raised::Exc(b)) => Rc::ptr_eq(a, b),
+            (Raised::Fatal(a), Raised::Fatal(b)) => a == b,
+            _ => false,
+        }
+    }
 }
 
 impl NativeError {
@@ -33,7 +54,34 @@ impl NativeError {
         NativeError {
             kind,
             message: message.into(),
+            raised: None,
         }
+    }
+
+    pub fn key_error(message: impl Into<String>) -> Self {
+        Self::new(ExcKind::KeyError, message)
+    }
+
+    /// A `KeyError` whose argument is `key` itself (`str(e)` is its
+    /// repr, like CPython's).
+    pub fn missing_key(key: Value) -> Self {
+        let exc = Rc::new(ExcValue {
+            kind: ExcKind::KeyError,
+            args: vec![key],
+        });
+        NativeError {
+            kind: ExcKind::KeyError,
+            message: exc.message(),
+            raised: Some(Raised::Exc(exc)),
+        }
+    }
+
+    pub fn index_error(message: impl Into<String>) -> Self {
+        Self::new(ExcKind::IndexError, message)
+    }
+
+    pub fn os_error(kind: ExcKind, message: impl Into<String>) -> Self {
+        Self::new(kind, message)
     }
 
     pub fn type_error(message: impl Into<String>) -> Self {
@@ -276,9 +324,17 @@ impl Args {
     }
 }
 
+/// The interpreter as a native function sees it.
+pub(crate) trait Calls {
+    fn host(&mut self) -> &mut dyn Host;
+    fn call(&mut self, f: &Value, args: Args) -> Result<Value, NativeError>;
+    fn collect(&mut self, v: &Value) -> Result<Vec<Value>, NativeError>;
+    fn limits(&self) -> &Limits;
+}
+
 /// What a native function gets besides its arguments.
 pub struct CallCtx<'a> {
-    pub host: &'a mut dyn Host,
+    pub(crate) calls: &'a mut dyn Calls,
     /// Where the call is in the script.
     pub span: crate::span::Span,
 }
@@ -286,7 +342,34 @@ pub struct CallCtx<'a> {
 impl CallCtx<'_> {
     /// The host as its concrete type.
     pub fn host<T: 'static>(&mut self) -> Option<&mut T> {
-        self.host.as_any_mut().downcast_mut::<T>()
+        self.calls.host().as_any_mut().downcast_mut::<T>()
+    }
+
+    /// The host.
+    pub fn host_dyn(&mut self) -> &mut dyn Host {
+        self.calls.host()
+    }
+
+    /// Calls a script value (a function, a lambda, a built-in) - what it
+    /// raises comes back as the error, unchanged once passed on.
+    pub fn call(&mut self, f: &Value, args: Args) -> Result<Value, NativeError> {
+        self.calls.call(f, args)
+    }
+
+    /// The items of any iterable (a list, a generator expression's
+    /// result, a dict's keys, an object).
+    pub fn collect(&mut self, v: &Value) -> Result<Vec<Value>, NativeError> {
+        self.calls.collect(v)
+    }
+
+    /// The run's limits (for size caps of what a function builds).
+    pub fn limits(&self) -> &Limits {
+        self.calls.limits()
+    }
+
+    /// The script line of the call.
+    pub fn line(&self) -> u32 {
+        self.span.line
     }
 }
 
@@ -407,11 +490,17 @@ impl Modules {
 }
 
 /// An object a native module hands to scripts (an image, a data frame).
+#[allow(clippy::len_without_is_empty)]
 pub trait NativeObject: Any {
     fn type_name(&self) -> &str;
 
     fn repr(&self) -> String {
         format!("<{} object>", self.type_name())
+    }
+
+    /// `str(obj)` (default: the repr).
+    fn str(&self) -> String {
+        self.repr()
     }
 
     fn truthy(&self) -> bool {
@@ -441,6 +530,46 @@ pub trait NativeObject: Any {
         _other: &Value,
         _reflected: bool,
     ) -> Option<Result<Value, NativeError>> {
+        None
+    }
+
+    /// `self[key]`; `None`: not subscriptable.
+    fn get_item(&self, _key: &Value) -> Option<Result<Value, NativeError>> {
+        None
+    }
+
+    /// `self[lower:upper:step]`; `None`: no slicing.
+    fn get_slice(
+        &self,
+        _lower: Option<i64>,
+        _upper: Option<i64>,
+        _step: Option<i64>,
+    ) -> Option<Result<Value, NativeError>> {
+        None
+    }
+
+    /// `self[key] = value`; `None`: no item assignment.
+    fn set_item(&self, _key: Value, _value: Value) -> Option<Result<(), NativeError>> {
+        None
+    }
+
+    /// The items `for x in self` goes through; `None`: not iterable.
+    fn iter(&self) -> Option<Result<Vec<Value>, NativeError>> {
+        None
+    }
+
+    /// `len(self)`; `None`: no length.
+    fn len(&self) -> Option<usize> {
+        None
+    }
+
+    /// `-self`, `+self`, `~self`; `None`: not supported.
+    fn unary(&self, _op: crate::ast::UnaryOp) -> Option<Result<Value, NativeError>> {
+        None
+    }
+
+    /// `x in self`; `None`: by iterating.
+    fn contains(&self, _x: &Value) -> Option<Result<bool, NativeError>> {
         None
     }
 
@@ -505,7 +634,66 @@ pub trait Host {
         DebugAction::Continue
     }
 
+    /// `warnings.warn(text)` on `line` (CPython: to stderr).
+    fn warn(&mut self, _text: &str, _line: u32) {}
+
+    /// The bytes of the file at `path` - only where the use allows (R4).
+    fn read_file(&mut self, path: &str) -> Result<Vec<u8>, NativeError> {
+        Err(no_files(path))
+    }
+
+    /// Writes (replaces) the file at `path` - only where the use allows.
+    fn write_file(&mut self, path: &str, _data: &[u8]) -> Result<(), NativeError> {
+        Err(no_files(path))
+    }
+
+    /// A plot (`savefig(".png")`): `svg` drawn as a PNG of `width` ×
+    /// `height` pixels at `dpi` (the app draws it with resvg and DejaVu
+    /// Sans).
+    fn render_png(
+        &mut self,
+        _svg: &str,
+        _width: u32,
+        _height: u32,
+        _dpi: f64,
+    ) -> Result<Vec<u8>, NativeError> {
+        Err(NativeError::new(
+            ExcKind::NotImplementedError,
+            "PNG pictures cannot be drawn here - save the figure as .svg",
+        ))
+    }
+
+    /// What is at `path`: `None` nothing (or not visible to the script).
+    fn file_kind(&mut self, _path: &str) -> Option<FileKind> {
+        None
+    }
+
+    /// The names in the folder at `path`, sorted.
+    fn list_dir(&mut self, path: &str) -> Result<Vec<String>, NativeError> {
+        Err(no_files(path))
+    }
+
+    /// Makes the folder at `path` (and its parents).
+    fn make_dir(&mut self, path: &str) -> Result<(), NativeError> {
+        Err(no_files(path))
+    }
+
     fn as_any_mut(&mut self) -> &mut dyn Any;
+}
+
+/// A file or a folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileKind {
+    File,
+    Dir,
+}
+
+/// The error of a script without file access (a pipeline script, R4).
+pub fn no_files(path: &str) -> NativeError {
+    NativeError::new(
+        ExcKind::PermissionError,
+        format!("no file access in this script: '{path}'"),
+    )
 }
 
 /// Caps of a run (R5).

@@ -1,0 +1,13 @@
+a/b/c.csv a/b /abs/x
+c.csv  a/b 
+('a/b', 'c') ('/', 'x') ('', 'c')
+('a/b.tar', '.gz') ('.bashrc', '') ('a.b/c', '') ('x', '.')
+/
+results/lanes/blot_1.tif PosixPath('results/lanes/blot_1.tif') blot_1.tif blot_1 .tif results/lanes results ('results', 'lanes', 'blot_1.tif')
+a/b/c . / /x .
+['.tar', '.gz'] a.tar  .bashrc
+results/lanes/blot_1.csv results/lanes/other.png results/lanes/blot_2.tif a/b/c
+x/y.csv b
+out/x.csv /b a/b
+True True [PosixPath('a'), PosixPath('b')]
+results/lanes/blot_1.tif False True

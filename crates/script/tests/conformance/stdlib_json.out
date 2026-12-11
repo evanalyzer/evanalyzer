@@ -1,0 +1,35 @@
+{"name": "lane 1", "area": 12.5, "count": 3, "ok": true, "none": null, "tags": ["a", "b"], "nested": {"x": [1, 2.0]}}
+{
+  "name": "lane 1",
+  "area": 12.5,
+  "count": 3,
+  "ok": true,
+  "none": null,
+  "tags": [
+    "a",
+    "b"
+  ],
+  "nested": {
+    "x": [
+      1,
+      2.0
+    ]
+  }
+}
+{"a": 2, "b": 1} [] {} [1, 2]
+"\u00e9 \u00fc\n\"q\"" "é"
+1e+20 0.1 NaN -Infinity
+{"1": "c", "2.5": "b", "null": "d"}
+[1,2] {
+	"a": [
+		1,
+		{
+			"b": []
+		}
+	]
+}
+True [1, 2.0] int float
+[1, 2.5, 'x', True, False, None, {'k': {}}]
+{'z': 1, 'a': 2}
+Object of type set is not JSON serializable
+bad json

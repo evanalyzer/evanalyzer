@@ -608,6 +608,10 @@ fn conformance_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/conformance")
 }
 
+fn name_of(script: &std::path::Path) -> String {
+    script.file_name().unwrap().to_string_lossy().to_string()
+}
+
 fn conformance_scripts() -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::fs::read_dir(conformance_dir())
         .expect("tests/conformance exists")
@@ -627,7 +631,13 @@ fn conformance_scripts_print_what_cpython_prints() {
         let src = std::fs::read_to_string(&script).unwrap();
         let expected = std::fs::read_to_string(script.with_extension("out"))
             .unwrap_or_else(|_| panic!("{} has no .out file", script.display()));
-        let modules = Modules::new();
+        let mut modules = Modules::new();
+        crate::register_stdlib(
+            &mut modules,
+            &crate::StdlibOptions {
+                argv: vec![name_of(&script)],
+            },
+        );
         let mut h = TestHost::default();
         let result = match compile(&src, &modules) {
             Ok(p) => p

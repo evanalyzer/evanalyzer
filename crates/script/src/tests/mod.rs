@@ -13,5 +13,8 @@
 mod builtin_docs;
 mod format;
 mod lexer;
+mod matplotlib;
+mod pandas;
 mod parser;
 mod run;
+mod stdlib;

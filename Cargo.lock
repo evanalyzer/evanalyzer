@@ -4076,6 +4076,8 @@ name = "evanalyzer_script"
 version = "0.0.0-dev"
 dependencies = [
  "indexmap",
+ "regex",
+ "serde_json",
 ]
 
 [[package]]

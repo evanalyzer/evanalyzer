@@ -24,6 +24,7 @@ pub fn to_str(v: &Value) -> String {
     match v {
         Value::Str(s) => s.to_string(),
         Value::Exception(e) => e.message(),
+        Value::Object(o) => o.str(),
         other => repr(other),
     }
 }
