@@ -56,6 +56,22 @@ use std::sync::Arc;
 /// The module's name.
 pub(crate) const MODULE: &str = "evanalyzer";
 
+/// What an image in a script offers after `img.`: name, signature (empty for
+/// a value) and summary - for the script editor. Kept next to
+/// [`ScriptImage`]'s `get_attr` / `call_method`; a test checks they agree.
+pub const IMAGE_MEMBERS: &[(&str, &str, &str)] = &[
+    ("width", "", "The image's width in pixels (of the tile)."),
+    ("height", "", "The image's height in pixels (of the tile)."),
+    ("mean", "mean()", "The mean pixel value."),
+    ("min", "min()", "The smallest pixel value."),
+    ("max", "max()", "The largest pixel value."),
+    (
+        "dot",
+        "dot(b, margin=0, mask=None)",
+        "The dot product with image b (pixel by pixel, summed), leaving out margin pixels at the edges and pixels outside mask.",
+    ),
+];
+
 /// An image in a script.
 pub(crate) struct ScriptImage(pub(crate) Arc<ImageContainer>);
 

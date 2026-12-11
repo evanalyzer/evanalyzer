@@ -294,10 +294,7 @@ done = 1
     #[test]
     fn a_block_gets_an_end_marker_behind_its_last_line() {
         let s = structure(SRC, 0);
-        assert_eq!(
-            s.markers,
-            [marker(6, 11, "╰ for a in b")]
-        );
+        assert_eq!(s.markers, [marker(6, 11, "╰ for a in b")]);
     }
 
     #[test]

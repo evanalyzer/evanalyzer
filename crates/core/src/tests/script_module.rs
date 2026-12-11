@@ -133,6 +133,34 @@ fn an_image_on_its_last_use_moves_into_the_command() {
     assert_eq!(refs("raw = eva.image()\nout = eva.gaussian_blur(raw)"), 2);
 }
 
+/// The editor's list of an image's members is what an image has.
+#[test]
+fn the_image_members_the_editor_lists_exist() {
+    let image = ScriptImage(Arc::new(ImageContainer::new_f32_gray_from_image_test(
+        Image::<f32, 1>::new(
+            ImageSize {
+                width: 2,
+                height: 2,
+            },
+            vec![0.0; 4],
+        )
+        .unwrap(),
+    )));
+    let mut names = Vec::new();
+    for (name, signature, summary) in IMAGE_MEMBERS {
+        assert!(summary.ends_with('.'), "{name}");
+        if signature.is_empty() {
+            assert!(image.get_attr(name).is_some(), "{name} is no attribute");
+        } else {
+            assert!(signature.starts_with(&format!("{name}(")), "{signature}");
+        }
+        names.push(*name);
+    }
+    // Every method listed is called once.
+    run("img = eva.image()\nimg.mean()\nimg.min()\nimg.max()\nimg.dot(img)").unwrap();
+    assert_eq!(names, ["width", "height", "mean", "min", "max", "dot"]);
+}
+
 #[test]
 fn image_statistics_and_size() {
     run("img = eva.image()

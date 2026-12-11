@@ -17,6 +17,7 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
+mod assist;
 mod check;
 mod commands;
 mod editing;
@@ -30,8 +31,12 @@ mod structure;
 mod templates;
 
 use crate::file_browser::FileRequest;
-use crate::{AppWindow, CodeAction, CodeEdit, CodeEditorState, CodeRange, UiState};
+use crate::{
+    AppWindow, CodeAction, CodeCompletion, CodeDoc, CodeEdit, CodeEditorState, CodeRange,
+    CodeSignature, UiState,
+};
 use editing::Edit;
+use evanalyzer_app::modules::ScriptFunctionDoc;
 use log::{info, warn};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
@@ -117,12 +122,77 @@ impl CodeEditorController {
         });
 
         // Built on first use, so an app that never opens the editor keeps
-        // no table.
-        let table: Rc<RefCell<Option<Vec<commands::Entry>>>> = Rc::default();
+        // neither the module's functions nor the table.
+        let api: Rc<RefCell<Option<Api>>> = Rc::default();
+        let a = api.clone();
         state.on_filter_commands(move |query| {
-            let mut table = table.borrow_mut();
-            let entries = table.get_or_insert_with(commands::entries);
-            ModelRc::new(VecModel::from(commands::table(entries, &query)))
+            let rows = with_api(&a, |api| commands::table(&api.entries, &query));
+            ModelRc::new(VecModel::from(rows))
+        });
+        let a = api.clone();
+        state.on_complete(move |text, cursor, explicit| {
+            let cursor = to_offset(&text, cursor);
+            let items = with_api(&a, |api| {
+                assist::complete(&text, cursor, explicit, &api.functions)
+            });
+            completions(items)
+        });
+        let a = api.clone();
+        state.on_signature(move |text, cursor| {
+            let cursor = to_offset(&text, cursor);
+            with_api(&a, |api| assist::signature(&text, cursor, &api.functions))
+                .map(|s| CodeSignature {
+                    head: s.head.into(),
+                    before: s.before.into(),
+                    current: s.current.into(),
+                    after: s.after.into(),
+                    doc: s.doc.into(),
+                })
+                .unwrap_or_default()
+        });
+        let a = api.clone();
+        state.on_doc_at(move |text, cursor| {
+            let cursor = to_offset(&text, cursor);
+            with_api(&a, |api| {
+                match assist::doc_at(&text, cursor, &api.functions) {
+                    Some(assist::DocTarget::Entry(key)) => api
+                        .entries
+                        .iter()
+                        .find(|e| e.id == key)
+                        .map(|e| CodeDoc {
+                            key: key.as_str().into(),
+                            doc: e.doc.as_str().into(),
+                        })
+                        .unwrap_or_default(),
+                    Some(assist::DocTarget::Text(key, doc)) => CodeDoc {
+                        key: key.into(),
+                        doc: doc.into(),
+                    },
+                    None => CodeDoc::default(),
+                }
+            })
+        });
+        state.on_fixes(move |text, use_, cursor| {
+            let cursor = to_offset(&text, cursor);
+            let problems = check::problems(&text, use_);
+            // Only the module's functions when there is a problem to fix.
+            if problems.is_empty() {
+                return completions(Vec::new());
+            }
+            let items = with_api(&api, |api| {
+                assist::fixes(&text, cursor, &problems, &api.functions)
+            });
+            completions(items)
+        });
+        state.on_apply_completion(|text, item| {
+            let start = to_offset(&text, item.start);
+            let end = to_offset(&text, item.end.max(item.start));
+            let mut out = String::with_capacity(text.len() + item.insert.len());
+            out.push_str(&text[..start]);
+            out.push_str(&item.insert);
+            out.push_str(&text[end..]);
+            let cursor = to_offset(&out, (start + item.cursor.max(0) as usize) as i32);
+            changed(Edit::at(out, cursor))
         });
         state.on_insert_command(|text, cursor, key| {
             let cursor = to_offset(&text, cursor);
@@ -144,6 +214,38 @@ impl CodeEditorController {
     }
 }
 
+/// The `evanalyzer` module's functions and the command table made from
+/// them, shared by the table and the help while typing.
+struct Api {
+    functions: Vec<ScriptFunctionDoc>,
+    entries: Vec<commands::Entry>,
+}
+
+fn with_api<R>(cache: &Rc<RefCell<Option<Api>>>, f: impl FnOnce(&Api) -> R) -> R {
+    let mut cache = cache.borrow_mut();
+    let api = cache.get_or_insert_with(|| {
+        let functions = evanalyzer_app::modules::script_functions();
+        let entries = commands::entries(&functions);
+        Api { functions, entries }
+    });
+    f(api)
+}
+
+fn completions(items: Vec<assist::Item>) -> ModelRc<CodeCompletion> {
+    let rows: Vec<CodeCompletion> = items
+        .into_iter()
+        .map(|i| CodeCompletion {
+            label: i.label.into(),
+            detail: i.detail.into(),
+            insert: i.insert.into(),
+            cursor: i.cursor as i32,
+            start: i.start as i32,
+            end: i.end as i32,
+        })
+        .collect();
+    ModelRc::new(VecModel::from(rows))
+}
+
 /// Asks for a `.py` file (in the project's `scripts/` folder when there is
 /// one) and writes the script there with its run block.
 fn save_as(app_state: &Arc<UiState>, ui: slint::Weak<AppWindow>, text: String, title: &str) {
@@ -159,7 +261,13 @@ fn save_as(app_state: &Arc<UiState>, ui: slint::Weak<AppWindow>, text: String, t
         .file_name(&export::file_name(title));
     if let Some(dir) = &project_dir {
         let scripts = dir.join("scripts");
-        let exists = app_state.backend().files().stat(&scripts).ok().flatten().is_some();
+        let exists = app_state
+            .backend()
+            .files()
+            .stat(&scripts)
+            .ok()
+            .flatten()
+            .is_some();
         request = request.start_in(if exists { scripts } else { dir.clone() });
     }
     let backend = app_state.backend();
@@ -381,6 +489,48 @@ mod tests {
     }
 
     #[test]
+    fn completion_signature_f1_and_quick_fixes_reach_the_editor() {
+        let ui = attached_state();
+        let state = ui.global::<CodeEditorState>();
+        let text = "import evanalyzer as eva\nimg = eva.gauss";
+        let items = state.invoke_complete(text.into(), text.len() as i32, false);
+        let first = items.row_data(0).unwrap();
+        assert_eq!(first.label, "gaussian_blur");
+        let done = state.invoke_apply_completion(text.into(), first);
+        assert!(done.changed);
+        assert!(done.text.ends_with("img = eva.gaussian_blur()"));
+        assert_eq!(done.cursor as usize, done.text.len() - 1);
+
+        let sig = state.invoke_signature(done.text.clone(), done.cursor);
+        assert_eq!(sig.head, "eva.gaussian_blur(");
+        let doc = state.invoke_doc_at(done.text.clone(), done.cursor - 3);
+        assert_eq!(doc.key, "cmd:gaussian_blur");
+        assert!(doc.doc.contains("kernel_size"));
+
+        let text = "import evanalyzer as eva\nx = gaussian_blur()";
+        let fixes = state.invoke_fixes(
+            text.into(),
+            CodeEditorUse::PipelineScript,
+            text.len() as i32,
+        );
+        let fix = fixes
+            .iter()
+            .find(|f| f.label == "Use `eva.gaussian_blur`")
+            .unwrap();
+        let done = state.invoke_apply_completion(text.into(), fix);
+        assert_eq!(
+            done.text,
+            "import evanalyzer as eva\nx = eva.gaussian_blur()"
+        );
+        assert_eq!(
+            state
+                .invoke_fixes("x = 1".into(), CodeEditorUse::PipelineScript, 5)
+                .row_count(),
+            0
+        );
+    }
+
+    #[test]
     fn the_command_table_is_filtered_and_inserts_a_snippet_at_the_cursor() {
         let ui = attached_state();
         let state = ui.global::<CodeEditorState>();
@@ -388,7 +538,7 @@ mod tests {
         let all = state.invoke_filter_commands("".into());
         assert_eq!(
             all.iter().filter(|r| !r.header).count(),
-            commands::entries().len()
+            commands::entries(&evanalyzer_app::modules::script_functions()).len()
         );
         let found = state.invoke_filter_commands("gauss".into());
         let blur = found.iter().find(|d| d.key == "cmd:gaussian_blur").unwrap();
@@ -401,7 +551,10 @@ mod tests {
         assert_eq!(edit.cursor as usize, 2 + at);
 
         let edit = state.invoke_insert_command("abc".into(), 1, "cmd:no_such_command".into());
-        assert_eq!((edit.text.as_str(), edit.cursor, edit.changed), ("abc", 1, false));
+        assert_eq!(
+            (edit.text.as_str(), edit.cursor, edit.changed),
+            ("abc", 1, false)
+        );
     }
 
     #[test]
@@ -409,7 +562,10 @@ mod tests {
         let ui = attached_state();
         let state = ui.global::<CodeEditorState>();
         let shown = state.invoke_templates(CodeEditorUse::PipelineScript);
-        assert_eq!(shown.row_count(), templates::templates(CodeEditorUse::PipelineScript).len());
+        assert_eq!(
+            shown.row_count(),
+            templates::templates(CodeEditorUse::PipelineScript).len()
+        );
         assert!(shown.row_count() > 1);
         // Without the app's state, saving does nothing (no window, no file).
         state.invoke_save_as("x = 1".into(), "t".into());

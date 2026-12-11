@@ -26,6 +26,8 @@ pub(super) struct Problem {
     pub message: String,
     /// Valid Python the app doesn't run (a warning colour, not an error's).
     pub unsupported: bool,
+    /// The name meant, for a quick fix.
+    pub suggestion: Option<String>,
 }
 
 impl From<&Problem> for CodeProblem {
@@ -49,7 +51,10 @@ pub(super) fn problems(src: &str, use_: CodeEditorUse) -> Vec<Problem> {
     };
     let mut out: Vec<Problem> = found
         .into_iter()
-        .map(|p| place(src, p.start, p.end, p.message, p.unsupported))
+        .map(|p| Problem {
+            suggestion: p.suggestion,
+            ..place(src, p.start, p.end, p.message, p.unsupported)
+        })
         .collect();
     out.sort_by_key(|p| p.start);
     out
@@ -73,6 +78,7 @@ fn place(src: &str, start: usize, end: usize, message: String, unsupported: bool
         len: len.max(1),
         message,
         unsupported,
+        suggestion: None,
     }
 }
 

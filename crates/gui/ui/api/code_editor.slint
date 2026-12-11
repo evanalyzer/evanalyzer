@@ -126,6 +126,36 @@ export struct CodeTemplate {
     source: string,
 }
 
+// A completion (R28) or quick fix (R31): replaces bytes `start..end` with
+// `insert` and puts the cursor `cursor` bytes into it.
+export struct CodeCompletion {
+    label: string,
+    // What it is: a command's title, a value's kind, the default.
+    detail: string,
+    insert: string,
+    cursor: int,
+    start: int,
+    end: int,
+}
+
+// The signature of the call the cursor is in (R29): `head` `before`
+// **`current`** `after`; `head` "" outside a call.
+export struct CodeSignature {
+    head: string,
+    before: string,
+    current: string,
+    after: string,
+    // The current parameter's documentation.
+    doc: string,
+}
+
+// What F1 shows (R30): the command table row `key` (or a row-less entry
+// such as an image's member) with its documentation; `key` "" for nothing.
+export struct CodeDoc {
+    key: string,
+    doc: string,
+}
+
 // Font of the code editor and the step's script preview (monospace).
 export global CodeFont {
     out property <string> family: "DejaVu Sans Mono";
@@ -169,6 +199,17 @@ export global CodeEditorState {
     pure callback filter-commands(string) -> [CodeCommandDoc];
     // Inserts the snippet of table row `key` at the cursor.
     pure callback insert-command(string, int, string) -> CodeEdit;
+    // Completions at the cursor (text, cursor, Ctrl+Space: also without a
+    // word typed).
+    pure callback complete(string, int, bool) -> [CodeCompletion];
+    // The signature of the call at the cursor.
+    pure callback signature(string, int) -> CodeSignature;
+    // F1: the documentation of the name at the cursor.
+    pure callback doc-at(string, int) -> CodeDoc;
+    // Ctrl+.: quick fixes for the problems on the cursor's line.
+    pure callback fixes(string, CodeEditorUse, int) -> [CodeCompletion];
+    // The text with a completion or quick fix applied.
+    pure callback apply-completion(string, CodeCompletion) -> CodeEdit;
     // The templates of a use.
     pure callback templates(CodeEditorUse) -> [CodeTemplate];
     // Save as .py: asks for the file (text, the script's title); sets `notice`.

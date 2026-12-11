@@ -1,0 +1,1205 @@
+//! # assist
+//!
+//! The code editor's help while typing, all from reading the text - nothing
+//! runs: completion (R28), the signature of the call the cursor is in
+//! (R29), the documentation of the name at the cursor (F1, R30) and quick
+//! fixes for the check's problems (Ctrl+., R31). Built on the forgiving
+//! lexer, so half-typed code gets help too.
+//!
+//! **Author:** Joachim Danmayr
+//! **Date:** 2026-12-11
+//!
+//! ## License
+//! Copyright 2026 Joachim Danmayr.
+//! Licensed under the **PolyForm Noncommercial License 1.0.0**.
+
+use super::check::Problem;
+use super::lexer::{Token, TokenKind, tokenize};
+use evanalyzer_app::modules::{BUILTIN_DOCS, SCRIPT_IMAGE_MEMBERS, ScriptFunctionDoc};
+
+/// The module scripts import.
+const MODULE: &str = "evanalyzer";
+/// At most this many completions are offered.
+const MAX_ITEMS: usize = 50;
+/// Parameters shown before / after the current one in the signature.
+const SIG_BEFORE: usize = 2;
+const SIG_AFTER: usize = 3;
+
+/// Python's keywords, offered as completions.
+const KEYWORDS: &[&str] = &[
+    "and", "as", "assert", "break", "continue", "def", "del", "elif", "else", "except", "finally",
+    "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass",
+    "raise", "return", "try", "while", "with", "False", "None", "True",
+];
+
+/// One completion or quick fix: replaces `start..end` with `insert` and puts
+/// the cursor `cursor` bytes into it.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Item {
+    pub label: String,
+    pub detail: String,
+    pub insert: String,
+    pub cursor: usize,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// The signature of the call the cursor is in, split around the current
+/// argument (shown bold).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(super) struct SignatureHelp {
+    /// `eva.gaussian_blur(`
+    pub head: String,
+    pub before: String,
+    pub current: String,
+    pub after: String,
+    /// The current argument's documentation (first line).
+    pub doc: String,
+}
+
+/// How the script names the module and what it imported from it.
+#[derive(Debug, Default)]
+struct Imports {
+    /// Names bound to the module (`eva`, or `evanalyzer` itself).
+    aliases: Vec<String>,
+    /// `from evanalyzer import *`.
+    star: bool,
+    /// `from evanalyzer import image as im`: (local name, function).
+    names: Vec<(String, String)>,
+}
+
+fn imports(src: &str) -> Imports {
+    let mut out = Imports::default();
+    for line in src.lines().map(str::trim) {
+        if let Some(rest) = line.strip_prefix("import ") {
+            for part in rest.split(',').map(str::trim) {
+                let mut words = part.split_whitespace();
+                if words.next() != Some(MODULE) {
+                    continue;
+                }
+                match (words.next(), words.next()) {
+                    (Some("as"), Some(alias)) => out.aliases.push(alias.to_string()),
+                    (None, _) => out.aliases.push(MODULE.to_string()),
+                    _ => {}
+                }
+            }
+        } else if let Some(rest) = line.strip_prefix(&format!("from {MODULE} import ")) {
+            let rest = rest.trim_matches(|c| c == '(' || c == ')' || c == ' ');
+            for part in rest.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+                let words: Vec<&str> = part.split_whitespace().collect();
+                match words.as_slice() {
+                    ["*"] => out.star = true,
+                    [name] => out.names.push((name.to_string(), name.to_string())),
+                    [name, "as", local] => out.names.push((local.to_string(), name.to_string())),
+                    _ => {}
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The text's tokens without blanks and comments, and the text of each.
+struct Code<'a> {
+    src: &'a str,
+    tokens: Vec<Token>,
+}
+
+impl<'a> Code<'a> {
+    fn new(src: &'a str) -> Self {
+        let tokens = tokenize(src)
+            .into_iter()
+            .filter(|t| !matches!(t.kind, TokenKind::Whitespace | TokenKind::Comment))
+            .collect();
+        Code { src, tokens }
+    }
+
+    fn text(&self, i: usize) -> &'a str {
+        let t = &self.tokens[i];
+        &self.src[t.start..t.end]
+    }
+
+    fn is(&self, i: usize, text: &str) -> bool {
+        i < self.tokens.len() && self.text(i) == text
+    }
+
+    fn is_name(&self, i: usize) -> bool {
+        i < self.tokens.len()
+            && matches!(self.tokens[i].kind, TokenKind::Ident | TokenKind::Function)
+    }
+
+    /// Token `i` is a plain `=` (not part of `==`, `<=`, `+=`, ...).
+    fn is_assign(&self, i: usize) -> bool {
+        if !self.is(i, "=") {
+            return false;
+        }
+        let t = self.tokens[i];
+        let glued_before = i > 0
+            && self.tokens[i - 1].end == t.start
+            && self.tokens[i - 1].kind == TokenKind::Punct
+            && "=!<>+-*/%&|^@:".contains(self.text(i - 1));
+        let glued_after = self.is(i + 1, "=") && self.tokens[i + 1].start == t.end;
+        !glued_before && !glued_after
+    }
+
+    /// A line break between tokens `i - 1` and `i`.
+    fn new_line_before(&self, i: usize) -> bool {
+        i == 0 || self.src[self.tokens[i - 1].end..self.tokens[i].start].contains('\n')
+    }
+}
+
+/// The names the script defines (assignment targets, loop variables,
+/// functions and their parameters, `as` names), and which of them hold an
+/// image: assigned from a command, `image()` or `channel()`, or from an
+/// expression on an image.
+#[derive(Debug, Default)]
+struct Names {
+    all: Vec<String>,
+    images: Vec<String>,
+}
+
+fn names(code: &Code, imports: &Imports, functions: &[ScriptFunctionDoc]) -> Names {
+    let mut out = Names::default();
+    let add = |list: &mut Vec<String>, name: &str| {
+        if !list.iter().any(|n| n == name) {
+            list.push(name.to_string());
+        }
+    };
+    let returns_image = |f: &str| {
+        functions
+            .iter()
+            .any(|d| d.name == f && (d.command_key.is_some() || f == "image" || f == "channel"))
+    };
+    let n = code.tokens.len();
+    let mut depth = 0usize;
+    for i in 0..n {
+        let text = code.text(i);
+        match text {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        if depth == 0 && code.is_assign(i) {
+            // Targets: the names of this statement before the `=`.
+            let mut targets = Vec::new();
+            let mut j = i;
+            while j > 0 && !code.new_line_before(j) {
+                j -= 1;
+                if code.is_name(j) && (j == 0 || !code.is(j - 1, ".")) {
+                    targets.push(code.text(j).to_string());
+                }
+                if code.is(j, "=") {
+                    break;
+                }
+            }
+            // The value: up to the end of the line (outside brackets).
+            let mut k = i + 1;
+            let mut inner = 0usize;
+            let mut image = false;
+            while k < n && (inner > 0 || !code.new_line_before(k)) {
+                match code.text(k) {
+                    "(" | "[" | "{" => inner += 1,
+                    ")" | "]" | "}" => inner = inner.saturating_sub(1),
+                    _ => {}
+                }
+                let called = |k: usize| code.is(k + 1, "(");
+                if code.is_name(k)
+                    && code.is(k + 1, ".")
+                    && imports.aliases.iter().any(|a| a == code.text(k))
+                {
+                    if k + 2 < n && called(k + 2) && returns_image(code.text(k + 2)) {
+                        image = true;
+                    }
+                } else if code.is_name(k) && !code.is(k.wrapping_sub(1), ".") {
+                    let name = code.text(k);
+                    let imported = imports
+                        .names
+                        .iter()
+                        .find(|(local, _)| local == name)
+                        .map(|(_, f)| f.as_str())
+                        .or(imports.star.then_some(name));
+                    if called(k) && imported.is_some_and(returns_image) {
+                        image = true;
+                    }
+                    // An image in an expression (not `img.mean()`).
+                    if !code.is(k + 1, ".") && out.images.iter().any(|n| n == name) {
+                        image = true;
+                    }
+                }
+                k += 1;
+            }
+            for t in &targets {
+                add(&mut out.all, t);
+                if image {
+                    add(&mut out.images, t);
+                } else {
+                    out.images.retain(|n| n != t);
+                }
+            }
+        }
+        match text {
+            "for" if code.tokens[i].kind == TokenKind::Keyword => {
+                let mut j = i + 1;
+                while j < n && !code.is(j, "in") {
+                    if code.is_name(j) {
+                        add(&mut out.all, code.text(j));
+                    }
+                    j += 1;
+                }
+            }
+            "def" if code.is_name(i + 1) => {
+                add(&mut out.all, code.text(i + 1));
+                let mut j = i + 3;
+                while j < n && !code.is(j, ")") {
+                    if code.is_name(j)
+                        && (code.is(j - 1, "(") || code.is(j - 1, ",") || code.is(j - 1, "*"))
+                    {
+                        add(&mut out.all, code.text(j));
+                    }
+                    j += 1;
+                }
+            }
+            "as" if code.is_name(i + 1) => add(&mut out.all, code.text(i + 1)),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// A parameter as a signature shows it.
+#[derive(Debug, Clone, PartialEq)]
+struct Param {
+    shown: String,
+    name: String,
+    keyword_only: bool,
+    star: bool,
+}
+
+/// The parameters of `name(a, b=1, *, c=2)`.
+fn parse_signature(signature: &str) -> Vec<Param> {
+    let Some(open) = signature.find('(') else {
+        return Vec::new();
+    };
+    let inner = signature[open + 1..]
+        .strip_suffix(')')
+        .unwrap_or(&signature[open + 1..]);
+    let mut parts = Vec::new();
+    let (mut depth, mut quote, mut start) = (0i32, None, 0);
+    for (i, c) in inner.char_indices() {
+        match (quote, c) {
+            (Some(q), _) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '\'' | '"') => quote = Some(c),
+            (None, '(' | '[' | '{') => depth += 1,
+            (None, ')' | ']' | '}') => depth -= 1,
+            (None, ',') if depth == 0 => {
+                parts.push(inner[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(inner[start..].trim());
+    let mut keyword_only = false;
+    let mut out = Vec::new();
+    for p in parts.into_iter().filter(|p| !p.is_empty()) {
+        if p == "*" {
+            keyword_only = true;
+            continue;
+        }
+        let star = p.starts_with('*');
+        let name = p
+            .trim_start_matches('*')
+            .split('=')
+            .next()
+            .unwrap_or("")
+            .trim();
+        out.push(Param {
+            shown: p.to_string(),
+            name: name.to_string(),
+            keyword_only,
+            star,
+        });
+        keyword_only |= star;
+    }
+    out
+}
+
+/// A function the cursor's call goes to.
+#[derive(Debug, Clone)]
+struct Callable {
+    /// As called: `eva.gaussian_blur`, `len`, `img.dot`.
+    label: String,
+    params: Vec<Param>,
+    /// Docs per parameter name.
+    docs: Vec<(String, String)>,
+}
+
+/// Everything known about the script: imports, names, the module.
+struct Scope<'a> {
+    code: Code<'a>,
+    imports: Imports,
+    names: Names,
+    functions: &'a [ScriptFunctionDoc],
+}
+
+impl<'a> Scope<'a> {
+    fn new(src: &'a str, functions: &'a [ScriptFunctionDoc]) -> Self {
+        let code = Code::new(src);
+        let imports = imports(src);
+        let names = names(&code, &imports, functions);
+        Scope {
+            code,
+            imports,
+            names,
+            functions,
+        }
+    }
+
+    fn function(&self, name: &str) -> Option<&'a ScriptFunctionDoc> {
+        self.functions.iter().find(|f| f.name == name)
+    }
+
+    fn module_callable(&self, label: String, f: &ScriptFunctionDoc) -> Callable {
+        Callable {
+            label,
+            params: parse_signature(&f.signature),
+            docs: f
+                .params
+                .iter()
+                .map(|(shown, doc)| {
+                    let name = shown
+                        .trim_start_matches('*')
+                        .split('=')
+                        .next()
+                        .unwrap_or("");
+                    (name.to_string(), doc.clone())
+                })
+                .collect(),
+        }
+    }
+
+    /// What `object.name` or `name` calls.
+    fn callable(&self, object: Option<&str>, name: &str) -> Option<Callable> {
+        match object {
+            Some(obj) if self.imports.aliases.iter().any(|a| a == obj) => self
+                .function(name)
+                .map(|f| self.module_callable(format!("{obj}.{name}"), f)),
+            Some(obj) if self.names.images.iter().any(|n| n == obj) => SCRIPT_IMAGE_MEMBERS
+                .iter()
+                .find(|(n, sig, _)| *n == name && !sig.is_empty())
+                .map(|(_, sig, _)| Callable {
+                    label: format!("{obj}.{name}"),
+                    params: parse_signature(sig),
+                    docs: Vec::new(),
+                }),
+            Some(_) => None,
+            None => {
+                let imported = self
+                    .imports
+                    .names
+                    .iter()
+                    .find(|(local, _)| local == name)
+                    .map(|(_, f)| f.as_str())
+                    .or(self.imports.star.then_some(name));
+                if let Some(f) = imported.and_then(|f| self.function(f)) {
+                    return Some(self.module_callable(name.to_string(), f));
+                }
+                BUILTIN_DOCS
+                    .iter()
+                    .find(|d| d.name == name)
+                    .map(|d| Callable {
+                        label: name.to_string(),
+                        params: parse_signature(d.signature),
+                        docs: Vec::new(),
+                    })
+            }
+        }
+    }
+
+    /// The call the cursor is in: the callable, the index of the current
+    /// positional argument, the keyword being written (`kernel_size=`) and
+    /// the keywords already given.
+    fn call_at(&self, cursor: usize) -> Option<(Callable, usize, Option<String>, Vec<String>)> {
+        struct Frame {
+            open: usize,
+            commas: usize,
+            keyword: Option<String>,
+            given: Vec<String>,
+        }
+        let code = &self.code;
+        let mut stack: Vec<Frame> = Vec::new();
+        for i in 0..code.tokens.len() {
+            if code.tokens[i].start >= cursor {
+                break;
+            }
+            match code.text(i) {
+                "(" | "[" | "{" => stack.push(Frame {
+                    open: i,
+                    commas: 0,
+                    keyword: None,
+                    given: Vec::new(),
+                }),
+                ")" | "]" | "}" => {
+                    stack.pop();
+                }
+                "," => {
+                    if let Some(f) = stack.last_mut() {
+                        f.commas += 1;
+                        f.keyword = None;
+                    }
+                }
+                _ if code.is_name(i)
+                    && code.is_assign(i + 1)
+                    && code.tokens[i + 1].end <= cursor =>
+                {
+                    if let Some(f) = stack.last_mut() {
+                        f.keyword = Some(code.text(i).to_string());
+                        f.given.push(code.text(i).to_string());
+                    }
+                }
+                _ => {}
+            }
+        }
+        let frame = stack.pop()?;
+        if !code.is(frame.open, "(") || frame.open == 0 || !code.is_name(frame.open - 1) {
+            return None;
+        }
+        let name = code.text(frame.open - 1);
+        let object =
+            (frame.open >= 3 && code.is(frame.open - 2, ".") && code.is_name(frame.open - 3))
+                .then(|| code.text(frame.open - 3));
+        let callable = self.callable(object, name)?;
+        Some((callable, frame.commas, frame.keyword, frame.given))
+    }
+}
+
+/// Inside a string or a comment at `cursor`: no completion there.
+fn in_literal(src: &str, cursor: usize) -> bool {
+    tokenize(src).iter().any(|t| match t.kind {
+        TokenKind::String => t.start < cursor && (cursor < t.end || !closed(&src[t.start..t.end])),
+        TokenKind::Comment => t.start < cursor && cursor <= t.end,
+        _ => false,
+    })
+}
+
+/// A string token ends with its closing quote.
+fn closed(s: &str) -> bool {
+    let body = s.trim_start_matches(|c: char| c.is_ascii_alphabetic());
+    let q = if body.starts_with("\"\"\"") || body.starts_with("'''") {
+        &body[..3]
+    } else {
+        &body[..1.min(body.len())]
+    };
+    body.len() >= 2 * q.len() && body.ends_with(q)
+}
+
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// First sentence of `text`, at most 70 characters.
+fn short(text: &str) -> String {
+    let first = text.lines().next().unwrap_or("");
+    let first = first
+        .split(". ")
+        .next()
+        .unwrap_or(first)
+        .trim_end_matches('.');
+    if first.chars().count() > 70 {
+        let cut: String = first.chars().take(69).collect();
+        format!("{cut}…")
+    } else {
+        first.to_string()
+    }
+}
+
+/// Completions at `cursor`. Typing (`explicit` false) offers them only
+/// after a letter or `.`; Ctrl+Space (`explicit`) also on an empty word.
+pub(super) fn complete(
+    src: &str,
+    cursor: usize,
+    explicit: bool,
+    functions: &[ScriptFunctionDoc],
+) -> Vec<Item> {
+    if in_literal(src, cursor) {
+        return Vec::new();
+    }
+    let before = &src[..cursor];
+    let start = before
+        .char_indices()
+        .rev()
+        .take_while(|(_, c)| is_word_char(*c))
+        .last()
+        .map_or(cursor, |(i, _)| i);
+    let prefix = &src[start..cursor];
+    if prefix.starts_with(|c: char| c.is_ascii_digit()) {
+        return Vec::new();
+    }
+    let member = before[..start].ends_with('.');
+    if !explicit && prefix.is_empty() && !member {
+        return Vec::new();
+    }
+    let scope = Scope::new(src, functions);
+    let call_follows = src[cursor..].starts_with('(');
+    // (label, detail, insert, cursor in insert, rank)
+    let mut found: Vec<(String, String, String, usize, u8)> = Vec::new();
+    let callable = |label: &str, detail: String, rank: u8| {
+        if call_follows {
+            (
+                label.to_string(),
+                detail,
+                label.to_string(),
+                label.len(),
+                rank,
+            )
+        } else {
+            (
+                label.to_string(),
+                detail,
+                format!("{label}()"),
+                label.len() + 1,
+                rank,
+            )
+        }
+    };
+    if member {
+        let object: String = before[..start - 1]
+            .chars()
+            .rev()
+            .take_while(|c| is_word_char(*c))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        if scope.imports.aliases.contains(&object) {
+            for f in functions {
+                let detail = if f.command_key.is_some() {
+                    format!("{} · {}", f.title, f.group)
+                } else {
+                    short(&f.summary)
+                };
+                found.push(callable(&f.name, detail, 0));
+            }
+        } else if scope.names.images.contains(&object) {
+            for (name, sig, summary) in SCRIPT_IMAGE_MEMBERS {
+                if sig.is_empty() {
+                    found.push((
+                        name.to_string(),
+                        short(summary),
+                        name.to_string(),
+                        name.len(),
+                        0,
+                    ));
+                } else {
+                    found.push(callable(name, short(summary), 0));
+                }
+            }
+        } else {
+            return Vec::new();
+        }
+    } else {
+        if let Some((call, _, keyword, given)) = scope.call_at(cursor)
+            && keyword.is_none()
+        {
+            for p in call
+                .params
+                .iter()
+                .filter(|p| !p.star && p.shown.contains('='))
+            {
+                if given.contains(&p.name) {
+                    continue;
+                }
+                let doc = call
+                    .docs
+                    .iter()
+                    .find(|(n, _)| *n == p.name)
+                    .map_or(String::new(), |(_, d)| short(d));
+                let default = p.shown.split_once('=').map_or("", |(_, d)| d);
+                let detail = if doc.is_empty() {
+                    format!("= {default}")
+                } else {
+                    format!("= {default} · {doc}")
+                };
+                let label = format!("{}=", p.name);
+                let len = label.len();
+                found.push((label.clone(), detail, label, len, 0));
+            }
+        }
+        for name in &scope.names.all {
+            let kind = if scope.names.images.contains(name) {
+                "image"
+            } else {
+                "variable"
+            };
+            found.push((name.clone(), kind.to_string(), name.clone(), name.len(), 1));
+        }
+        for alias in &scope.imports.aliases {
+            found.push((
+                alias.clone(),
+                "module evanalyzer".into(),
+                alias.clone(),
+                alias.len(),
+                1,
+            ));
+        }
+        for (local, f) in &scope.imports.names {
+            if let Some(doc) = scope.function(f) {
+                found.push(callable(local, short(&doc.summary), 1));
+            }
+        }
+        if scope.imports.star {
+            for f in functions {
+                found.push(callable(&f.name, short(&f.summary), 1));
+            }
+        }
+        for d in BUILTIN_DOCS {
+            found.push(callable(d.name, short(d.summary), 2));
+        }
+        for k in KEYWORDS {
+            found.push((k.to_string(), "keyword".into(), k.to_string(), k.len(), 3));
+        }
+    }
+
+    let lower = prefix.to_lowercase();
+    let mut scored: Vec<(u8, u8, String, Item)> = Vec::new();
+    for (label, detail, insert, at, rank) in found {
+        let name = label.trim_end_matches('=').to_lowercase();
+        let score = if name.starts_with(&lower) {
+            0
+        } else if !lower.is_empty() && name.contains(&lower) {
+            1
+        } else {
+            continue;
+        };
+        // The word is already complete.
+        if label == prefix {
+            continue;
+        }
+        if scored.iter().any(|(_, _, l, _)| *l == label) {
+            continue;
+        }
+        scored.push((
+            score,
+            rank,
+            label.clone(),
+            Item {
+                label,
+                detail,
+                insert,
+                cursor: at,
+                start,
+                end: cursor,
+            },
+        ));
+    }
+    scored.sort_by(|a, b| (a.0, a.1, a.2.to_lowercase()).cmp(&(b.0, b.1, b.2.to_lowercase())));
+    scored
+        .into_iter()
+        .take(MAX_ITEMS)
+        .map(|(.., item)| item)
+        .collect()
+}
+
+/// The signature of the call the cursor is in, a few parameters around
+/// the current one.
+pub(super) fn signature(
+    src: &str,
+    cursor: usize,
+    functions: &[ScriptFunctionDoc],
+) -> Option<SignatureHelp> {
+    if in_literal(src, cursor) {
+        return None;
+    }
+    let scope = Scope::new(src, functions);
+    let (call, commas, keyword, _) = scope.call_at(cursor)?;
+    // A keyword being typed (`si` before `sigma=`).
+    let word_start = src[..cursor]
+        .char_indices()
+        .rev()
+        .take_while(|(_, c)| is_word_char(*c))
+        .last()
+        .map_or(cursor, |(i, _)| i);
+    let word = &src[word_start..cursor];
+    let typed = (!word.is_empty() && src[..word_start].trim_end().ends_with([',', '(']))
+        .then(|| {
+            call.params
+                .iter()
+                .position(|p| !p.star && p.name.starts_with(word))
+        })
+        .flatten();
+    let current = match &keyword {
+        Some(k) => call.params.iter().position(|p| p.name == *k),
+        None if typed.is_some() => typed,
+        None => {
+            let positional: Vec<usize> = (0..call.params.len())
+                .filter(|i| !call.params[*i].keyword_only || call.params[*i].star)
+                .collect();
+            positional
+                .get(commas)
+                .copied()
+                .or_else(|| positional.iter().copied().find(|i| call.params[*i].star))
+        }
+    };
+    let shown: Vec<&str> = call.params.iter().map(|p| p.shown.as_str()).collect();
+    let (before, cur, after) = match current {
+        Some(c) => {
+            let from = c.saturating_sub(SIG_BEFORE);
+            let to = (c + 1 + SIG_AFTER).min(shown.len());
+            let mut before = if from > 0 {
+                "…, ".to_string()
+            } else {
+                String::new()
+            };
+            for p in &shown[from..c] {
+                before.push_str(p);
+                before.push_str(", ");
+            }
+            let mut after = String::new();
+            for p in &shown[c + 1..to] {
+                after.push_str(", ");
+                after.push_str(p);
+            }
+            if to < shown.len() {
+                after.push_str(", …");
+            }
+            (before, shown[c].to_string(), after)
+        }
+        None => {
+            let mut all = shown[..shown.len().min(SIG_AFTER + 2)].join(", ");
+            if shown.len() > SIG_AFTER + 2 {
+                all.push_str(", …");
+            }
+            (all, String::new(), String::new())
+        }
+    };
+    let doc = current
+        .and_then(|c| call.docs.iter().find(|(n, _)| *n == call.params[c].name))
+        .map_or(String::new(), |(_, d)| short(d));
+    Some(SignatureHelp {
+        head: format!("{}(", call.label),
+        before,
+        current: cur,
+        after: format!("{after})"),
+        doc,
+    })
+}
+
+/// The command table entry (`cmd:`, `fn:`, `py:`) of the name at the
+/// cursor, or an image member's doc as (`member:<name>`, doc).
+pub(super) enum DocTarget {
+    Entry(String),
+    Text(String, String),
+}
+
+/// What F1 shows for the name at (or right before) `cursor`.
+pub(super) fn doc_at(
+    src: &str,
+    cursor: usize,
+    functions: &[ScriptFunctionDoc],
+) -> Option<DocTarget> {
+    let start = src[..cursor]
+        .char_indices()
+        .rev()
+        .take_while(|(_, c)| is_word_char(*c))
+        .last()
+        .map_or(cursor, |(i, _)| i);
+    let end = cursor
+        + src[cursor..]
+            .chars()
+            .take_while(|c| is_word_char(*c))
+            .map(char::len_utf8)
+            .sum::<usize>();
+    let name = &src[start..end];
+    if name.is_empty() {
+        return None;
+    }
+    let scope = Scope::new(src, functions);
+    let object: Option<String> = src[..start].strip_suffix('.').map(|b| {
+        let rev: String = b.chars().rev().take_while(|c| is_word_char(*c)).collect();
+        rev.chars().rev().collect()
+    });
+    let entry = |f: &ScriptFunctionDoc| match f.command_key {
+        Some(key) => format!("cmd:{key}"),
+        None => format!("fn:{}", f.name),
+    };
+    match object.as_deref() {
+        Some(obj) if scope.imports.aliases.iter().any(|a| a == obj) => {
+            scope.function(name).map(|f| DocTarget::Entry(entry(f)))
+        }
+        Some(obj) if scope.names.images.iter().any(|n| n == obj) => SCRIPT_IMAGE_MEMBERS
+            .iter()
+            .find(|(n, ..)| *n == name)
+            .map(|(n, sig, summary)| {
+                let head = if sig.is_empty() {
+                    format!("{obj}.{n}")
+                } else {
+                    format!("{obj}.{sig}")
+                };
+                DocTarget::Text(format!("member:{n}"), format!("{head}\n\n{summary}"))
+            }),
+        Some(_) => None,
+        None => {
+            let imported = scope
+                .imports
+                .names
+                .iter()
+                .find(|(local, _)| local == name)
+                .map(|(_, f)| f.as_str())
+                .or(scope.imports.star.then_some(name));
+            if let Some(f) = imported.and_then(|f| scope.function(f)) {
+                return Some(DocTarget::Entry(entry(f)));
+            }
+            BUILTIN_DOCS
+                .iter()
+                .find(|d| d.name == name)
+                .map(|d| DocTarget::Entry(format!("py:{}", d.name)))
+        }
+    }
+}
+
+/// Quick fixes for the problems on the cursor's line (Ctrl+.).
+pub(super) fn fixes(
+    src: &str,
+    cursor: usize,
+    problems: &[Problem],
+    functions: &[ScriptFunctionDoc],
+) -> Vec<Item> {
+    let line = src[..cursor].matches('\n').count();
+    let line_start = src[..cursor].rfind('\n').map_or(0, |n| n + 1);
+    let line_end = src[cursor..].find('\n').map_or(src.len(), |n| cursor + n);
+    let scope = Scope::new(src, functions);
+    let mut out: Vec<Item> = Vec::new();
+    for p in problems.iter().filter(|p| p.line == line) {
+        let text = &src[p.start..p.end];
+        // The last name in the marked text is the wrong one.
+        let name_end = text
+            .char_indices()
+            .rev()
+            .find(|(_, c)| is_word_char(*c))
+            .map_or(0, |(i, c)| i + c.len_utf8());
+        let name_start = text[..name_end]
+            .char_indices()
+            .rev()
+            .take_while(|(_, c)| is_word_char(*c))
+            .last()
+            .map_or(name_end, |(i, _)| i);
+        let (ns, ne) = (p.start + name_start, p.start + name_end);
+        let wrong = &src[ns..ne];
+        if let Some(s) = &p.suggestion {
+            out.push(Item {
+                label: format!("Change to `{s}`"),
+                detail: p.message.clone(),
+                insert: s.clone(),
+                cursor: s.len(),
+                start: ns,
+                end: ne,
+            });
+        }
+        let undefined = p.message.contains("is not defined");
+        if undefined && !wrong.is_empty() {
+            if let (Some(alias), Some(_)) = (scope.imports.aliases.first(), scope.function(wrong)) {
+                let insert = format!("{alias}.{wrong}");
+                out.push(Item {
+                    label: format!("Use `{insert}`"),
+                    detail: "a function of evanalyzer".into(),
+                    cursor: insert.len(),
+                    insert,
+                    start: ns,
+                    end: ne,
+                });
+            }
+            if scope.imports.aliases.is_empty() && (wrong == "eva" || wrong == MODULE) {
+                let insert = if wrong == MODULE {
+                    format!("import {MODULE}\n")
+                } else {
+                    format!("import {MODULE} as {wrong}\n")
+                };
+                out.push(Item {
+                    label: format!("Add `{}`", insert.trim_end()),
+                    detail: "at the start of the script".into(),
+                    cursor: 0,
+                    insert,
+                    start: 0,
+                    end: 0,
+                });
+            }
+        }
+        if p.unsupported || p.message.contains("No module named") {
+            let mut end = line_end;
+            if end < src.len() {
+                end += 1;
+            }
+            out.push(Item {
+                label: "Remove this line".into(),
+                detail: p.message.clone(),
+                insert: String::new(),
+                cursor: 0,
+                start: line_start,
+                end,
+            });
+        }
+    }
+    out.dedup_by(|a, b| a.label == b.label);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::CodeEditorUse;
+    use crate::editor::code_editor_controller::check::problems;
+    use evanalyzer_app::modules::script_functions;
+
+    fn labels(items: &[Item]) -> Vec<&str> {
+        items.iter().map(|i| i.label.as_str()).collect()
+    }
+
+    /// The text with `|` marking the cursor, without it.
+    fn at(text: &str) -> (String, usize) {
+        let cursor = text.find('|').unwrap();
+        (text.replacen('|', "", 1), cursor)
+    }
+
+    fn complete_at(text: &str, explicit: bool) -> Vec<Item> {
+        let (src, cursor) = at(text);
+        complete(&src, cursor, explicit, &script_functions())
+    }
+
+    #[test]
+    fn the_module_alias_lists_its_functions() {
+        let items = complete_at("import evanalyzer as eva\nimg = eva.gauss|", false);
+        assert_eq!(labels(&items)[0], "gaussian_blur");
+        assert_eq!(items[0].insert, "gaussian_blur()");
+        assert_eq!(items[0].cursor, "gaussian_blur(".len());
+        assert_eq!(items[0].start, "import evanalyzer as eva\nimg = eva.".len());
+        assert!(items[0].detail.contains("Gaussian"), "{}", items[0].detail);
+        // Just after the dot every function.
+        assert!(complete_at("import evanalyzer as eva\neva.|", false).len() > 20);
+        // With a bracket already there only the name goes in.
+        let items = complete_at("import evanalyzer as eva\neva.gauss|(img)", false);
+        assert_eq!(items[0].insert, "gaussian_blur");
+    }
+
+    #[test]
+    fn a_calls_keywords_come_first_without_those_given() {
+        let items = complete_at(
+            "import evanalyzer as eva\neva.gaussian_blur(kernel_size=5, s|",
+            false,
+        );
+        assert_eq!(labels(&items)[0], "sigma=");
+        assert!(!labels(&items).contains(&"kernel_size="));
+        assert!(items[0].detail.starts_with("= "), "{}", items[0].detail);
+        // Builtins have keywords too.
+        let items = complete_at("x = sorted([2, 1], rev|", false);
+        assert_eq!(labels(&items)[0], "reverse=");
+    }
+
+    #[test]
+    fn names_of_the_script_builtins_and_keywords_are_offered() {
+        let items = complete_at("rounds = 3\nfor round_no in range(4):\n    r|", false);
+        let l = labels(&items);
+        assert!(
+            l.contains(&"rounds")
+                && l.contains(&"round_no")
+                && l.contains(&"round")
+                && l.contains(&"range")
+                && l.contains(&"return"),
+            "{l:?}"
+        );
+        // Names of the script before builtins before keywords.
+        assert!(l.iter().position(|x| *x == "rounds") < l.iter().position(|x| *x == "range"));
+        assert!(l.iter().position(|x| *x == "range") < l.iter().position(|x| *x == "return"));
+        assert_eq!(
+            items.iter().find(|i| i.label == "range").unwrap().insert,
+            "range()"
+        );
+    }
+
+    #[test]
+    fn no_completion_in_strings_comments_numbers_or_without_a_word() {
+        assert!(complete_at("x = 'ab|'", false).is_empty());
+        assert!(complete_at("x = 1  # ab|", false).is_empty());
+        assert!(complete_at("x = 12|", false).is_empty());
+        assert!(complete_at("x = |", false).is_empty());
+        // Ctrl+Space also on an empty word.
+        assert!(!complete_at("x = |", true).is_empty());
+        // A complete word alone offers nothing more for it.
+        assert!(!labels(&complete_at("print|", false)).contains(&"print"));
+    }
+
+    #[test]
+    fn images_offer_their_members() {
+        let src = "import evanalyzer as eva\nimg = eva.gaussian_blur(kernel_size=3)\nmask = img > 1\nn = img.mean()\nmask.|";
+        let l = labels(&complete_at(src, false))
+            .into_iter()
+            .map(String::from)
+            .collect::<Vec<_>>();
+        assert!(
+            l.contains(&"mean".to_string()) && l.contains(&"width".to_string()),
+            "{l:?}"
+        );
+        // `n` holds a number, not an image.
+        assert!(complete_at(&src.replace("mask.|", "n.|"), false).is_empty());
+        let items = complete_at(&src.replace("mask.|", "img.wi|"), false);
+        assert_eq!(items[0].insert, "width");
+    }
+
+    #[test]
+    fn star_and_named_imports_are_known() {
+        let items = complete_at("from evanalyzer import *\nimg = gaussian_b|", false);
+        assert_eq!(labels(&items)[0], "gaussian_blur");
+        let items = complete_at("from evanalyzer import image as im\nx = i|", false);
+        assert!(labels(&items).contains(&"im"));
+    }
+
+    #[test]
+    fn the_signature_marks_the_current_argument() {
+        let f = script_functions();
+        let (src, cursor) = at("x = round(2.5, |)");
+        let s = signature(&src, cursor, &f).unwrap();
+        assert_eq!(
+            (
+                s.head.as_str(),
+                s.before.as_str(),
+                s.current.as_str(),
+                s.after.as_str()
+            ),
+            ("round(", "number, ", "ndigits=None", ")")
+        );
+        let (src, cursor) = at("import evanalyzer as eva\neva.gaussian_blur(img, sigma=|)");
+        let s = signature(&src, cursor, &f).unwrap();
+        assert_eq!(s.head, "eva.gaussian_blur(");
+        assert!(s.current.starts_with("sigma="), "{s:?}");
+        assert!(s.before.starts_with("img=None, kernel_size="), "{s:?}");
+        // A keyword being typed is the current one.
+        let (src, cursor) = at("import evanalyzer as eva\neva.gaussian_blur(img, si|)");
+        assert!(
+            signature(&src, cursor, &f)
+                .unwrap()
+                .current
+                .starts_with("sigma=")
+        );
+        // A nested call: the inner one.
+        let (src, cursor) = at("print(len(|))");
+        assert_eq!(signature(&src, cursor, &f).unwrap().head, "len(");
+        // Outside calls and in strings: none.
+        let (src, cursor) = at("x = 1|");
+        assert!(signature(&src, cursor, &f).is_none());
+        let (src, cursor) = at("print('a, |')");
+        assert!(signature(&src, cursor, &f).is_none());
+    }
+
+    #[test]
+    fn a_long_signature_shows_the_parameters_around_the_current_one() {
+        let params: Vec<String> = (0..10).map(|i| format!("p{i}=0")).collect();
+        let f = vec![ScriptFunctionDoc {
+            name: "many".into(),
+            command_key: None,
+            title: "many".into(),
+            category: "Images".into(),
+            group: String::new(),
+            signature: format!("many({})", params.join(", ")),
+            summary: String::new(),
+            params: params
+                .iter()
+                .map(|p| (p.clone(), format!("doc of {p}")))
+                .collect(),
+        }];
+        let (src, cursor) = at("import evanalyzer as e\ne.many(p5=|)");
+        let s = signature(&src, cursor, &f).unwrap();
+        assert_eq!(s.before, "…, p3=0, p4=0, ");
+        assert_eq!(s.current, "p5=0");
+        assert_eq!(s.after, ", p6=0, p7=0, p8=0, …)");
+        assert_eq!(s.doc, "doc of p5=0");
+    }
+
+    #[test]
+    fn f1_finds_the_entry_of_the_name_at_the_cursor() {
+        let f = script_functions();
+        let find = |text: &str| {
+            let (src, cursor) = at(text);
+            match doc_at(&src, cursor, &f) {
+                Some(DocTarget::Entry(id)) => id,
+                Some(DocTarget::Text(id, _)) => id,
+                None => String::new(),
+            }
+        };
+        assert_eq!(
+            find("import evanalyzer as eva\neva.gaus|sian_blur()"),
+            "cmd:gaussian_blur"
+        );
+        assert_eq!(find("import evanalyzer as eva\neva.image|()"), "fn:image");
+        assert_eq!(find("x = le|n([])"), "py:len");
+        assert_eq!(
+            find("import evanalyzer as eva\nimg = eva.image()\nimg.me|an()"),
+            "member:mean"
+        );
+        assert_eq!(find("x = 1|"), "");
+    }
+
+    #[test]
+    fn quick_fixes_offer_the_name_meant_and_the_module() {
+        let f = script_functions();
+        let fix = |text: &str| {
+            let (src, cursor) = at(text);
+            let p = problems(&src, CodeEditorUse::PipelineScript);
+            let items = fixes(&src, cursor, &p, &f);
+            items
+                .into_iter()
+                .map(|i| {
+                    (
+                        i.label.clone(),
+                        format!("{}{}{}", &src[..i.start], i.insert, &src[i.end..]),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let found = fix("import evanalyzer as eva\nimg = eva.image()\nx = imgg|");
+        assert!(
+            found
+                .iter()
+                .any(|(l, t)| l == "Change to `img`" && t.ends_with("x = img")),
+            "{found:?}"
+        );
+        let found = fix("import evanalyzer as eva\nx = gaussian_blur|()");
+        assert!(
+            found
+                .iter()
+                .any(|(l, t)| l == "Use `eva.gaussian_blur`"
+                    && t.ends_with("x = eva.gaussian_blur()")),
+            "{found:?}"
+        );
+        let found = fix("x = eva.image|()");
+        assert!(
+            found
+                .iter()
+                .any(|(_, t)| t.starts_with("import evanalyzer as eva\nx = ")),
+            "{found:?}"
+        );
+        let found = fix("import os|\nx = 1");
+        assert!(
+            found
+                .iter()
+                .any(|(l, t)| l == "Remove this line" && t == "x = 1"),
+            "{found:?}"
+        );
+        assert!(fix("x = 1|").is_empty());
+    }
+
+    #[test]
+    fn signatures_are_split_into_parameters() {
+        let p = parse_signature("print(*values, sep=' ', end='\\n')");
+        assert_eq!(
+            p.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+            ["values", "sep", "end"]
+        );
+        assert!(p[0].star && p[1].keyword_only);
+        let p = parse_signature("f(a, b=(1, 2), *, c=3)");
+        assert_eq!(
+            p.iter().map(|p| p.shown.as_str()).collect::<Vec<_>>(),
+            ["a", "b=(1, 2)", "c=3"]
+        );
+        assert!(!p[1].keyword_only && p[2].keyword_only);
+    }
+}

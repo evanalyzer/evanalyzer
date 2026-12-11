@@ -17,7 +17,7 @@
 import { Places } from "../api/layout.slint";
 import { InkButton, InkButtonKind, InkDialog, InkDialogFooter, InkDialogPlacement, InkIconButton, InkIcons, InkPopupSurface, InkSearchField } from "../ink/ink.slint";
 
-import { CodeAction, CodeCheck, CodeCommandDoc, CodeEdit, CodeEditorState, CodeFont, CodeHighlight, CodeRange, CodeStructure, CodeTemplate } from "../api/code_editor.slint";
+import { CodeAction, CodeCheck, CodeCommandDoc, CodeCompletion, CodeEdit, CodeEditorState, CodeFont, CodeHighlight, CodeRange, CodeSignature, CodeStructure, CodeTemplate } from "../api/code_editor.slint";
 
 import { ListView } from "std-widgets.slint";
 import { LineEdit } from "../ink/std_compat.slint";
@@ -72,6 +72,33 @@ export component CodeEditorPanel inherits InkDialog {
     property <bool> show-templates: root.templates-open || root.shape.empty;
     property <[CodeTemplate]> templates: CodeEditorState.templates(CodeEditorState.use);
 
+    // The completion list (R28) or the quick fixes (Ctrl+., R31) under the
+    // cursor; it stays open while the cursor is within `items-from..items-to`.
+    property <[CodeCompletion]> items;
+    property <bool> items-are-fixes;
+    property <int> item-index;
+    // The first of the `item-rows` rows shown.
+    property <int> item-first;
+    property <int> item-rows: 8;
+    property <length> item-h: 22px;
+    property <int> items-from;
+    property <int> items-to;
+    property <int> cursor: editor.cursor-position-byte-offset;
+    // The cursor's place in the editor, from `cursor-position-changed`.
+    property <length> caret-x;
+    property <length> caret-y;
+
+    // The signature of the call the cursor is in (R29); Esc hides it for
+    // that call, Ctrl+Shift+Space shows it again.
+    property <CodeSignature> no-signature;
+    property <CodeSignature> sig: editor.has-focus ? CodeEditorState.signature(editor.text, root.cursor) : root.no-signature;
+    property <string> sig-dismissed;
+    // A quick fix exists for a problem on the cursor's line.
+    property <bool> fixable: !root.diag.ok && CodeEditorState.fixes(editor.text, CodeEditorState.use, root.cursor).length > 0;
+    // A short answer to a key ("No quick fix on this line"), in the status
+    // line until the next edit or cursor move.
+    property <string> note;
+
     property <bool> find-open;
     property <bool> find-case;
     property <[CodeRange]> matches: root.find-open ? CodeEditorState.find(editor.text, find-field.text, root.find-case) : [];
@@ -104,8 +131,77 @@ export component CodeEditorPanel inherits InkDialog {
     // Undo / redo from the editor's own history (see `CodeEditorState.track`).
     function restore(edit: CodeEdit) {
         if (edit.changed) {
+            root.close-items();
             editor.text = edit.text;
             editor.set-selection-offsets(edit.cursor, edit.cursor);
+        }
+    }
+
+    function show-items(items: [CodeCompletion], fixes: bool) {
+        root.items = items;
+        root.items-are-fixes = fixes;
+        root.item-index = 0;
+        root.item-first = 0;
+        root.items-from = items.length > 0 && !fixes ? items[0].start : root.cursor;
+        root.items-to = root.cursor;
+    }
+
+    // Completions at the cursor; `explicit` (Ctrl+Space) also without a word.
+    function complete(explicit: bool) {
+        root.show-items(CodeEditorState.complete(editor.text, root.cursor, explicit), false);
+    }
+
+    function close-items() {
+        root.items = [];
+    }
+
+    function accept-item(i: int) {
+        let item = root.items[i];
+        root.items = [];
+        root.set-edit(CodeEditorState.apply-completion(editor.text, item));
+        editor.focus();
+    }
+
+    function move-item(delta: int) {
+        root.item-index = root.item-index + delta < 0 ? root.items.length - 1 : root.item-index + delta >= root.items.length ? 0 : root.item-index + delta;
+        if (root.item-index < root.item-first) {
+            root.item-first = root.item-index;
+        }
+        if (root.item-index >= root.item-first + root.item-rows) {
+            root.item-first = root.item-index - root.item-rows + 1;
+        }
+    }
+
+    function quick-fix() {
+        let fixes = CodeEditorState.fixes(editor.text, CodeEditorState.use, root.cursor);
+        if (fixes.length == 0) {
+            root.close-items();
+            root.note = "No quick fix on this line";
+        } else {
+            root.show-items(fixes, true);
+        }
+    }
+
+    // F1: the name's documentation in the reference panel.
+    function show-doc() {
+        let d = CodeEditorState.doc-at(editor.text, root.cursor);
+        if (d.key == "") {
+            root.note = "No documentation for the text at the cursor";
+        } else {
+            root.selected-key = d.key;
+            root.selected-doc = d.doc;
+        }
+    }
+
+    changed cursor => {
+        root.note = "";
+        if (root.items.length > 0 && (root.cursor < root.items-from || root.cursor > root.items-to)) {
+            root.close-items();
+        }
+    }
+    changed sig => {
+        if (root.sig.head == "") {
+            root.sig-dismissed = "";
         }
     }
 
@@ -175,7 +271,7 @@ export component CodeEditorPanel inherits InkDialog {
     HorizontalLayout {
         spacing: 8px;
         Text {
-            text: CodeEditorState.notice != "" ? CodeEditorState.notice : "Python · Tab indent · Ctrl+/ comment · Ctrl+F find · Ctrl+Shift+F format · F8 next problem";
+            text: CodeEditorState.notice != "" ? CodeEditorState.notice : "Python · Ctrl+Space complete · F1 help · Ctrl+. fix · Ctrl+/ comment · F8 next problem";
             font-size: Ink.fs-secondary;
             color: CodeEditorState.notice != "" ? Ink.text-dim : Ink.text-mute;
             vertical-alignment: center;
@@ -412,6 +508,8 @@ export component CodeEditorPanel inherits InkDialog {
 
                         // Keep the cursor in view.
                         cursor-position-changed(pos) => {
+                            root.caret-x = pos.x;
+                            root.caret-y = pos.y;
                             if (pos.x + flick.content-x + self.x < root.margin) {
                                 flick.content-x = min(0px, -(pos.x + self.x - root.margin));
                             } else if (pos.x + flick.content-x + self.x > flick.width - root.margin) {
@@ -430,10 +528,50 @@ export component CodeEditorPanel inherits InkDialog {
                             if (!root.key(CodeAction.detab)) {
                                 CodeEditorState.track(self.text, self.cursor-position-byte-offset, true);
                             }
+                            root.complete(false);
                         }
 
                         key-pressed(e) => {
+                            // The open list takes the arrows, Enter, Tab and Esc.
+                            if (root.items.length > 0 && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift) {
+                                if (e.text == Key.UpArrow) {
+                                    root.move-item(-1);
+                                    return accept;
+                                }
+                                if (e.text == Key.DownArrow) {
+                                    root.move-item(1);
+                                    return accept;
+                                }
+                                if (e.text == Key.Return || e.text == Key.Tab) {
+                                    root.accept-item(root.item-index);
+                                    return accept;
+                                }
+                                if (e.text == Key.Escape) {
+                                    root.close-items();
+                                    return accept;
+                                }
+                            }
+                            if (e.text == Key.Escape && root.sig.head != "" && root.sig.head != root.sig-dismissed) {
+                                root.sig-dismissed = root.sig.head;
+                                return accept;
+                            }
+                            if (e.text == Key.F1) {
+                                root.show-doc();
+                                return accept;
+                            }
                             if (e.modifiers.control && !e.modifiers.alt) {
+                                if (e.text == " ") {
+                                    if (e.modifiers.shift) {
+                                        root.sig-dismissed = "";
+                                    } else {
+                                        root.complete(true);
+                                    }
+                                    return accept;
+                                }
+                                if (e.text == ".") {
+                                    root.quick-fix();
+                                    return accept;
+                                }
                                 if (e.text == "z" || e.text == "Z") {
                                     root.restore(e.modifiers.shift ? CodeEditorState.redo() : CodeEditorState.undo());
                                     return accept;
@@ -563,6 +701,104 @@ export component CodeEditorPanel inherits InkDialog {
                         font-size: root.code-font-size;
                         color: Ink.text-faint;
                         wrap: no-wrap;
+                    }
+                }
+            }
+
+            // The signature of the call, above the cursor's line (below it
+            // at the top).
+            if root.sig.head != "" && root.sig.head != root.sig-dismissed && !root.show-templates: InkPopupSurface {
+                property <length> line-top: flick.content-y + editor.y + root.caret-y;
+                compact: true;
+                width: min(parent.width - 8px, sig-layout.preferred-width);
+                height: sig-layout.preferred-height;
+                x: max(4px, min(1px + root.gutter-width + flick.content-x + editor.x + root.caret-x - 16px, parent.width - self.width - 4px));
+                y: self.line-top - self.height - 4px >= 0 ? self.line-top - self.height - 4px : self.line-top + root.lh + 4px;
+                sig-layout := VerticalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    padding-top: 4px;
+                    padding-bottom: 4px;
+                    spacing: 2px;
+                    HorizontalLayout {
+                        Text {
+                            text: root.sig.head + root.sig.before;
+                            font-family: CodeFont.family;
+                            font-size: Ink.fs-secondary;
+                            color: Ink.text-mute;
+                        }
+
+                        Text {
+                            text: root.sig.current;
+                            font-family: CodeFont.family;
+                            font-size: Ink.fs-secondary;
+                            font-weight: 700;
+                            color: Ink.focus;
+                        }
+
+                        Text {
+                            text: root.sig.after;
+                            font-family: CodeFont.family;
+                            font-size: Ink.fs-secondary;
+                            color: Ink.text-mute;
+                        }
+                    }
+
+                    if root.sig.doc != "": Text {
+                        text: root.sig.doc;
+                        font-size: Ink.fs-caption;
+                        color: Ink.text-mute;
+                        overflow: elide;
+                    }
+                }
+            }
+
+            // Completions or quick fixes, under the word being typed (above
+            // it at the bottom).
+            if root.items.length > 0 && !root.show-templates: InkPopupSurface {
+                property <length> want-x: 1px + root.gutter-width + flick.content-x + editor.x + root.caret-x - (root.items-are-fixes ? 0 : root.items-to - root.items-from) * root.cw - 10px;
+                property <length> below: flick.content-y + editor.y + root.caret-y + root.lh + 2px;
+                compact: true;
+                width: min(parent.width - 8px, 440px);
+                height: min(root.items.length, root.item-rows) * root.item-h + 8px;
+                x: max(4px, min(self.want-x, parent.width - self.width - 4px));
+                y: self.below + self.height <= parent.height ? self.below : self.below - root.lh - 4px - self.height;
+                for item[i] in root.items: Rectangle {
+                    visible: i >= root.item-first && i < root.item-first + root.item-rows;
+                    x: 4px;
+                    y: 4px + (i - root.item-first) * root.item-h;
+                    width: parent.width - 8px;
+                    height: root.item-h;
+                    border-radius: 4px;
+                    background: i == root.item-index ? Ink.focus.with-alpha(0.25) : item-ta.has-hover ? Ink.hover : transparent;
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        spacing: 12px;
+                        Text {
+                            text: item.label;
+                            font-family: CodeFont.family;
+                            font-size: Ink.fs-secondary;
+                            color: Ink.text;
+                            vertical-alignment: center;
+                        }
+
+                        Text {
+                            text: item.detail;
+                            font-size: Ink.fs-caption;
+                            color: Ink.text-mute;
+                            vertical-alignment: center;
+                            horizontal-alignment: right;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                    }
+
+                    item-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.accept-item(i);
+                        }
                     }
                 }
             }
@@ -748,12 +984,19 @@ export component CodeEditorPanel inherits InkDialog {
             }
 
             Text {
-                text: root.hovered-problem != "" ? root.hovered-problem : root.diag.ok ? "No problems" : root.diag.status;
+                text: root.hovered-problem != "" ? root.hovered-problem : root.note != "" ? root.note : root.diag.ok ? "No problems" : root.diag.status;
                 font-size: Ink.fs-secondary;
-                color: root.diag.ok ? Ink.text-dim : Ink.err;
+                color: root.note != "" && root.hovered-problem == "" ? Ink.text-dim : root.diag.ok ? Ink.text-dim : Ink.err;
                 vertical-alignment: center;
                 horizontal-stretch: 1;
                 overflow: elide;
+            }
+
+            if root.fixable: Text {
+                text: "Ctrl+. quick fix";
+                font-size: Ink.fs-secondary;
+                color: Ink.text-mute;
+                vertical-alignment: center;
             }
         }
 

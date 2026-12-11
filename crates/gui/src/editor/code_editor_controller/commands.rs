@@ -14,6 +14,7 @@
 
 use super::INDENT;
 use crate::CodeCommandDoc;
+use evanalyzer_app::modules::ScriptFunctionDoc;
 use evanalyzer_cfg::settings::parameter_def::{ParamType, ParameterDef};
 use evanalyzer_cfg::settings::pipeline_command::PipelineCommand;
 
@@ -48,9 +49,10 @@ impl Entry {
 
 /// The command table of a pipeline script: the `evanalyzer` functions by
 /// category (the commands sorted by name), then Python's built-ins.
-pub(super) fn entries() -> Vec<Entry> {
-    let mut out: Vec<Entry> = evanalyzer_app::modules::script_functions()
-        .into_iter()
+pub(super) fn entries(functions: &[ScriptFunctionDoc]) -> Vec<Entry> {
+    let mut out: Vec<Entry> = functions
+        .iter()
+        .cloned()
         .map(|f| {
             let mut doc = String::new();
             let command = f.command_key.and_then(PipelineCommand::default_for_key);
@@ -96,19 +98,20 @@ pub(super) fn entries() -> Vec<Entry> {
             }
         })
         .collect();
-    out.extend(
-        evanalyzer_app::modules::BUILTIN_DOCS
+    out.extend(evanalyzer_app::modules::BUILTIN_DOCS.iter().map(|d| Entry {
+        id: format!("py:{}", d.name),
+        title: d.name.to_string(),
+        call: d.name.to_string(),
+        category: "Python".to_string(),
+        tag: String::new(),
+        doc: format!("{}\n\n{}", d.signature, d.summary),
+    }));
+    let rank = |c: &str| {
+        CATEGORY_ORDER
             .iter()
-            .map(|d| Entry {
-                id: format!("py:{}", d.name),
-                title: d.name.to_string(),
-                call: d.name.to_string(),
-                category: "Python".to_string(),
-                tag: String::new(),
-                doc: format!("{}\n\n{}", d.signature, d.summary),
-            }),
-    );
-    let rank = |c: &str| CATEGORY_ORDER.iter().position(|o| *o == c).unwrap_or(usize::MAX);
+            .position(|o| *o == c)
+            .unwrap_or(usize::MAX)
+    };
     // Stable: within a section the module's order, commands by name.
     out.sort_by(|a, b| {
         rank(&a.category).cmp(&rank(&b.category)).then_with(|| {
@@ -171,7 +174,9 @@ pub(super) fn snippet(id: &str, line_prefix: &str) -> Option<(String, usize)> {
         return Some((s, cursor));
     }
     let name = id.strip_prefix("py:")?;
-    evanalyzer_app::modules::BUILTIN_DOCS.iter().find(|d| d.name == name)?;
+    evanalyzer_app::modules::BUILTIN_DOCS
+        .iter()
+        .find(|d| d.name == name)?;
     Some((format!("{name}()"), name.len() + 1))
 }
 
@@ -332,7 +337,7 @@ mod tests {
 
     #[test]
     fn the_table_has_the_module_by_category_then_python() {
-        let all = entries();
+        let all = entries(&evanalyzer_app::modules::script_functions());
         let ids: Vec<&str> = all.iter().map(|e| e.id.as_str()).collect();
         assert!(ids.contains(&"cmd:gaussian_blur") && ids.contains(&"cmd:threshold"));
         assert!(!ids.contains(&"cmd:voronoi"), "whole-image command offered");
@@ -353,7 +358,7 @@ mod tests {
 
     #[test]
     fn the_search_matches_title_and_call_and_keeps_headers() {
-        let all = entries();
+        let all = entries(&evanalyzer_app::modules::script_functions());
         let blur = all.iter().find(|e| e.id == "cmd:gaussian_blur").unwrap();
         assert!(blur.matches("gauss") && blur.matches("GAUSSIAN BLUR") && blur.matches(""));
         assert!(blur.matches("eva.gaussian"));
@@ -363,7 +368,10 @@ mod tests {
         assert!(rows.iter().any(|r| r.key == "py:len"));
         // A header only for sections with a match.
         assert!(rows.iter().filter(|r| r.header).all(|h| {
-            rows.iter().skip_while(|r| r.name != h.name || !r.header).nth(1).is_some_and(|r| !r.header)
+            rows.iter()
+                .skip_while(|r| r.name != h.name || !r.header)
+                .nth(1)
+                .is_some_and(|r| !r.header)
         }));
         assert!(table(&all, "no such thing at all").is_empty());
     }
@@ -372,7 +380,7 @@ mod tests {
     /// names and every value it writes.
     #[test]
     fn every_snippet_is_a_valid_call() {
-        for e in entries() {
+        for e in entries(&evanalyzer_app::modules::script_functions()) {
             let (snippet, cursor) = snippet(&e.id, "    ").unwrap();
             assert!(cursor <= snippet.len());
             if e.id.starts_with("cmd:") {
@@ -381,7 +389,10 @@ mod tests {
                 assert!(found.is_empty(), "{}: {found:?}\n{src}", e.id);
             }
         }
-        assert_eq!(snippet("fn:channel", ""), Some(("eva.channel()".into(), 12)));
+        assert_eq!(
+            snippet("fn:channel", ""),
+            Some(("eva.channel()".into(), 12))
+        );
         assert_eq!(snippet("fn:image", ""), Some(("eva.image()".into(), 11)));
         assert_eq!(snippet("py:len", ""), Some(("len()".into(), 4)));
         assert_eq!(snippet("py:nope", ""), None);

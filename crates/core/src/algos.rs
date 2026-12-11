@@ -129,9 +129,10 @@ pub use self::object::transform_objects::{
 pub use self::object::voronoi::Voronoi;
 pub use self::script::script_bridge::keyword_name as script_keyword_name;
 pub use self::script::script_executor::{
-    Script, ScriptProblem, apply_command_param, command_parameters, declared_script_params,
-    script_problems, ScriptFunctionDoc, script_functions,
+    Script, ScriptFunctionDoc, ScriptProblem, apply_command_param, command_parameters,
+    declared_script_params, script_functions, script_problems,
 };
+pub use self::script::script_module::IMAGE_MEMBERS as SCRIPT_IMAGE_MEMBERS;
 pub use self::script::script_params::{ParamDecl, ParamKind, ScriptValue};
 pub use self::segmentation::connected_components::ConnectedComponents;
 pub use self::segmentation::find_maxima::FindMaxima;

@@ -179,7 +179,9 @@ pub fn script_functions() -> Vec<ScriptFunctionDoc> {
         };
         let mut out = Vec::new();
         for (name, member) in &module.members {
-            let Member::Function(f) = member else { continue };
+            let Member::Function(f) = member else {
+                continue;
+            };
             let key = command_key(name);
             if key.is_some_and(|k| check_command(k).is_err()) {
                 continue;
@@ -242,6 +244,8 @@ pub struct ScriptProblem {
     pub message: String,
     /// Valid Python that the app does not run (real Python would).
     pub unsupported: bool,
+    /// The name meant ("did you mean ...?"), for a quick fix.
+    pub suggestion: Option<String>,
 }
 
 impl ScriptProblem {
@@ -252,6 +256,7 @@ impl ScriptProblem {
             line: span.line as usize,
             message,
             unsupported: false,
+            suggestion: None,
         }
     }
 }
@@ -356,6 +361,7 @@ fn check_script(source: &str) -> Result<Compiled, Problems> {
                     }
                     ScriptProblem {
                         unsupported: d.kind == evanalyzer_script::DiagnosticKind::Unsupported,
+                        suggestion: d.suggestion.clone(),
                         ..ScriptProblem::at(d.span, msg)
                     }
                 })
