@@ -968,10 +968,13 @@ pub(super) fn fixes(
             if let Some(&(alias, module)) = alias_of
                 && !module_imported(module)
             {
-                let insert = if wrong == module {
-                    format!("import {module}\n")
-                } else {
-                    format!("import {module} as {alias}\n")
+                let insert = match module.rsplit_once('.') {
+                    _ if wrong == module => format!("import {module}\n"),
+                    // `from scipy import stats`
+                    Some((parent, last)) if last == alias => {
+                        format!("from {parent} import {alias}\n")
+                    }
+                    _ => format!("import {module} as {alias}\n"),
                 };
                 out.push(Item {
                     label: format!("Add `{}`", insert.trim_end()),
@@ -1195,6 +1198,30 @@ mod tests {
             "member:mean"
         );
         assert_eq!(find("x = 1|"), "");
+    }
+
+    /// An export script's usual short names are imported as people write
+    /// them: `import pandas as pd`, `from scipy import stats`.
+    #[test]
+    fn quick_fixes_import_the_usual_short_names() {
+        let f = evanalyzer_app::exports::internal_script::functions();
+        let fix = |text: &str| {
+            let (src, cursor) = at(text);
+            let p = problems(&src, CodeEditorUse::ExportScript);
+            fixes(&src, cursor, &p, &f)
+                .into_iter()
+                .map(|i| i.label)
+                .collect::<Vec<_>>()
+        };
+        let found = fix("t = stats.ttest_ind|([1, 2], [3, 4])");
+        assert!(found.contains(&"Add `from scipy import stats`".to_string()), "{found:?}");
+        let found = fix("x = pd.read_csv|('a.csv')");
+        assert!(found.contains(&"Add `import pandas as pd`".to_string()), "{found:?}");
+        let found = fix("plt.plot|([1])");
+        assert!(
+            found.contains(&"Add `import matplotlib.pyplot as plt`".to_string()),
+            "{found:?}"
+        );
     }
 
     #[test]

@@ -27,7 +27,8 @@ use crate::exports::types::{EntryReport, EntryStatus, ExportRun};
 use evanalyzer_cfg::core_types::InternalErrors;
 use evanalyzer_script::{
     ExcKind, FatalKind, FileKind, Host, Limits, Modules, NativeError, RunOptions, ScriptErrorKind,
-    StdlibOptions, Value, compile, register_matplotlib, register_pandas, register_stdlib,
+    StdlibOptions, Value, compile, register_matplotlib, register_pandas, register_scipy,
+    register_stdlib,
 };
 use std::any::Any;
 use std::path::{Component, Path, PathBuf};
@@ -221,6 +222,7 @@ pub const SECTIONS: &[(&str, &str)] = &[
     ("matplotlib.pyplot", "Plots"),
     ("math", "Math"),
     ("statistics", "Statistics"),
+    ("scipy.stats", "Statistics"),
     ("re", "Text"),
     ("sys", "Python"),
     ("warnings", "Python"),
@@ -239,6 +241,7 @@ pub fn modules(argv: Vec<String>) -> Modules {
     register_stdlib(&mut m, &StdlibOptions { argv });
     register_pandas(&mut m);
     register_matplotlib(&mut m);
+    register_scipy(&mut m);
     m
 }
 

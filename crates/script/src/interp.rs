@@ -1057,6 +1057,8 @@ impl Interp<'_> {
             | Value::Range(_)
             | Value::DictView(_)
             | Value::Iterator(_) => self.collect(&v)?,
+            // A result like SciPy's (`t, p = stats.ttest_ind(a, b)`).
+            Value::Object(o) if o.len().is_some() => self.collect(&v)?,
             other => {
                 return Err(type_error(format!(
                     "cannot unpack non-iterable {} object",

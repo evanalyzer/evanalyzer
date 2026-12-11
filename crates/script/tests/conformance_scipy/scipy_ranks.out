@@ -1,0 +1,17 @@
+mwu exact: stat=2 p=0.06349206349
+mwu exact less: stat=2 p=0.03174603175
+mwu exact greater: stat=2 p=0.9841269841
+mwu asymptotic: stat=58 p=0.1329194582
+mwu ties: stat=8 p=0.007490965982
+mwu no continuity: stat=58 p=0.1218909915
+mwu forced: stat=58 p=0.06645972909
+mwu large: stat=28 p=0.002691893813
+wilcoxon exact: stat=5 p=0.0390625
+wilcoxon exact greater: stat=40 p=0.01953125
+wilcoxon one sample: stat=24 p=0.04125976562
+wilcoxon zeros: stat=5 p=0.078125
+wilcoxon ties: stat=6.5 p=0.033203125
+wilcoxon correction: stat=6.5 p=0.033203125
+wilcoxon asymptotic: stat=5 p=0.03815171017
+kruskal: stat=0.7714285714 p=0.6799647736
+kruskal ties: stat=7.443589744 p=0.02419050999

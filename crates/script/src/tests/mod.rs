@@ -17,4 +17,5 @@ mod matplotlib;
 mod pandas;
 mod parser;
 mod run;
+mod scipy;
 mod stdlib;

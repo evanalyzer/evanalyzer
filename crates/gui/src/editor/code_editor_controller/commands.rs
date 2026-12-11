@@ -38,6 +38,7 @@ pub(super) const ALIASES: &[(&str, &str)] = &[
     ("eva", "evanalyzer"),
     ("pd", "pandas"),
     ("plt", "matplotlib.pyplot"),
+    ("stats", "scipy.stats"),
 ];
 
 /// How a script names `f`'s module: its usual alias (`eva`, `pd`, `plt`),

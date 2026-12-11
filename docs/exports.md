@@ -183,7 +183,9 @@ Every script gets the same call:
 of this export were just written. Nothing else is passed.
 
 **Internal scripts** run in the app, in a subset of Python 3 with
-`pandas`, `matplotlib.pyplot` and the standard library's `math`,
+`pandas`, `matplotlib.pyplot`, `scipy.stats` (`ttest_ind`, `ttest_rel`,
+`mannwhitneyu`, `wilcoxon`, `f_oneway`, `kruskal`, `pearsonr`,
+`spearmanr`, `linregress`) and the standard library's `math`,
 `statistics`, `re`, `json`, `csv`, `pathlib`, `os.path`, `argparse`, `sys`
 and `warnings` (what the subset has is listed in the script editor). What
 runs in the app gives the same result in Python, so the code can be saved
