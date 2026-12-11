@@ -99,7 +99,14 @@ impl ImageAlgorithm for Script {
         drop(lent);
         match result {
             Ok(()) => Ok(()),
-            Err(e) if cancelled || e.kind == ScriptErrorKind::Fatal(FatalKind::Cancelled) => {
+            // Cancelled, or stopped in the debugger (R49).
+            Err(e)
+                if cancelled
+                    || matches!(
+                        e.kind,
+                        ScriptErrorKind::Fatal(FatalKind::Cancelled | FatalKind::Stopped)
+                    ) =>
+            {
                 Err(InternalErrors::Cancelled)
             }
             Err(e) => Err(InternalErrors::Generic(format!("Script error: {e}"))),

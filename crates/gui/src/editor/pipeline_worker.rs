@@ -186,6 +186,7 @@ impl PipelineWorker {
                         crate::editor::viewport_cache::this_computer_ram_bytes(),
                     ),
                     whole_image,
+                    script_debugger: task.script_debugger.clone(),
                 }) {
                     Ok(job) => job,
                     Err(StartPreviewError::TooManyTiles { tiles, max }) => {
@@ -907,6 +908,7 @@ mod tests {
                 job_name: Some("worker_test".into()),
                 attach: None,
                 base_results: None,
+                script_debugger: None,
             }
         }
         fn running(&self) -> PipelineRunningState<'_> {

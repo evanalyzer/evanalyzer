@@ -32,6 +32,7 @@ use crate::algos::script::script_bridge::{
     Setting, check_tile_scope, command_from_settings, command_settings, entry_paths, function_name,
     setting_value,
 };
+use crate::algos::script::script_debug::{DebugStep, PausedVariable, ScriptPaused, short_value};
 use crate::algos::script::script_params::{
     ParamDecl, ParamKind, ScriptValue, from_param_value, to_value,
 };
@@ -45,7 +46,7 @@ use evanalyzer_cfg::settings::parameter_def::{ParamType, ParameterDef};
 use evanalyzer_cfg::settings::pipeline_command::PipelineCommand;
 use evanalyzer_script::{
     Args, BinOp, CallCtx, CmpOp, DebugAction, Doc, Host, ModuleDef, Modules, NativeError,
-    NativeObject, ParamSpec, Pause, Signature, Value,
+    NativeObject, ParamSpec, Pause, PauseReason, Signature, Value,
 };
 use log::info;
 use std::any::Any;
@@ -235,6 +236,18 @@ impl Host for StepHost {
     /// A line breakpoint (R49, Snapshot): the image variables there go to
     /// the preview, named, and the run goes on.
     fn pause(&mut self, pause: &Pause) -> DebugAction {
+        // A Stop line, or a step after one: wait for the front end (R49).
+        if let Some(debugger) = self.cache.script_debugger.clone()
+            && (pause.reason == PauseReason::Step || debugger.stops_at(pause.line))
+        {
+            let paused = self.paused(pause);
+            return match debugger.wait(paused, self.cache.cancel.as_deref()) {
+                DebugStep::Continue => DebugAction::Continue,
+                DebugStep::StepOver => DebugAction::StepOver,
+                DebugStep::StepInto => DebugAction::StepInto,
+                DebugStep::Stop => DebugAction::Stop,
+            };
+        }
         if let Some(list) = self.ctx.shown.as_mut() {
             for (name, value) in &pause.variables {
                 if let Value::Object(o) = value
@@ -253,6 +266,42 @@ impl Host for StepHost {
 }
 
 impl StepHost {
+    /// What a pause shows: the variables (their repr), the image ones as
+    /// images, and the step's image with its tile.
+    fn paused(&self, pause: &Pause) -> ScriptPaused {
+        let mut images = Vec::new();
+        let variables = pause
+            .variables
+            .iter()
+            .map(|(name, value)| {
+                if let Value::Object(o) = value
+                    && let Some(image) = o.as_any().downcast_ref::<ScriptImage>()
+                {
+                    ShownImage::record(&mut images, pause.line, name.to_string(), image.0.clone());
+                }
+                PausedVariable {
+                    name: name.to_string(),
+                    type_name: value.type_name(),
+                    value: short_value(evanalyzer_script::repr(value)),
+                }
+            })
+            .collect();
+        let tile = self.ctx.image_meta.image_tile_info;
+        ScriptPaused {
+            line: pause.line,
+            function: pause.function.to_string(),
+            at_breakpoint: pause.reason == PauseReason::Breakpoint,
+            variables,
+            images,
+            image: self.ctx.image.clone(),
+            tile_offset_x: tile.offset_x,
+            tile_offset_y: tile.offset_y,
+            tile_width: tile.width,
+            tile_height: tile.height,
+            nr_bits: self.ctx.image_meta.nr_of_bits,
+        }
+    }
+
     pub(crate) fn is_cancelled(&self) -> bool {
         self.cache
             .cancel

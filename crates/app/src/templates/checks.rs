@@ -311,6 +311,7 @@ fn check_usable(
         max_visible_tiles: None,
         breakpoint_tiles: 1,
         whole_image: false,
+        script_debugger: None,
     });
     match preview {
         Ok(job) => {

@@ -149,6 +149,15 @@ export struct CodeShown {
     label: string,
 }
 
+// A name bound where the script paused (R49): its type and value (repr);
+// `image` its index among the image chips, -1 for none.
+export struct CodeVariable {
+    name: string,
+    type-name: string,
+    value: string,
+    image: int,
+}
+
 export struct CodeTemplate {
     title: string,
     description: string,
@@ -289,7 +298,17 @@ export global CodeEditorState {
     // R49: the script's line breakpoints (Snapshot: the image variables
     // there become chips); a click on a line number toggles one.
     in-out property <[int]> line-breaks;
+    // Those of them that stop (red; the others snapshot, amber).
+    in-out property <[int]> line-stops;
     callback toggle-line-break(int);
+    // The preview paused before `paused-line` (R49, Stop); `paused-where`
+    // " in f()" inside a function. `debug(action)` answers: 0 continue
+    // (F5), 1 step over (F10), 2 step into (F11), 3 stop (Shift+F5).
+    in-out property <bool> paused;
+    in-out property <int> paused-line;
+    in-out property <string> paused-where;
+    in-out property <[CodeVariable]> variables;
+    callback debug(int);
     in-out property <[CodeShown]> shown;
     in-out property <int> shown-choice: -1;
     callback pick-shown(int, string);

@@ -126,6 +126,7 @@ mod tests {
             max_visible_tiles: None,
             breakpoint_tiles: 1,
             whole_image: false,
+            script_debugger: None,
         })
         .unwrap();
         drain(&job);
@@ -176,6 +177,7 @@ mod tests {
             max_visible_tiles: None,
             breakpoint_tiles: 1,
             whole_image: false,
+            script_debugger: None,
         })
         .unwrap();
         drain(&job);
@@ -221,6 +223,7 @@ mod tests {
             max_visible_tiles: None,
             breakpoint_tiles: 1,
             whole_image: false,
+            script_debugger: None,
         })
         .unwrap();
         drain(&job);
@@ -358,6 +361,7 @@ mod tests {
             max_visible_tiles,
             breakpoint_tiles: 1,
             whole_image,
+            script_debugger: None,
         })
         .unwrap();
         let events = drain(&job);

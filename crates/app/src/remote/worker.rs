@@ -1411,6 +1411,7 @@ mod session_tests {
                 max_visible_tiles: None,
                 breakpoint_tiles: 1,
                 whole_image: false,
+                script_debugger: None,
             })
         };
         let (session, rx) = session_with(FailingBackend {

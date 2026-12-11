@@ -141,6 +141,9 @@ pub struct GlobalPipelineCache {
     /// Set when the analysis is cancelled: steps that can run long on
     /// one tile (a script) stop when they see it. `None`: can't be.
     pub cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// The preview's script debugger (R49, Stop) - on the one tile that
+    /// pauses; `None` everywhere else.
+    pub script_debugger: Option<Arc<crate::algos::script::script_debug::DebugSession>>,
 }
 
 mod tests {

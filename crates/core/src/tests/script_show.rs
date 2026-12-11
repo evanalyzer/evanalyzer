@@ -114,3 +114,80 @@ total = 0
     );
     assert!(sites.iter().all(|(_, name)| *name != "n"));
 }
+
+/// Runs `source` with a debugger stopping at `stop`; `answer` decides on
+/// each pause. The pauses: line and the names of the image variables.
+fn debug_run(
+    source: &str,
+    stop: Vec<u32>,
+    answer: impl Fn(usize) -> crate::DebugStep + Send + Sync + 'static,
+) -> (Vec<(u32, Vec<String>)>, Result<(), InternalErrors>) {
+    use std::sync::{Arc, Mutex};
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let session = Arc::new_cyclic(|me: &std::sync::Weak<crate::DebugSession>| {
+        let me = me.clone();
+        let seen = seen.clone();
+        crate::DebugSession::new(stop.clone(), move |p: crate::ScriptPaused| {
+            let mut seen = seen.lock().unwrap();
+            let names = p.images.iter().map(|i| i.label.clone()).collect();
+            seen.push((p.line, names));
+            // Answered at once: the wait finds it.
+            me.upgrade().unwrap().answer(answer(seen.len()));
+        })
+    });
+    let image = Image::<f32, 1>::new(
+        ImageSize {
+            width: 4,
+            height: 3,
+        },
+        vec![1.0; 12],
+    )
+    .unwrap();
+    let mut ctx = PipelineContext::new_from_image_test(image).unwrap();
+    ctx.shown = Some(Vec::new());
+    ctx.script_lines = stop;
+    let mut cache = GlobalPipelineCache {
+        script_debugger: Some(session),
+        ..Default::default()
+    };
+    let result = Script {
+        classes: vec![],
+        source: source.into(),
+        values: Default::default(),
+    }
+    .execute(&mut ctx, &mut cache);
+    let seen = seen.lock().unwrap().clone();
+    (seen, result)
+}
+
+const DEBUGGED: &str = "import evanalyzer as eva
+img = eva.image()
+bright = img + 1
+n = 2
+";
+
+#[test]
+fn a_stop_line_pauses_and_steps_go_line_by_line() {
+    let (seen, result) = debug_run(DEBUGGED, vec![3], |n| {
+        if n == 1 {
+            crate::DebugStep::StepOver
+        } else {
+            crate::DebugStep::Continue
+        }
+    });
+    result.unwrap();
+    assert_eq!(
+        seen,
+        [
+            (3, vec!["img".to_string()]),
+            (4, vec!["img".to_string(), "bright".to_string()]),
+        ]
+    );
+}
+
+#[test]
+fn stop_in_the_debugger_ends_the_run_like_a_cancel() {
+    let (seen, result) = debug_run(DEBUGGED, vec![3], |_| crate::DebugStep::Stop);
+    assert_eq!(seen.len(), 1);
+    assert!(matches!(result, Err(InternalErrors::Cancelled)));
+}

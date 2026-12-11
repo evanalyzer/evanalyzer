@@ -30,6 +30,8 @@ pub struct PipelineTask {
     /// Run only the dataset steps, on a copy of this earlier analysis's
     /// results database - see `AnalysisRequest::base_results`.
     pub base_results: Option<PathBuf>,
+    /// The code editor's debugger for a preview (R49, Stop lines).
+    pub script_debugger: Option<std::sync::Arc<evanalyzer_app::jobs::DebugSession>>,
 }
 
 impl PipelineTask {}

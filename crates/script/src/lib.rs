@@ -40,6 +40,7 @@ mod value;
 pub use ast::{BinOp, CmpOp};
 pub use builtin_docs::{BUILTIN_DOCS, BuiltinDoc, builtin_doc};
 pub use diagnostic::{Diagnostic, DiagnosticKind};
+pub use format::repr;
 pub use host::{
     Args, CallCtx, DebugAction, Doc, Host, Limits, Member, ModuleDef, Modules, NativeError,
     NativeFn, NativeFunction, NativeObject, ParamKind, ParamSpec, Pause, PauseReason, RunOptions,

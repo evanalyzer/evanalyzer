@@ -9,6 +9,7 @@
 
 pub(crate) mod functions;
 pub(crate) mod script_bridge;
+pub mod script_debug;
 pub mod script_executor;
 pub(crate) mod script_module;
 pub mod script_params;

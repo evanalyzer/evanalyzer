@@ -689,6 +689,26 @@ export component CodeEditorPanel inherits InkDialog {
                         }
                     }
 
+                    // R49: the Stop ones in red, drawn over their amber pill.
+                    for l in CodeEditorState.line-stops: Rectangle {
+                        x: parent.width - 8px - self.width + 4px;
+                        y: flick.content-y + root.pad + (l - 1) * root.lh;
+                        width: max(root.lh, (l >= 100 ? 3 : l >= 10 ? 2 : 1) * root.cw + 8px);
+                        height: root.lh;
+                        border-radius: root.lh / 2;
+                        background: Ink.err;
+                        Text {
+                            x: 4px;
+                            width: parent.width - 8px;
+                            text: l;
+                            font-family: CodeFont.family;
+                            font-size: root.code-font-size;
+                            color: #FFFFFF;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+                    }
+
                     for p in root.diag.problems: Rectangle {
                         x: 4px;
                         y: flick.content-y + root.pad + p.line * root.lh;
@@ -764,6 +784,16 @@ export component CodeEditorPanel inherits InkDialog {
                             }
                             reject
                         }
+                    }
+
+                    // R49: the line the run is paused before.
+                    Rectangle {
+                        visible: CodeEditorState.paused;
+                        x: 0px;
+                        y: root.pad + (CodeEditorState.paused-line - 1) * root.lh;
+                        width: flick.content-width;
+                        height: root.lh;
+                        background: Ink.warn.with-alpha(0.22);
                     }
 
                     // The cursor's line.
@@ -856,6 +886,21 @@ export component CodeEditorPanel inherits InkDialog {
                         }
 
                         key-pressed(e) => {
+                            // The debugger's keys while paused (R49).
+                            if (CodeEditorState.paused) {
+                                if (e.text == Key.F5) {
+                                    CodeEditorState.debug(e.modifiers.shift ? 3 : 0);
+                                    return accept;
+                                }
+                                if (e.text == Key.F10) {
+                                    CodeEditorState.debug(1);
+                                    return accept;
+                                }
+                                if (e.text == Key.F11) {
+                                    CodeEditorState.debug(2);
+                                    return accept;
+                                }
+                            }
                             // Alt alone: Peek; any other key ends it.
                             if (e.text == Key.Alt) {
                                 root.peek-armed = !root.peek-held;
@@ -1516,6 +1561,79 @@ export component CodeEditorPanel inherits InkDialog {
 
     // -- Check: the first problem (or the one under the mouse); a click
     // goes there. --
+    // -- Variables where the run paused (R49); an image one compares --
+    Rectangle {
+        visible: CodeEditorState.paused;
+        height: CodeEditorState.paused ? 150px : 0px;
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: Ink.border;
+        clip: true;
+        VerticalLayout {
+            Rectangle {
+                height: 24px;
+                background: Ink.raised;
+                Text {
+                    x: 8px;
+                    text: "Variables · paused before line \{CodeEditorState.paused-line}\{CodeEditorState.paused-where}";
+                    font-size: Ink.fs-caption;
+                    font-weight: 600;
+                    color: Ink.text-dim;
+                    vertical-alignment: center;
+                    height: parent.height;
+                }
+            }
+
+            ListView {
+                for v in CodeEditorState.variables: Rectangle {
+                    height: 22px;
+                    background: v.image >= 0 && v-ta.has-hover ? Ink.raised : transparent;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 8px;
+                        Text {
+                            width: 120px;
+                            text: v.name;
+                            font-family: CodeFont.family;
+                            font-size: Ink.fs-secondary;
+                            color: Ink.text;
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
+
+                        Text {
+                            width: 64px;
+                            text: v.type-name;
+                            font-size: Ink.fs-caption;
+                            color: Ink.text-mute;
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: v.value;
+                            font-family: CodeFont.family;
+                            font-size: Ink.fs-secondary;
+                            color: v.image >= 0 ? Ink.focus : Ink.text-dim;
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    v-ta := TouchArea {
+                        enabled: v.image >= 0;
+                        mouse-cursor: v.image >= 0 ? pointer : default;
+                        clicked => {
+                            CodeEditorState.pick(v.image);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     status := Rectangle {
         height: 20px;
         HorizontalLayout {
@@ -1524,7 +1642,18 @@ export component CodeEditorPanel inherits InkDialog {
             Rectangle {
                 min-width: 12px;
                 max-width: 12px;
+                // Paused (R49): a drawn pause sign.
+                for x in [2px, 7px]: Rectangle {
+                    visible: CodeEditorState.paused;
+                    x: x;
+                    width: 3px;
+                    height: 10px;
+                    border-radius: 1px;
+                    background: Ink.err;
+                }
+
                 Image {
+                    visible: !CodeEditorState.paused;
                     width: 12px;
                     height: 12px;
                     source: root.diag.ok && !root.run-failed ? InkIcons.check : InkIcons.close;
@@ -1533,7 +1662,9 @@ export component CodeEditorPanel inherits InkDialog {
             }
 
             Text {
-                text: root.hovered-problem != "" ? root.hovered-problem : root.note != "" ? root.note : root.diag.ok ? root.run-status : root.diag.status + " · not run";
+                text: root.hovered-problem != "" ? root.hovered-problem : root.note != "" ? root.note
+                    : CodeEditorState.paused ? "Paused before line \{CodeEditorState.paused-line}\{CodeEditorState.paused-where}"
+                    : root.diag.ok ? root.run-status : root.diag.status + " · not run";
                 font-size: Ink.fs-secondary;
                 color: root.note != "" && root.hovered-problem == "" ? Ink.text-dim : root.diag.ok && !root.run-failed ? Ink.text-dim : Ink.err;
                 vertical-alignment: center;
@@ -1548,7 +1679,43 @@ export component CodeEditorPanel inherits InkDialog {
                 vertical-alignment: center;
             }
 
-            if root.diag.ok && root.run-busy: InkButton {
+            if CodeEditorState.paused: InkButton {
+                text: "Continue";
+                small: true;
+                keys: ["F5"];
+                clicked => {
+                    CodeEditorState.debug(0);
+                }
+            }
+
+            if CodeEditorState.paused: InkButton {
+                text: "Step over";
+                small: true;
+                keys: ["F10"];
+                clicked => {
+                    CodeEditorState.debug(1);
+                }
+            }
+
+            if CodeEditorState.paused: InkButton {
+                text: "Step into";
+                small: true;
+                keys: ["F11"];
+                clicked => {
+                    CodeEditorState.debug(2);
+                }
+            }
+
+            if CodeEditorState.paused: InkButton {
+                text: "Stop";
+                small: true;
+                keys: ["Shift", "F5"];
+                clicked => {
+                    CodeEditorState.debug(3);
+                }
+            }
+
+            if root.diag.ok && root.run-busy && !CodeEditorState.paused: InkButton {
                 text: "Stop";
                 small: true;
                 keys: ["Esc"];

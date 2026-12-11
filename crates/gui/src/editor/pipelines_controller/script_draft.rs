@@ -53,8 +53,39 @@ pub(super) struct ScriptDraft {
     /// A snapshot at the step, for a preview without a breakpoint of the
     /// user's (R40); `None` in a module opened to edit (no one use).
     breakpoint: Option<BreakpointSettings>,
-    /// Its line breakpoints (R49), sorted.
-    lines: Vec<u32>,
+    /// Its line breakpoints (R49).
+    breaks: LineBreaks,
+}
+
+/// A script's line breakpoints (R49): all of them, sorted, and those of
+/// them that stop (the others snapshot).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(super) struct LineBreaks {
+    pub(super) lines: Vec<u32>,
+    pub(super) stops: Vec<u32>,
+}
+
+impl LineBreaks {
+    /// Like a step's breakpoint: none → Stop → Snapshot → none.
+    fn cycle(&mut self, line: u32) {
+        match (
+            self.lines.binary_search(&line),
+            self.stops.binary_search(&line),
+        ) {
+            (Err(i), _) => {
+                self.lines.insert(i, line);
+                if let Err(j) = self.stops.binary_search(&line) {
+                    self.stops.insert(j, line);
+                }
+            }
+            (Ok(_), Ok(j)) => {
+                self.stops.remove(j);
+            }
+            (Ok(i), Err(_)) => {
+                self.lines.remove(i);
+            }
+        }
+    }
 }
 
 impl ScriptDraft {
@@ -121,10 +152,10 @@ impl PipelinesController {
                     lines: vec![],
                 }
             }),
-            lines: Vec::new(),
+            breaks: LineBreaks::default(),
         });
         let draft = draft.map(|mut d| {
-            d.lines = self
+            d.breaks = self
                 .script_line_breaks
                 .lock()
                 .unwrap()
@@ -133,12 +164,12 @@ impl PipelinesController {
                 .unwrap_or_default();
             d
         });
-        self.publish_line_breaks(draft.as_ref().map_or(&[][..], |d| &d.lines));
+        self.publish_line_breaks(&draft.as_ref().map(|d| d.breaks.clone()).unwrap_or_default());
         *self.script_draft.lock().unwrap() = draft;
     }
 
-    /// A click on line number `line` (R49): a Snapshot breakpoint there,
-    /// or none any more - kept for the script while the app runs; the
+    /// A click on line number `line` (R49): a Stop breakpoint there, then a
+    /// Snapshot, then none - kept for the script while the app runs; the
     /// preview runs again.
     pub(super) fn toggle_script_line_break(self: &Arc<Self>, line: u32) {
         let project_path = self
@@ -147,34 +178,85 @@ impl PipelinesController {
             .tmp_settings
             .current_project
             .clone();
-        let lines = {
+        let breaks = {
             let mut draft = self.script_draft.lock().unwrap();
             let Some(draft) = draft.as_mut() else {
                 return;
             };
-            match draft.lines.binary_search(&line) {
-                Ok(i) => {
-                    draft.lines.remove(i);
-                }
-                Err(i) => draft.lines.insert(i, line),
-            }
+            draft.breaks.cycle(line);
             let mut all = self.script_line_breaks.lock().unwrap();
-            if draft.lines.is_empty() {
+            if draft.breaks.lines.is_empty() {
                 all.remove(&draft.key(project_path));
             } else {
-                all.insert(draft.key(project_path), draft.lines.clone());
+                all.insert(draft.key(project_path), draft.breaks.clone());
             }
-            draft.lines.clone()
+            draft.breaks.clone()
         };
-        self.publish_line_breaks(&lines);
+        self.publish_line_breaks(&breaks);
         self.schedule_auto_preview_of_shown_image();
     }
 
-    fn publish_line_breaks(&self, lines: &[u32]) {
+    fn publish_line_breaks(&self, breaks: &LineBreaks) {
         if let Some(ui) = self.ui.upgrade() {
-            let model: Vec<i32> = lines.iter().map(|l| *l as i32).collect();
-            ui.global::<crate::CodeEditorState>()
-                .set_line_breaks(std::rc::Rc::new(slint::VecModel::from(model)).into());
+            let model = |lines: &[u32]| -> slint::ModelRc<i32> {
+                let lines: Vec<i32> = lines.iter().map(|l| *l as i32).collect();
+                std::rc::Rc::new(slint::VecModel::from(lines)).into()
+            };
+            let state = ui.global::<crate::CodeEditorState>();
+            state.set_line_breaks(model(&breaks.lines));
+            state.set_line_stops(model(&breaks.stops));
+        }
+    }
+
+    /// The edited script's Stop lines for a preview with `breakpoint`: a
+    /// debugger when the breakpoint carries them (R49).
+    pub(super) fn script_debugger_for(
+        &self,
+        breakpoint: Option<&BreakpointSettings>,
+    ) -> Option<Arc<evanalyzer_app::jobs::DebugSession>> {
+        let stops = self
+            .script_draft
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|d| d.breaks.stops.clone())
+            .unwrap_or_default();
+        if stops.is_empty()
+            || !breakpoint.is_some_and(|b| stops.iter().any(|l| b.lines.contains(l)))
+        {
+            *self.debug_session.lock().unwrap() = None;
+            return None;
+        }
+        let ui = self.ui.clone();
+        let viewport = self.viewport_controller.clone();
+        let session = Arc::new(evanalyzer_app::jobs::DebugSession::new(
+            stops,
+            move |paused| {
+                show_pause(&ui, &viewport, paused);
+            },
+        ));
+        *self.debug_session.lock().unwrap() = Some(session.clone());
+        Some(session)
+    }
+
+    /// The answer to the pause (R49): 0 continue, 1 step over, 2 step
+    /// into, 3 stop - stop also cancels the preview.
+    pub(super) fn answer_pause(&self, action: i32) {
+        use evanalyzer_app::jobs::DebugStep;
+        let step = match action {
+            0 => DebugStep::Continue,
+            1 => DebugStep::StepOver,
+            2 => DebugStep::StepInto,
+            _ => DebugStep::Stop,
+        };
+        if let Some(ui) = self.ui.upgrade() {
+            ui.global::<crate::CodeEditorState>().set_paused(false);
+        }
+        if let Some(session) = self.debug_session.lock().unwrap().as_ref() {
+            session.answer(step);
+        }
+        if step == DebugStep::Stop {
+            self.cancel_running_preview();
         }
     }
 
@@ -189,7 +271,9 @@ impl PipelinesController {
         let Some(own) = draft.as_ref().and_then(|d| d.breakpoint.as_ref()) else {
             return user;
         };
-        let lines = draft.as_ref().map_or(Vec::new(), |d| d.lines.clone());
+        let lines = draft
+            .as_ref()
+            .map_or(Vec::new(), |d| d.breaks.lines.clone());
         match user {
             None => Some(BreakpointSettings {
                 lines,
@@ -293,7 +377,7 @@ impl PipelinesController {
     }
 
     /// Stops the preview that runs (if one does).
-    fn cancel_running_preview(&self) {
+    pub(super) fn cancel_running_preview(&self) {
         let Some(ui) = self.ui.upgrade() else {
             return;
         };
@@ -329,6 +413,61 @@ fn scope_note(width: i64, height: i64) -> String {
     }
 }
 
+/// Shows a pause (R49; on the script's thread): the step's image and the
+/// image variables to compare, the line and the variables in the editor.
+fn show_pause(
+    ui: &slint::Weak<crate::AppWindow>,
+    viewport: &Arc<crate::editor::viewport_controller::ViewportController>,
+    paused: evanalyzer_app::jobs::ScriptPaused,
+) {
+    let image_names: Vec<String> = paused.images.iter().map(|i| i.label.clone()).collect();
+    viewport.add_breakpoint_tile(
+        crate::editor::viewport_controller::BreakpointChannelData {
+            image: paused.image.clone(),
+            segmentation: None,
+            instances: None,
+            tile_offset_x: paused.tile_offset_x,
+            tile_offset_y: paused.tile_offset_y,
+            tile_width: paused.tile_width,
+            tile_height: paused.tile_height,
+            nr_bits: paused.nr_bits,
+            channel_idx: None,
+            shown: paused.images.clone(),
+        },
+        true,
+    );
+    let variables: Vec<crate::CodeVariable> = paused
+        .variables
+        .iter()
+        .map(|v| crate::CodeVariable {
+            name: v.name.clone().into(),
+            type_name: v.type_name.clone().into(),
+            value: v.value.clone().into(),
+            image: image_names
+                .iter()
+                .position(|n| *n == v.name)
+                .map_or(-1, |i| i as i32),
+        })
+        .collect();
+    let line = paused.line as i32;
+    let place = if paused.function == "<script>" {
+        String::new()
+    } else {
+        format!(" in {}()", paused.function)
+    };
+    let ui = ui.clone();
+    crate::helper::ui_thread::invoke_from_event_loop(move || {
+        if let Some(ui) = ui.upgrade() {
+            let state = ui.global::<crate::CodeEditorState>();
+            state.set_paused_line(line);
+            state.set_paused_where(place.into());
+            state.set_variables(std::rc::Rc::new(slint::VecModel::from(variables)).into());
+            state.set_paused(true);
+        }
+    })
+    .ok();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -341,6 +480,7 @@ mod tests {
     use evanalyzer_cfg::settings::pipeline_settings::{
         PipelineSettings, PipelineStepSettings, StepContent,
     };
+    use slint::Model;
 
     /// A controller whose project has pipeline 1 with one Script step.
     fn with_script_step(source: &str) -> (AppWindow, Arc<PipelinesController>) {
@@ -451,6 +591,9 @@ mod tests {
                 .map(|b: BreakpointSettings| b.lines)
         };
         assert_eq!(lines(&controller, None), Some(vec![1, 2]));
+        // Stop → Snapshot → none.
+        controller.toggle_script_line_break(2);
+        assert_eq!(lines(&controller, None), Some(vec![1, 2]));
         controller.toggle_script_line_break(2);
         assert_eq!(lines(&controller, None), Some(vec![1]));
 
@@ -476,6 +619,60 @@ mod tests {
         controller.script_draft_ended();
         controller.set_script_draft_target(1, 0, "source", "x = 1\ny = 2\n");
         assert_eq!(lines(&controller, None), Some(vec![1]));
+    }
+
+    #[test]
+    fn a_line_cycles_stop_snapshot_none() {
+        let mut breaks = LineBreaks::default();
+        breaks.cycle(5);
+        breaks.cycle(2);
+        assert_eq!(
+            (breaks.lines.clone(), breaks.stops.clone()),
+            (vec![2, 5], vec![2, 5])
+        );
+        breaks.cycle(5);
+        assert_eq!(
+            (breaks.lines.clone(), breaks.stops.clone()),
+            (vec![2, 5], vec![2])
+        );
+        breaks.cycle(5);
+        assert_eq!(
+            (breaks.lines.clone(), breaks.stops.clone()),
+            (vec![2], vec![2])
+        );
+    }
+
+    #[test]
+    fn a_debugger_only_comes_for_a_stop_line_the_run_carries() {
+        let (ui, controller) = with_script_step("x = 1\ny = 2\n");
+        controller.set_script_draft_target(1, 0, "source", "x = 1\ny = 2\n");
+        let own = controller.script_draft_breakpoint(None).unwrap();
+        assert!(
+            controller.script_debugger_for(Some(&own)).is_none(),
+            "no lines yet"
+        );
+
+        controller.toggle_script_line_break(2);
+        let state = ui.global::<crate::CodeEditorState>();
+        assert_eq!(state.get_line_stops().row_count(), 1);
+        let own = controller.script_draft_breakpoint(None).unwrap();
+        assert!(controller.script_debugger_for(Some(&own)).is_some());
+        assert!(controller.debug_session.lock().unwrap().is_some());
+        // A breakpoint on another step carries none of the lines.
+        let other = BreakpointSettings {
+            step_id: StepId(own.step_id.0 + 7),
+            lines: vec![],
+            ..own.clone()
+        };
+        assert!(controller.script_debugger_for(Some(&other)).is_none());
+        assert!(controller.debug_session.lock().unwrap().is_none());
+
+        // Snapshot only: no debugger.
+        controller.toggle_script_line_break(2);
+        assert_eq!(state.get_line_stops().row_count(), 0);
+        let own = controller.script_draft_breakpoint(None).unwrap();
+        assert_eq!(own.lines, vec![2]);
+        assert!(controller.script_debugger_for(Some(&own)).is_none());
     }
 
     #[test]

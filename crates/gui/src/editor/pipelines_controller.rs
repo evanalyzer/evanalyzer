@@ -170,7 +170,10 @@ pub struct PipelinesController {
     script_draft: Mutex<Option<script_draft::ScriptDraft>>,
     /// The code editor's line breakpoints (R49) per script, while the app
     /// runs - never in the project file.
-    script_line_breaks: Mutex<std::collections::HashMap<script_draft::ScriptKey, Vec<u32>>>,
+    script_line_breaks:
+        Mutex<std::collections::HashMap<script_draft::ScriptKey, script_draft::LineBreaks>>,
+    /// The running preview's script debugger (R49), to answer its pause.
+    debug_session: Mutex<Option<Arc<evanalyzer_app::jobs::DebugSession>>>,
 }
 
 /// One level of [`PipelinesController::open_module`].
@@ -216,6 +219,7 @@ impl PipelinesController {
             folded_sections: Mutex::new(std::collections::HashSet::new()),
             script_draft: Mutex::new(None),
             script_line_breaks: Mutex::new(std::collections::HashMap::new()),
+            debug_session: Mutex::new(None),
         }
     }
 
@@ -387,6 +391,11 @@ impl PipelinesController {
                         manager.toggle_script_line_break(line as u32);
                     }
                 });
+
+            // The answer to a pause in the debugger (R49).
+            let manager = self.clone();
+            ui.global::<crate::CodeEditorState>()
+                .on_debug(move |action| manager.answer_pause(action));
 
             // A `show()` image picked (R40): the compare shows it.
             let manager = self.clone();
@@ -3072,6 +3081,11 @@ impl PipelinesController {
         // its result and its `show()` images can be compared (R40).
         let user_breakpoint = self.breakpoint.lock().unwrap().clone();
         let breakpoint = self.script_draft_breakpoint(user_breakpoint);
+        // Stop lines of the edited script: the run pauses there (R49).
+        let script_debugger = self.script_debugger_for(breakpoint.as_ref());
+        if let Some(ui) = self.ui.upgrade() {
+            ui.global::<crate::CodeEditorState>().set_paused(false);
+        }
 
         let task: PipelineTask = PipelineTask {
             project_settings: project_tmp,
@@ -3085,6 +3099,7 @@ impl PipelinesController {
             job_name: None,
             attach: None,
             base_results: None,
+            script_debugger,
         };
         drop(project);
 
@@ -3475,6 +3490,7 @@ impl PipelinesController {
             job_name,
             attach: None,
             base_results,
+            script_debugger: None,
         };
         drop(project);
 

@@ -223,6 +223,9 @@ pub struct JobExecutor {
     /// How many tiles send their breakpoint image: the visible ones nearest
     /// the viewport centre (at least 1).
     pub breakpoint_tiles: usize,
+    /// A preview's script debugger (R49, Stop): the first breakpoint tile's
+    /// script pauses at its Stop lines. `None`: no pause anywhere.
+    pub script_debugger: Option<Arc<crate::algos::script::script_debug::DebugSession>>,
 
     /// The project's class colors (`0xRRGGBB`), handed to every image's pipeline cache
     pub class_colors: Arc<HashMap<ObjectClass, u32>>,
@@ -254,6 +257,7 @@ impl JobExecutor {
             preview_tile_settings: None,
             breakpoint: None,
             breakpoint_tiles: 1,
+            script_debugger: None,
             class_colors,
         }
     }
@@ -928,6 +932,10 @@ impl JobExecutor {
                         reuse_variants,
                     )?;
                     let read_s = tile_start.elapsed().as_secs_f64();
+                    // One tile pauses: the first the breakpoint shows.
+                    if breakpoint_targets.first() == Some(&(tile.offset_x, tile.offset_y)) {
+                        cache.script_debugger.clone_from(&self.script_debugger);
+                    }
 
                     let mut stop_capture: Option<crate::pipeline::pipeline::BreakpointCapture> =
                         None;
@@ -1482,6 +1490,7 @@ impl JobExecutor {
             analysed_plane: Default::default(),
             class_colors: Arc::clone(&self.class_colors),
             cancel: None,
+            script_debugger: None,
         })
     }
 
@@ -5305,6 +5314,7 @@ mod tile_merge_end_to_end_tests {
             analysed_plane: Default::default(),
             class_colors: Default::default(),
             cancel: None,
+            script_debugger: None,
             image_meta: GlobalImageMeta {
                 full_image_width: ImageSize {
                     width: full_width,

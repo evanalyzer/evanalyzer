@@ -15,7 +15,9 @@ use evanalyzer_cfg::{
     core_types::{BreakpointSettings, InternalErrors},
     settings::{object_settings::ObjectMetricSettings, project_settings::ProjectSettings},
 };
-pub use evanalyzer_core::{ProgressEvent, ShownImage};
+pub use evanalyzer_core::{
+    DebugSession, DebugStep, PausedVariable, ProgressEvent, ScriptPaused, ShownImage,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     path::PathBuf,
@@ -62,6 +64,11 @@ pub struct PreviewRequest {
     /// image means all of it, also a whole slide (`max_visible_tiles` is
     /// for the viewport only).
     pub whole_image: bool,
+    /// The Script step's debugger (R49, Stop): the script pauses at its
+    /// Stop lines and waits for the answer. Only in this process - a
+    /// server's preview doesn't pause (its line breakpoints snapshot).
+    #[serde(skip)]
+    pub script_debugger: Option<Arc<evanalyzer_core::DebugSession>>,
 }
 
 #[derive(Debug)]

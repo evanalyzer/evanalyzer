@@ -292,6 +292,7 @@ fn remote_preview_returns_its_final_objects_from_wait() {
             max_visible_tiles: None,
             breakpoint_tiles: 1,
             whole_image: false,
+            script_debugger: None,
         })
         .unwrap();
     drain(&job);
@@ -340,6 +341,7 @@ fn remote_preview_returns_its_measurements_too() {
             max_visible_tiles: None,
             breakpoint_tiles: 1,
             whole_image: false,
+            script_debugger: None,
         })
         .unwrap();
     drain(&job);
