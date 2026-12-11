@@ -54,8 +54,8 @@ pub use evanalyzer_core::set_module_parameter;
 /// What a step does at its place in the pipeline, and what may follow.
 pub use evanalyzer_core::{RoleTracker, step_roles, tracker_after};
 pub use evanalyzer_core::{
-    ScriptProblem, apply_command_param, command_parameters, declared_script_params,
-    script_keyword_name, script_problems,
+    BUILTIN_DOCS, BuiltinDoc, ScriptProblem, apply_command_param, command_parameters, declared_script_params,
+    script_keyword_name, script_problems, ScriptFunctionDoc, script_functions,
 };
 pub use measurement_choices::{
     MeasurementChoice, measurement_choices, measurement_setting_text, module_measurement_choices,

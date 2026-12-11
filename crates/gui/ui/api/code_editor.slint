@@ -92,6 +92,8 @@ export struct CodeStructure {
     cursor-line: int,
     // Number of lines of the text.
     lines: int,
+    // Only blanks: the templates are offered.
+    empty: bool,
 }
 
 // A found match: bytes `start..end`, drawn at `line` / `col`, `len` characters.
@@ -103,12 +105,25 @@ export struct CodeRange {
     len: int,
 }
 
-// A command a script can call, for the command table.
+// A row of the command table: a section header (`header`, its title in
+// `name`) or a function to insert (`key`: what Insert inserts).
 export struct CodeCommandDoc {
     key: string,
     name: string,
-    // Summary plus one line per parameter.
+    // As the code writes it: `eva.gaussian_blur`, `len`.
+    call: string,
+    // A command's own category ("Preprocess").
+    tag: string,
+    // Signature, summary, one line per parameter.
     doc: string,
+    header: bool,
+}
+
+// A script to start from (R34).
+export struct CodeTemplate {
+    title: string,
+    description: string,
+    source: string,
 }
 
 // Font of the code editor and the step's script preview (monospace).
@@ -129,6 +144,8 @@ export global CodeEditorState {
     in-out property <int> request-token: -1;
     in-out property <int> result-token: -1;
     in-out property <string> result-text;
+    // A short message in the editor's head ("Saved as …"); cleared on open.
+    in-out property <string> notice;
 
     pure callback highlight(string) -> CodeHighlight;
     pure callback check(string, CodeEditorUse) -> CodeCheck;
@@ -150,14 +167,19 @@ export global CodeEditorState {
     callback reset-history(string);
     // Commands matching the search text (name or key).
     pure callback filter-commands(string) -> [CodeCommandDoc];
-    // Inserts `eva.key(...)` with the defaults at the cursor.
+    // Inserts the snippet of table row `key` at the cursor.
     pure callback insert-command(string, int, string) -> CodeEdit;
+    // The templates of a use.
+    pure callback templates(CodeEditorUse) -> [CodeTemplate];
+    // Save as .py: asks for the file (text, the script's title); sets `notice`.
+    callback save-as(string, string);
 
     public function open(title: string, text: string, token: int, use: CodeEditorUse) {
         self.title = title;
         self.use = use;
         self.source = text;
         self.request-token = token;
+        self.notice = "";
         self.reset-history(text);
         GlobalAppState.active_dialog = DialogType.code-editor;
     }

@@ -260,7 +260,7 @@ impl Editor {
             project_controller.clone(),
         ));
 
-        let code_editor_controller = code_editor_controller::CodeEditorController::new(ui.clone());
+        let code_editor_controller = code_editor_controller::CodeEditorController::new(ui.clone(), Some(app_state.clone()));
         let command_palette_controller =
             command_palette_controller::CommandPaletteController::new(ui.clone());
 

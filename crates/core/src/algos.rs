@@ -130,7 +130,7 @@ pub use self::object::voronoi::Voronoi;
 pub use self::script::script_bridge::keyword_name as script_keyword_name;
 pub use self::script::script_executor::{
     Script, ScriptProblem, apply_command_param, command_parameters, declared_script_params,
-    script_problems,
+    script_problems, ScriptFunctionDoc, script_functions,
 };
 pub use self::script::script_params::{ParamDecl, ParamKind, ScriptValue};
 pub use self::segmentation::connected_components::ConnectedComponents;

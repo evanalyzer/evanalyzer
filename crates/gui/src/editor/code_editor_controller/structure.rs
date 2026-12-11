@@ -18,6 +18,10 @@ use super::lexer::{TokenKind, string_continuation_lines, tokenize};
 use crate::{CodeGuide, CodeMarker, CodeStructure};
 use slint::{ModelRc, VecModel};
 
+/// A marker behind a block's last line needs a block of at least this
+/// many lines (behind a one-liner it is clutter); on a blank line after
+/// the block every block gets one.
+const INLINE_MIN_LINES: usize = 3;
 /// Longest header text in a marker, in characters.
 const MARKER_MAX_CHARS: usize = 40;
 
@@ -46,6 +50,8 @@ pub(super) struct Structure {
     pub cursor_line: usize,
     /// Number of lines of the text.
     pub lines: usize,
+    /// Only blanks: the editor offers the templates.
+    pub empty: bool,
 }
 
 impl From<Structure> for CodeStructure {
@@ -74,6 +80,7 @@ impl From<Structure> for CodeStructure {
             markers: ModelRc::new(VecModel::from(markers)),
             cursor_line: s.cursor_line as i32,
             lines: s.lines as i32,
+            empty: s.empty,
         }
     }
 }
@@ -204,8 +211,10 @@ pub(super) fn structure(src: &str, cursor: usize) -> Structure {
             .is_some_and(|l| l.trim().is_empty() && last + 2 < text_lines.len());
         let (line, col) = if blank_after {
             (last + 1, head_col)
-        } else {
+        } else if last + 1 - g.first >= INLINE_MIN_LINES {
             (last, text_lines[last].chars().count() + 2)
+        } else {
+            continue;
         };
         markers.retain(|m| m.line != line);
         markers.push(Marker {
@@ -220,6 +229,7 @@ pub(super) fn structure(src: &str, cursor: usize) -> Structure {
         markers,
         cursor_line,
         lines: text_lines.len(),
+        empty: src.trim().is_empty(),
     }
 }
 
@@ -286,7 +296,7 @@ done = 1
         let s = structure(SRC, 0);
         assert_eq!(
             s.markers,
-            [marker(5, 15, "╰ if x"), marker(6, 11, "╰ for a in b")]
+            [marker(6, 11, "╰ for a in b")]
         );
     }
 
@@ -295,9 +305,12 @@ done = 1
         let src = "x = 1\n    \nfor a in b:\n    if a:\n        c\n\nd\n";
         let s = structure(src, 0);
         assert_eq!(s.markers, [marker(5, 0, "╰ for a in b")]);
-        // The blank line at the end of the text is no room for it.
+        // The blank line at the end of the text is no room for it, and
+        // behind a short block's last line it would be clutter.
         let s = structure("if a:\n    b\n", 0);
-        assert_eq!(s.markers, [marker(1, 7, "╰ if a")]);
+        assert!(s.markers.is_empty());
+        let s = structure("if a:\n    b\n    c\n    d\n", 0);
+        assert_eq!(s.markers, [marker(3, 7, "╰ if a")]);
     }
 
     #[test]
@@ -309,15 +322,15 @@ done = 1
 
     #[test]
     fn the_outer_marker_wins_when_blocks_end_together() {
-        let src = "for a in b:\n    if c:\n        d\nh\n";
+        let src = "for a in b:\n    if c:\n        d\n        e\n        f\nh\n";
         let s = structure(src, 0);
-        assert_eq!(s.markers, [marker(2, 11, "╰ for a in b")]);
+        assert_eq!(s.markers, [marker(4, 11, "╰ for a in b")]);
     }
 
     #[test]
     fn a_long_header_is_shortened() {
         let head = format!("if {}:", "x".repeat(60));
-        let src = format!("{head}\n    a\n");
+        let src = format!("{head}\n    a\n\nb\n");
         let s = structure(&src, 0);
         assert!(s.markers[0].text.ends_with('…'), "{}", s.markers[0].text);
         assert_eq!(s.markers[0].text.chars().count(), 2 + MARKER_MAX_CHARS + 1);

@@ -20,29 +20,38 @@
 mod check;
 mod commands;
 mod editing;
+mod export;
 mod find;
 mod format;
 mod highlight;
 mod history;
 mod lexer;
 mod structure;
+mod templates;
 
-use crate::{AppWindow, CodeAction, CodeCommandDoc, CodeEdit, CodeEditorState, CodeRange};
+use crate::file_browser::FileRequest;
+use crate::{AppWindow, CodeAction, CodeEdit, CodeEditorState, CodeRange, UiState};
 use editing::Edit;
+use log::{info, warn};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
+use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 
 const INDENT: &str = "    ";
 const INDENT_WIDTH: usize = INDENT.len();
 
 pub struct CodeEditorController {
     ui: slint::Weak<AppWindow>,
+    app_state: Option<Arc<UiState>>,
 }
 
 impl CodeEditorController {
-    pub fn new(ui: slint::Weak<AppWindow>) -> Self {
-        Self { ui }
+    /// `app_state` is for *Save as .py* (file browser, backend); without it
+    /// (tests) saving does nothing.
+    pub fn new(ui: slint::Weak<AppWindow>, app_state: Option<Arc<UiState>>) -> Self {
+        Self { ui, app_state }
     }
 
     pub fn attach_callbacks(&self) {
@@ -107,24 +116,74 @@ impl CodeEditorController {
             None => CodeEdit::default(),
         });
 
-        let docs = Rc::new(commands::command_docs());
+        // Built on first use, so an app that never opens the editor keeps
+        // no table.
+        let table: Rc<RefCell<Option<Vec<commands::Entry>>>> = Rc::default();
         state.on_filter_commands(move |query| {
-            let shown: Vec<CodeCommandDoc> = docs
-                .iter()
-                .filter(|d| d.matches(&query))
-                .map(CodeCommandDoc::from)
-                .collect();
-            ModelRc::new(VecModel::from(shown))
+            let mut table = table.borrow_mut();
+            let entries = table.get_or_insert_with(commands::entries);
+            ModelRc::new(VecModel::from(commands::table(entries, &query)))
         });
         state.on_insert_command(|text, cursor, key| {
             let cursor = to_offset(&text, cursor);
             let line = &text[editing::line_start(&text, cursor)..cursor];
-            match commands::run_snippet(&key, line) {
-                Some(snippet) => changed(editing::insert(&text, cursor, &snippet, snippet.len())),
+            match commands::snippet(&key, line) {
+                Some((snippet, at)) => changed(editing::insert(&text, cursor, &snippet, at)),
                 None => unchanged(&text, cursor, cursor),
             }
         });
+        state.on_templates(|use_| ModelRc::new(VecModel::from(templates::templates(use_))));
+
+        let ui_weak = self.ui.clone();
+        let app_state = self.app_state.clone();
+        state.on_save_as(move |text, title| {
+            if let Some(app_state) = &app_state {
+                save_as(app_state, ui_weak.clone(), text.to_string(), &title);
+            }
+        });
     }
+}
+
+/// Asks for a `.py` file (in the project's `scripts/` folder when there is
+/// one) and writes the script there with its run block.
+fn save_as(app_state: &Arc<UiState>, ui: slint::Weak<AppWindow>, text: String, title: &str) {
+    let project_dir = app_state
+        .get_project()
+        .tmp_settings
+        .current_project
+        .as_ref()
+        .and_then(|p| p.parent())
+        .map(Path::to_path_buf);
+    let mut request = FileRequest::save_file("Save the script as a Python file")
+        .filter("Python files", &["py"])
+        .file_name(&export::file_name(title));
+    if let Some(dir) = &project_dir {
+        let scripts = dir.join("scripts");
+        let exists = app_state.backend().files().stat(&scripts).ok().flatten().is_some();
+        request = request.start_in(if exists { scripts } else { dir.clone() });
+    }
+    let backend = app_state.backend();
+    app_state.file_browser.open(request, move |path| {
+        let Some(path) = path else { return };
+        std::thread::spawn(move || {
+            let result = backend
+                .files()
+                .write_file(&path, export::python_file(&text).as_bytes());
+            let notice = match &result {
+                Ok(()) => {
+                    info!("Script saved as {}", path.display());
+                    format!("Saved as {}", path.display())
+                }
+                Err(e) => {
+                    warn!("Script not saved as {}: {e}", path.display());
+                    format!("Not saved: {e}")
+                }
+            };
+            let _ = ui.upgrade_in_event_loop(move |ui| {
+                ui.global::<CodeEditorState>().set_notice(notice.into());
+            });
+        });
+    });
 }
 
 /// An editing key on the text with selection `anchor..cursor`; `changed`
@@ -199,13 +258,13 @@ mod tests {
 
     fn attached_state() -> AppWindow {
         let ui = crate::editor::test_support::test_ui_window();
-        CodeEditorController::new(ui.as_weak()).attach_callbacks();
+        CodeEditorController::new(ui.as_weak(), None).attach_callbacks();
         ui
     }
 
     #[test]
     fn attach_callbacks_without_a_window_does_nothing() {
-        CodeEditorController::new(slint::Weak::default()).attach_callbacks();
+        CodeEditorController::new(slint::Weak::default(), None).attach_callbacks();
     }
 
     #[test]
@@ -322,28 +381,38 @@ mod tests {
     }
 
     #[test]
-    fn the_command_list_is_filtered_and_inserts_a_snippet_at_the_cursor() {
+    fn the_command_table_is_filtered_and_inserts_a_snippet_at_the_cursor() {
         let ui = attached_state();
         let state = ui.global::<CodeEditorState>();
 
         let all = state.invoke_filter_commands("".into());
-        assert_eq!(all.row_count(), commands::command_docs().len());
+        assert_eq!(
+            all.iter().filter(|r| !r.header).count(),
+            commands::entries().len()
+        );
         let found = state.invoke_filter_commands("gauss".into());
-        let keys: Vec<String> = found.iter().map(|d| d.key.to_string()).collect();
-        assert!(keys.contains(&"gaussian_blur".to_string()), "{keys:?}");
-        let blur = found.iter().find(|d| d.key == "gaussian_blur").unwrap();
-        assert!(!blur.name.is_empty());
+        let blur = found.iter().find(|d| d.key == "cmd:gaussian_blur").unwrap();
+        assert!(!blur.name.is_empty() && blur.call == "eva.gaussian_blur");
         assert!(blur.doc.contains("kernel_size"));
 
-        let edit = state.invoke_insert_command("  ".into(), 2, "gaussian_blur".into());
-        let snippet = commands::run_snippet("gaussian_blur", "  ").unwrap();
+        let edit = state.invoke_insert_command("  ".into(), 2, "cmd:gaussian_blur".into());
+        let (snippet, at) = commands::snippet("cmd:gaussian_blur", "  ").unwrap();
         assert_eq!(edit.text, format!("  {snippet}").as_str());
-        assert_eq!(edit.cursor as usize, 2 + snippet.len());
+        assert_eq!(edit.cursor as usize, 2 + at);
 
-        let edit = state.invoke_insert_command("abc".into(), 1, "no_such_command".into());
-        assert_eq!(
-            (edit.text.as_str(), edit.cursor, edit.changed),
-            ("abc", 1, false)
-        );
+        let edit = state.invoke_insert_command("abc".into(), 1, "cmd:no_such_command".into());
+        assert_eq!((edit.text.as_str(), edit.cursor, edit.changed), ("abc", 1, false));
+    }
+
+    #[test]
+    fn the_templates_of_a_pipeline_script_are_offered() {
+        let ui = attached_state();
+        let state = ui.global::<CodeEditorState>();
+        let shown = state.invoke_templates(CodeEditorUse::PipelineScript);
+        assert_eq!(shown.row_count(), templates::templates(CodeEditorUse::PipelineScript).len());
+        assert!(shown.row_count() > 1);
+        // Without the app's state, saving does nothing (no window, no file).
+        state.invoke_save_as("x = 1".into(), "t".into());
+        assert_eq!(state.get_notice(), "");
     }
 }

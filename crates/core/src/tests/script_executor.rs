@@ -305,6 +305,25 @@ fn the_editor_gets_every_problem_with_its_place() {
 }
 
 #[test]
+fn the_editor_lists_the_module_functions_by_category() {
+    let all = script_functions();
+    let blur = all.iter().find(|f| f.name == "gaussian_blur").unwrap();
+    assert_eq!(blur.command_key, Some("gaussian_blur"));
+    assert_eq!(blur.category, "Commands");
+    assert!(!blur.group.is_empty() && !blur.summary.is_empty());
+    assert!(blur.signature.starts_with("gaussian_blur(img=None, *, kernel_size="), "{}", blur.signature);
+    assert!(blur.params.iter().any(|(p, _)| p.starts_with("kernel_size=")));
+    // Whole-image commands can't run in a script.
+    assert!(all.iter().all(|f| f.name != "voronoi"));
+    let image = all.iter().find(|f| f.name == "image").unwrap();
+    assert_eq!((image.category.as_str(), image.command_key), ("Images", None));
+    assert!(!image.summary.is_empty());
+    for category in ["Images", "Objects", "Step settings"] {
+        assert!(all.iter().any(|f| f.category == category), "{category}");
+    }
+}
+
+#[test]
 fn runtime_error_fails_the_step() {
     let err = run("raise ValueError('boom')").unwrap_err().to_string();
     assert!(err.contains("boom") && err.contains("line 1"), "{err}");

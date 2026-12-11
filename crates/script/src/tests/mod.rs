@@ -10,6 +10,7 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
+mod builtin_docs;
 mod format;
 mod lexer;
 mod parser;

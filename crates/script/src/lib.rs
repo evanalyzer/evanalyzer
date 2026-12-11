@@ -22,6 +22,7 @@
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
 mod ast;
+mod builtin_docs;
 mod builtins;
 mod diagnostic;
 mod format;
@@ -37,6 +38,7 @@ mod span;
 mod value;
 
 pub use ast::{BinOp, CmpOp};
+pub use builtin_docs::{BUILTIN_DOCS, BuiltinDoc, builtin_doc};
 pub use diagnostic::{Diagnostic, DiagnosticKind};
 pub use host::{
     Args, CallCtx, DebugAction, Doc, Host, Limits, Member, ModuleDef, Modules, NativeError,

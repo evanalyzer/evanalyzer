@@ -15,9 +15,9 @@
 // it, the check and the editing keys come from Rust
 // (src/editor/code_editor_controller.rs).
 import { Places } from "../api/layout.slint";
-import { InkButton, InkButtonKind, InkDialog, InkDialogFooter, InkDialogPlacement, InkIconButton, InkIcons, InkSearchField } from "../ink/ink.slint";
+import { InkButton, InkButtonKind, InkDialog, InkDialogFooter, InkDialogPlacement, InkIconButton, InkIcons, InkPopupSurface, InkSearchField } from "../ink/ink.slint";
 
-import { CodeAction, CodeCheck, CodeCommandDoc, CodeEdit, CodeEditorState, CodeFont, CodeHighlight, CodeRange, CodeStructure } from "../api/code_editor.slint";
+import { CodeAction, CodeCheck, CodeCommandDoc, CodeEdit, CodeEditorState, CodeFont, CodeHighlight, CodeRange, CodeStructure, CodeTemplate } from "../api/code_editor.slint";
 
 import { ListView } from "std-widgets.slint";
 import { LineEdit } from "../ink/std_compat.slint";
@@ -66,6 +66,12 @@ export component CodeEditorPanel inherits InkDialog {
     // A problem mark under the mouse: its message replaces the status.
     property <string> hovered-problem;
 
+    // The template picker, by the Templates button; the empty editor
+    // shows it by itself.
+    property <bool> templates-open;
+    property <bool> show-templates: root.templates-open || root.shape.empty;
+    property <[CodeTemplate]> templates: CodeEditorState.templates(CodeEditorState.use);
+
     property <bool> find-open;
     property <bool> find-case;
     property <[CodeRange]> matches: root.find-open ? CodeEditorState.find(editor.text, find-field.text, root.find-case) : [];
@@ -110,6 +116,18 @@ export component CodeEditorPanel inherits InkDialog {
             cursor: 0,
             changed: true,
         });
+    }
+
+    // Replaces the text with a template (one undo step).
+    function use-template(source: string) {
+        root.set-edit({
+            text: source,
+            anchor: 0,
+            cursor: 0,
+            changed: true,
+        });
+        root.templates-open = false;
+        editor.focus();
     }
 
     function open-find() {
@@ -157,12 +175,30 @@ export component CodeEditorPanel inherits InkDialog {
     HorizontalLayout {
         spacing: 8px;
         Text {
-            text: "Python · Tab indent · Ctrl+/ comment · Ctrl+F find · Ctrl+Shift+F format · F8 next problem";
+            text: CodeEditorState.notice != "" ? CodeEditorState.notice : "Python · Tab indent · Ctrl+/ comment · Ctrl+F find · Ctrl+Shift+F format · F8 next problem";
             font-size: Ink.fs-secondary;
-            color: Ink.text-mute;
+            color: CodeEditorState.notice != "" ? Ink.text-dim : Ink.text-mute;
             vertical-alignment: center;
             horizontal-stretch: 1;
             overflow: elide;
+        }
+
+        InkButton {
+            text: "Templates";
+            tip: "Start from a template - replaces the script (Ctrl+Z brings it back)";
+            clicked => {
+                root.templates-open = !root.templates-open;
+            }
+        }
+
+        InkButton {
+            text: "Save as .py";
+            tip: "Writes the script to a Python file, with a block that runs it in Python";
+            clicked => {
+                // The title is the setting's label ("Source"); a Script step's file is
+                // `script.py`.
+                CodeEditorState.save-as(editor.text, "script");
+            }
         }
 
         InkButton {
@@ -530,6 +566,72 @@ export component CodeEditorPanel inherits InkDialog {
                     }
                 }
             }
+
+            // Templates to start from: by themselves over the empty editor,
+            // or from the Templates button.
+            if root.show-templates: InkPopupSurface {
+                x: (parent.width - self.width) / 2;
+                y: 40px;
+                width: min(parent.width - 32px, 420px);
+                height: picker.preferred-height;
+                picker := VerticalLayout {
+                    padding: 12px;
+                    spacing: 6px;
+                    HorizontalLayout {
+                        Text {
+                            text: root.shape.empty ? "Start from a template" : "Replace the script with a template";
+                            font-size: Ink.fs-heading;
+                            font-weight: 600;
+                            color: Ink.text;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                        }
+
+                        InkIconButton {
+                            icon: InkIcons.close;
+                            label: "Close";
+                            size: 24px;
+                            clicked => {
+                                root.templates-open = false;
+                                // The empty editor: start typing instead.
+                                if (root.shape.empty) {
+                                    root.use-template("import evanalyzer as eva\n\n");
+                                }
+                            }
+                        }
+                    }
+
+                    for t in root.templates: Rectangle {
+                        height: card.preferred-height;
+                        border-radius: Ink.radius-md;
+                        background: t-ta.has-hover ? Ink.hover : transparent;
+                        card := VerticalLayout {
+                            padding: 8px;
+                            spacing: 2px;
+                            Text {
+                                text: t.title;
+                                font-size: Ink.fs-body;
+                                font-weight: 600;
+                                color: Ink.text;
+                            }
+
+                            Text {
+                                text: t.description;
+                                font-size: Ink.fs-secondary;
+                                color: Ink.text-dim;
+                                wrap: word-wrap;
+                            }
+                        }
+
+                        t-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.use-template(t.source);
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // -- Command reference --
@@ -538,7 +640,7 @@ export component CodeEditorPanel inherits InkDialog {
             spacing: 6px;
 
             search := LineEdit {
-                placeholder-text: "Search commands";
+                placeholder-text: "Search functions";
                 font-size: Ink.fs-secondary;
             }
 
@@ -551,9 +653,18 @@ export component CodeEditorPanel inherits InkDialog {
 
                 ListView {
                     for cmd in root.commands: Rectangle {
-                        height: 34px;
-                        background: cmd.key == root.selected-key ? Ink.focus.with-alpha(0.18) : (cmd-ta.has-hover ? Ink.raised : transparent);
-                        VerticalLayout {
+                        height: cmd.header ? 26px : 38px;
+                        background: cmd.header ? transparent : cmd.key == root.selected-key ? Ink.focus.with-alpha(0.18) : (cmd-ta.has-hover ? Ink.raised : transparent);
+                        // A section's title.
+                        if cmd.header: Text {
+                            x: 8px;
+                            y: parent.height - self.height - 4px;
+                            text: cmd.name;
+                            font-size: Ink.fs-caption;
+                            font-weight: 600;
+                            color: Ink.text-mute;
+                        }
+                        if !cmd.header: VerticalLayout {
                             padding-left: 8px;
                             padding-right: 8px;
                             alignment: center;
@@ -565,7 +676,7 @@ export component CodeEditorPanel inherits InkDialog {
                             }
 
                             Text {
-                                text: cmd.key;
+                                text: cmd.tag == "" ? cmd.call : "\{cmd.call} · \{cmd.tag}";
                                 font-size: Ink.fs-caption;
                                 font-family: CodeFont.family;
                                 color: Ink.text-mute;
@@ -574,6 +685,7 @@ export component CodeEditorPanel inherits InkDialog {
                         }
 
                         cmd-ta := TouchArea {
+                            enabled: !cmd.header;
                             clicked => {
                                 root.selected-key = cmd.key;
                                 root.selected-doc = cmd.doc;
@@ -597,7 +709,7 @@ export component CodeEditorPanel inherits InkDialog {
                         x: 8px;
                         y: 8px;
                         width: parent.width - 16px;
-                        text: root.selected-key == "" ? "Select a command to see its parameters. Double-click or Insert adds it at the cursor." : root.selected-doc;
+                        text: root.selected-key == "" ? "Select a function to see what it does and its parameters. Double-click or Insert adds it at the cursor." : root.selected-doc;
                         font-size: Ink.fs-caption;
                         color: Ink.text-dim;
                         wrap: word-wrap;

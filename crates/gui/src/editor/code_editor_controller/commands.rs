@@ -1,8 +1,9 @@
 //! # commands
 //!
-//! The code editor's command table for a pipeline script: every command a
-//! Script step can run with its settings, and the `eva.<key>(...)` snippet
-//! *Insert* puts at the cursor.
+//! The code editor's command table for a pipeline script (R11), generated
+//! from what the `evanalyzer` module registers plus Python's built-ins, and
+//! the snippet *Insert* puts at the cursor (`eva.<key>(...)` with every
+//! setting at its default for a command).
 //!
 //! **Author:** Joachim Danmayr
 //! **Date:** 2026-12-11
@@ -14,82 +15,164 @@
 use super::INDENT;
 use crate::CodeCommandDoc;
 use evanalyzer_cfg::settings::parameter_def::{ParamType, ParameterDef};
-use evanalyzer_cfg::settings::pipeline_command::{
-    CommandCategory, PipelineCommand, all_command_meta,
-};
+use evanalyzer_cfg::settings::pipeline_command::PipelineCommand;
 
-/// One command a script can run, for the editor's command list.
+/// The order of the table's sections; others follow in the order found.
+const CATEGORY_ORDER: &[&str] = &["Commands", "Images", "Objects", "Step settings", "Python"];
+
+/// One row of the command table.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct CommandDoc {
-    pub key: &'static str,
-    pub name: String,
-    /// Summary plus one line per parameter.
+pub(super) struct Entry {
+    /// What *Insert* inserts: `cmd:<key>`, `fn:<name>` (an `evanalyzer`
+    /// function) or `py:<name>` (a built-in).
+    pub id: String,
+    pub title: String,
+    /// As the code writes it: `eva.gaussian_blur`, `len`.
+    pub call: String,
+    pub category: String,
+    /// A command's own category ("Preprocess"); empty otherwise.
+    pub tag: String,
+    /// Signature, summary and the parameters.
     pub doc: String,
 }
 
-impl CommandDoc {
-    /// Case-insensitive match on display name or key.
+impl Entry {
+    /// Case-insensitive match on title or call.
     pub fn matches(&self, query: &str) -> bool {
         let query = query.trim().to_lowercase();
         query.is_empty()
-            || self.name.to_lowercase().contains(&query)
-            || self.key.contains(&query.replace(' ', "_"))
+            || self.title.to_lowercase().contains(&query)
+            || self.call.to_lowercase().contains(&query.replace(' ', "_"))
     }
 }
 
-impl From<&CommandDoc> for CodeCommandDoc {
-    fn from(d: &CommandDoc) -> Self {
-        Self {
-            key: d.key.into(),
-            name: d.name.as_str().into(),
-            doc: d.doc.as_str().into(),
-        }
-    }
-}
-
-/// Every command a script step can run: all but the script itself, the
-/// Object category, whose commands work on the whole image's objects (core
-/// tests that this category is exactly those commands), and dataset steps,
-/// which run once after all images.
-pub(super) fn command_docs() -> Vec<CommandDoc> {
-    let meta = all_command_meta();
-    let mut docs: Vec<CommandDoc> = PipelineCommand::KEYS
-        .iter()
-        .filter(|key| **key != "script")
-        .filter_map(|key| {
-            let cmd = PipelineCommand::default_for_key(key)?;
-            if matches!(
-                cmd.category(),
-                CommandCategory::Object | CommandCategory::Measure | CommandCategory::Dataset
-            ) {
-                return None;
-            }
-            let summary = meta
-                .iter()
-                .find(|m| m.name == cmd.name())
-                .map_or("", |m| m.summary);
+/// The command table of a pipeline script: the `evanalyzer` functions by
+/// category (the commands sorted by name), then Python's built-ins.
+pub(super) fn entries() -> Vec<Entry> {
+    let mut out: Vec<Entry> = evanalyzer_app::modules::script_functions()
+        .into_iter()
+        .map(|f| {
             let mut doc = String::new();
-            if !summary.is_empty() {
-                doc.push_str(summary);
+            let command = f.command_key.and_then(PipelineCommand::default_for_key);
+            if command.is_none() {
+                doc.push_str(&format!("eva.{}\n\n", f.signature));
+            }
+            if !f.summary.is_empty() {
+                doc.push_str(&f.summary);
                 doc.push_str("\n\n");
             }
-            for (name, def) in snippet_params(&cmd) {
-                doc.push_str(&format!("{name}: {}", param_type_doc(&def)));
-                if !def.description.is_empty() {
-                    let first = def.description.lines().next().unwrap_or("");
-                    doc.push_str(&format!("\n    {first}"));
+            match &command {
+                // The settings with their type and range.
+                Some(cmd) => {
+                    for (name, def) in snippet_params(cmd) {
+                        doc.push_str(&format!("{name}: {}", param_type_doc(&def)));
+                        if !def.description.is_empty() {
+                            let first = def.description.lines().next().unwrap_or("");
+                            doc.push_str(&format!("\n    {first}"));
+                        }
+                        doc.push('\n');
+                    }
                 }
-                doc.push('\n');
+                None => {
+                    for (param, about) in &f.params {
+                        doc.push_str(param);
+                        if !about.is_empty() {
+                            doc.push_str(&format!(": {about}"));
+                        }
+                        doc.push('\n');
+                    }
+                }
             }
-            Some(CommandDoc {
-                key,
-                name: cmd.name().to_string(),
+            Entry {
+                id: match f.command_key {
+                    Some(key) => format!("cmd:{key}"),
+                    None => format!("fn:{}", f.name),
+                },
+                title: f.title,
+                call: format!("eva.{}", f.name),
+                category: f.category,
+                tag: f.group,
                 doc: doc.trim_end().to_string(),
-            })
+            }
         })
         .collect();
-    docs.sort_by_key(|a| a.name.to_lowercase());
-    docs
+    out.extend(
+        evanalyzer_app::modules::BUILTIN_DOCS
+            .iter()
+            .map(|d| Entry {
+                id: format!("py:{}", d.name),
+                title: d.name.to_string(),
+                call: d.name.to_string(),
+                category: "Python".to_string(),
+                tag: String::new(),
+                doc: format!("{}\n\n{}", d.signature, d.summary),
+            }),
+    );
+    let rank = |c: &str| CATEGORY_ORDER.iter().position(|o| *o == c).unwrap_or(usize::MAX);
+    // Stable: within a section the module's order, commands by name.
+    out.sort_by(|a, b| {
+        rank(&a.category).cmp(&rank(&b.category)).then_with(|| {
+            if a.category == "Commands" && b.category == "Commands" {
+                a.title.to_lowercase().cmp(&b.title.to_lowercase())
+            } else {
+                std::cmp::Ordering::Equal
+            }
+        })
+    });
+    out
+}
+
+/// The rows matching `query`, each section after a header row.
+pub(super) fn table(entries: &[Entry], query: &str) -> Vec<CodeCommandDoc> {
+    let mut out = Vec::new();
+    let mut section = "";
+    for e in entries.iter().filter(|e| e.matches(query)) {
+        if e.category != section {
+            section = &e.category;
+            out.push(CodeCommandDoc {
+                header: true,
+                name: section.into(),
+                ..Default::default()
+            });
+        }
+        out.push(CodeCommandDoc {
+            key: e.id.as_str().into(),
+            name: e.title.as_str().into(),
+            call: e.call.as_str().into(),
+            tag: e.tag.as_str().into(),
+            doc: e.doc.as_str().into(),
+            header: false,
+        });
+    }
+    out
+}
+
+/// What *Insert* puts at the cursor for entry `id`, indented for a cursor
+/// after `line_prefix`, and where the cursor goes in it. `None` for an
+/// unknown entry.
+pub(super) fn snippet(id: &str, line_prefix: &str) -> Option<(String, usize)> {
+    if let Some(key) = id.strip_prefix("cmd:") {
+        let s = run_snippet(key, line_prefix)?;
+        let len = s.len();
+        return Some((s, len));
+    }
+    if let Some(name) = id.strip_prefix("fn:") {
+        let f = evanalyzer_app::modules::script_functions()
+            .into_iter()
+            .find(|f| f.name == name)?;
+        // With arguments to give the cursor goes between the brackets
+        // (names as placeholders would be undefined names).
+        let needs_args = f
+            .params
+            .iter()
+            .any(|(p, _)| !p.contains('=') && !p.starts_with('*'));
+        let s = format!("eva.{name}()");
+        let cursor = if needs_args { s.len() - 1 } else { s.len() };
+        return Some((s, cursor));
+    }
+    let name = id.strip_prefix("py:")?;
+    evanalyzer_app::modules::BUILTIN_DOCS.iter().find(|d| d.name == name)?;
+    Some((format!("{name}()"), name.len() + 1))
 }
 
 /// The settable parameters of `cmd` by full name, as a script writes them.
@@ -149,7 +232,7 @@ fn param_type_doc(def: &ParameterDef) -> String {
 /// `eva.key(...)` with every setting at its current value, one per line,
 /// indented for a cursor after `line_prefix`; a list setting gets one
 /// entry. `None` for an unknown key.
-pub(super) fn run_snippet(key: &str, line_prefix: &str) -> Option<String> {
+fn run_snippet(key: &str, line_prefix: &str) -> Option<String> {
     let mut cmd = PipelineCommand::default_for_key(key)?;
     for p in cmd.to_parameters() {
         if p.param_type == ParamType::Group && p.groups.is_empty() {
@@ -248,37 +331,61 @@ mod tests {
     use crate::editor::code_editor_controller::check::problems;
 
     #[test]
-    fn command_docs_offer_tile_commands_only() {
-        let docs = command_docs();
-        let keys: Vec<&str> = docs.iter().map(|d| d.key).collect();
-        assert!(keys.contains(&"gaussian_blur"));
-        assert!(keys.contains(&"threshold"));
-        assert!(!keys.contains(&"voronoi"), "whole-image command offered");
-        assert!(!keys.contains(&"script"));
-        let blur = docs.iter().find(|d| d.key == "gaussian_blur").unwrap();
+    fn the_table_has_the_module_by_category_then_python() {
+        let all = entries();
+        let ids: Vec<&str> = all.iter().map(|e| e.id.as_str()).collect();
+        assert!(ids.contains(&"cmd:gaussian_blur") && ids.contains(&"cmd:threshold"));
+        assert!(!ids.contains(&"cmd:voronoi"), "whole-image command offered");
+        assert!(!ids.contains(&"cmd:script"));
+        assert!(ids.contains(&"fn:image") && ids.contains(&"py:len"));
+        let mut sections: Vec<&str> = all.iter().map(|e| e.category.as_str()).collect();
+        sections.dedup();
+        assert_eq!(sections, CATEGORY_ORDER);
+        let blur = all.iter().find(|e| e.id == "cmd:gaussian_blur").unwrap();
+        assert_eq!(blur.call, "eva.gaussian_blur");
+        assert!(!blur.tag.is_empty());
         assert!(blur.doc.contains("kernel_size: number"), "{}", blur.doc);
+        let image = all.iter().find(|e| e.id == "fn:image").unwrap();
+        assert!(image.doc.starts_with("eva.image("), "{}", image.doc);
+        let len = all.iter().find(|e| e.id == "py:len").unwrap();
+        assert!(len.doc.starts_with("len(obj)\n\n"), "{}", len.doc);
     }
 
     #[test]
-    fn command_search_matches_name_and_key() {
-        let docs = command_docs();
-        let blur = docs.iter().find(|d| d.key == "gaussian_blur").unwrap();
-        assert!(blur.matches("gauss"));
-        assert!(blur.matches("GAUSSIAN BLUR"));
-        assert!(blur.matches(""));
+    fn the_search_matches_title_and_call_and_keeps_headers() {
+        let all = entries();
+        let blur = all.iter().find(|e| e.id == "cmd:gaussian_blur").unwrap();
+        assert!(blur.matches("gauss") && blur.matches("GAUSSIAN BLUR") && blur.matches(""));
+        assert!(blur.matches("eva.gaussian"));
         assert!(!blur.matches("watershed"));
+        let rows = table(&all, "len");
+        assert!(rows[0].header, "{:?}", rows[0]);
+        assert!(rows.iter().any(|r| r.key == "py:len"));
+        // A header only for sections with a match.
+        assert!(rows.iter().filter(|r| r.header).all(|h| {
+            rows.iter().skip_while(|r| r.name != h.name || !r.header).nth(1).is_some_and(|r| !r.header)
+        }));
+        assert!(table(&all, "no such thing at all").is_empty());
     }
 
     /// Every snippet passes the check the step makes before it runs: the
     /// names and every value it writes.
     #[test]
     fn every_snippet_is_a_valid_call() {
-        for doc in command_docs() {
-            let snippet = run_snippet(doc.key, "    ").unwrap();
-            let src = format!("import evanalyzer as eva\nif True:\n    {snippet}\n");
-            let found = problems(&src, CodeEditorUse::PipelineScript);
-            assert!(found.is_empty(), "{}: {found:?}\n{src}", doc.key);
+        for e in entries() {
+            let (snippet, cursor) = snippet(&e.id, "    ").unwrap();
+            assert!(cursor <= snippet.len());
+            if e.id.starts_with("cmd:") {
+                let src = format!("import evanalyzer as eva\nif True:\n    {snippet}\n");
+                let found = problems(&src, CodeEditorUse::PipelineScript);
+                assert!(found.is_empty(), "{}: {found:?}\n{src}", e.id);
+            }
         }
+        assert_eq!(snippet("fn:channel", ""), Some(("eva.channel()".into(), 12)));
+        assert_eq!(snippet("fn:image", ""), Some(("eva.image()".into(), 11)));
+        assert_eq!(snippet("py:len", ""), Some(("len()".into(), 4)));
+        assert_eq!(snippet("py:nope", ""), None);
+        assert_eq!(snippet("cmd:nope", ""), None);
     }
 
     #[test]
