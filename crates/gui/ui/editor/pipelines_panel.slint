@@ -17,7 +17,7 @@ import {
     ClassificationState,
 } from "../api/classification.slint";
 import { PipelineFocusState } from "../api/pipeline_focus.slint";
-import { ScriptEditorState, ScriptFont } from "../api/script_editor.slint";
+import { CodeEditorState, CodeEditorUse, CodeFont } from "../api/code_editor.slint";
 import {
     CardTable,
     Cat,
@@ -775,7 +775,7 @@ component ScalarControls inherits Rectangle {
     callback show-model-info();
         // This row's pending file-browser request (see `browse-file`).
         property <int> browse-token: -1;
-        // This row's pending script-editor request (see `ScriptEditorState`).
+        // This row's pending script-editor request (see `CodeEditorState`).
         property <int> script-token: -1;
 
     VerticalLayout {
@@ -783,11 +783,11 @@ component ScalarControls inherits Rectangle {
 
         // Script: read-only preview, click opens the script editor.
             if p.param-type == ParamType.script: Rectangle {
-            property <int> result-token: ScriptEditorState.result-token;
+            property <int> result-token: CodeEditorState.result-token;
             changed result-token => {
                 if (self.result-token == root.script-token && root.script-token >= 0) {
                     root.script-token = -1;
-                    root.changed(ScriptEditorState.result-text);
+                    root.changed(CodeEditorState.result-text);
                 }
             }
 
@@ -804,7 +804,7 @@ component ScalarControls inherits Rectangle {
                 width: parent.width - 12px;
                 height: parent.height - 8px;
                 text: p.value;
-                font-family: ScriptFont.family;
+                font-family: CodeFont.family;
                 font-size: Ink.fs-caption;
                 color: Ink.text-dim;
             }
@@ -828,9 +828,9 @@ component ScalarControls inherits Rectangle {
             script-ta := TouchArea {
                 mouse-cursor: pointer;
                 clicked => {
-                    ScriptEditorState.token-counter += 1;
-                    root.script-token = ScriptEditorState.token-counter;
-                    ScriptEditorState.open(p.display-name, p.value, root.script-token);
+                    CodeEditorState.token-counter += 1;
+                    root.script-token = CodeEditorState.token-counter;
+                    CodeEditorState.open(p.display-name, p.value, root.script-token, CodeEditorUse.pipeline-script);
                 }
             }
         }

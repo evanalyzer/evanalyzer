@@ -146,13 +146,35 @@ pub fn declared_script_params(source: &str) -> Result<Vec<ParamDecl>, String> {
     }
 }
 
-/// Why `source` isn't a valid script, as the script editor shows it: the
-/// line (1-based, if known) and the message of the first problem. `None`
-/// when it's fine.
-pub fn script_syntax_error(source: &str) -> Option<(Option<usize>, String)> {
-    check_script(source)
-        .err()
-        .and_then(|problems| problems.into_iter().next())
+/// One problem the check finds in a script, as the script editor marks it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScriptProblem {
+    /// Byte range in the source.
+    pub start: usize,
+    pub end: usize,
+    /// 1-based.
+    pub line: usize,
+    pub message: String,
+    /// Valid Python that the app does not run (real Python would).
+    pub unsupported: bool,
+}
+
+impl ScriptProblem {
+    fn at(span: evanalyzer_script::Span, message: String) -> Self {
+        Self {
+            start: span.start as usize,
+            end: span.end as usize,
+            line: span.line as usize,
+            message,
+            unsupported: false,
+        }
+    }
+}
+
+/// Every problem in `source`, in the order the check finds them (empty: it
+/// is fine) - what the script editor marks while typing.
+pub fn script_problems(source: &str) -> Vec<ScriptProblem> {
+    check_script(source).err().unwrap_or_default()
 }
 
 /// `command`'s settings as the editor shows them: the generated ones, and
@@ -218,10 +240,7 @@ fn compiled(source: &str) -> Result<Rc<Compiled>, InternalErrors> {
     let compiled = Rc::new(check_script(source).map_err(|problems| {
         let text: Vec<String> = problems
             .iter()
-            .map(|(line, msg)| match line {
-                Some(l) => format!("line {l}: {msg}"),
-                None => msg.clone(),
-            })
+            .map(|p| format!("line {}: {}", p.line, p.message))
             .collect();
         InternalErrors::Generic(format!("Script error: {}", text.join("; ")))
     })?);
@@ -234,7 +253,7 @@ fn compiled(source: &str) -> Result<Rc<Compiled>, InternalErrors> {
     Ok(compiled)
 }
 
-type Problems = Vec<(Option<usize>, String)>;
+type Problems = Vec<ScriptProblem>;
 
 /// Compiles `source` and checks what the pipeline must know before it runs:
 /// every command it names can run per tile (R51) with the settings it
@@ -250,7 +269,10 @@ fn check_script(source: &str) -> Result<Compiled, Problems> {
                     if let Some(s) = &d.suggestion {
                         msg.push_str(&format!(" - did you mean '{s}'?"));
                     }
-                    (Some(d.span.line as usize), msg)
+                    ScriptProblem {
+                        unsupported: d.kind == evanalyzer_script::DiagnosticKind::Unsupported,
+                        ..ScriptProblem::at(d.span, msg)
+                    }
                 })
                 .collect::<Problems>()
         })?;
@@ -259,29 +281,29 @@ fn check_script(source: &str) -> Result<Compiled, Problems> {
     let mut params = HashMap::new();
     let mut cites: Vec<&'static CitationMetadata> = Vec::new();
     for r in program.references().iter().filter(|r| &*r.module == MODULE) {
-        let line = Some(r.span.line as usize);
+        let at = |msg: String| ScriptProblem::at(r.span, msg);
         if PARAM_FUNCTIONS.contains(&&*r.member) {
             // Without a call: `from evanalyzer import param`.
             let Some(call) = &r.call else { continue };
             match script_params::declaration(&r.member, call) {
                 Ok(decl) if decls.iter().any(|d| d.name == decl.name) => {
-                    problems.push((line, format!("param `{}` is declared twice", decl.name)));
+                    problems.push(at(format!("param `{}` is declared twice", decl.name)));
                 }
                 Ok(decl) => {
                     params.insert(r.span.start, decl.clone());
                     decls.push(decl);
                 }
-                Err(e) => problems.push((line, e)),
+                Err(e) => problems.push(at(e)),
             }
         } else if let Some(key) = command_key(&r.member) {
             if let Err(e) = check_command(key) {
-                problems.push((line, e));
+                problems.push(at(e));
                 continue;
             }
             let command = match literal_command(key, r) {
                 Ok(c) => c,
-                Err((line, e)) => {
-                    problems.push((Some(line as usize), format!("{}: {e}", r.member)));
+                Err((span, e)) => {
+                    problems.push(ScriptProblem::at(span, format!("{}: {e}", r.member)));
                     continue;
                 }
             };
@@ -305,11 +327,13 @@ fn check_script(source: &str) -> Result<Compiled, Problems> {
 
 /// Command `key` with the settings a call writes literally - with its
 /// defaults when one of them is computed at run time (a setting may
-/// depend on it). Errors with the line of the setting.
-fn literal_command(key: &str, r: &Reference) -> Result<PipelineCommand, (u32, String)> {
+/// depend on it). Errors with the place of the setting.
+fn literal_command(
+    key: &str,
+    r: &Reference,
+) -> Result<PipelineCommand, (evanalyzer_script::Span, String)> {
     let default = || {
-        PipelineCommand::default_for_key(key)
-            .ok_or((r.span.line, format!("unknown command `{key}`")))
+        PipelineCommand::default_for_key(key).ok_or((r.span, format!("unknown command `{key}`")))
     };
     let Some(call) = r.call.as_deref().filter(|c| !c.has_splat) else {
         return default();
@@ -320,13 +344,13 @@ fn literal_command(key: &str, r: &Reference) -> Result<PipelineCommand, (u32, St
     let settings = command_settings(&default()?);
     let mut paths = Vec::new();
     for (keyword, value, span) in literal {
-        let value = value.map_err(|e| (span.line, format!("setting `{keyword}`: {e}")))?;
+        let value = value.map_err(|e| (span, format!("setting `{keyword}`: {e}")))?;
         // An unknown keyword is the static check's to report.
         if let Some(s) = settings.iter().find(|s| *s.keyword == *keyword) {
             entry_paths(&s.path, value, &mut paths);
         }
     }
-    command_from_settings(key, paths).map_err(|e| (call.span.line, e))
+    command_from_settings(key, paths).map_err(|e| (call.span, e))
 }
 
 type LiteralSettings<'a> = Vec<(

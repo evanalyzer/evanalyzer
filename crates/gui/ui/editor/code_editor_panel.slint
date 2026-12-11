@@ -1,0 +1,674 @@
+// Copyright 2026 Joachim Danmayr.
+// Licensed under the PolyForm Noncommercial License 1.0.0.
+
+// The code editor (R7): one editor for every kind of script, configured by
+// its use (`CodeEditorState.use`) - today the Script step's Python.
+//
+// Syntax highlighting: Slint's `TextInput` draws its text in one color, so
+// the editable text is drawn in the default color and one `Text` layer per
+// token kind is drawn on top of it. Each layer holds the whole script with
+// every character that is not of its kind replaced by a space (newlines
+// kept), so with a monospace font every layer lines up exactly with the
+// `TextInput` underneath. Indent guides, problem marks, find matches and
+// end-of-block markers are placed the same way: column × character width,
+// line × line height, both measured from one character of the font. All of
+// it, the check and the editing keys come from Rust
+// (src/editor/code_editor_controller.rs).
+import { Places } from "../api/layout.slint";
+import { InkButton, InkButtonKind, InkDialog, InkDialogFooter, InkDialogPlacement, InkIconButton, InkIcons, InkSearchField } from "../ink/ink.slint";
+
+import { CodeAction, CodeCheck, CodeCommandDoc, CodeEdit, CodeEditorState, CodeFont, CodeHighlight, CodeRange, CodeStructure } from "../api/code_editor.slint";
+
+import { ListView } from "std-widgets.slint";
+import { LineEdit } from "../ink/std_compat.slint";
+import { Ink } from "../ink/palette.slint";
+// Embedded so the editor is monospace on every system - the highlight layers
+// only line up with the text when every character has the same width.
+import "../fonts/DejaVuSansMono.ttf";
+
+component HighlightLayer inherits Text {
+    font-family: CodeFont.family;
+    wrap: no-wrap;
+    overflow: clip;
+    horizontal-alignment: left;
+    vertical-alignment: top;
+}
+
+export component CodeEditorPanel inherits InkDialog {
+    // Next to the steps panel.
+    anchor-x: Places.beside-left;
+    // Docked on the right; the image stays usable.
+    placement: InkDialogPlacement.sheet;
+    // Syntax colors, readable on both themes.
+    property <color> c-keyword: Ink.dark ? #C586C0 : #AF00DB;
+    property <color> c-function: Ink.dark ? #DCDCAA : #795E26;
+    property <color> c-string: Ink.dark ? #CE9178 : #A31515;
+    property <color> c-number: Ink.dark ? #B5CEA8 : #098658;
+    property <color> c-comment: Ink.dark ? #6A9955 : #008000;
+    property <color> c-match: Ink.dark ? #E2C08D59 : #F5C04A66;
+    property <length> code-font-size: Ink.fs-body;
+    property <length> pad: 6px;
+    property <length> gutter-width: 52px;
+    // Distance the cursor keeps from the visible edge while scrolling.
+    property <length> margin: 2 * root.code-font-size;
+    // One character cell of the code font: the width measured over ten
+    // characters, the line height from the editor's own height (a single
+    // `Text` line is a little higher than the editor's line pitch).
+    property <length> cw: metric.preferred-width / 10;
+    property <length> lh: root.shape.lines > 0 ? editor.preferred-height / root.shape.lines : metric.preferred-height;
+
+    property <CodeHighlight> hl: CodeEditorState.highlight(editor.text);
+    property <CodeCheck> diag: CodeEditorState.check(editor.text, CodeEditorState.use);
+    property <CodeStructure> shape: CodeEditorState.structure(editor.text, editor.cursor-position-byte-offset);
+    property <[CodeCommandDoc]> commands: CodeEditorState.filter-commands(search.text);
+    property <string> selected-key;
+    property <string> selected-doc;
+    // A problem mark under the mouse: its message replaces the status.
+    property <string> hovered-problem;
+
+    property <bool> find-open;
+    property <bool> find-case;
+    property <[CodeRange]> matches: root.find-open ? CodeEditorState.find(editor.text, find-field.text, root.find-case) : [];
+
+    function insert-command(key: string) {
+        root.set-edit(CodeEditorState.insert-command(editor.text, editor.cursor-position-byte-offset, key));
+        editor.focus();
+    }
+
+    // Sets the text and selection of an edit made in Rust and records it
+    // as one undo step.
+    function set-edit(edit: CodeEdit) {
+        if (!edit.changed) {
+            return;
+        }
+        if (edit.text != editor.text) {
+            editor.text = edit.text;
+            CodeEditorState.track(edit.text, edit.cursor, false);
+        }
+        editor.set-selection-offsets(edit.anchor, edit.cursor);
+    }
+
+    // An editing key; false: left to the TextInput.
+    function key(action: CodeAction) -> bool {
+        let edit = CodeEditorState.edit(editor.text, editor.anchor-position-byte-offset, editor.cursor-position-byte-offset, action);
+        root.set-edit(edit);
+        edit.changed
+    }
+
+    // Undo / redo from the editor's own history (see `CodeEditorState.track`).
+    function restore(edit: CodeEdit) {
+        if (edit.changed) {
+            editor.text = edit.text;
+            editor.set-selection-offsets(edit.cursor, edit.cursor);
+        }
+    }
+
+    function format-script() {
+        root.set-edit({
+            text: CodeEditorState.format(editor.text),
+            anchor: 0,
+            cursor: 0,
+            changed: true,
+        });
+    }
+
+    function open-find() {
+        root.find-open = true;
+        find-field.focus-input();
+    }
+
+    function close-find() {
+        root.find-open = false;
+        editor.focus();
+    }
+
+    function find-step(backwards: bool) {
+        root.set-edit(CodeEditorState.find-step(editor.text, find-field.text, root.find-case, editor.anchor-position-byte-offset, editor.cursor-position-byte-offset, backwards));
+    }
+
+    function next-problem() {
+        root.set-edit(CodeEditorState.next-problem(editor.text, CodeEditorState.use, editor.cursor-position-byte-offset));
+        editor.focus();
+    }
+
+    function select-range(start: int, end: int) {
+        editor.set-selection-offsets(start, end);
+        editor.focus();
+    }
+
+    title: CodeEditorState.title;
+    card-width: 900px;
+    card-height: 800px;
+    // Deliberately no cancel on a click outside or Esc: neither may throw
+    // away an edited script. ✕ is Cancel.
+    close-on-escape: false;
+    close => {
+        CodeEditorState.cancel();
+    }
+
+    metric := Text {
+        visible: false;
+        text: "0000000000";
+        font-family: CodeFont.family;
+        font-size: root.code-font-size;
+    }
+
+    // -- Toolbar --
+    HorizontalLayout {
+        spacing: 8px;
+        Text {
+            text: "Python · Tab indent · Ctrl+/ comment · Ctrl+F find · Ctrl+Shift+F format · F8 next problem";
+            font-size: Ink.fs-secondary;
+            color: Ink.text-mute;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+
+        InkButton {
+            text: "Find";
+            icon: InkIcons.search;
+            keys: ["Ctrl", "F"];
+            clicked => {
+                root.open-find();
+            }
+        }
+
+        InkButton {
+            text: "Format";
+            keys: ["Ctrl", "Shift", "F"];
+            clicked => {
+                root.format-script();
+            }
+        }
+    }
+
+    // -- Find bar --
+    Rectangle {
+        height: root.find-open ? Ink.control-h : 0px;
+        visible: root.find-open;
+        // Catches what the search field leaves: Esc, F3.
+        FocusScope {
+            key-pressed(e) => {
+                if (e.text == Key.Escape) {
+                    root.close-find();
+                    return accept;
+                }
+                if (e.text == Key.F3) {
+                    root.find-step(e.modifiers.shift);
+                    return accept;
+                }
+                reject
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                find-field := InkSearchField {
+                    placeholder: "Find in the script";
+                    accepted => {
+                        root.find-step(false);
+                    }
+                }
+
+                Text {
+                    text: find-field.text == "" ? "" : root.matches.length == 0 ? "No matches" : root.matches.length == 1 ? "1 match" : "\{root.matches.length} matches";
+                    font-size: Ink.fs-secondary;
+                    color: find-field.text != "" && root.matches.length == 0 ? Ink.err : Ink.text-mute;
+                    vertical-alignment: center;
+                    min-width: 80px;
+                }
+
+                InkButton {
+                    text: "Aa";
+                    small: true;
+                    tip: "Match case";
+                    kind: root.find-case ? InkButtonKind.primary : InkButtonKind.secondary;
+                    clicked => {
+                        root.find-case = !root.find-case;
+                    }
+                }
+
+                InkIconButton {
+                    icon: InkIcons.caret-up;
+                    label: "Previous match";
+                    keys: ["Shift", "F3"];
+                    enabled: root.matches.length > 0;
+                    clicked => {
+                        root.find-step(true);
+                    }
+                }
+
+                InkIconButton {
+                    icon: InkIcons.caret-down;
+                    label: "Next match";
+                    keys: ["Enter"];
+                    enabled: root.matches.length > 0;
+                    clicked => {
+                        root.find-step(false);
+                    }
+                }
+
+                InkIconButton {
+                    icon: InkIcons.close;
+                    label: "Close find";
+                    keys: ["Esc"];
+                    clicked => {
+                        root.close-find();
+                    }
+                }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        vertical-stretch: 1;
+        spacing: 12px;
+
+        // -- Code area --
+        Rectangle {
+            horizontal-stretch: 1;
+            background: Ink.ground;
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: editor.has-focus ? Ink.focus.with-alpha(0.6) : Ink.border;
+            clip: true;
+
+            HorizontalLayout {
+                padding: 1px;
+
+                // Line numbers and problem marks, scrolled along with the code.
+                Rectangle {
+                    width: root.gutter-width;
+                    background: Ink.raised;
+                    clip: true;
+                    Text {
+                        x: 0px;
+                        y: flick.content-y + root.pad;
+                        width: parent.width - 8px;
+                        text: root.hl.line-numbers;
+                        font-family: CodeFont.family;
+                        font-size: root.code-font-size;
+                        color: Ink.text-mute;
+                        horizontal-alignment: right;
+                        vertical-alignment: top;
+                        wrap: no-wrap;
+                    }
+
+                    for p in root.diag.problems: Rectangle {
+                        x: 4px;
+                        y: flick.content-y + root.pad + p.line * root.lh;
+                        width: 12px;
+                        height: root.lh;
+                        Rectangle {
+                            width: 7px;
+                            height: 7px;
+                            border-radius: 3.5px;
+                            background: p.unsupported ? Ink.warn : Ink.err;
+                        }
+
+                        mark-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.select-range(p.start, p.end);
+                            }
+                        }
+
+                        changed has-hover => {
+                            root.hovered-problem = self.has-hover ? "Line \{p.line + 1}: \{p.message}" : "";
+                        }
+                        property <bool> has-hover: mark-ta.has-hover;
+                    }
+                }
+
+                flick := Flickable {
+                    content-width: max(self.width, editor.preferred-width + 2 * root.pad + 40px);
+                    content-height: max(self.height, editor.preferred-height + 2 * root.pad + 40px);
+
+                    // Clicking below the last line still focuses the editor.
+                    TouchArea {
+                        mouse-cursor: text;
+                        clicked => {
+                            editor.focus();
+                        }
+                    }
+
+                    // The cursor's line.
+                    Rectangle {
+                        x: 0px;
+                        y: root.pad + root.shape.cursor-line * root.lh;
+                        width: flick.content-width;
+                        height: root.lh;
+                        background: editor.has-focus ? Ink.text.with-alpha(0.05) : transparent;
+                    }
+
+                    for m in root.matches: Rectangle {
+                        x: root.pad + m.col * root.cw;
+                        y: root.pad + m.line * root.lh;
+                        width: m.len * root.cw;
+                        height: root.lh;
+                        border-radius: 2px;
+                        background: root.c-match;
+                    }
+
+                    for g in root.shape.guides: Rectangle {
+                        x: root.pad + g.col * root.cw;
+                        y: root.pad + g.line * root.lh;
+                        width: 1px;
+                        height: g.lines * root.lh;
+                        background: g.active ? Ink.text-mute : Ink.text-faint.with-alpha(0.5);
+                    }
+
+                    editor := TextInput {
+                        x: root.pad;
+                        y: root.pad;
+                        width: flick.content-width - 2 * root.pad;
+                        height: flick.content-height - 2 * root.pad;
+                        text: CodeEditorState.source;
+                        single-line: false;
+                        wrap: no-wrap;
+                        font-family: CodeFont.family;
+                        font-size: root.code-font-size;
+                        color: Ink.text;
+                        selection-background-color: Ink.focus.with-alpha(0.35);
+                        selection-foreground-color: Ink.text;
+                        init => {
+                            self.focus();
+                        }
+
+                        // Keep the cursor in view.
+                        cursor-position-changed(pos) => {
+                            if (pos.x + flick.content-x + self.x < root.margin) {
+                                flick.content-x = min(0px, -(pos.x + self.x - root.margin));
+                            } else if (pos.x + flick.content-x + self.x > flick.width - root.margin) {
+                                flick.content-x = max(flick.width - flick.content-width, -(pos.x + self.x + root.margin - flick.width));
+                            }
+                            if (pos.y + flick.content-y + self.y < root.margin) {
+                                flick.content-y = min(0px, -(pos.y + self.y - root.margin));
+                            } else if (pos.y + flick.content-y + self.y > flick.height - root.margin) {
+                                flick.content-y = max(flick.height - flick.content-height, -(pos.y + self.y + root.margin - flick.height));
+                            }
+                        }
+
+                        // Typed, deleted, pasted, cut: pasted tabs become
+                        // blanks, then the change is an undo step.
+                        edited => {
+                            if (!root.key(CodeAction.detab)) {
+                                CodeEditorState.track(self.text, self.cursor-position-byte-offset, true);
+                            }
+                        }
+
+                        key-pressed(e) => {
+                            if (e.modifiers.control && !e.modifiers.alt) {
+                                if (e.text == "z" || e.text == "Z") {
+                                    root.restore(e.modifiers.shift ? CodeEditorState.redo() : CodeEditorState.undo());
+                                    return accept;
+                                }
+                                if (e.text == "y" || e.text == "Y") {
+                                    root.restore(CodeEditorState.redo());
+                                    return accept;
+                                }
+                                if (e.text == "/") {
+                                    root.key(CodeAction.toggle-comment);
+                                    return accept;
+                                }
+                                if (e.text == "f" || e.text == "F") {
+                                    if (e.modifiers.shift) {
+                                        root.format-script();
+                                    } else {
+                                        root.open-find();
+                                    }
+                                    return accept;
+                                }
+                                return reject;
+                            }
+                            if (e.text == Key.F8) {
+                                root.next-problem();
+                                return accept;
+                            }
+                            if (e.text == Key.F3) {
+                                root.find-step(e.modifiers.shift);
+                                return accept;
+                            }
+                            if (e.modifiers.control || e.modifiers.alt || e.modifiers.meta) {
+                                return reject;
+                            }
+                            if (e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift)) {
+                                root.key(CodeAction.outdent);
+                                return accept;
+                            }
+                            if (e.text == Key.Tab) {
+                                root.key(CodeAction.indent);
+                                return accept;
+                            }
+                            if (e.text == Key.Backspace && !e.modifiers.shift) {
+                                return root.key(CodeAction.backspace) ? accept : reject;
+                            }
+                            if (e.text == Key.Return && !e.modifiers.shift) {
+                                return root.key(CodeAction.newline) ? accept : reject;
+                            }
+                            if (e.text == ")") {
+                                return root.key(CodeAction.close-paren) ? accept : reject;
+                            }
+                            if (e.text == "]") {
+                                return root.key(CodeAction.close-bracket) ? accept : reject;
+                            }
+                            if (e.text == "}") {
+                                return root.key(CodeAction.close-brace) ? accept : reject;
+                            }
+                            reject
+                        }
+                    }
+
+                    // Highlight layers, drawn over the editor's own text.
+                    HighlightLayer {
+                        x: editor.x;
+                        y: editor.y;
+                        width: editor.width;
+                        height: editor.height;
+                        font-size: root.code-font-size;
+                        text: root.hl.comments;
+                        color: root.c-comment;
+                    }
+
+                    HighlightLayer {
+                        x: editor.x;
+                        y: editor.y;
+                        width: editor.width;
+                        height: editor.height;
+                        font-size: root.code-font-size;
+                        text: root.hl.strings;
+                        color: root.c-string;
+                    }
+
+                    HighlightLayer {
+                        x: editor.x;
+                        y: editor.y;
+                        width: editor.width;
+                        height: editor.height;
+                        font-size: root.code-font-size;
+                        text: root.hl.numbers;
+                        color: root.c-number;
+                    }
+
+                    HighlightLayer {
+                        x: editor.x;
+                        y: editor.y;
+                        width: editor.width;
+                        height: editor.height;
+                        font-size: root.code-font-size;
+                        text: root.hl.keywords;
+                        color: root.c-keyword;
+                    }
+
+                    HighlightLayer {
+                        x: editor.x;
+                        y: editor.y;
+                        width: editor.width;
+                        height: editor.height;
+                        font-size: root.code-font-size;
+                        text: root.hl.functions;
+                        color: root.c-function;
+                    }
+
+                    // A line under each problem's token.
+                    for p in root.diag.problems: Rectangle {
+                        x: root.pad + p.col * root.cw;
+                        y: root.pad + (p.line + 1) * root.lh - 2px;
+                        width: p.len * root.cw;
+                        height: 2px;
+                        background: p.unsupported ? Ink.warn : Ink.err;
+                    }
+
+                    // End-of-block markers, drawn only.
+                    for m in root.shape.markers: Text {
+                        x: root.pad + m.col * root.cw;
+                        y: root.pad + m.line * root.lh;
+                        text: m.text;
+                        font-family: CodeFont.family;
+                        font-size: root.code-font-size;
+                        color: Ink.text-faint;
+                        wrap: no-wrap;
+                    }
+                }
+            }
+        }
+
+        // -- Command reference --
+        VerticalLayout {
+            width: 280px;
+            spacing: 6px;
+
+            search := LineEdit {
+                placeholder-text: "Search commands";
+                font-size: Ink.fs-secondary;
+            }
+
+            Rectangle {
+                vertical-stretch: 1;
+                border-radius: 6px;
+                border-width: 1px;
+                border-color: Ink.border;
+                clip: true;
+
+                ListView {
+                    for cmd in root.commands: Rectangle {
+                        height: 34px;
+                        background: cmd.key == root.selected-key ? Ink.focus.with-alpha(0.18) : (cmd-ta.has-hover ? Ink.raised : transparent);
+                        VerticalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            alignment: center;
+                            Text {
+                                text: cmd.name;
+                                font-size: Ink.fs-secondary;
+                                color: Ink.text;
+                                overflow: elide;
+                            }
+
+                            Text {
+                                text: cmd.key;
+                                font-size: Ink.fs-caption;
+                                font-family: CodeFont.family;
+                                color: Ink.text-mute;
+                                overflow: elide;
+                            }
+                        }
+
+                        cmd-ta := TouchArea {
+                            clicked => {
+                                root.selected-key = cmd.key;
+                                root.selected-doc = cmd.doc;
+                            }
+                            double-clicked => {
+                                root.insert-command(cmd.key);
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 180px;
+                border-radius: 6px;
+                background: Ink.raised;
+                clip: true;
+                Flickable {
+                    content-height: max(self.height, doc-text.preferred-height + 16px);
+                    doc-text := Text {
+                        x: 8px;
+                        y: 8px;
+                        width: parent.width - 16px;
+                        text: root.selected-key == "" ? "Select a command to see its parameters. Double-click or Insert adds it at the cursor." : root.selected-doc;
+                        font-size: Ink.fs-caption;
+                        color: Ink.text-dim;
+                        wrap: word-wrap;
+                        vertical-alignment: top;
+                    }
+                }
+            }
+
+            InkButton {
+                text: "Insert at cursor";
+                enabled: root.selected-key != "";
+                disabled-reason: "Pick an entry first";
+                clicked => {
+                    root.insert-command(root.selected-key);
+                }
+            }
+        }
+    }
+
+    // -- Check: the first problem (or the one under the mouse); a click
+    // goes there. --
+    status := Rectangle {
+        height: 20px;
+        HorizontalLayout {
+            spacing: 6px;
+            // Drawn: ✕ is not in the UI font (see ink/glyph.slint).
+            Rectangle {
+                min-width: 12px;
+                max-width: 12px;
+                Image {
+                    width: 12px;
+                    height: 12px;
+                    source: root.diag.ok ? InkIcons.check : InkIcons.close;
+                    colorize: root.diag.ok ? Ink.ok : Ink.err;
+                }
+            }
+
+            Text {
+                text: root.hovered-problem != "" ? root.hovered-problem : root.diag.ok ? "No problems" : root.diag.status;
+                font-size: Ink.fs-secondary;
+                color: root.diag.ok ? Ink.text-dim : Ink.err;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+        }
+
+        TouchArea {
+            enabled: !root.diag.ok;
+            mouse-cursor: root.diag.ok ? default : pointer;
+            clicked => {
+                root.select-range(root.diag.problems[0].start, root.diag.problems[0].end);
+            }
+        }
+    }
+
+    // -- Footer --
+    InkDialogFooter {
+        InkButton {
+            text: "Cancel";
+            clicked => {
+                CodeEditorState.cancel();
+            }
+        }
+
+        InkButton {
+            kind: InkButtonKind.primary;
+            text: "Apply";
+            clicked => {
+                CodeEditorState.apply(editor.text);
+            }
+        }
+    }
+}

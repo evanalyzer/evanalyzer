@@ -30,6 +30,7 @@ pub mod ai_learning_controller;
 pub(crate) mod ai_learning_features;
 pub mod annotations_controller;
 pub mod classification_controller;
+pub mod code_editor_controller;
 pub(crate) mod column_picker;
 pub mod command_palette_controller;
 pub mod connection_controller;
@@ -52,7 +53,6 @@ pub mod results_list_controller;
 pub mod results_overlay;
 pub mod results_state_controller;
 pub(crate) mod ruler;
-pub mod script_editor_controller;
 pub mod start_page_controller;
 pub(crate) mod step_model_patch;
 pub mod template_controller;
@@ -92,7 +92,7 @@ pub struct Editor {
     undo_redo_controller: Arc<UndoRedoController>,
     results_state_controller: Arc<ResultsStateController>,
     connection_controller: Arc<connection_controller::ConnectionController>,
-    script_editor_controller: script_editor_controller::ScriptEditorController,
+    code_editor_controller: code_editor_controller::CodeEditorController,
     command_palette_controller: command_palette_controller::CommandPaletteController,
     start_page_controller: Arc<start_page_controller::StartPageController>,
     exports_controller: Arc<exports_controller::ExportsController>,
@@ -260,8 +260,7 @@ impl Editor {
             project_controller.clone(),
         ));
 
-        let script_editor_controller =
-            script_editor_controller::ScriptEditorController::new(ui.clone());
+        let code_editor_controller = code_editor_controller::CodeEditorController::new(ui.clone());
         let command_palette_controller =
             command_palette_controller::CommandPaletteController::new(ui.clone());
 
@@ -286,7 +285,7 @@ impl Editor {
             exports_controller,
             trusted_scripts_controller,
             connection_controller,
-            script_editor_controller,
+            code_editor_controller,
             command_palette_controller,
             image_list_controller,
             project_controller,
@@ -332,7 +331,7 @@ impl Editor {
         self.undo_redo_controller.attach_callbacks();
         self.results_state_controller.attach_callbacks();
         self.connection_controller.attach_callbacks();
-        self.script_editor_controller.attach_callbacks();
+        self.code_editor_controller.attach_callbacks();
         self.command_palette_controller.attach_callbacks();
 
         self.viewport_worker.start_worker();

@@ -89,8 +89,8 @@ pub use crate::pipeline::step_roles::{RoleTracker, run_commands, step_roles, tra
 // Job execution
 pub use crate::algos::rgb_to_hsv;
 pub use crate::algos::{
-    ParamDecl, ParamKind, ScriptValue, apply_command_param, command_parameters,
-    declared_script_params, script_keyword_name, script_syntax_error,
+    ParamDecl, ParamKind, ScriptProblem, ScriptValue, apply_command_param, command_parameters,
+    declared_script_params, script_keyword_name, script_problems,
 };
 pub use crate::job::algos_from_config::{into_algorithm, into_pipeline_step};
 

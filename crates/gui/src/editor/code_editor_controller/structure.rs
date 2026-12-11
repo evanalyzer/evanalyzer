@@ -1,0 +1,325 @@
+//! # structure
+//!
+//! What the code editor draws to show a script's blocks (R9): one indent
+//! guide per level, the guide of the cursor's block highlighted, and a faint
+//! end-of-block marker (`╰ for lane in lanes`) after each block: on the
+//! blank line after it at the header's indentation, or - with no blank line
+//! there - behind the block's last line. Only drawn, never part of the text.
+//!
+//! **Author:** Joachim Danmayr
+//! **Date:** 2026-12-11
+//!
+//! ## License
+//! Copyright 2026 Joachim Danmayr.
+//! Licensed under the **PolyForm Noncommercial License 1.0.0**.
+
+use super::INDENT_WIDTH;
+use super::lexer::{TokenKind, string_continuation_lines, tokenize};
+use crate::{CodeGuide, CodeMarker, CodeStructure};
+use slint::{ModelRc, VecModel};
+
+/// Longest header text in a marker, in characters.
+const MARKER_MAX_CHARS: usize = 40;
+
+/// A vertical guide: lines `first..=last` (0-based) at column `col`.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Guide {
+    pub first: usize,
+    pub last: usize,
+    pub col: usize,
+    pub active: bool,
+}
+
+/// End-of-block marker drawn on `line` from column `col`.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Marker {
+    pub line: usize,
+    pub col: usize,
+    pub text: String,
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct Structure {
+    pub guides: Vec<Guide>,
+    pub markers: Vec<Marker>,
+    /// 0-based line of the cursor.
+    pub cursor_line: usize,
+    /// Number of lines of the text.
+    pub lines: usize,
+}
+
+impl From<Structure> for CodeStructure {
+    fn from(s: Structure) -> Self {
+        let guides: Vec<CodeGuide> = s
+            .guides
+            .into_iter()
+            .map(|g| CodeGuide {
+                line: g.first as i32,
+                lines: (g.last + 1 - g.first) as i32,
+                col: g.col as i32,
+                active: g.active,
+            })
+            .collect();
+        let markers: Vec<CodeMarker> = s
+            .markers
+            .into_iter()
+            .map(|m| CodeMarker {
+                line: m.line as i32,
+                col: m.col as i32,
+                text: m.text.into(),
+            })
+            .collect();
+        Self {
+            guides: ModelRc::new(VecModel::from(guides)),
+            markers: ModelRc::new(VecModel::from(markers)),
+            cursor_line: s.cursor_line as i32,
+            lines: s.lines as i32,
+        }
+    }
+}
+
+/// Per line: the code of it (without a trailing comment and blanks) when it
+/// is code, `None` for blank lines, comment-only lines and lines inside a
+/// multi-line string.
+fn code_lines(src: &str) -> Vec<Option<&str>> {
+    let tokens = tokenize(src);
+    let inside = string_continuation_lines(src, &tokens);
+    let mut comments = tokens
+        .iter()
+        .filter(|t| t.kind == TokenKind::Comment)
+        .peekable();
+    let mut out = Vec::new();
+    let mut start = 0;
+    for (n, line) in src.split('\n').enumerate() {
+        let end = start + line.len();
+        let mut code = line;
+        while let Some(c) = comments.next_if(|c| c.start < end) {
+            if c.start >= start {
+                code = &src[start..c.start];
+            }
+        }
+        let code = code.trim_end();
+        out.push((!inside[n] && !code.trim().is_empty()).then_some(code));
+        start = end + 1;
+    }
+    out
+}
+
+/// The guides, markers and cursor line of `src` with the cursor at byte
+/// `cursor`.
+pub(super) fn structure(src: &str, cursor: usize) -> Structure {
+    let lines = code_lines(src);
+    let indent = |code: &str| -> usize {
+        code.chars()
+            .take_while(|c| *c == ' ' || *c == '\t')
+            .map(|c| if c == '\t' { INDENT_WIDTH } else { 1 })
+            .sum::<usize>()
+            / INDENT_WIDTH
+    };
+    // Levels of the code lines; a line that isn't code takes the smaller of
+    // its neighbours', so guides run through blank lines inside a block but
+    // not past its end.
+    let code_level: Vec<Option<usize>> = lines.iter().map(|l| l.map(indent)).collect();
+    let mut level = vec![0; lines.len()];
+    let mut next = 0;
+    for n in (0..lines.len()).rev() {
+        if let Some(l) = code_level[n] {
+            next = l;
+        }
+        level[n] = code_level[n].unwrap_or(next);
+    }
+    let mut prev = 0;
+    for n in 0..lines.len() {
+        match code_level[n] {
+            Some(l) => prev = l,
+            None => level[n] = level[n].min(prev),
+        }
+    }
+
+    // Open guides: the first line of each level's current run.
+    let mut open: Vec<usize> = Vec::new();
+    let mut guides = Vec::new();
+    let close = |open: &mut Vec<usize>, to: usize, last: usize, guides: &mut Vec<Guide>| {
+        while open.len() > to {
+            let first = open.pop().unwrap_or(0);
+            guides.push(Guide {
+                first,
+                last,
+                col: open.len() * INDENT_WIDTH,
+                active: false,
+            });
+        }
+    };
+    for (n, &l) in level.iter().enumerate() {
+        close(&mut open, l, n.saturating_sub(1), &mut guides);
+        while open.len() < l {
+            open.push(n);
+        }
+    }
+    close(&mut open, 0, lines.len().saturating_sub(1), &mut guides);
+
+    let cursor_line = src[..cursor.min(src.len())].matches('\n').count();
+    // The cursor's block: on a header (`for ...:`) the block it opens.
+    let cursor_level = level.get(cursor_line).copied().unwrap_or(0);
+    let header = lines
+        .get(cursor_line)
+        .copied()
+        .flatten()
+        .is_some_and(|c| c.ends_with(':'));
+    let (want_col, want_line) = if header {
+        (cursor_level * INDENT_WIDTH, cursor_line + 1)
+    } else {
+        (cursor_level.saturating_sub(1) * INDENT_WIDTH, cursor_line)
+    };
+    if header || cursor_level > 0 {
+        for g in &mut guides {
+            if g.col == want_col && g.first <= want_line && want_line <= g.last {
+                g.active = true;
+            }
+        }
+    }
+
+    let text_lines: Vec<&str> = src.split('\n').collect();
+    let mut markers: Vec<Marker> = Vec::new();
+    // Inner guides come first, so an outer block ending on the same line
+    // replaces the inner one's marker.
+    for g in &guides {
+        let Some(head) = g.first.checked_sub(1).and_then(|h| lines[h]) else {
+            continue;
+        };
+        let Some(last) = lines[..=g.last].iter().rposition(Option::is_some) else {
+            continue;
+        };
+        if !head.ends_with(':') {
+            continue;
+        }
+        let head_col = head.chars().take_while(|c| *c == ' ').count();
+        let head = head.trim().trim_end_matches(':').trim_end();
+        let mut text: String = head.chars().take(MARKER_MAX_CHARS).collect();
+        if head.chars().count() > MARKER_MAX_CHARS {
+            text.push('…');
+        }
+        let blank_after = text_lines
+            .get(last + 1)
+            .is_some_and(|l| l.trim().is_empty() && last + 2 < text_lines.len());
+        let (line, col) = if blank_after {
+            (last + 1, head_col)
+        } else {
+            (last, text_lines[last].chars().count() + 2)
+        };
+        markers.retain(|m| m.line != line);
+        markers.push(Marker {
+            line,
+            col,
+            text: format!("╰ {text}"),
+        });
+    }
+
+    Structure {
+        guides,
+        markers,
+        cursor_line,
+        lines: text_lines.len(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn guide(first: usize, last: usize, col: usize, active: bool) -> Guide {
+        Guide {
+            first,
+            last,
+            col,
+            active,
+        }
+    }
+
+    const SRC: &str = "\
+for a in b:
+    x = 1  # c
+
+    if x:
+        y = 2
+        z = 3
+    w = 4
+done = 1
+";
+
+    #[test]
+    fn guides_follow_the_blocks_and_run_through_blank_lines() {
+        let s = structure(SRC, 0);
+        assert_eq!(
+            s.guides,
+            [guide(4, 5, 4, false), guide(1, 6, 0, true)],
+            "{:?}",
+            s.guides
+        );
+    }
+
+    #[test]
+    fn the_cursors_block_is_highlighted() {
+        // In `y = 2`: the inner block.
+        let y = SRC.find("y = 2").unwrap();
+        let s = structure(SRC, y);
+        assert_eq!(s.cursor_line, 4);
+        assert!(s.guides[0].active && !s.guides[1].active);
+        // On the `if x:` header: the block it opens.
+        let s = structure(SRC, SRC.find("if x").unwrap());
+        assert!(s.guides[0].active && !s.guides[1].active);
+        // At the top level: none.
+        let s = structure(SRC, SRC.find("done").unwrap());
+        assert!(s.guides.iter().all(|g| !g.active));
+    }
+
+    fn marker(line: usize, col: usize, text: &str) -> Marker {
+        Marker {
+            line,
+            col,
+            text: text.into(),
+        }
+    }
+
+    #[test]
+    fn a_block_gets_an_end_marker_behind_its_last_line() {
+        let s = structure(SRC, 0);
+        assert_eq!(
+            s.markers,
+            [marker(5, 15, "╰ if x"), marker(6, 11, "╰ for a in b")]
+        );
+    }
+
+    #[test]
+    fn the_end_marker_takes_a_blank_line_after_the_block() {
+        let src = "x = 1\n    \nfor a in b:\n    if a:\n        c\n\nd\n";
+        let s = structure(src, 0);
+        assert_eq!(s.markers, [marker(5, 0, "╰ for a in b")]);
+        // The blank line at the end of the text is no room for it.
+        let s = structure("if a:\n    b\n", 0);
+        assert_eq!(s.markers, [marker(1, 7, "╰ if a")]);
+    }
+
+    #[test]
+    fn comments_and_strings_make_no_guides() {
+        let src = "if a:\n    b\n# c\ns = '''\n    x\n'''\n";
+        let s = structure(src, src.len());
+        assert_eq!(s.guides, [guide(1, 1, 0, false)]);
+    }
+
+    #[test]
+    fn the_outer_marker_wins_when_blocks_end_together() {
+        let src = "for a in b:\n    if c:\n        d\nh\n";
+        let s = structure(src, 0);
+        assert_eq!(s.markers, [marker(2, 11, "╰ for a in b")]);
+    }
+
+    #[test]
+    fn a_long_header_is_shortened() {
+        let head = format!("if {}:", "x".repeat(60));
+        let src = format!("{head}\n    a\n");
+        let s = structure(&src, 0);
+        assert!(s.markers[0].text.ends_with('…'), "{}", s.markers[0].text);
+        assert_eq!(s.markers[0].text.chars().count(), 2 + MARKER_MAX_CHARS + 1);
+    }
+}

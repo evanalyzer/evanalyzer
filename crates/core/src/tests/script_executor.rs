@@ -262,10 +262,46 @@ fn script_sees_the_tile_size() {
 fn syntax_error_reports_the_line() {
     let err = run("a = 1\nb = = 2\n").unwrap_err().to_string();
     assert!(err.contains("line 2"), "{err}");
-    let (line, message) = script_syntax_error("a = 1\nb = = 2\n").unwrap();
-    assert_eq!(line, Some(2));
-    assert!(!message.is_empty());
-    assert_eq!(script_syntax_error("a = 1\n"), None);
+    let found = script_problems("a = 1\nb = = 2\n");
+    assert_eq!(found[0].line, 2);
+    assert!(!found[0].message.is_empty());
+    assert!(script_problems("a = 1\n").is_empty());
+}
+
+#[test]
+fn the_editor_gets_every_problem_with_its_place() {
+    assert!(script_problems("import evanalyzer as eva\nimg = eva.image()\n").is_empty());
+    // Names first: the params and commands are checked once they resolve.
+    let src = "a = nope\nb = nada\n";
+    let found = script_problems(src);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert_eq!(
+        (found[0].line, &src[found[0].start..found[0].end]),
+        (1, "nope")
+    );
+    assert_eq!(
+        (found[1].line, &src[found[1].start..found[1].end]),
+        (2, "nada")
+    );
+    let src = "import evanalyzer as eva\nn = eva.param(1 + 1)\nimg = eva.gaussian_blur(kernel_size='big')\n";
+    let found = script_problems(src);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert_eq!(found[0].line, 2);
+    assert!(
+        found[0].message.contains("plain value"),
+        "{}",
+        found[0].message
+    );
+    assert_eq!(found[1].line, 3);
+    assert!(
+        found[1].message.contains("kernel_size"),
+        "{}",
+        found[1].message
+    );
+    assert!(&src[found[1].start..found[1].end].contains("kernel_size"));
+    assert!(found.iter().all(|p| !p.unsupported));
+    let found = script_problems("async def f():\n    pass\n");
+    assert!(found.iter().any(|p| p.unsupported), "{found:?}");
 }
 
 #[test]
@@ -385,7 +421,8 @@ fn bad_command_fails_before_the_script_runs() {
 
 #[test]
 fn whole_image_commands_name_the_reason() {
-    let (line, err) = script_syntax_error("import evanalyzer as eva\n\neva.voronoi()").unwrap();
+    let first = script_problems("import evanalyzer as eva\n\neva.voronoi()").remove(0);
+    let (line, err) = (Some(first.line), first.message);
     assert_eq!(line, Some(3));
     assert!(err.contains("per tile"), "{err}");
 }

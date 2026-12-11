@@ -1,0 +1,180 @@
+// Copyright 2026 Joachim Danmayr.
+// Licensed under the PolyForm Noncommercial License 1.0.0.
+
+// api/code_editor.slint — the Rust interface of editor/code_editor_panel.slint: the state Rust
+// sets, the callbacks it answers (src/editor/code_editor_controller.rs).
+
+import { DialogType, GlobalAppState } from "state.slint";
+
+// What a script is for: decides the check and the command table.
+export enum CodeEditorUse {
+    // A Script step's Python.
+    pipeline-script,
+}
+
+// The editing keys Rust handles (see `CodeEditorState.edit`).
+export enum CodeAction {
+    // Tab: to the next tab stop; with a selection the lines one level deeper.
+    indent,
+    // Shift+Tab: the line or the selected lines one level back.
+    outdent,
+    // Backspace in the indentation: one level back.
+    backspace,
+    // Enter: keeps the indentation, deeper after `:`, back after `return`.
+    newline,
+    // `)` `]` `}` on a blank line: dedent first.
+    close-paren,
+    close-bracket,
+    close-brace,
+    // Ctrl+/: comment the lines out or in.
+    toggle-comment,
+    // After an edit: pasted tabs become blanks.
+    detab,
+}
+
+export struct CodeHighlight {
+    keywords: string,
+    functions: string,
+    strings: string,
+    numbers: string,
+    comments: string,
+    line-numbers: string,
+}
+
+// Text plus the selection (UTF-8 byte offsets) after an edit; `changed`
+// false: nothing to do, the key goes to the TextInput.
+export struct CodeEdit {
+    text: string,
+    anchor: int,
+    cursor: int,
+    changed: bool,
+}
+
+// One problem of the live check: bytes `start..end`; drawn at 0-based
+// `line`, column `col`, `len` characters long.
+export struct CodeProblem {
+    start: int,
+    end: int,
+    line: int,
+    col: int,
+    len: int,
+    message: string,
+    // Valid Python the app doesn't run.
+    unsupported: bool,
+}
+
+export struct CodeCheck {
+    ok: bool,
+    problems: [CodeProblem],
+    // The first problem and how many more ("" when ok).
+    status: string,
+}
+
+// An indent guide: `lines` lines from 0-based `line` at column `col`.
+export struct CodeGuide {
+    line: int,
+    lines: int,
+    col: int,
+    // The cursor's block.
+    active: bool,
+}
+
+// End-of-block marker ("╰ for lane in lanes"), drawn only.
+export struct CodeMarker {
+    line: int,
+    col: int,
+    text: string,
+}
+
+export struct CodeStructure {
+    guides: [CodeGuide],
+    markers: [CodeMarker],
+    cursor-line: int,
+    // Number of lines of the text.
+    lines: int,
+}
+
+// A found match: bytes `start..end`, drawn at `line` / `col`, `len` characters.
+export struct CodeRange {
+    start: int,
+    end: int,
+    line: int,
+    col: int,
+    len: int,
+}
+
+// A command a script can call, for the command table.
+export struct CodeCommandDoc {
+    key: string,
+    name: string,
+    // Summary plus one line per parameter.
+    doc: string,
+}
+
+// Font of the code editor and the step's script preview (monospace).
+export global CodeFont {
+    out property <string> family: "DejaVu Sans Mono";
+}
+
+export global CodeEditorState {
+    in-out property <string> title: "Script";
+    in-out property <CodeEditorUse> use: CodeEditorUse.pipeline-script;
+    // The script the dialog opens with.
+    in-out property <string> source;
+
+    // A row opens the editor with a fresh token (`token-counter + 1`); on
+    // Apply the text goes to `result-text` and `result-token` is set to that
+    // token, so only the row that asked applies it (like `browse-file`).
+    in-out property <int> token-counter: 0;
+    in-out property <int> request-token: -1;
+    in-out property <int> result-token: -1;
+    in-out property <string> result-text;
+
+    pure callback highlight(string) -> CodeHighlight;
+    pure callback check(string, CodeEditorUse) -> CodeCheck;
+    // Indent guides and markers for the text with the cursor at the offset.
+    pure callback structure(string, int) -> CodeStructure;
+    pure callback format(string) -> string;
+    // An editing key on text, anchor, cursor.
+    pure callback edit(string, int, int, CodeAction) -> CodeEdit;
+    // Every match of the query in the text (case-sensitive or not).
+    pure callback find(string, string, bool) -> [CodeRange];
+    // Selects the next (or previous) match from the selection anchor..cursor.
+    pure callback find-step(string, string, bool, int, int, bool) -> CodeEdit;
+    // Selects the problem after the cursor (F8).
+    pure callback next-problem(string, CodeEditorUse, int) -> CodeEdit;
+    // Undo history: the text changed (typed: by the user in the TextInput).
+    callback track(string, int, bool);
+    callback undo() -> CodeEdit;
+    callback redo() -> CodeEdit;
+    callback reset-history(string);
+    // Commands matching the search text (name or key).
+    pure callback filter-commands(string) -> [CodeCommandDoc];
+    // Inserts `eva.key(...)` with the defaults at the cursor.
+    pure callback insert-command(string, int, string) -> CodeEdit;
+
+    public function open(title: string, text: string, token: int, use: CodeEditorUse) {
+        self.title = title;
+        self.use = use;
+        self.source = text;
+        self.request-token = token;
+        self.reset-history(text);
+        GlobalAppState.active_dialog = DialogType.code-editor;
+    }
+
+    public function apply(text: string) {
+        self.result-text = text;
+        self.result-token = self.request-token;
+        self.close();
+    }
+
+    public function cancel() {
+        self.close();
+    }
+
+    function close() {
+        // Nothing kept while the editor is closed.
+        self.reset-history("");
+        GlobalAppState.active_dialog = DialogType.none;
+    }
+}
