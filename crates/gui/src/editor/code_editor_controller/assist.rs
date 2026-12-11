@@ -14,6 +14,7 @@
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
 use super::check::Problem;
+use super::editing::string_closed;
 use super::lexer::{Token, TokenKind, tokenize};
 use evanalyzer_app::modules::{BUILTIN_DOCS, SCRIPT_IMAGE_MEMBERS, ScriptFunctionDoc};
 
@@ -477,21 +478,12 @@ impl<'a> Scope<'a> {
 /// Inside a string or a comment at `cursor`: no completion there.
 fn in_literal(src: &str, cursor: usize) -> bool {
     tokenize(src).iter().any(|t| match t.kind {
-        TokenKind::String => t.start < cursor && (cursor < t.end || !closed(&src[t.start..t.end])),
+        TokenKind::String => {
+            t.start < cursor && (cursor < t.end || !string_closed(&src[t.start..t.end]))
+        }
         TokenKind::Comment => t.start < cursor && cursor <= t.end,
         _ => false,
     })
-}
-
-/// A string token ends with its closing quote.
-fn closed(s: &str) -> bool {
-    let body = s.trim_start_matches(|c: char| c.is_ascii_alphabetic());
-    let q = if body.starts_with("\"\"\"") || body.starts_with("'''") {
-        &body[..3]
-    } else {
-        &body[..1.min(body.len())]
-    };
-    body.len() >= 2 * q.len() && body.ends_with(q)
 }
 
 fn is_word_char(c: char) -> bool {
@@ -693,7 +685,7 @@ pub(super) fn complete(
             },
         ));
     }
-    scored.sort_by(|a, b| (a.0, a.1, a.2.to_lowercase()).cmp(&(b.0, b.1, b.2.to_lowercase())));
+    scored.sort_by_key(|a| (a.0, a.1, a.2.to_lowercase()));
     scored
         .into_iter()
         .take(MAX_ITEMS)

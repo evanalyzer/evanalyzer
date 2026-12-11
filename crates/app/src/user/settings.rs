@@ -107,6 +107,19 @@ pub struct AppSettings {
     /// software one (the Windows build).
     #[serde(default)]
     pub panel_blur: bool,
+    /// The code editor's settings (this computer's, like the interface
+    /// size).
+    #[serde(default)]
+    pub editor: EditorSettings,
+}
+
+/// The user's settings of the code editor (Script step, exports).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct EditorSettings {
+    /// The code's font size in pixels (Ctrl+wheel in the editor); 0: the
+    /// interface's body size.
+    pub font_size: u16,
 }
 
 /// The GUI's size in percent: one of [`InterfaceSize::PRESETS`]. A value
@@ -554,6 +567,19 @@ mod tests {
         );
         let limits = PerformanceSettings::default().with_overrides(None, Some(1024));
         assert_eq!((limits.max_threads, limits.max_ram_mb), (None, Some(1024)));
+    }
+
+    /// The editor's settings are saved under `editor`; settings from
+    /// before load with the defaults.
+    #[test]
+    fn editor_settings_are_saved_in_their_own_section() {
+        let mut settings: AppSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(settings.editor, EditorSettings::default());
+        settings.editor.font_size = 15;
+        let json = serde_json::to_value(&settings).unwrap();
+        assert_eq!(json["editor"]["fontSize"], 15);
+        let back: AppSettings = serde_json::from_value(json).unwrap();
+        assert_eq!(back.editor.font_size, 15);
     }
 
     /// Settings saved before there were limits load without them.

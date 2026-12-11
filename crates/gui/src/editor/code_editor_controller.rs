@@ -33,7 +33,7 @@ mod templates;
 use crate::file_browser::FileRequest;
 use crate::{
     AppWindow, CodeAction, CodeCompletion, CodeDoc, CodeEdit, CodeEditorState, CodeRange,
-    CodeSignature, UiState,
+    CodeReplaced, CodeSignature, UiState,
 };
 use editing::Edit;
 use evanalyzer_app::modules::ScriptFunctionDoc;
@@ -79,21 +79,55 @@ impl CodeEditorController {
             )
         });
 
-        state.on_find(|text, query, case_sensitive| {
-            let found: Vec<CodeRange> = find::find_all(&text, &query, case_sensitive)
+        state.on_find(|text, query, case_sensitive, regex| {
+            let q = query_of(&query, case_sensitive, regex);
+            let found: Vec<CodeRange> = find::find_all(&text, &q)
                 .iter()
                 .map(CodeRange::from)
                 .collect();
             ModelRc::new(VecModel::from(found))
         });
-        state.on_find_step(|text, query, case_sensitive, anchor, cursor, backwards| {
-            let (anchor, cursor) = (to_offset(&text, anchor), to_offset(&text, cursor));
-            let matches = find::find_all(&text, &query, case_sensitive);
-            match find::step(&matches, anchor.min(cursor), anchor.max(cursor), backwards) {
-                Some(i) => select(&text, matches[i].start, matches[i].end),
-                None => unchanged(&text, anchor, cursor),
+        state.on_find_error(|query, regex| {
+            find::pattern_error(&query_of(&query, true, regex))
+                .unwrap_or_default()
+                .into()
+        });
+        state.on_find_step(
+            |text, query, case_sensitive, regex, anchor, cursor, backwards| {
+                let (anchor, cursor) = (to_offset(&text, anchor), to_offset(&text, cursor));
+                let matches = find::find_all(&text, &query_of(&query, case_sensitive, regex));
+                match find::step(&matches, anchor.min(cursor), anchor.max(cursor), backwards) {
+                    Some(i) => select(&text, matches[i].start, matches[i].end),
+                    None => unchanged(&text, anchor, cursor),
+                }
+            },
+        );
+        state.on_replace(
+            |text, query, case_sensitive, regex, replacement, anchor, cursor| {
+                let (anchor, cursor) = (to_offset(&text, anchor), to_offset(&text, cursor));
+                let q = query_of(&query, case_sensitive, regex);
+                let (from, to) = (anchor.min(cursor), anchor.max(cursor));
+                match find::replace_one(&text, &q, &replacement, from, to) {
+                    Some(e) => changed(e),
+                    None => unchanged(&text, anchor, cursor),
+                }
+            },
+        );
+        state.on_replace_all(|text, query, case_sensitive, regex, replacement, cursor| {
+            let cursor = to_offset(&text, cursor);
+            let q = query_of(&query, case_sensitive, regex);
+            match find::replace_all(&text, &q, &replacement, cursor) {
+                Some((e, count)) => CodeReplaced {
+                    edit: changed(e),
+                    count: count as i32,
+                },
+                None => CodeReplaced {
+                    edit: unchanged(&text, cursor, cursor),
+                    count: 0,
+                },
             }
         });
+        state.on_go_to_line(|text, line| editing::go_to_line(&text, line.max(0) as usize) as i32);
         state.on_next_problem(|text, use_, cursor| {
             let cursor = to_offset(&text, cursor);
             let problems = check::problems(&text, use_);
@@ -204,6 +238,16 @@ impl CodeEditorController {
         });
         state.on_templates(|use_| ModelRc::new(VecModel::from(templates::templates(use_))));
 
+        // The code size is a user setting.
+        if let Some(app_state) = &self.app_state {
+            state.set_font_size(i32::from(app_state.load_app_settings().editor.font_size));
+            let app_state = app_state.clone();
+            state.on_font_size_changed(move |size| {
+                let size = size.clamp(0, i32::from(u16::MAX)) as u16;
+                app_state.update_app_settings(|settings| settings.editor.font_size = size);
+            });
+        }
+
         let ui_weak = self.ui.clone();
         let app_state = self.app_state.clone();
         state.on_save_as(move |text, title| {
@@ -308,11 +352,28 @@ fn edit(text: &str, anchor: usize, cursor: usize, action: CodeAction) -> CodeEdi
         CodeAction::CloseBrace if no_selection => Some(editing::close_bracket(text, cursor, '}')),
         CodeAction::ToggleComment => editing::toggle_comment(text, anchor, cursor),
         CodeAction::Detab => editing::detab(text, cursor),
+        CodeAction::OpenParen => editing::open_pair(text, anchor, cursor, '('),
+        CodeAction::OpenBracket => editing::open_pair(text, anchor, cursor, '['),
+        CodeAction::OpenBrace => editing::open_pair(text, anchor, cursor, '{'),
+        CodeAction::DoubleQuote => editing::open_pair(text, anchor, cursor, '"'),
+        CodeAction::SingleQuote => editing::open_pair(text, anchor, cursor, '\''),
+        CodeAction::MoveUp => editing::move_lines(text, anchor, cursor, true),
+        CodeAction::MoveDown => editing::move_lines(text, anchor, cursor, false),
+        CodeAction::DuplicateLines => Some(editing::duplicate_lines(text, anchor, cursor)),
+        CodeAction::DeleteLines => Some(editing::delete_lines(text, anchor, cursor)),
         _ => None,
     };
     match done {
         Some(e) => changed(e),
         None => unchanged(text, anchor, cursor),
+    }
+}
+
+fn query_of(text: &str, case_sensitive: bool, regex: bool) -> find::Query<'_> {
+    find::Query {
+        text,
+        case_sensitive,
+        regex,
     }
 }
 
@@ -446,19 +507,44 @@ mod tests {
     fn find_lists_matches_and_steps_through_them() {
         let ui = attached_state();
         let state = ui.global::<CodeEditorState>();
-        let found = state.invoke_find("ab Ab ab".into(), "ab".into(), false);
+        let found = state.invoke_find("ab Ab ab".into(), "ab".into(), false, false);
         assert_eq!(found.row_count(), 3);
         assert_eq!(
             state
-                .invoke_find("ab Ab ab".into(), "ab".into(), true)
+                .invoke_find("ab Ab ab".into(), "ab".into(), true, false)
                 .row_count(),
             2
         );
 
-        let e = state.invoke_find_step("ab Ab ab".into(), "ab".into(), true, 0, 2, false);
+        let e = state.invoke_find_step("ab Ab ab".into(), "ab".into(), true, false, 0, 2, false);
         assert_eq!((e.anchor, e.cursor, e.changed), (6, 8, true));
-        let e = state.invoke_find_step("ab".into(), "zz".into(), true, 1, 1, false);
+        let e = state.invoke_find_step("ab".into(), "zz".into(), true, false, 1, 1, false);
         assert!(!e.changed);
+    }
+
+    #[test]
+    fn replace_go_to_line_and_line_keys_reach_the_editor() {
+        let ui = attached_state();
+        let state = ui.global::<CodeEditorState>();
+        let text = "a1 b2 a3";
+        let r = state.invoke_replace_all(text.into(), r"a(\d)".into(), true, true, "x$1".into(), 0);
+        assert_eq!((r.edit.text.as_str(), r.count), ("x1 b2 x3", 2));
+        let e = state.invoke_replace(text.into(), "a1".into(), true, false, "z".into(), 0, 2);
+        assert_eq!(e.text, "z b2 a3");
+        assert!(!state.invoke_find_error("(a".into(), true).is_empty());
+        assert!(state.invoke_find_error("(a".into(), false).is_empty());
+        assert_eq!(state.invoke_go_to_line("a\n  b".into(), 2), 4);
+
+        let e = state.invoke_edit("a\nb".into(), 2, 2, CodeAction::MoveUp);
+        assert_eq!((e.text.as_str(), e.changed), ("b\na", true));
+        let e = state.invoke_edit("f".into(), 1, 1, CodeAction::OpenParen);
+        assert_eq!((e.text.as_str(), e.cursor), ("f()", 2));
+        // Before a word the bracket is left to the TextInput.
+        assert!(
+            !state
+                .invoke_edit("x".into(), 0, 0, CodeAction::OpenParen)
+                .changed
+        );
     }
 
     #[test]

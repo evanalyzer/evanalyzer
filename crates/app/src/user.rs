@@ -19,7 +19,7 @@ pub mod trust;
 pub use folder::USER_FOLDER_NAME;
 pub use recent::{RecentProject, RecentServer};
 pub use settings::{
-    AppSettings, ColorScheme, InterfaceSize, NavigatorMode, PanelSettings, PerformanceSettings,
-    ResultsSplitSettings, TrailMode, UserInformation, ViewportMemorySettings,
+    AppSettings, ColorScheme, EditorSettings, InterfaceSize, NavigatorMode, PanelSettings,
+    PerformanceSettings, ResultsSplitSettings, TrailMode, UserInformation, ViewportMemorySettings,
 };
 pub use trust::{ScriptTrust, TrustCheck, TrustedFolder, TrustedScript};

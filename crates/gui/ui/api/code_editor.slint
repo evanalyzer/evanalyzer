@@ -30,6 +30,19 @@ export enum CodeAction {
     toggle-comment,
     // After an edit: pasted tabs become blanks.
     detab,
+    // `(` `[` `{` `"` `'`: the pair closes by itself; a selection is
+    // wrapped; a quote steps over the closing one (R32).
+    open-paren,
+    open-bracket,
+    open-brace,
+    double-quote,
+    single-quote,
+    // Alt+↑ / Alt+↓: the lines swap with the one above / below.
+    move-up,
+    move-down,
+    // Ctrl+Shift+D / Ctrl+Shift+K.
+    duplicate-lines,
+    delete-lines,
 }
 
 export struct CodeHighlight {
@@ -86,6 +99,15 @@ export struct CodeMarker {
     text: string,
 }
 
+// A found match: bytes `start..end`, drawn at `line` / `col`, `len` characters.
+export struct CodeRange {
+    start: int,
+    end: int,
+    line: int,
+    col: int,
+    len: int,
+}
+
 export struct CodeStructure {
     guides: [CodeGuide],
     markers: [CodeMarker],
@@ -94,15 +116,14 @@ export struct CodeStructure {
     lines: int,
     // Only blanks: the templates are offered.
     empty: bool,
+    // The bracket at the cursor and its partner (`line`, `col`), or none.
+    brackets: [CodeRange],
 }
 
-// A found match: bytes `start..end`, drawn at `line` / `col`, `len` characters.
-export struct CodeRange {
-    start: int,
-    end: int,
-    line: int,
-    col: int,
-    len: int,
+// After *Replace all*: the text and how many matches were replaced.
+export struct CodeReplaced {
+    edit: CodeEdit,
+    count: int,
 }
 
 // A row of the command table: a section header (`header`, its title in
@@ -176,6 +197,11 @@ export global CodeEditorState {
     in-out property <string> result-text;
     // A short message in the editor's head ("Saved as …"); cleared on open.
     in-out property <string> notice;
+    // The code's font size in pixels (Ctrl+wheel; a user setting); 0: the
+    // interface's body size.
+    in-out property <int> font-size: 0;
+    // The user changed it - for Rust to remember.
+    callback font-size-changed(int);
 
     pure callback highlight(string) -> CodeHighlight;
     pure callback check(string, CodeEditorUse) -> CodeCheck;
@@ -184,10 +210,20 @@ export global CodeEditorState {
     pure callback format(string) -> string;
     // An editing key on text, anchor, cursor.
     pure callback edit(string, int, int, CodeAction) -> CodeEdit;
-    // Every match of the query in the text (case-sensitive or not).
-    pure callback find(string, string, bool) -> [CodeRange];
-    // Selects the next (or previous) match from the selection anchor..cursor.
-    pure callback find-step(string, string, bool, int, int, bool) -> CodeEdit;
+    // Every match of the query in the text (text, query, match case, regex).
+    pure callback find(string, string, bool, bool) -> [CodeRange];
+    // Why the regex is not valid ("" when it is): query, regex.
+    pure callback find-error(string, bool) -> string;
+    // Selects the next (or previous) match from the selection anchor..cursor
+    // (text, query, match case, regex, anchor, cursor, backwards).
+    pure callback find-step(string, string, bool, bool, int, int, bool) -> CodeEdit;
+    // Replaces the selected match and selects the next (text, query, match
+    // case, regex, replacement, anchor, cursor).
+    pure callback replace(string, string, bool, bool, string, int, int) -> CodeEdit;
+    // Replaces every match (text, query, match case, regex, replacement, cursor).
+    pure callback replace-all(string, string, bool, bool, string, int) -> CodeReplaced;
+    // Ctrl+G: the offset where a 1-based line starts (its first non-blank).
+    pure callback go-to-line(string, int) -> int;
     // Selects the problem after the cursor (F8).
     pure callback next-problem(string, CodeEditorUse, int) -> CodeEdit;
     // Undo history: the text changed (typed: by the user in the TextInput).

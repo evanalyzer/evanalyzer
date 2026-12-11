@@ -4,7 +4,8 @@
 //! guide per level, the guide of the cursor's block highlighted, and a faint
 //! end-of-block marker (`╰ for lane in lanes`) after each block: on the
 //! blank line after it at the header's indentation, or - with no blank line
-//! there - behind the block's last line. Only drawn, never part of the text.
+//! there - behind the block's last line. And the bracket at the cursor with
+//! its partner (R32). Only drawn, never part of the text.
 //!
 //! **Author:** Joachim Danmayr
 //! **Date:** 2026-12-11
@@ -15,7 +16,7 @@
 
 use super::INDENT_WIDTH;
 use super::lexer::{TokenKind, string_continuation_lines, tokenize};
-use crate::{CodeGuide, CodeMarker, CodeStructure};
+use crate::{CodeGuide, CodeMarker, CodeRange, CodeStructure};
 use slint::{ModelRc, VecModel};
 
 /// A marker behind a block's last line needs a block of at least this
@@ -52,6 +53,8 @@ pub(super) struct Structure {
     pub lines: usize,
     /// Only blanks: the editor offers the templates.
     pub empty: bool,
+    /// The bracket at the cursor and its partner: (line, column), 0-based.
+    pub brackets: Vec<(usize, usize)>,
 }
 
 impl From<Structure> for CodeStructure {
@@ -81,6 +84,18 @@ impl From<Structure> for CodeStructure {
             cursor_line: s.cursor_line as i32,
             lines: s.lines as i32,
             empty: s.empty,
+            brackets: ModelRc::new(VecModel::from(
+                s.brackets
+                    .into_iter()
+                    .map(|(line, col)| CodeRange {
+                        start: 0,
+                        end: 0,
+                        line: line as i32,
+                        col: col as i32,
+                        len: 1,
+                    })
+                    .collect::<Vec<_>>(),
+            )),
         }
     }
 }
@@ -230,7 +245,62 @@ pub(super) fn structure(src: &str, cursor: usize) -> Structure {
         cursor_line,
         lines: text_lines.len(),
         empty: src.trim().is_empty(),
+        brackets: matching_brackets(src, cursor)
+            .into_iter()
+            .map(|at| {
+                let start = src[..at].rfind('\n').map_or(0, |n| n + 1);
+                (
+                    src[..at].matches('\n').count(),
+                    src[start..at].chars().count(),
+                )
+            })
+            .collect(),
     }
+}
+
+/// The bracket right before the cursor (else the one right after it) and
+/// its partner, as byte offsets; none when the cursor is at no bracket or
+/// it has no partner. Brackets in strings and comments don't count.
+fn matching_brackets(src: &str, cursor: usize) -> Vec<usize> {
+    let brackets: Vec<(usize, u8)> = tokenize(src)
+        .into_iter()
+        .filter(|t| t.kind == TokenKind::Punct && t.end == t.start + 1)
+        .map(|t| (t.start, src.as_bytes()[t.start]))
+        .filter(|(_, b)| b"()[]{}".contains(b))
+        .collect();
+    let Some(i) = brackets
+        .iter()
+        .position(|(at, _)| at + 1 == cursor)
+        .or_else(|| brackets.iter().position(|(at, _)| *at == cursor))
+    else {
+        return Vec::new();
+    };
+    let partner = |b: u8| match b {
+        b'(' => b')',
+        b'[' => b']',
+        b'{' => b'}',
+        b')' => b'(',
+        b']' => b'[',
+        _ => b'{',
+    };
+    let (at, b) = brackets[i];
+    let mut depth = 0usize;
+    let others: Vec<&(usize, u8)> = if b"([{".contains(&b) {
+        brackets[i + 1..].iter().collect()
+    } else {
+        brackets[..i].iter().rev().collect()
+    };
+    for &(other, c) in others {
+        if c == b {
+            depth += 1;
+        } else if c == partner(b) {
+            if depth == 0 {
+                return vec![at, other];
+            }
+            depth -= 1;
+        }
+    }
+    Vec::new()
 }
 
 #[cfg(test)]
@@ -322,6 +392,21 @@ done = 1
         let src = "for a in b:\n    if c:\n        d\n        e\n        f\nh\n";
         let s = structure(src, 0);
         assert_eq!(s.markers, [marker(4, 11, "╰ for a in b")]);
+    }
+
+    #[test]
+    fn the_bracket_at_the_cursor_and_its_partner_are_found() {
+        let src = "f(a[1], (b))\nx = ')'";
+        // Right after `(` of `f(`: its partner at the end.
+        assert_eq!(structure(src, 2).brackets, [(0, 1), (0, 11)]);
+        // Right before `[` (nothing before the cursor is a bracket).
+        assert_eq!(structure(src, 3).brackets, [(0, 3), (0, 5)]);
+        // After a closer: back to its opener, skipping the pair inside.
+        assert_eq!(structure(src, 12).brackets, [(0, 11), (0, 1)]);
+        // In a string, or no bracket: nothing.
+        assert!(structure(src, src.len() - 1).brackets.is_empty());
+        assert!(structure("a + b", 2).brackets.is_empty());
+        assert!(structure("f(a", 2).brackets.is_empty());
     }
 
     #[test]

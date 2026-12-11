@@ -4035,6 +4035,7 @@ dependencies = [
  "log",
  "rayon",
  "rcgen",
+ "regex",
  "ring",
  "rustls",
  "serde",

@@ -15,7 +15,7 @@
 // it, the check and the editing keys come from Rust
 // (src/editor/code_editor_controller.rs).
 import { Places } from "../api/layout.slint";
-import { InkButton, InkButtonKind, InkDialog, InkDialogFooter, InkDialogPlacement, InkIconButton, InkIcons, InkPopupSurface, InkSearchField } from "../ink/ink.slint";
+import { InkButton, InkButtonKind, InkDialog, InkDialogFooter, InkDialogPlacement, InkIconButton, InkIcons, InkPopupSurface, InkSearchField, InkTextField } from "../ink/ink.slint";
 
 import { CodeAction, CodeCheck, CodeCommandDoc, CodeCompletion, CodeEdit, CodeEditorState, CodeFont, CodeHighlight, CodeRange, CodeSignature, CodeStructure, CodeTemplate } from "../api/code_editor.slint";
 
@@ -46,7 +46,8 @@ export component CodeEditorPanel inherits InkDialog {
     property <color> c-number: Ink.dark ? #B5CEA8 : #098658;
     property <color> c-comment: Ink.dark ? #6A9955 : #008000;
     property <color> c-match: Ink.dark ? #E2C08D59 : #F5C04A66;
-    property <length> code-font-size: Ink.fs-body;
+    // Ctrl+wheel changes it (a user setting); Ctrl+0 back to the body size.
+    property <length> code-font-size: CodeEditorState.font-size > 0 ? CodeEditorState.font-size * 1px : Ink.fs-body;
     property <length> pad: 6px;
     property <length> gutter-width: 52px;
     // Distance the cursor keeps from the visible edge while scrolling.
@@ -101,7 +102,35 @@ export component CodeEditorPanel inherits InkDialog {
 
     property <bool> find-open;
     property <bool> find-case;
-    property <[CodeRange]> matches: root.find-open ? CodeEditorState.find(editor.text, find-field.text, root.find-case) : [];
+    // The search text is a regular expression.
+    property <bool> find-regex;
+    // The replace row under the find row (Ctrl+H).
+    property <bool> replace-open;
+    property <[CodeRange]> matches: root.find-open ? CodeEditorState.find(editor.text, find-field.text, root.find-case, root.find-regex) : [];
+    property <string> find-problem: root.find-open && root.find-regex ? CodeEditorState.find-error(find-field.text, true) : "";
+
+    // Go to line (Ctrl+G) and the list of keys (Ctrl+K).
+    property <bool> goto-open;
+    property <bool> keys-open;
+    property <[{keys: string, does: string}]> key-list: [
+        { keys: "Ctrl+Space", does: "Complete the word" },
+        { keys: "Ctrl+Shift+Space", does: "Show the signature again" },
+        { keys: "F1", does: "Help for the name at the cursor" },
+        { keys: "Ctrl+.", does: "Quick fix for the line's problem" },
+        { keys: "F8", does: "Next problem" },
+        { keys: "Tab / Shift+Tab", does: "Indent / outdent" },
+        { keys: "Ctrl+/", does: "Comment lines in or out" },
+        { keys: "Alt+↑ / Alt+↓", does: "Move lines up / down" },
+        { keys: "Ctrl+Shift+D", does: "Duplicate lines" },
+        { keys: "Ctrl+Shift+K", does: "Delete lines" },
+        { keys: "Ctrl+Z / Ctrl+Shift+Z", does: "Undo / redo" },
+        { keys: "Ctrl+F / Ctrl+H", does: "Find / replace" },
+        { keys: "F3 / Shift+F3", does: "Next / previous match" },
+        { keys: "Ctrl+G", does: "Go to line" },
+        { keys: "Ctrl+Shift+F", does: "Format the script" },
+        { keys: "Ctrl+wheel / Ctrl+0", does: "Code size / back to normal" },
+        { keys: "Ctrl+K", does: "This list" },
+    ];
 
     function insert-command(key: string) {
         root.set-edit(CodeEditorState.insert-command(editor.text, editor.cursor-position-byte-offset, key));
@@ -195,6 +224,7 @@ export component CodeEditorPanel inherits InkDialog {
 
     changed cursor => {
         root.note = "";
+        root.keys-open = false;
         if (root.items.length > 0 && (root.cursor < root.items-from || root.cursor > root.items-to)) {
             root.close-items();
         }
@@ -226,9 +256,61 @@ export component CodeEditorPanel inherits InkDialog {
         editor.focus();
     }
 
-    function open-find() {
+    function open-find(replace: bool) {
         root.find-open = true;
-        find-field.focus-input();
+        root.replace-open = replace;
+        root.keys-open = false;
+        if (replace && find-field.text != "") {
+            replace-field.focus-input();
+        } else {
+            find-field.focus-input();
+        }
+    }
+
+    function replace-one() {
+        root.set-edit(CodeEditorState.replace(editor.text, find-field.text, root.find-case, root.find-regex, replace-field.text, editor.anchor-position-byte-offset, editor.cursor-position-byte-offset));
+    }
+
+    function replace-all() {
+        let done = CodeEditorState.replace-all(editor.text, find-field.text, root.find-case, root.find-regex, replace-field.text, editor.cursor-position-byte-offset);
+        root.set-edit(done.edit);
+        root.note = done.count == 0 ? "No matches" : done.count == 1 ? "Replaced 1 match" : "Replaced \{done.count} matches";
+    }
+
+    function open-goto() {
+        root.goto-open = true;
+        root.keys-open = false;
+        goto-field.text = "";
+        goto-field.focus-input();
+    }
+
+    function close-goto() {
+        root.goto-open = false;
+        editor.focus();
+    }
+
+    function go-to(line: string) {
+        if (line.is-float()) {
+            let at = CodeEditorState.go-to-line(editor.text, line.to-float());
+            root.goto-open = false;
+            root.select-range(at, at);
+        }
+    }
+
+    // Ctrl+wheel: the code one pixel bigger or smaller (8 … 32 px).
+    function zoom(step: int) {
+        let size = Math.round(Math.max(8, Math.min(32, root.code-font-size / 1px + step)));
+        if (size != CodeEditorState.font-size) {
+            CodeEditorState.font-size = size;
+            CodeEditorState.font-size-changed(size);
+        }
+    }
+
+    function reset-zoom() {
+        if (CodeEditorState.font-size != 0) {
+            CodeEditorState.font-size = 0;
+            CodeEditorState.font-size-changed(0);
+        }
     }
 
     function close-find() {
@@ -237,7 +319,7 @@ export component CodeEditorPanel inherits InkDialog {
     }
 
     function find-step(backwards: bool) {
-        root.set-edit(CodeEditorState.find-step(editor.text, find-field.text, root.find-case, editor.anchor-position-byte-offset, editor.cursor-position-byte-offset, backwards));
+        root.set-edit(CodeEditorState.find-step(editor.text, find-field.text, root.find-case, root.find-regex, editor.anchor-position-byte-offset, editor.cursor-position-byte-offset, backwards));
     }
 
     function next-problem() {
@@ -271,7 +353,7 @@ export component CodeEditorPanel inherits InkDialog {
     HorizontalLayout {
         spacing: 8px;
         Text {
-            text: CodeEditorState.notice != "" ? CodeEditorState.notice : "Python · Ctrl+Space complete · F1 help · Ctrl+. fix · Ctrl+/ comment · F8 next problem";
+            text: CodeEditorState.notice != "" ? CodeEditorState.notice : "Python · Ctrl+Space complete · F1 help · Ctrl+. fix · F8 next problem · Ctrl+K all keys";
             font-size: Ink.fs-secondary;
             color: CodeEditorState.notice != "" ? Ink.text-dim : Ink.text-mute;
             vertical-alignment: center;
@@ -302,7 +384,7 @@ export component CodeEditorPanel inherits InkDialog {
             icon: InkIcons.search;
             keys: ["Ctrl", "F"];
             clicked => {
-                root.open-find();
+                root.open-find(false);
             }
         }
 
@@ -317,7 +399,7 @@ export component CodeEditorPanel inherits InkDialog {
 
     // -- Find bar --
     Rectangle {
-        height: root.find-open ? Ink.control-h : 0px;
+        height: !root.find-open ? 0px : root.replace-open ? 2 * Ink.control-h + 6px : Ink.control-h;
         visible: root.find-open;
         // Catches what the search field leaves: Esc, F3.
         FocusScope {
@@ -332,6 +414,8 @@ export component CodeEditorPanel inherits InkDialog {
                 }
                 reject
             }
+            VerticalLayout {
+            spacing: 6px;
             HorizontalLayout {
                 spacing: 6px;
                 find-field := InkSearchField {
@@ -342,9 +426,11 @@ export component CodeEditorPanel inherits InkDialog {
                 }
 
                 Text {
-                    text: find-field.text == "" ? "" : root.matches.length == 0 ? "No matches" : root.matches.length == 1 ? "1 match" : "\{root.matches.length} matches";
+                    text: root.find-problem != "" ? root.find-problem : find-field.text == "" ? "" : root.matches.length == 0 ? "No matches" : root.matches.length == 1 ? "1 match" : "\{root.matches.length} matches";
                     font-size: Ink.fs-secondary;
-                    color: find-field.text != "" && root.matches.length == 0 ? Ink.err : Ink.text-mute;
+                    color: root.find-problem != "" || (find-field.text != "" && root.matches.length == 0) ? Ink.err : Ink.text-mute;
+                    overflow: elide;
+                    max-width: 220px;
                     vertical-alignment: center;
                     min-width: 80px;
                 }
@@ -356,6 +442,26 @@ export component CodeEditorPanel inherits InkDialog {
                     kind: root.find-case ? InkButtonKind.primary : InkButtonKind.secondary;
                     clicked => {
                         root.find-case = !root.find-case;
+                    }
+                }
+
+                InkButton {
+                    text: ".*";
+                    small: true;
+                    tip: "Regular expression ($1 in the replacement is its first group)";
+                    kind: root.find-regex ? InkButtonKind.primary : InkButtonKind.secondary;
+                    clicked => {
+                        root.find-regex = !root.find-regex;
+                    }
+                }
+
+                InkButton {
+                    text: "Replace";
+                    small: true;
+                    keys: ["Ctrl", "H"];
+                    kind: root.replace-open ? InkButtonKind.primary : InkButtonKind.secondary;
+                    clicked => {
+                        root.replace-open = !root.replace-open;
                     }
                 }
 
@@ -387,6 +493,41 @@ export component CodeEditorPanel inherits InkDialog {
                         root.close-find();
                     }
                 }
+            }
+
+            Rectangle {
+                visible: root.replace-open;
+                height: root.replace-open ? Ink.control-h : 0px;
+                HorizontalLayout {
+                spacing: 6px;
+                replace-field := InkTextField {
+                    mono: true;
+                    placeholder: "Replace with";
+                    accepted => {
+                        root.replace-one();
+                    }
+                }
+
+                InkButton {
+                    text: "Replace";
+                    small: true;
+                    keys: ["Enter"];
+                    enabled: root.matches.length > 0;
+                    clicked => {
+                        root.replace-one();
+                    }
+                }
+
+                InkButton {
+                    text: "Replace all";
+                    small: true;
+                    enabled: root.matches.length > 0;
+                    clicked => {
+                        root.replace-all();
+                    }
+                }
+            }
+            }
             }
         }
     }
@@ -455,11 +596,21 @@ export component CodeEditorPanel inherits InkDialog {
                     content-width: max(self.width, editor.preferred-width + 2 * root.pad + 40px);
                     content-height: max(self.height, editor.preferred-height + 2 * root.pad + 40px);
 
-                    // Clicking below the last line still focuses the editor.
+                    // Clicking below the last line still focuses the editor;
+                    // Ctrl+wheel over the code changes its size.
                     TouchArea {
                         mouse-cursor: text;
                         clicked => {
                             editor.focus();
+                        }
+                        scroll-event(e) => {
+                            if (e.modifiers.control) {
+                                if (e.delta-y != 0) {
+                                    root.zoom(e.delta-y > 0 ? 1 : -1);
+                                }
+                                return accept;
+                            }
+                            reject
                         }
                     }
 
@@ -479,6 +630,19 @@ export component CodeEditorPanel inherits InkDialog {
                         height: root.lh;
                         border-radius: 2px;
                         background: root.c-match;
+                    }
+
+                    // The bracket at the cursor and its partner.
+                    for b in root.shape.brackets: Rectangle {
+                        visible: editor.has-focus;
+                        x: root.pad + b.col * root.cw;
+                        y: root.pad + b.line * root.lh;
+                        width: root.cw;
+                        height: root.lh;
+                        border-radius: 2px;
+                        border-width: 1px;
+                        border-color: Ink.text-mute;
+                        background: Ink.text.with-alpha(0.06);
                     }
 
                     for g in root.shape.guides: Rectangle {
@@ -551,6 +715,10 @@ export component CodeEditorPanel inherits InkDialog {
                                     return accept;
                                 }
                             }
+                            if (e.text == Key.Escape && root.keys-open) {
+                                root.keys-open = false;
+                                return accept;
+                            }
                             if (e.text == Key.Escape && root.sig.head != "" && root.sig.head != root.sig-dismissed) {
                                 root.sig-dismissed = root.sig.head;
                                 return accept;
@@ -559,7 +727,41 @@ export component CodeEditorPanel inherits InkDialog {
                                 root.show-doc();
                                 return accept;
                             }
+                            if (e.modifiers.alt && !e.modifiers.control) {
+                                if (e.text == Key.UpArrow) {
+                                    root.key(CodeAction.move-up);
+                                    return accept;
+                                }
+                                if (e.text == Key.DownArrow) {
+                                    root.key(CodeAction.move-down);
+                                    return accept;
+                                }
+                            }
                             if (e.modifiers.control && !e.modifiers.alt) {
+                                if (e.text == "k" || e.text == "K") {
+                                    if (e.modifiers.shift) {
+                                        root.key(CodeAction.delete-lines);
+                                    } else {
+                                        root.keys-open = !root.keys-open;
+                                    }
+                                    return accept;
+                                }
+                                if ((e.text == "d" || e.text == "D") && e.modifiers.shift) {
+                                    root.key(CodeAction.duplicate-lines);
+                                    return accept;
+                                }
+                                if (e.text == "h" || e.text == "H") {
+                                    root.open-find(true);
+                                    return accept;
+                                }
+                                if (e.text == "g" || e.text == "G") {
+                                    root.open-goto();
+                                    return accept;
+                                }
+                                if (e.text == "0") {
+                                    root.reset-zoom();
+                                    return accept;
+                                }
                                 if (e.text == " ") {
                                     if (e.modifiers.shift) {
                                         root.sig-dismissed = "";
@@ -588,7 +790,7 @@ export component CodeEditorPanel inherits InkDialog {
                                     if (e.modifiers.shift) {
                                         root.format-script();
                                     } else {
-                                        root.open-find();
+                                        root.open-find(false);
                                     }
                                     return accept;
                                 }
@@ -618,6 +820,21 @@ export component CodeEditorPanel inherits InkDialog {
                             }
                             if (e.text == Key.Return && !e.modifiers.shift) {
                                 return root.key(CodeAction.newline) ? accept : reject;
+                            }
+                            if (e.text == "(") {
+                                return root.key(CodeAction.open-paren) ? accept : reject;
+                            }
+                            if (e.text == "[") {
+                                return root.key(CodeAction.open-bracket) ? accept : reject;
+                            }
+                            if (e.text == "{") {
+                                return root.key(CodeAction.open-brace) ? accept : reject;
+                            }
+                            if (e.text == "\"") {
+                                return root.key(CodeAction.double-quote) ? accept : reject;
+                            }
+                            if (e.text == "'") {
+                                return root.key(CodeAction.single-quote) ? accept : reject;
                             }
                             if (e.text == ")") {
                                 return root.key(CodeAction.close-paren) ? accept : reject;
@@ -701,6 +918,87 @@ export component CodeEditorPanel inherits InkDialog {
                         font-size: root.code-font-size;
                         color: Ink.text-faint;
                         wrap: no-wrap;
+                    }
+                }
+            }
+
+            // Go to line (Ctrl+G).
+            InkPopupSurface {
+                visible: root.goto-open;
+                x: (parent.width - self.width) / 2;
+                y: 12px;
+                width: 260px;
+                height: goto-layout.preferred-height;
+                FocusScope {
+                    key-pressed(e) => {
+                        if (e.text == Key.Escape) {
+                            root.close-goto();
+                            return accept;
+                        }
+                        reject
+                    }
+                    goto-layout := VerticalLayout {
+                        padding: 8px;
+                        spacing: 4px;
+                        goto-field := InkTextField {
+                            mono: true;
+                            placeholder: "Go to line (1 - \{root.shape.lines})";
+                            accepted(text) => {
+                                root.go-to(text);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Every key of the editor (Ctrl+K).
+            if root.keys-open: InkPopupSurface {
+                x: parent.width - self.width - 12px;
+                y: 12px;
+                width: min(parent.width - 24px, 360px);
+                height: min(parent.height - 24px, keys-layout.preferred-height);
+                keys-layout := VerticalLayout {
+                    padding: 10px;
+                    spacing: 3px;
+                    HorizontalLayout {
+                        Text {
+                            text: "Keys of the code editor";
+                            font-size: Ink.fs-body;
+                            font-weight: 600;
+                            color: Ink.text;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                        }
+
+                        InkIconButton {
+                            icon: InkIcons.close;
+                            label: "Close";
+                            keys: ["Esc"];
+                            size: 22px;
+                            clicked => {
+                                root.keys-open = false;
+                                editor.focus();
+                            }
+                        }
+                    }
+
+                    for k in root.key-list: HorizontalLayout {
+                        spacing: 12px;
+                        Text {
+                            width: 150px;
+                            text: k.keys;
+                            font-family: CodeFont.family;
+                            font-size: Ink.fs-caption;
+                            color: Ink.text-dim;
+                        }
+
+                        Text {
+                            text: k.does;
+                            font-size: Ink.fs-caption;
+                            color: Ink.text;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
                     }
                 }
             }
