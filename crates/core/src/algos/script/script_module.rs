@@ -510,6 +510,7 @@ fn python_default(def: &ParameterDef) -> String {
         }
         ParamType::ObjClass if def.value.parse::<i64>().is_ok() => def.value.clone(),
         ParamType::Group => "[]".into(),
+        ParamType::Dropdown => format!("{:?}", def.script_choice(&def.value)),
         _ => format!("{:?}", def.value),
     }
 }

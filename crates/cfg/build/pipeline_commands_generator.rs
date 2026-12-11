@@ -2078,9 +2078,28 @@ fn leaf_param_def_literal(
     // A measurement step's ID is filled in by itself: only for those who
     // want another name.
     let advanced = meta.visibility.is_advanced() || meta.measurement_id.is_some();
+    let option_keys_expr = option_keys_expr(ty, param_type, enums);
     Some(format!(
-        "ParameterDef {{ name: \"{routing_name}\".to_string(), display_name: \"{display_label}\".to_string(), description: \"{description}\".to_string(), value: {value_expr}, param_type: {param_type}, options: {options_expr}, min: {min:.1}f32, max: {max:.1}f32, step: {step:.4}f32, groups: vec![], default_value: {default_expr}, advanced: {advanced}, option_advanced: {option_advanced_expr}, section: String::new() }}",
+        "ParameterDef {{ name: \"{routing_name}\".to_string(), display_name: \"{display_label}\".to_string(), description: \"{description}\".to_string(), value: {value_expr}, param_type: {param_type}, options: {options_expr}, min: {min:.1}f32, max: {max:.1}f32, step: {step:.4}f32, groups: vec![], default_value: {default_expr}, advanced: {advanced}, option_advanced: {option_advanced_expr}, option_keys: {option_keys_expr}, section: String::new() }}",
     ))
+}
+
+/// `&["a", "b"]`: the snake_case names of the shown variants of enum `ty`
+/// when it is a dropdown (`ParameterDef::option_keys`), else `&[]`.
+fn option_keys_expr(ty: &str, param_type: &str, enums: &[EnumInfo]) -> String {
+    if param_type != "ParamType::Dropdown" {
+        return "&[]".into();
+    }
+    let Some(enum_info) = enums.iter().find(|e| e.enum_name.as_str() == ty) else {
+        return "&[]".into();
+    };
+    let keys: Vec<String> = enum_info
+        .variants
+        .iter()
+        .filter(|v| !v.visibility.is_hidden())
+        .map(|v| format!("\"{}\"", serde_snake_case(&v.name)))
+        .collect();
+    format!("&[{}]", keys.join(", "))
 }
 
 /// `ty` with the model-class aliases (`ModelClass`, `ModelSegmentationClass`,
@@ -2558,7 +2577,7 @@ fn tuple_variant_param_def_literal(
             "(0u32..33u32).map(|__idx| if {access}.iter().any(|c| c.to_u32() == Some(__idx)) {{ \"1\".to_string() }} else {{ \"0\".to_string() }}).collect::<Vec<_>>()"
         );
         return Some(format!(
-            "ParameterDef {{ name: \"{routing_name}\".to_string(), display_name: \"{display_label}\".to_string(), description: \"{description}\".to_string(), value: {value_expr}, param_type: ParamType::MultiObjClass, options: {flags_expr}, min: 0.0f32, max: 0.0f32, step: 1.0000f32, groups: vec![], default_value: {default_expr}, advanced: {advanced}, option_advanced: vec![], section: String::new() }}"
+            "ParameterDef {{ name: \"{routing_name}\".to_string(), display_name: \"{display_label}\".to_string(), description: \"{description}\".to_string(), value: {value_expr}, param_type: ParamType::MultiObjClass, options: {flags_expr}, min: 0.0f32, max: 0.0f32, step: 1.0000f32, groups: vec![], default_value: {default_expr}, advanced: {advanced}, option_advanced: vec![], option_keys: &[], section: String::new() }}"
         ));
     }
     if ty == "Vec<SegmentationClass>" {
@@ -2569,7 +2588,7 @@ fn tuple_variant_param_def_literal(
             "(0u32..33u32).map(|__idx| if {access}.iter().any(|c| c.as_u32() == __idx) {{ \"1\".to_string() }} else {{ \"0\".to_string() }}).collect::<Vec<_>>()"
         );
         return Some(format!(
-            "ParameterDef {{ name: \"{routing_name}\".to_string(), display_name: \"{display_label}\".to_string(), description: \"{description}\".to_string(), value: {value_expr}, param_type: ParamType::MultiSegClass, options: {flags_expr}, min: 0.0f32, max: 0.0f32, step: 1.0000f32, groups: vec![], default_value: {default_expr}, advanced: {advanced}, option_advanced: vec![], section: String::new() }}"
+            "ParameterDef {{ name: \"{routing_name}\".to_string(), display_name: \"{display_label}\".to_string(), description: \"{description}\".to_string(), value: {value_expr}, param_type: ParamType::MultiSegClass, options: {flags_expr}, min: 0.0f32, max: 0.0f32, step: 1.0000f32, groups: vec![], default_value: {default_expr}, advanced: {advanced}, option_advanced: vec![], option_keys: &[], section: String::new() }}"
         ));
     }
     let meta = FieldMetadata::default();
@@ -2656,7 +2675,7 @@ fn field_param_defs(
                 .collect();
             let inner_expr = concat_param_vecs(&inner_parts);
             return vec![format!(
-                "vec![ParameterDef {{ name: \"{routing_name}\".to_string(), display_name: \"{display_label}\".to_string(), description: \"{description}\".to_string(), value: String::new(), param_type: ParamType::Group, options: vec![], min: 0.0f32, max: 0.0f32, step: 1.0000f32, groups: {access}.iter().map(|__item| {inner_expr}).collect(), default_value: String::new(), advanced: {advanced}, option_advanced: vec![], section: String::new() }}]"
+                "vec![ParameterDef {{ name: \"{routing_name}\".to_string(), display_name: \"{display_label}\".to_string(), description: \"{description}\".to_string(), value: String::new(), param_type: ParamType::Group, options: vec![], min: 0.0f32, max: 0.0f32, step: 1.0000f32, groups: {access}.iter().map(|__item| {inner_expr}).collect(), default_value: String::new(), advanced: {advanced}, option_advanced: vec![], option_keys: &[], section: String::new() }}]"
             )];
         }
         // Vec<ObjectClass> / Vec<SegmentationClass> → multi-select class picker.
@@ -2671,7 +2690,7 @@ fn field_param_defs(
                 "(0u32..33u32).map(|__idx| if {access}.iter().any(|c| c.to_u32() == Some(__idx)) {{ \"1\".to_string() }} else {{ \"0\".to_string() }}).collect::<Vec<_>>()"
             );
             return vec![format!(
-                "vec![ParameterDef {{ name: \"{routing_name}\".to_string(), display_name: \"{display_label}\".to_string(), description: \"{description}\".to_string(), value: {value_expr}, param_type: ParamType::MultiObjClass, options: {flags_expr}, min: 0.0f32, max: 0.0f32, step: 1.0000f32, groups: vec![], default_value: {default_expr}, advanced: {advanced}, option_advanced: vec![], section: String::new() }}]"
+                "vec![ParameterDef {{ name: \"{routing_name}\".to_string(), display_name: \"{display_label}\".to_string(), description: \"{description}\".to_string(), value: {value_expr}, param_type: ParamType::MultiObjClass, options: {flags_expr}, min: 0.0f32, max: 0.0f32, step: 1.0000f32, groups: vec![], default_value: {default_expr}, advanced: {advanced}, option_advanced: vec![], option_keys: &[], section: String::new() }}]"
             )];
         }
         if inner_ty == "SegmentationClass" {
@@ -2683,7 +2702,7 @@ fn field_param_defs(
                 "(0u32..33u32).map(|__idx| if {access}.iter().any(|c| c.as_u32() == __idx) {{ \"1\".to_string() }} else {{ \"0\".to_string() }}).collect::<Vec<_>>()"
             );
             return vec![format!(
-                "vec![ParameterDef {{ name: \"{routing_name}\".to_string(), display_name: \"{display_label}\".to_string(), description: \"{description}\".to_string(), value: {value_expr}, param_type: ParamType::MultiSegClass, options: {flags_expr}, min: 0.0f32, max: 0.0f32, step: 1.0000f32, groups: vec![], default_value: {default_expr}, advanced: {advanced}, option_advanced: vec![], section: String::new() }}]"
+                "vec![ParameterDef {{ name: \"{routing_name}\".to_string(), display_name: \"{display_label}\".to_string(), description: \"{description}\".to_string(), value: {value_expr}, param_type: ParamType::MultiSegClass, options: {flags_expr}, min: 0.0f32, max: 0.0f32, step: 1.0000f32, groups: vec![], default_value: {default_expr}, advanced: {advanced}, option_advanced: vec![], option_keys: &[], section: String::new() }}]"
             )];
         }
 

@@ -256,7 +256,10 @@ fn param_type_doc(def: &ParameterDef) -> String {
         }
         ParamType::Toggle => format!("True/False (default {default})"),
         ParamType::Dropdown | ParamType::PixelUnits | ParamType::SizeUnits => {
-            format!("one of {} (default {default})", def.options.join(", "))
+            format!(
+                "one of {} (default {default})",
+                def.script_choices().join(", ")
+            )
         }
         ParamType::ObjClass => "object class id, -1 = none".into(),
         ParamType::SegClass => "segmentation class id".into(),
@@ -381,7 +384,7 @@ mod tests {
         assert!(blur.ends_with("\n)"), "{blur}");
         let threshold = run_snippet("threshold", "").unwrap();
         assert!(
-            threshold.contains("thresholds=[{\"method\": \"Manual\""),
+            threshold.contains("thresholds=[{\"method\": \"manual\""),
             "{threshold}"
         );
         assert!(run_snippet("no_such_command", "").is_none());

@@ -65,13 +65,50 @@ fn values_are_type_and_range_checked() {
 }
 
 #[test]
-fn dropdown_labels_match_loosely_and_list_options_on_error() {
+fn dropdown_keys_and_labels_match_loosely_and_keys_are_listed_on_error() {
     let cmd =
         command_from_settings("threshold", set(&[("thresholds.0.method", "iso_data")])).unwrap();
     assert_eq!(param(&cmd, "thresholds.0.method"), "Iso Data");
+    let cmd =
+        command_from_settings("threshold", set(&[("thresholds.0.method", "Iso Data")])).unwrap();
+    assert_eq!(param(&cmd, "thresholds.0.method"), "Iso Data");
     let err =
         command_from_settings("threshold", set(&[("thresholds.0.method", "magic")])).unwrap_err();
-    assert!(err.contains("Otsu"), "{err}");
+    assert!(err.contains("otsu, percentile"), "{err}");
+}
+
+#[test]
+fn a_choice_is_written_with_its_enum_key_where_the_label_differs() {
+    // E.g. "Brighter than" is `above`, "Stain 1 (Hematoxylin)" is `stain1`.
+    let squash = |s: &str| s.to_lowercase().replace([' ', '_'], "");
+    let mut checked = 0;
+    for key in PipelineCommand::KEYS {
+        let Some(cmd) = PipelineCommand::default_for_key(key) else {
+            continue;
+        };
+        for def in cmd.to_parameters() {
+            if def.param_type != ParamType::Dropdown || def.option_keys.is_empty() {
+                continue;
+            }
+            assert_eq!(
+                def.option_keys.len(),
+                def.options.len(),
+                "{key} {}",
+                def.name
+            );
+            for label in &def.options {
+                let written = def.script_choice(label);
+                if squash(written) == squash(label) {
+                    continue;
+                }
+                let back = command_from_settings(key, set(&[(&def.name, written)]))
+                    .unwrap_or_else(|e| panic!("{key} {}={written}: {e}", def.name));
+                assert_eq!(&param(&back, &def.name), label, "{key} {}", def.name);
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked >= 10, "{checked}");
 }
 
 #[test]
@@ -356,6 +393,7 @@ fn def(param_type: ParamType) -> ParameterDef {
         default_value: String::new(),
         advanced: false,
         option_advanced: vec![],
+        option_keys: &[],
         section: String::new(),
     }
 }

@@ -276,3 +276,27 @@ fn the_classes_of_the_commands_are_collected_once() {
 fn texts_are_python_literals() {
     assert_eq!(python_text("a \"b\"\\\nc"), "\"a \\\"b\\\"\\\\\\nc\"");
 }
+
+#[test]
+fn a_setting_behind_two_choices_is_a_known_keyword() {
+    // `function.placement.channel` appears only after `function="Split"`
+    // and then `placement="Fit To Channel"`.
+    let split = command(
+        "transform_objects",
+        &[
+            ("function", "Split"),
+            ("function.placement", "Fit To Channel"),
+            ("function.placement.channel", "1"),
+        ],
+    );
+    let text = blocks_to_python(&[step(split)]).text;
+    assert!(
+        text.contains("    function_placement_channel=1,\n"),
+        "{text}"
+    );
+    let problems = script_problems(&text);
+    assert!(
+        problems.iter().all(|p| !p.message.contains("keyword")),
+        "{problems:?}"
+    );
+}

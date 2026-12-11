@@ -802,6 +802,9 @@ export component CodeEditorPanel inherits InkDialog {
                 }
 
                 flick := Flickable {
+                    // A mouse drag selects text, it doesn't move the code
+                    // (wheel and touch still scroll).
+                    mouse-drag-pan-enabled: false;
                     content-width: max(self.width, editor.preferred-width + 2 * root.pad + 40px);
                     content-height: max(self.height, editor.preferred-height + 2 * root.pad + 40px);
 

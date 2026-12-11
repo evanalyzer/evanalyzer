@@ -88,36 +88,52 @@ pub(crate) struct Setting {
 
 /// Every setting a script may pass to `command`: its top-level settings and
 /// those that appear once a choice among them is made (`size.width` after
-/// `size="Box"`), in the GUI's order.
+/// `size="Box"`), at any depth (`function.placement.channel` after
+/// `function="Split"` and `function_placement="Fit To Channel"`), in the
+/// GUI's order.
 pub(crate) fn command_settings(command: &PipelineCommand) -> Vec<Setting> {
-    let top = command.to_parameters();
     let mut out: Vec<Setting> = Vec::new();
-    let add = |out: &mut Vec<Setting>, def: &ParameterDef| {
+    let add = |out: &mut Vec<Setting>, def: &ParameterDef| -> bool {
         if matches!(def.param_type, ParamType::Label | ParamType::Script)
             || out.iter().any(|s| s.path == def.name)
         {
-            return;
+            return false;
         }
         out.push(Setting {
             keyword: keyword_name(&def.name),
             path: def.name.clone(),
             def: def.clone(),
         });
+        true
     };
-    for def in &top {
-        add(&mut out, def);
+    // Each choice's options; a variant's choices are expanded only where
+    // they are new to it (one more level down), so each choice once.
+    let mut new_choices = Vec::new();
+    for def in command.to_parameters() {
+        if add(&mut out, &def) {
+            new_choices.push(def);
+        }
     }
-    for def in &top {
-        let options: Vec<String> = match def.param_type {
-            ParamType::Dropdown => def.options.clone(),
-            ParamType::Toggle => vec!["true".into(), "false".into()],
-            _ => continue,
-        };
-        for option in options {
-            let mut variant = command.clone();
-            variant.apply_param_change(&def.name, &option);
-            for dependent in variant.to_parameters() {
-                add(&mut out, &dependent);
+    let mut variants = std::collections::VecDeque::from([(command.clone(), new_choices)]);
+    while let Some((base, choices)) = variants.pop_front() {
+        for def in choices {
+            let options: Vec<String> = match def.param_type {
+                ParamType::Dropdown => def.options.clone(),
+                ParamType::Toggle => vec!["true".into(), "false".into()],
+                _ => continue,
+            };
+            for option in options {
+                let mut variant = base.clone();
+                variant.apply_param_change(&def.name, &option);
+                let mut new = Vec::new();
+                for dependent in variant.to_parameters() {
+                    if add(&mut out, &dependent) {
+                        new.push(dependent);
+                    }
+                }
+                if !new.is_empty() {
+                    variants.push_back((variant, new));
+                }
             }
         }
     }
@@ -433,17 +449,25 @@ pub(crate) fn checked_value(def: &ParameterDef, value: &str) -> Result<String, S
             "true" | "false" => Ok(value.to_string()),
             _ => Err(format!("expected true or false, got `{value}`")),
         },
+        // The option's key ("white_top_hat") or its label ("White Top
+        // Hat"), in any case and with blanks, `_` or `-`: the label is what
+        // the step takes.
         ParamType::Dropdown | ParamType::PixelUnits | ParamType::SizeUnits => {
             let wanted = normalize_label(value);
-            def.options
+            let by_key = def
+                .option_keys
                 .iter()
-                .find(|o| normalize_label(o) == wanted)
+                .position(|k| normalize_label(k) == wanted);
+            by_key
+                .or_else(|| {
+                    def.options
+                        .iter()
+                        .position(|o| normalize_label(o) == wanted)
+                })
+                .and_then(|i| def.options.get(i))
                 .cloned()
                 .ok_or_else(|| {
-                    format!(
-                        "`{value}` is not one of: {}",
-                        def.options.join(", ")
-                    )
+                    format!("`{value}` is not one of: {}", def.script_choices().join(", "))
                 })
         }
         // A number, -1 for none, or a module's own class ("L1" - a class

@@ -293,6 +293,7 @@ pub fn literal(def: &ParameterDef) -> String {
                 .collect();
             format!("[{}]", ids.join(", "))
         }
+        ParamType::Dropdown => python_text(def.script_choice(value)),
         _ => python_text(value),
     }
 }

@@ -79,12 +79,33 @@ pub struct ParameterDef {
     /// Per entry of `options` (dropdowns): whether that option is advanced.
     /// Empty when no option is.
     pub option_advanced: Vec<bool>,
+    /// Per entry of `options` of a dropdown over an enum: the variant's
+    /// name in snake_case (the project file's spelling, lower case) - what
+    /// scripts write (`op="white_top_hat"`). Empty for other dropdowns.
+    pub option_keys: &'static [&'static str],
     /// Section the setting is shown in (`#[cmdsmeta(section = "...")]`, or a
     /// module parameter's section); empty: the unnamed first section.
     pub section: String,
 }
 
 impl ParameterDef {
+    /// Dropdown option `label` as a script writes it: the option's key
+    /// (`"white_top_hat"`, the enum's name), else the label itself.
+    #[allow(dead_code)]
+    pub fn script_choice<'a>(&'a self, label: &'a str) -> &'a str {
+        self.options
+            .iter()
+            .position(|o| o == label)
+            .and_then(|i| self.option_keys.get(i).copied())
+            .unwrap_or(label)
+    }
+
+    /// The options as a script writes them (see [`Self::script_choice`]).
+    #[allow(dead_code)]
+    pub fn script_choices(&self) -> Vec<&str> {
+        self.options.iter().map(|o| self.script_choice(o)).collect()
+    }
+
     /// `defs`, all put in section `section`.
     #[allow(dead_code)]
     pub fn in_section(mut defs: Vec<ParameterDef>, section: &str) -> Vec<ParameterDef> {
@@ -115,6 +136,7 @@ mod tests {
             default_value: String::new(),
             advanced: false,
             option_advanced: vec![],
+            option_keys: &[],
             section: "Old".into(),
         };
         let defs = ParameterDef::in_section(vec![def("a"), def("b")], "Detection");

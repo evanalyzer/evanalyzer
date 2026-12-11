@@ -285,6 +285,7 @@ pub fn script_parameters(
             default_value: value_text(&decl.default),
             advanced: false,
             option_advanced: vec![],
+            option_keys: &[],
             section: String::new(),
         })
         .collect()

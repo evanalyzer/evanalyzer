@@ -84,6 +84,9 @@ const ALLOWED: &[&str] = &[
     "MeasurementInfo::naming_objects",
     "MeasurementInfo::profile",
     "ParameterDef::in_section",
+    // A dropdown option's key by its label (`option_keys` beside `options`).
+    "ParameterDef::script_choice",
+    "ParameterDef::script_choices",
     // An error with its context.
     "InternalErrors::in_step",
     "InternalErrors::in_image",

@@ -7375,6 +7375,7 @@ fn works_on_parameter(role: CommandCategory) -> ParameterDef {
         default_value: String::new(),
         advanced: false,
         option_advanced: Vec::new(),
+        option_keys: &[],
         section: String::new(),
     }
 }
@@ -9603,6 +9604,7 @@ pub(crate) mod tests {
             default_value: default.into(),
             advanced,
             option_advanced: vec![],
+            option_keys: &[],
             section: String::new(),
         }
     }
@@ -13589,6 +13591,7 @@ pub(crate) mod tests {
             default_value: String::new(),
             advanced: false,
             option_advanced: vec![],
+            option_keys: &[],
             section: String::new(),
         };
         assert_eq!(
@@ -15376,6 +15379,7 @@ mod color_filter_range_tests {
             default_value: String::new(),
             advanced: false,
             option_advanced: Vec::new(),
+            option_keys: &[],
             section: String::new(),
         }
     }
