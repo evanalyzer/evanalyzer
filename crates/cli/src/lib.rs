@@ -78,5 +78,8 @@ pub fn run(command: CliCommand, backend: &dyn Backend) -> Result<(), InternalErr
                 commands::train::network::run(train_args, backend)
             }
         },
+        CliCommand::Script(args::ScriptSubCommand::Check(check_args)) => {
+            commands::script::run_check(check_args, backend)
+        }
     }
 }

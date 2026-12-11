@@ -45,6 +45,24 @@ const TEMPLATES: &[Template] = &[
         description: "Thresholds with Otsu; with too little foreground it takes Triangle, then finds the objects.",
         source: include_str!("templates/pipeline_threshold_fallback.py"),
     },
+    Template {
+        use_: CodeEditorUse::ExportScript,
+        title: "Read a table",
+        description: "Reads the objects table the export wrote before the script and prints its first rows.",
+        source: include_str!("templates/export_read.py"),
+    },
+    Template {
+        use_: CodeEditorUse::ExportScript,
+        title: "Summary per image",
+        description: "Counts the objects per image and their mean area, written as summary.csv.",
+        source: include_str!("templates/export_table.py"),
+    },
+    Template {
+        use_: CodeEditorUse::ExportScript,
+        title: "Histogram",
+        description: "A histogram of the objects' areas, written as areas.png.",
+        source: include_str!("templates/export_plot.py"),
+    },
 ];
 
 /// The templates of `use_`, in the order offered.
@@ -76,5 +94,40 @@ mod tests {
             assert_eq!(format_script(t.source), t.source, "{}", t.title);
             assert!(t.description.ends_with('.'));
         }
+    }
+
+    /// The export templates run on an objects table as the export writes
+    /// it, and write what they say.
+    #[test]
+    fn every_export_template_runs() {
+        use evanalyzer_app::exports::internal_script::{Outcome, execute};
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("in");
+        std::fs::create_dir_all(&input).unwrap();
+        std::fs::write(
+            input.join("objects.csv"),
+            "image,class,object_id,area_px,area_um2\nA1/a.tif,Nucleus,1,100,1\nA1/a.tif,Nucleus,2,50,0.5\nB1/b.tif,Nucleus,1,70,0.7\n",
+        )
+        .unwrap();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        for (t, wrote) in TEMPLATES
+            .iter()
+            .filter(|t| t.use_ == CodeEditorUse::ExportScript)
+            .zip([None, Some("summary.csv"), Some("areas.png")])
+        {
+            let out = dir.path().join(t.title);
+            let ran =
+                execute(dir.path(), t.source, "script", &input, &out, &cancel, false).unwrap();
+            assert_eq!(ran.outcome, Outcome::Done, "{}: {}", t.title, ran.log);
+            if let Some(file) = wrote {
+                assert!(out.join(file).is_file(), "{}: no {file}", t.title);
+            }
+        }
+        let summary =
+            std::fs::read_to_string(dir.path().join("Summary per image/summary.csv")).unwrap();
+        assert_eq!(
+            summary,
+            "image,count,mean\nA1/a.tif,2,75.0\nB1/b.tif,1,70.0\n"
+        );
     }
 }

@@ -16,7 +16,7 @@
 // is include!()-d into this separate build-script crate root, so it needs its
 // own copy of anything from `crate::` that it references.
 #[allow(dead_code)]
-pub const CURRENT_PROJECT_SCHEMA_VERSION: u32 = 5;
+pub const CURRENT_PROJECT_SCHEMA_VERSION: u32 = 7;
 
 // The file extensions the generated `pipeline_command.rs` names
 // (`#[cmdsmeta(file_extensions = SOME_CONSTANT)]`).

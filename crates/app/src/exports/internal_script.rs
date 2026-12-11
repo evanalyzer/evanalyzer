@@ -1,0 +1,432 @@
+//! # internal_script
+//!
+//! An `INTERNAL` export script: Python code from the project run by the
+//! app's own interpreter (`evanalyzer_script`) with the standard library,
+//! pandas and matplotlib subsets. It gets the same call as a file script -
+//! `sys.argv` is `[<output>.py, --input, <output folder>, --output,
+//! <output folder>/<output>]` and `__name__` is `"__main__"` - so the
+//! code runs unchanged in real Python.
+//!
+//! Sandboxed (R4), which is why it runs without the user's OK: it reads
+//! only below `--input` (the export's output folder, with what the entries
+//! before it wrote) and writes only below `--output`; no network, no
+//! processes, no environment. Relative paths are relative to the project
+//! folder, as for a file script. No operation cap (Q4): only cancelling
+//! ends a long run.
+//!
+//! **Author:** Joachim Danmayr
+//! **Date:** 2026-12-11
+//!
+//! ## License
+//! Copyright 2026 Joachim Danmayr.
+//! Licensed under the **PolyForm Noncommercial License 1.0.0**.
+
+use crate::exports::local::Output;
+use crate::exports::local::script::{LOG_LIMIT, tail, written_files};
+use crate::exports::types::{EntryReport, EntryStatus, ExportRun};
+use evanalyzer_cfg::core_types::InternalErrors;
+use evanalyzer_script::{
+    ExcKind, FatalKind, FileKind, Host, Limits, Modules, NativeError, RunOptions, ScriptErrorKind,
+    StdlibOptions, Value, compile, register_matplotlib, register_pandas, register_stdlib,
+};
+use std::any::Any;
+use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Runs `code` writing into the folder `folder` of the export's output.
+pub(crate) fn run(
+    run: &ExportRun,
+    code: &str,
+    folder: &str,
+    output: &Output,
+    report: &mut EntryReport,
+    cancel: &AtomicBool,
+) -> Result<(), InternalErrors> {
+    let input = output.path(Path::new(""));
+    let out_dir = output.path(Path::new(folder));
+    let done = execute(
+        &run.project_dir,
+        code,
+        folder,
+        &input,
+        &out_dir,
+        cancel,
+        false,
+    )?;
+    report.files = written_files(&out_dir, output);
+    match done.outcome {
+        Outcome::Done => {}
+        Outcome::Cancelled => return Err(InternalErrors::Cancelled),
+        Outcome::Failed(why) => report.status = EntryStatus::Failed(why),
+    }
+    report.log = tail(&done.log, LOG_LIMIT);
+    Ok(())
+}
+
+/// How a run ended.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Outcome {
+    /// To its end (or `sys.exit(0)`).
+    Done,
+    Cancelled,
+    /// Why: "line 4: KeyError: 'area'", or the check's problems.
+    Failed(String),
+}
+
+/// A run of an internal script: what it printed, how it ended, its
+/// top-level variables (only when asked for).
+pub struct Executed {
+    pub log: String,
+    pub outcome: Outcome,
+    pub variables: Vec<TestVariable>,
+}
+
+/// A top-level name after a test run (R33).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TestVariable {
+    pub name: String,
+    pub type_name: String,
+    /// One line: the value, or a table's size.
+    pub value: String,
+    /// The value in full (a table's first rows), at most [`DETAIL_LINES`].
+    pub detail: String,
+}
+
+/// How much of a variable's value a test run keeps.
+const DETAIL_LINES: usize = 40;
+
+/// Runs `code` with `--input input --output out_dir` (made first), in
+/// `cwd`; with `variables` its top-level names come back too.
+pub fn execute(
+    cwd: &Path,
+    code: &str,
+    folder: &str,
+    input: &Path,
+    out_dir: &Path,
+    cancel: &AtomicBool,
+    variables: bool,
+) -> Result<Executed, InternalErrors> {
+    std::fs::create_dir_all(out_dir)
+        .map_err(|e| InternalErrors::Io(format!("Could not create {}: {e}", out_dir.display())))?;
+    let argv = vec![
+        format!("{folder}.py"),
+        "--input".to_string(),
+        input.to_string_lossy().into_owned(),
+        "--output".to_string(),
+        out_dir.to_string_lossy().into_owned(),
+    ];
+    let modules = modules(argv);
+    let program = match compile(code, &modules) {
+        Ok(p) => p,
+        Err(problems) => {
+            let text: Vec<String> = problems.iter().map(ToString::to_string).collect();
+            return Ok(Executed {
+                log: String::new(),
+                outcome: Outcome::Failed(format!("the script has problems: {}", text.join("; "))),
+                variables: Vec::new(),
+            });
+        }
+    };
+    let mut host = ExportHost::new(cwd, input, out_dir, cancel);
+    let options = RunOptions {
+        report_globals: variables,
+        ..options()
+    };
+    let result = program.run(&mut host, &modules, &options);
+    let mut log = std::mem::take(&mut host.log);
+    let outcome = match result {
+        Ok(()) => Outcome::Done,
+        // `sys.exit(0)` / `sys.exit()` end it as in Python: fine.
+        Err(e) if e.kind == ScriptErrorKind::Fatal(FatalKind::Exit(0)) => Outcome::Done,
+        Err(_) if cancel.load(Ordering::Relaxed) => Outcome::Cancelled,
+        Err(e) => {
+            log.push_str(&format!("{e}\n"));
+            Outcome::Failed(e.to_string())
+        }
+    };
+    let variables = std::mem::take(&mut host.globals)
+        .into_iter()
+        .map(|(name, v)| test_variable(&name, &v))
+        .collect();
+    Ok(Executed {
+        log,
+        outcome,
+        variables,
+    })
+}
+
+fn test_variable(name: &str, v: &Value) -> TestVariable {
+    let full = evanalyzer_script::repr(v);
+    let lines: Vec<&str> = full.lines().collect();
+    let value = match v {
+        // A table: its size, the rows go to the detail.
+        Value::Object(o) if lines.len() > 1 => match o.len() {
+            Some(n) => format!("{n} {}", if n == 1 { "row" } else { "rows" }),
+            None => format!("{} lines", lines.len()),
+        },
+        _ => {
+            let one = lines.join(" ");
+            if one.chars().count() > 200 {
+                format!("{}…", one.chars().take(200).collect::<String>())
+            } else {
+                one
+            }
+        }
+    };
+    let mut detail: Vec<&str> = lines.iter().take(DETAIL_LINES).copied().collect();
+    if lines.len() > DETAIL_LINES {
+        detail.push("…");
+    }
+    TestVariable {
+        name: name.to_string(),
+        type_name: v.type_name().to_string(),
+        value,
+        detail: detail.join("\n"),
+    }
+}
+
+thread_local! {
+    /// The modules for checking and listing (no `sys.argv`), built on this
+    /// thread's first check.
+    static CHECK_MODULES: Modules = modules(Vec::new());
+}
+
+/// The problems the check finds in `code` before running it, each with
+/// its line: "line 3: ...". Empty: it can run.
+pub fn problems(code: &str) -> Vec<String> {
+    CHECK_MODULES.with(|m| {
+        evanalyzer_script::check(code, m)
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    })
+}
+
+/// [`problems`] placed for the code editor.
+pub fn editor_problems(code: &str) -> Vec<crate::modules::ScriptProblem> {
+    CHECK_MODULES.with(|m| crate::modules::script_problems_with(code, m))
+}
+
+/// The modules of the editor's function table and their sections, in the
+/// table's order.
+pub const SECTIONS: &[(&str, &str)] = &[
+    ("pathlib", "Read & write"),
+    ("argparse", "Read & write"),
+    ("csv", "Read & write"),
+    ("json", "Read & write"),
+    ("os.path", "Read & write"),
+    ("os", "Read & write"),
+    ("pandas", "Tables"),
+    ("matplotlib.pyplot", "Plots"),
+    ("math", "Math"),
+    ("statistics", "Statistics"),
+    ("re", "Text"),
+    ("sys", "Python"),
+    ("warnings", "Python"),
+];
+
+/// Every function an export script can call, by [`SECTIONS`].
+pub fn functions() -> Vec<crate::modules::ScriptFunctionDoc> {
+    let sections: Vec<(&str, Option<&str>)> =
+        SECTIONS.iter().map(|(m, s)| (*m, Some(*s))).collect();
+    CHECK_MODULES.with(|m| crate::modules::module_functions(m, &sections))
+}
+
+/// What an export script can import.
+pub fn modules(argv: Vec<String>) -> Modules {
+    let mut m = Modules::new();
+    register_stdlib(&mut m, &StdlibOptions { argv });
+    register_pandas(&mut m);
+    register_matplotlib(&mut m);
+    m
+}
+
+/// No operation cap (Q4), larger texts and lists than a pipeline script
+/// (a table of a whole experiment); the script is the program.
+pub fn options() -> RunOptions {
+    RunOptions {
+        limits: Limits::unlimited_operations(),
+        dunder_name: Some("__main__".into()),
+        ..RunOptions::default()
+    }
+}
+
+/// The sandbox: files below `input` readable, below `output` writable.
+pub(crate) struct ExportHost<'a> {
+    cwd: PathBuf,
+    input: PathBuf,
+    output: PathBuf,
+    cancel: &'a AtomicBool,
+    /// Printed text and warnings, in order.
+    pub log: String,
+    /// The top-level names at the end (`RunOptions::report_globals`).
+    globals: Vec<(Rc<str>, Value)>,
+    /// What `as_any_mut` hands out: nothing downcasts this host, and it
+    /// borrows the cancel flag, so it can't be `Any` itself.
+    no_downcast: (),
+}
+
+impl<'a> ExportHost<'a> {
+    pub(crate) fn new(cwd: &Path, input: &Path, output: &Path, cancel: &'a AtomicBool) -> Self {
+        ExportHost {
+            cwd: cwd.to_path_buf(),
+            input: real(input),
+            output: real(output),
+            cancel,
+            log: String::new(),
+            globals: Vec::new(),
+            no_downcast: (),
+        }
+    }
+
+    /// `path` as the script means it (relative to the project folder),
+    /// with `.` and `..` resolved and symbolic links followed as far as it
+    /// exists; an error unless it lies below `root`.
+    fn inside(&self, path: &str, root: &Path, what: &str) -> Result<PathBuf, NativeError> {
+        let joined = self.cwd.join(path);
+        let resolved = real(&lexical(&joined));
+        if resolved.starts_with(root) {
+            Ok(resolved)
+        } else {
+            Err(NativeError::new(
+                ExcKind::PermissionError,
+                format!(
+                    "an export script {what} only below its --{}: '{path}'",
+                    if what == "writes" { "output" } else { "input" }
+                ),
+            ))
+        }
+    }
+
+    fn readable(&self, path: &str) -> Result<PathBuf, NativeError> {
+        self.inside(path, &self.input, "reads")
+    }
+
+    fn writable(&self, path: &str) -> Result<PathBuf, NativeError> {
+        self.inside(path, &self.output, "writes")
+    }
+}
+
+/// `path` without `.` and with `..` taken back (no file system access).
+fn lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// `path` with its symbolic links followed: the longest part that exists
+/// canonicalized, the rest appended as it is.
+fn real(path: &Path) -> PathBuf {
+    let mut rest = Vec::new();
+    let mut base = path.to_path_buf();
+    loop {
+        if let Ok(c) = std::fs::canonicalize(&base) {
+            let mut out = c;
+            for part in rest.iter().rev() {
+                out.push(part);
+            }
+            return out;
+        }
+        match (base.file_name().map(|n| n.to_os_string()), base.parent()) {
+            (Some(name), Some(parent)) => {
+                rest.push(name);
+                base = parent.to_path_buf();
+            }
+            _ => return path.to_path_buf(),
+        }
+    }
+}
+
+/// An I/O error as Python names it.
+fn os_error(e: std::io::Error, path: &str) -> NativeError {
+    use std::io::ErrorKind::*;
+    match e.kind() {
+        NotFound => NativeError::new(
+            ExcKind::FileNotFoundError,
+            format!("[Errno 2] No such file or directory: '{path}'"),
+        ),
+        PermissionDenied => NativeError::new(
+            ExcKind::PermissionError,
+            format!("[Errno 13] Permission denied: '{path}'"),
+        ),
+        _ => NativeError::new(ExcKind::OSError, format!("{e}: '{path}'")),
+    }
+}
+
+impl Host for ExportHost<'_> {
+    fn print(&mut self, text: &str, _line: u32) {
+        self.log.push_str(text);
+    }
+
+    fn cancelled(&mut self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+
+    fn warn(&mut self, text: &str, line: u32) {
+        self.log
+            .push_str(&format!("line {line}: UserWarning: {text}\n"));
+    }
+
+    fn read_file(&mut self, path: &str) -> Result<Vec<u8>, NativeError> {
+        let p = self.readable(path)?;
+        std::fs::read(p).map_err(|e| os_error(e, path))
+    }
+
+    fn write_file(&mut self, path: &str, data: &[u8]) -> Result<(), NativeError> {
+        let p = self.writable(path)?;
+        std::fs::write(p, data).map_err(|e| os_error(e, path))
+    }
+
+    fn render_png(
+        &mut self,
+        svg: &str,
+        width: u32,
+        height: u32,
+        dpi: f64,
+    ) -> Result<Vec<u8>, NativeError> {
+        crate::charts::export::plot_png(svg, width, height, dpi).map_err(NativeError::runtime_error)
+    }
+
+    fn file_kind(&mut self, path: &str) -> Option<FileKind> {
+        let p = self.readable(path).ok()?;
+        let meta = std::fs::metadata(p).ok()?;
+        Some(if meta.is_dir() {
+            FileKind::Dir
+        } else {
+            FileKind::File
+        })
+    }
+
+    fn list_dir(&mut self, path: &str) -> Result<Vec<String>, NativeError> {
+        let p = self.readable(path)?;
+        let mut names: Vec<String> = std::fs::read_dir(p)
+            .map_err(|e| os_error(e, path))?
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        Ok(names)
+    }
+
+    fn make_dir(&mut self, path: &str) -> Result<(), NativeError> {
+        let p = self.writable(path)?;
+        std::fs::create_dir_all(p).map_err(|e| os_error(e, path))
+    }
+
+    fn finished(&mut self, globals: Vec<(Rc<str>, Value)>) {
+        self.globals = globals;
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        &mut self.no_downcast
+    }
+}

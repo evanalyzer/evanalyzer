@@ -13,6 +13,7 @@ pub mod export;
 pub mod exports;
 pub mod jobs;
 pub mod project;
+pub mod script;
 #[cfg(test)]
 pub(crate) mod test_support;
 pub mod train;

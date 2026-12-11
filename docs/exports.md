@@ -41,7 +41,7 @@ SCREAMING_SNAKE_CASE, like the rest of the project file.
         "columns": ["count", "area_nm2", "intensity_mean_gray_ch1"],
         "aggregations": ["AVG", "MEDIAN"], "heatmap": { "colors": "VIRIDIS" } },
       { "kind": "DRAWN_IMAGES", "classes": [3], "style": "OUTLINE" },
-      { "kind": "SCRIPT", "language": "R", "file": "scripts/uptake_stats.R", "output": "stats" }
+      { "kind": "SCRIPT", "runner": "R", "file": "scripts/uptake_stats.R", "output": "stats" }
     ]
   }
 ]
@@ -168,21 +168,50 @@ Channel colours and display settings are the project's when the export runs.
 
 | Key | Type | Default | Meaning and rules |
 |---|---|---|---|
-| `language` | `"R"` \| `"PYTHON"` | required | Which interpreter. Where it is installed is a setting of the computer (or server), never of the project. |
-| `file` | text | required | Path relative to the project folder, inside `scripts/`. |
-| `output` | text | the file name without extension | Subfolder of the export's output folder the script writes into. |
+| `runner` | `"INTERNAL"` \| `"PYTHON"` \| `"R"` | required | Where it runs: `INTERNAL` in the app itself, `PYTHON` / `R` by the installed interpreter. Where an interpreter is installed is a setting of the computer (or server), never of the project. |
+| `code` | text | - | `INTERNAL` only: the Python code, kept in the project file. |
+| `file` | text | - | `PYTHON` / `R` only: path relative to the project folder, inside `scripts/`. |
+| `output` | text | `script`, `script_2`, … (internal); the file name without extension | Subfolder of the export's output folder the script writes into. |
 
-The call is fixed:
+Every script gets the same call:
 
 ```
-<interpreter> <file> --input <output folder> --output <output folder>/<output>
+<script> --input <output folder> --output <output folder>/<output>
 ```
 
 `<output folder>` is the export's output folder (§1.2) - where the tables
-of this export were just written. The script's working folder is the
-project folder. Nothing else is passed.
+of this export were just written. Nothing else is passed.
 
-**Trust.** A script from a project someone else made never runs without the
+**Internal scripts** run in the app, in a subset of Python 3 with
+`pandas`, `matplotlib.pyplot` and the standard library's `math`,
+`statistics`, `re`, `json`, `csv`, `pathlib`, `os.path`, `argparse`, `sys`
+and `warnings` (what the subset has is listed in the script editor). What
+runs in the app gives the same result in Python, so the code can be saved
+as a `.py` file and run there unchanged; anything else is refused before
+the script runs. They are sandboxed: they read only below `--input`, write
+only below `--output`, and have no network, processes or environment - so
+they never need the user's OK, also not on a server that doesn't run
+script files. `sys.argv` is `[<output>.py, --input, …, --output, …]` and
+`__name__` is `"__main__"`. Relative paths are relative to the project
+folder. `export run --no-scripts` skips them like every script.
+
+They are edited in the script editor (*Edit script* in the entry's
+settings): checked while typing, with the functions of the subset in its
+table and templates to start from. **Test run:** Ctrl+Enter runs the
+script on the project's newest analysis - the export's entries before it
+run once into a temporary folder, which is the script's `--input`, and it
+writes into a temporary `--output`. Under the code it shows what the
+script printed, the files it wrote and its top-level variables (a table
+with its first rows). After that every edit that passes the check runs it
+again after a short pause in typing, as long as a run takes less than a
+second; slower ones run again only on Ctrl+Enter. Nothing is written into
+the analysis' folder, and the temporary folder is deleted when the editor
+closes. Test runs are local only: with `--remote` the results are on the
+server.
+
+**File scripts** run in the project folder as their working folder.
+
+**Trust.** A script file from a project someone else made never runs without the
 user's OK. Before it runs, the app asks: don't run, run once, allow this
 script, or trust the project's folder. An allowed script is kept by its path
 and its content (a hash): once it changes it asks again, and allowing it
@@ -194,7 +223,7 @@ them, with whether each script still matches, and takes them back. Tables
 and images are written either way.
 
 **Remote.** With `--remote` the export runs on the server, next to the
-results. Scripts run there only if the server's administrator allows it in
+results. Internal scripts always run there; script files only if the server's administrator allows it in
 the server configuration, with the interpreters' paths there; off by
 default. The user's trusted folders and scripts are kept in their user folder
 on the server.
@@ -239,11 +268,17 @@ Warnings:
 |---|---|
 | `export list --project <file.evaproj>` | Lists the exports: id, name, entries, output, run after analysis. |
 | `export view <id or name> --project <file.evaproj>` | Shows one export's settings. |
-| `export run <id or name> --project <file.evaproj> [--results <.evadb or its folder>] [--output <folder>] [--allow-scripts \| --no-scripts]` | Runs the export on a run's results - the newest run of the project without `--results`. `--output` writes into that folder for this once instead of the export's `output`. Trusted folders and scripts run; any other script needs `--allow-scripts` (there is nobody to ask); `--no-scripts` leaves scripts out. |
+| `export run <id or name> --project <file.evaproj> [--results <.evadb or its folder>] [--output <folder>] [--allow-scripts \| --no-scripts]` | Runs the export on a run's results - the newest run of the project without `--results`. `--output` writes into that folder for this once instead of the export's `output`. Internal scripts run; trusted script files run; any other script file needs `--allow-scripts` (there is nobody to ask); `--no-scripts` leaves all scripts out. |
 | `export trust list` | Lists the trusted folders and scripts and whether each script still matches what was allowed. |
 | `export trust folder <folder>` | Trusts every script in the folder, also after it changes. |
 | `export trust allow <script>` | Allows the script as it is now - it asks again once it changes. |
 | `export trust revoke <folder or script> \| --all` | Takes the trust back. |
+
+`evanalyzer cli script check <file.py>` checks a script without running
+it, as an internal export script: every problem with its line and column
+(`4:8: error: …`), or "No problems". `--pipeline` checks it as a Script
+step's script instead. It fails when there is a problem, for use in
+scripts and CI.
 
 `analyze` runs the exports with `runAfterAnalysis` when it is done, into
 its results folder; `--export <id or name>` (repeatable) runs those

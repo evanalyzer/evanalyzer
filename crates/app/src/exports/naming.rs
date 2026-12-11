@@ -14,7 +14,9 @@
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
 use crate::exports::jobs::{PlateGrid, PlateLayoutExport, TableExport, TableRows};
-use evanalyzer_cfg::settings::export_settings::{ExportEntry, ExportSettings, ScriptExport};
+use evanalyzer_cfg::settings::export_settings::{
+    ExportEntry, ExportSettings, ScriptExport, ScriptRunner,
+};
 use std::collections::{BTreeMap, HashMap};
 
 /// A part of a file name made from user text: letters, digits, `-` and `_`
@@ -107,11 +109,15 @@ pub fn with_prefix(export: &ExportSettings, name: &str) -> String {
 }
 
 /// The folder a script writes into, below the export's output folder: its
-/// `output`, else its file's name without the extension.
+/// `output`, else its file's name without the extension (`script` for an
+/// internal one). Without the other entries: see [`script_output_at`].
 pub fn script_output(script: &ScriptExport) -> String {
     let own = script.output.trim();
     if !own.is_empty() {
         return sanitize(own);
+    }
+    if script.runner == ScriptRunner::Internal {
+        return "script".to_string();
     }
     let file = script.file.rsplit(['/', '\\']).next().unwrap_or("");
     let stem = file.rsplit_once('.').map(|(stem, _)| stem).unwrap_or(file);
@@ -120,6 +126,39 @@ pub fn script_output(script: &ScriptExport) -> String {
     } else {
         sanitize(stem)
     }
+}
+
+/// The folder the script at `index` of `export`'s entries writes into: as
+/// [`script_output`], an internal script's automatic `script` numbered
+/// (`script_2`, ...) where a script before it already writes there.
+/// Empty for an entry that is no script.
+pub fn script_output_at(export: &ExportSettings, index: usize) -> String {
+    let mut taken: Vec<String> = Vec::new();
+    for (i, entry) in export.entries.iter().enumerate().take(index + 1) {
+        let ExportEntry::Script(script) = entry else {
+            if i == index {
+                return String::new();
+            }
+            continue;
+        };
+        let name = script_output(script);
+        let name = if script.runner == ScriptRunner::Internal && script.output.trim().is_empty() {
+            let mut candidate = name.clone();
+            let mut n = 1;
+            while taken.contains(&candidate) {
+                n += 1;
+                candidate = format!("{name}_{n}");
+            }
+            candidate
+        } else {
+            name
+        };
+        if i == index {
+            return name;
+        }
+        taken.push(name);
+    }
+    String::new()
 }
 
 /// The part of a file name of each image of a run (relative paths, `/` or
@@ -288,7 +327,7 @@ mod tests {
         );
         assert!(
             entry_names(&entry(
-                json!({"kind": "SCRIPT", "language": "R", "file": "scripts/a.R"})
+                json!({"kind": "SCRIPT", "runner": "R", "file": "scripts/a.R"})
             ))
             .is_empty()
         );
@@ -306,7 +345,8 @@ mod tests {
     #[test]
     fn a_script_writes_into_its_output_or_its_file_name() {
         let script = |file: &str, output: &str| ScriptExport {
-            language: evanalyzer_cfg::settings::export_settings::ScriptLanguage::R,
+            runner: ScriptRunner::R,
+            code: String::new(),
             file: file.into(),
             output: output.into(),
         };
@@ -315,6 +355,25 @@ mod tests {
             "uptake_stats"
         );
         assert_eq!(script_output(&script("scripts/a.R", "stats")), "stats");
+    }
+
+    #[test]
+    fn internal_scripts_write_into_script_numbered_when_taken() {
+        let export: ExportSettings =
+            serde_json::from_value(json!({"id": 1, "name": "x", "entries": [
+                {"kind": "SCRIPT", "runner": "INTERNAL", "code": "a"},
+                {"kind": "DATA", "outputs": ["OBJECTS"]},
+                {"kind": "SCRIPT", "runner": "INTERNAL", "code": "b"},
+                {"kind": "SCRIPT", "runner": "INTERNAL", "code": "c", "output": "plots"},
+                {"kind": "SCRIPT", "runner": "R", "file": "scripts/script.R"},
+                {"kind": "SCRIPT", "runner": "INTERNAL", "code": "d"}
+            ]}))
+            .unwrap();
+        let names: Vec<String> = (0..6).map(|i| script_output_at(&export, i)).collect();
+        assert_eq!(
+            names,
+            ["script", "", "script_2", "plots", "script", "script_3"]
+        );
     }
 
     /// Plates: every well's folder holds the same file names.

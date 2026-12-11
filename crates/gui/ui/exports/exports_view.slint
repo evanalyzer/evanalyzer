@@ -8,6 +8,7 @@
 
 import { Ink, InkIcons, InkCheckList, InkButton, InkButtonKind, InkIconButton, InkCheckbox, InkSwitch, InkSegmented, InkSelect, InkTextField, InkListRow, InkLabel, InkCaption, InkHint, InkBanner, InkTone, InkMenuFrame, InkMenuItem, InkMenuCaption, InkMenuSeparator, InkProgressBar } from "../ink/ink.slint";
 import { ExportsState, ExportRow, ExportEntryRow, RunPart } from "../api/exports.slint";
+import { CodeEditorState } from "../api/code_editor.slint";
 import { PipelineRunningState } from "../api/pipeline_running.slint";
 import { ColumnPicker, ValuesClassesPart, RelatedPart } from "../results/results_panel.slint";
 import { ViewPanel } from "../results/results_view_bar.slint";
@@ -809,6 +810,59 @@ component EntrySettings inherits VerticalLayout {
     if ExportsState.entry-kind == "SCRIPT": VerticalLayout {
         spacing: 14px;
         Setting {
+            label: "Runs";
+            InkSegmented {
+                label: "Runs";
+                model: ["In the app", "Python file", "R file"];
+                selected: ExportsState.runner;
+                picked(i) => {
+                    ExportsState.set-entry-field("runner", i);
+                }
+            }
+        }
+        // Internal: the code lives in the project.
+        if ExportsState.runner == 0: Setting {
+            label: "Script (kept in the project)";
+            VerticalLayout {
+                spacing: 8px;
+                Rectangle {
+                    border-radius: Ink.radius-md;
+                    border-width: 1px;
+                    border-color: Ink.border;
+                    background: Ink.ground;
+                    clip: true;
+                    height: min(preview.preferred-height + 16px, 220px);
+                    preview := Text {
+                        x: 10px;
+                        y: 8px;
+                        width: parent.width - 20px;
+                        text: ExportsState.script-code-preview;
+                        font-family: Ink.font-mono;
+                        font-size: Ink.fs-caption;
+                        color: Ink.text-dim;
+                        wrap: no-wrap;
+                        overflow: elide;
+                    }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        double-clicked => {
+                            ExportsState.edit-script();
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    InkButton {
+                        small: true;
+                        text: "Edit script";
+                        clicked => {
+                            ExportsState.edit-script();
+                        }
+                    }
+                }
+            }
+        }
+        if ExportsState.runner != 0: Setting {
             label: "Script (in the project's scripts folder)";
             InkSelect {
                 label: "Script";
@@ -822,18 +876,7 @@ component EntrySettings inherits VerticalLayout {
             }
         }
         Setting {
-            label: "Language";
-            InkSegmented {
-                label: "Language";
-                model: ["R", "Python"];
-                selected: ExportsState.language;
-                picked(i) => {
-                    ExportsState.set-entry-field("language", i);
-                }
-            }
-        }
-        Setting {
-            label: "Its output folder (empty: the script's name)";
+            label: ExportsState.runner == 0 ? "Its output folder (empty: script, script_2, …)" : "Its output folder (empty: the script's name)";
             Field {
                 label: "Output folder";
                 value: ExportsState.script-output;
@@ -843,7 +886,9 @@ component EntrySettings inherits VerticalLayout {
             }
         }
         InkHint {
-            text: "Called as: <interpreter> <script> --input <export folder> --output <export folder>/<output>, in the project's folder.";
+            text: ExportsState.runner == 0
+                ? "Runs in the app on what the entries before it wrote: reads only below --input, writes only below --output. Called like a file script, so the same code runs in Python."
+                : "Called as: <interpreter> <script> --input <export folder> --output <export folder>/<output>, in the project's folder.";
             wrap: word-wrap;
         }
     }
@@ -851,6 +896,15 @@ component EntrySettings inherits VerticalLayout {
 
 export component ExportsView inherits Rectangle {
     background: Ink.ground;
+
+    // The code editor applied the internal script opened here.
+    property <int> code-result: CodeEditorState.result-token;
+    changed code-result => {
+        if (self.code-result == ExportsState.script-token && ExportsState.script-token >= 0) {
+            ExportsState.script-token = -1;
+            ExportsState.set-entry-field("script-code", CodeEditorState.result-text);
+        }
+    }
 
     // -- An export's ⋯ (its row, or the card's head): the same menu --
     property <int> menu-id: -1;

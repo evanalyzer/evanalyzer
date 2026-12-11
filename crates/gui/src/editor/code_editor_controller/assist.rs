@@ -961,11 +961,17 @@ pub(super) fn fixes(
                     end: 0,
                 });
             }
-            if !module_imported(MODULE) && (wrong == "eva" || wrong == MODULE) {
-                let insert = if wrong == MODULE {
-                    format!("import {MODULE}\n")
+            let alias_of = super::commands::ALIASES.iter().find(|(alias, module)| {
+                (wrong == *alias || (wrong == *module && *module == MODULE))
+                    && (*module == MODULE || scope.functions.iter().any(|f| f.module == *module))
+            });
+            if let Some(&(alias, module)) = alias_of
+                && !module_imported(module)
+            {
+                let insert = if wrong == module {
+                    format!("import {module}\n")
                 } else {
-                    format!("import {MODULE} as {wrong}\n")
+                    format!("import {module} as {alias}\n")
                 };
                 out.push(Item {
                     label: format!("Add `{}`", insert.trim_end()),

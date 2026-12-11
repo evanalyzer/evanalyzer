@@ -3912,6 +3912,7 @@ dependencies = [
  "duckdb",
  "evanalyzer_cfg",
  "evanalyzer_core",
+ "evanalyzer_script",
  "getrandom 0.4.3",
  "image",
  "indexmap",

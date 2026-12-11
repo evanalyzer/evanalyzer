@@ -33,6 +33,28 @@ pub enum CliCommand {
     /// The model is saved under the project's `models/` folder.
     #[command(subcommand)]
     Train(TrainSubCommand),
+    /// Python scripts of exports and Script steps
+    #[command(subcommand)]
+    Script(ScriptSubCommand),
+}
+
+#[derive(Subcommand)]
+pub enum ScriptSubCommand {
+    /// Check a script without running it: everything the app would refuse,
+    /// with its line and column
+    ///
+    /// As an export script (pandas, matplotlib, files below --input and
+    /// --output), or with --pipeline as a Script step's script.
+    Check(ScriptCheckArgs),
+}
+
+#[derive(Args)]
+pub struct ScriptCheckArgs {
+    /// The Python file (.py)
+    pub file: PathBuf,
+    /// Check it as a Script step's script (the `evanalyzer` module)
+    #[arg(long)]
+    pub pipeline: bool,
 }
 
 #[derive(Subcommand)]
@@ -91,8 +113,9 @@ pub enum ExportSubCommand {
     /// Run an export on a run's results
     ///
     /// The files go where the export says (--output: there, this once).
-    /// Scripts someone else wrote need --allow-scripts - there is nobody
-    /// to ask; --no-scripts leaves them out.
+    /// Internal scripts (kept in the project, sandboxed) always run;
+    /// script files someone else wrote need --allow-scripts - there is
+    /// nobody to ask; --no-scripts leaves all scripts out.
     Run(ExportRunArgs),
     /// The folders and scripts exports may run without asking (the same
     /// list as the app's Settings › Trusted scripts)

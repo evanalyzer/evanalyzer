@@ -21,6 +21,7 @@
 
 pub mod check;
 mod from_view;
+pub mod internal_script;
 pub mod jobs;
 pub(crate) mod local;
 pub mod naming;

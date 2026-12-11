@@ -12,6 +12,8 @@ import { ViewportObjectState } from "viewport.slint";
 export enum CodeEditorUse {
     // A Script step's Python.
     pipeline-script,
+    // An export's internal script (pandas, matplotlib; R14 test run).
+    export-script,
 }
 
 // The editing keys Rust handles (see `CodeEditorState.edit`).
@@ -156,6 +158,15 @@ export struct CodeVariable {
     type-name: string,
     value: string,
     image: int,
+}
+
+// A top-level variable after an export script's test run (R33).
+export struct CodeTestVariable {
+    name: string,
+    type-name: string,
+    value: string,
+    // More of it (a table's first rows), "" when the value says it all.
+    detail: string,
 }
 
 export struct CodeTemplate {
@@ -336,6 +347,25 @@ export global CodeEditorState {
     // The 1-based line a run error names; 0: none.
     pure callback error-line(string) -> int;
 
+    // An export script's test run (R14, R33, R42): on the newest
+    // analysis, the export's entries before it into a temporary folder.
+    // 0 not run yet, 1 running, 2 done, 3 failed, 4 stopped.
+    in-out property <int> test-state;
+    // "0.4 s on “Analysis”", why it failed, or why it can't run.
+    in-out property <string> test-message;
+    // The last run took a second or more: only Ctrl+Enter reruns it.
+    in-out property <bool> test-slow;
+    in-out property <string> test-output;
+    // The files it wrote (relative to its output folder).
+    in-out property <[string]> test-files;
+    in-out property <[CodeTestVariable]> test-variables;
+    // The text changed and passes the check (text, run now - Ctrl+Enter).
+    callback test-run(string, bool);
+    callback test-stop();
+    callback test-open-folder();
+    // The editor closed: the temporary folder goes.
+    callback test-ended();
+
     public function open(title: string, text: string, token: int, use: CodeEditorUse) {
         self.title = title;
         self.use = use;
@@ -360,7 +390,11 @@ export global CodeEditorState {
     function close() {
         // Nothing kept while the editor is closed.
         self.reset-history("");
-        self.draft-ended();
+        if self.use == CodeEditorUse.export-script {
+            self.test-ended();
+        } else {
+            self.draft-ended();
+        }
         GlobalAppState.active_dialog = DialogType.none;
     }
 }

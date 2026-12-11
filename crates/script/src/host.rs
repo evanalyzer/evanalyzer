@@ -678,6 +678,10 @@ pub trait Host {
         Err(no_files(path))
     }
 
+    /// The top-level names and their values when the run ended, with
+    /// [`RunOptions::report_globals`] only.
+    fn finished(&mut self, _globals: Vec<(Rc<str>, Value)>) {}
+
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
 
@@ -742,4 +746,7 @@ pub struct RunOptions {
     /// What `__name__` is (`"__main__"` only when the script is the
     /// program, never inside the app).
     pub dunder_name: Option<String>,
+    /// At the end (also after an error) hand the top-level names to
+    /// [`Host::finished`] - a test run's variables (R33).
+    pub report_globals: bool,
 }

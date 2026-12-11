@@ -6,6 +6,7 @@
 // Edits go to Rust as (key, value) pairs; Rust pushes the state back.
 
 import { MultiSelectItem } from "../ink/multi_select.slint";
+import { CodeEditorState, CodeEditorUse } from "code_editor.slint";
 import { ColumnSection, ColumnPreset, IntensityCell, ColocGroup } from "results.slint";
 
 // One export in the list.
@@ -184,7 +185,11 @@ export global ExportsState {
     in property <int> max-side;
     // Script.
     in property <string> script-file;
-    in property <int> language;
+    // 0 internal (code in the project), 1 Python file, 2 R file.
+    in property <int> runner;
+    // An internal script's code and its first lines.
+    in property <string> script-code;
+    in property <string> script-code-preview;
     in property <string> script-output;
     in property <[string]> script-files: [];
 
@@ -245,8 +250,16 @@ export global ExportsState {
     // "parent:<id>", "parents-all", "parents-none",
     // "columns-from-view:<name>",
     // "grid", "aggregation", "style", "brightness", "max-side",
-    // "script-file", "language", "script-output", "name".
+    // "script-file", "runner", "script-code", "script-output", "name".
     callback set-entry-field(string, string);
+    // Opens the selected internal script in the code editor; its Apply
+    // comes back with this token (see ExportsView).
+    in-out property <int> script-token: -1;
+    public function edit-script() {
+        CodeEditorState.token-counter += 1;
+        self.script-token = CodeEditorState.token-counter;
+        CodeEditorState.open("Export script", self.script-code, self.script-token, CodeEditorUse.export-script);
+    }
     // The column picker: (what, key, on) - "filter", "picked", "section",
     // "section-select", "intensity-channel", "intensity-value", "preset",
     // "coloc-box", "coloc-partner", "coloc-partners-all", "coloc-count",

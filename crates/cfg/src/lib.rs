@@ -30,7 +30,7 @@ pub use file_extensions::*;
 /// of `.evaproj` files written by an older version of the app - e.g. a
 /// renamed field/enum variant that isn't just an additive
 /// `#[serde(default)]` field.
-pub const CURRENT_PROJECT_SCHEMA_VERSION: u32 = 6;
+pub const CURRENT_PROJECT_SCHEMA_VERSION: u32 = 7;
 
 /// Current on-disk format version for
 /// [`settings::ai_learning_settings::AiLearningSettings`] - both the

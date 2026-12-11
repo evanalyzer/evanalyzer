@@ -48,6 +48,9 @@ impl From<&Problem> for CodeProblem {
 pub(super) fn problems(src: &str, use_: CodeEditorUse) -> Vec<Problem> {
     let found = match use_ {
         CodeEditorUse::PipelineScript => evanalyzer_app::modules::script_problems(src),
+        CodeEditorUse::ExportScript => {
+            evanalyzer_app::exports::internal_script::editor_problems(src)
+        }
     };
     let mut out: Vec<Problem> = found
         .into_iter()

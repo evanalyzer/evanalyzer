@@ -1,10 +1,14 @@
 //! # script
 //!
-//! A `SCRIPT` entry: the project's R or Python script run on the files the
-//! entries before it wrote - `<interpreter> <file> --input <output folder>
-//! --output <output folder>/<output>`, in the project's folder, nothing
-//! else passed (no environment variables). Only with the user's OK for this
-//! script's content, or for all (`--allow-scripts`).
+//! A `SCRIPT` entry: a script run on the files the entries before it wrote,
+//! called with `--input <output folder> --output <output folder>/<output>`.
+//! - `INTERNAL`: Python code from the project, run by the app itself
+//!   (see `exports::internal_script`) - sandboxed, so it needs no OK; only `--no-scripts`
+//!   skips it.
+//! - `PYTHON` / `R`: the project's file run by its interpreter, in the
+//!   project's folder, nothing else passed (no environment variables).
+//!   Only with the user's OK for this script's content, or for all
+//!   (`--allow-scripts`).
 //!
 //! **Author:** Joachim Danmayr
 //! **Date:** 2026-11-24
@@ -18,7 +22,7 @@ use crate::exports::naming;
 use crate::exports::script_hash;
 use crate::exports::types::{EntryReport, EntryStatus, ExportRun, ScriptPermission};
 use evanalyzer_cfg::core_types::InternalErrors;
-use evanalyzer_cfg::settings::export_settings::{ScriptExport, ScriptLanguage};
+use evanalyzer_cfg::settings::export_settings::{ScriptExport, ScriptRunner};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -26,11 +30,44 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// At most this much of a script's output is kept (its end).
-const LOG_LIMIT: usize = 64 * 1024;
+pub(crate) const LOG_LIMIT: usize = 64 * 1024;
 
+/// Runs the script at `index` of the export's entries.
 pub(super) fn run(
     run: &ExportRun,
     script: &ScriptExport,
+    index: usize,
+    output: &Output,
+    report: &mut EntryReport,
+    cancel: &AtomicBool,
+) -> Result<(), InternalErrors> {
+    if let Some(problem) = crate::exports::check::script_problem(script) {
+        report.status = EntryStatus::Failed(problem.to_string());
+        return Ok(());
+    }
+    let folder = naming::with_prefix(&run.export, &naming::script_output_at(&run.export, index));
+    if script.runner == ScriptRunner::Internal {
+        if matches!(run.scripts, ScriptPermission::Skip) {
+            report.status = EntryStatus::Skipped("scripts are off for this run".into());
+            return Ok(());
+        }
+        return crate::exports::internal_script::run(
+            run,
+            &script.code,
+            &folder,
+            output,
+            report,
+            cancel,
+        );
+    }
+    run_file(run, script, &folder, output, report, cancel)
+}
+
+/// A `PYTHON` or `R` file, by its interpreter.
+fn run_file(
+    run: &ExportRun,
+    script: &ScriptExport,
+    folder: &str,
     output: &Output,
     report: &mut EntryReport,
     cancel: &AtomicBool,
@@ -59,11 +96,10 @@ pub(super) fn run(
         return Ok(());
     }
 
-    let folder = naming::with_prefix(&run.export, &naming::script_output(script));
-    let out_dir = output.path(Path::new(&folder));
+    let out_dir = output.path(Path::new(folder));
     std::fs::create_dir_all(&out_dir)
         .map_err(|e| InternalErrors::Io(format!("Could not create {}: {e}", out_dir.display())))?;
-    let interpreter = interpreter(run, script.language);
+    let interpreter = interpreter(run, script.runner);
     let mut child = Command::new(&interpreter)
         .arg(&file)
         .arg("--input")
@@ -126,14 +162,7 @@ pub(super) fn run(
     log.extend(stderr.join().unwrap_or_default());
     report.log = tail(&String::from_utf8_lossy(&log), LOG_LIMIT);
 
-    report.files = files_below(&out_dir)
-        .into_iter()
-        .filter_map(|path| {
-            path.strip_prefix(output.path(Path::new("")))
-                .ok()
-                .map(Path::to_path_buf)
-        })
-        .collect();
+    report.files = written_files(&out_dir, output);
     if !status.success() {
         report.status = EntryStatus::Failed(match status.code() {
             Some(code) => format!("{} stopped with exit code {code}", script.file),
@@ -143,12 +172,24 @@ pub(super) fn run(
     Ok(())
 }
 
-/// The interpreter of `language`: the set one, else its usual name on the
-/// `PATH`.
-fn interpreter(run: &ExportRun, language: ScriptLanguage) -> PathBuf {
-    let (set, name) = match language {
-        ScriptLanguage::R => (&run.interpreters.r, "Rscript"),
-        ScriptLanguage::Python => (
+/// The files below `out_dir`, relative to the export's output folder.
+pub(crate) fn written_files(out_dir: &Path, output: &Output) -> Vec<PathBuf> {
+    files_below(out_dir)
+        .into_iter()
+        .filter_map(|path| {
+            path.strip_prefix(output.path(Path::new("")))
+                .ok()
+                .map(Path::to_path_buf)
+        })
+        .collect()
+}
+
+/// The interpreter of a file runner: the set one, else its usual name on
+/// the `PATH`.
+fn interpreter(run: &ExportRun, runner: ScriptRunner) -> PathBuf {
+    let (set, name) = match runner {
+        ScriptRunner::R | ScriptRunner::Internal => (&run.interpreters.r, "Rscript"),
+        ScriptRunner::Python => (
             &run.interpreters.python,
             if cfg!(windows) { "python" } else { "python3" },
         ),
@@ -157,7 +198,7 @@ fn interpreter(run: &ExportRun, language: ScriptLanguage) -> PathBuf {
 }
 
 /// The last `limit` bytes of `text` (at a character boundary).
-fn tail(text: &str, limit: usize) -> String {
+pub(crate) fn tail(text: &str, limit: usize) -> String {
     if text.len() <= limit {
         return text.to_string();
     }

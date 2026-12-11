@@ -37,7 +37,7 @@ use evanalyzer_cfg::settings::export_settings::TimeCourseOptions;
 use evanalyzer_cfg::settings::export_settings::{
     ChildLink, DataExport, DataOutput, DrawnBrightness, DrawnStyle, ExportAggregation, ExportEntry,
     ExportSettings, HeatmapColors, IfExists, ImageScope, LengthUnit, OutputLocation, PlaneRange,
-    Planes, ProfileContent, ProfileLineKind, ScriptLanguage, SpeedUnit, SplitInto, TableFileFormat,
+    Planes, ProfileContent, ProfileLineKind, ScriptRunner, SpeedUnit, SplitInto, TableFileFormat,
     TableSplit, TimeCourseLineKind, TimeCourseTableLayout,
 };
 use evanalyzer_cfg::settings::project_settings::ResultsView;
@@ -260,7 +260,7 @@ struct Untrusted {
     path: PathBuf,
     hash: String,
     content: String,
-    language: ScriptLanguage,
+    runner: ScriptRunner,
     /// The project's folder - "Trust this folder" trusts it.
     folder: PathBuf,
     /// Allowed before, changed since: the day it was allowed.
@@ -481,6 +481,8 @@ pub struct ExportsController {
     ui: slint::Weak<AppWindow>,
     app_state: Arc<UiState>,
     shown: Mutex<Shown>,
+    /// The code editor's test run of an internal script.
+    test: Mutex<test_run::TestRun>,
 }
 
 /// How an export run on one analysis ended: the export as it ran and what
@@ -493,6 +495,7 @@ impl ExportsController {
             ui,
             app_state,
             shown: Mutex::new(Shown::default()),
+            test: Mutex::default(),
         }
     }
 
@@ -501,6 +504,7 @@ impl ExportsController {
             return;
         };
         let state = ui.global::<ExportsState>();
+        self.attach_test_run(&ui.global::<crate::CodeEditorState>());
 
         let this = self.clone();
         state.on_refresh(move || {
@@ -1745,7 +1749,8 @@ impl ExportsController {
                 let ExportEntry::Script(script) = entry else {
                     continue;
                 };
-                if script.file.is_empty() {
+                // An internal script is sandboxed: it never asks.
+                if script.file.is_empty() || script.runner == ScriptRunner::Internal {
                     continue;
                 }
                 // As the run finds it.
@@ -1765,7 +1770,7 @@ impl ExportsController {
                     path,
                     hash,
                     content: String::from_utf8_lossy(&bytes).into_owned(),
-                    language: script.language,
+                    runner: script.runner,
                     folder: project_dir.to_path_buf(),
                     changed_since: match check {
                         TrustCheck::Changed(since) => Some(since),
@@ -1844,9 +1849,9 @@ impl ExportsController {
                 "{} · {lines} {} · {}",
                 script.file,
                 if lines == 1 { "line" } else { "lines" },
-                match script.language {
-                    ScriptLanguage::R => "R",
-                    ScriptLanguage::Python => "Python",
+                match script.runner {
+                    ScriptRunner::R => "R",
+                    ScriptRunner::Python | ScriptRunner::Internal => "Python",
                 }
             )
             .into(),
@@ -2485,10 +2490,9 @@ impl ExportsController {
             ExportEntry::Unknown(_) => {}
             ExportEntry::Script(script) => {
                 state.set_script_file(script.file.as_str().into());
-                state.set_language(match script.language {
-                    ScriptLanguage::R => 0,
-                    ScriptLanguage::Python => 1,
-                });
+                state.set_runner(runner_index(script.runner));
+                state.set_script_code(script.code.as_str().into());
+                state.set_script_code_preview(code_preview(&script.code).into());
                 state.set_script_output(script.output.as_str().into());
                 drop(shown);
                 let files = self.project_dir().map(|dir| self.script_files(&dir));
@@ -2959,6 +2963,31 @@ fn pick<T: Copy>(all: &[T], value: &str) -> Option<T> {
         .and_then(|index| all.get(index).copied())
 }
 
+/// The runners in the order of the panel's segmented control.
+const RUNNERS: [ScriptRunner; 3] = [
+    ScriptRunner::Internal,
+    ScriptRunner::Python,
+    ScriptRunner::R,
+];
+
+fn runner_index(runner: ScriptRunner) -> i32 {
+    RUNNERS.iter().position(|r| *r == runner).unwrap_or(0) as i32
+}
+
+/// What a new internal script starts with: the call every export script
+/// gets, and the objects table read - it runs as it is, also in Python.
+const SCRIPT_TEMPLATE: &str = include_str!("code_editor_controller/templates/export_read.py");
+
+/// The first lines of a script's code, for its card.
+fn code_preview(code: &str) -> String {
+    const LINES: usize = 12;
+    let mut lines: Vec<&str> = code.lines().take(LINES).collect();
+    if code.lines().count() > LINES {
+        lines.push("…");
+    }
+    lines.join("\n")
+}
+
 fn new_export(id: u32, name: String) -> ExportSettings {
     let mut export: ExportSettings =
         serde_json::from_value(serde_json::json!({ "id": id, "name": "" }))
@@ -2971,7 +3000,9 @@ fn new_export(id: u32, name: String) -> ExportSettings {
 fn new_entry(kind: &str) -> ExportEntry {
     let value = match kind {
         "DRAWN_IMAGES" => serde_json::json!({ "kind": "DRAWN_IMAGES" }),
-        "SCRIPT" => serde_json::json!({ "kind": "SCRIPT", "language": "R", "file": "" }),
+        "SCRIPT" => {
+            serde_json::json!({ "kind": "SCRIPT", "runner": "INTERNAL", "code": SCRIPT_TEMPLATE })
+        }
         _ => serde_json::json!({ "kind": "DATA", "outputs": ["IMAGES"] }),
     };
     serde_json::from_value(value).expect("an entry with defaults")
@@ -3125,18 +3156,37 @@ fn set_entry_field(entry: &mut ExportEntry, key: &str, value: &str, pickable: &P
         ExportEntry::Script(script) => match key {
             "script-file" => {
                 script.file = value.to_string();
-                // A Python script is Python.
-                script.language = if value.to_ascii_lowercase().ends_with(".py") {
-                    ScriptLanguage::Python
+                // A file is no internal script: its code goes.
+                script.code.clear();
+                // A Python file is run by Python.
+                script.runner = if value.to_ascii_lowercase().ends_with(".py") {
+                    ScriptRunner::Python
                 } else {
-                    ScriptLanguage::R
+                    ScriptRunner::R
                 };
             }
-            "language" => {
-                if let Some(language) = pick(&[ScriptLanguage::R, ScriptLanguage::Python], value) {
-                    script.language = language;
+            // Code or file go with the runner (an undo brings them back).
+            "runner" => {
+                if let Some(runner) = pick(&RUNNERS, value)
+                    && runner != script.runner
+                {
+                    script.runner = runner;
+                    if runner == ScriptRunner::Internal {
+                        script.file.clear();
+                        if script.code.trim().is_empty() {
+                            script.code = SCRIPT_TEMPLATE.to_string();
+                        }
+                    } else {
+                        script.code.clear();
+                        // A file of the other language goes too.
+                        let is_py = script.file.to_ascii_lowercase().ends_with(".py");
+                        if is_py != (runner == ScriptRunner::Python) {
+                            script.file.clear();
+                        }
+                    }
                 }
             }
+            "script-code" => script.code = value.to_string(),
             "script-output" => script.output = value.trim().to_string(),
             _ => {}
         },
@@ -3529,18 +3579,25 @@ fn entry_row(export: &ExportSettings, entry: &ExportEntry) -> ExportEntryRow {
             "PNG".to_string(),
         ),
         ExportEntry::Script(script) => (
+            match script.runner {
+                ScriptRunner::Internal => "Script · in the project".to_string(),
+                _ if script.file.is_empty() => "Script · none picked".to_string(),
+                _ => format!("Script · {}", script.file),
+            },
             format!(
-                "Script · {}",
-                if script.file.is_empty() {
-                    "none picked"
-                } else {
-                    script.file.as_str()
-                }
+                "Writes into {}/",
+                naming::with_prefix(
+                    export,
+                    &naming::script_output_at(
+                        export,
+                        export.entries.iter().position(|e| e == entry).unwrap_or(0)
+                    )
+                )
             ),
-            format!("Writes into {}/", naming::script_output(script)),
-            match script.language {
-                ScriptLanguage::R => "R".to_string(),
-                ScriptLanguage::Python => "PY".to_string(),
+            match script.runner {
+                ScriptRunner::Internal => "PY".to_string(),
+                ScriptRunner::Python => "PY_FILE".to_string(),
+                ScriptRunner::R => "R".to_string(),
             },
         ),
     };
@@ -3624,6 +3681,8 @@ fn report_lines(
     }
     (lines, log, failed)
 }
+
+mod test_run;
 
 #[cfg(test)]
 mod tests;

@@ -191,7 +191,10 @@ fn moving_and_removing_entries_keeps_the_pick() {
         .map(kind_name)
         .collect();
     assert_eq!(kinds, ["SCRIPT", "DRAWN_IMAGES"]);
-    // A script without a file can't run: said, and Run is off.
+    // A new script runs in the app as it is; as a file runner without a
+    // file it can't run: said, and Run is off.
+    assert!(state.get_problems().is_empty(), "{}", state.get_problems());
+    state.invoke_set_entry_field("runner".into(), "1".into());
     assert!(!state.get_problems().is_empty());
 }
 
@@ -206,8 +209,8 @@ fn a_python_script_is_python() {
     let ExportEntry::Script(script) = &exports(&ui_state)[0].entries[1] else {
         panic!("a script");
     };
-    assert_eq!(script.language, ScriptLanguage::Python);
-    assert_eq!(state.get_language(), 1);
+    assert_eq!(script.runner, ScriptRunner::Python);
+    assert_eq!(state.get_runner(), 1);
 }
 
 /// Duplicate: a copy that doesn't run after analysis; delete takes it
@@ -1532,4 +1535,72 @@ fn an_entry_of_a_newer_version_is_shown_and_kept() {
     let export = &exports(&ui_state)[0];
     assert_eq!(export.name, "Renamed");
     assert_eq!(export.entries[1], ExportEntry::Unknown(raw));
+}
+
+/// The code editor's test run of an internal script (R14, R33): the
+/// entries before it once into a temporary folder, then the script as
+/// typed; output, files and variables shown; nothing in the analysis'
+/// folder; closing the editor deletes it all.
+#[test]
+fn a_test_run_runs_the_script_on_the_entries_before_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ui, _ui_state, controller) = setup(saved_project_with_an_analysis(dir.path()));
+    let state = ui.global::<ExportsState>();
+    state.invoke_new_export();
+    state.invoke_add_entry("SCRIPT".into());
+    let editor = ui.global::<crate::CodeEditorState>();
+    let code = "import argparse\nfrom pathlib import Path\nimport pandas as pd\n\
+        p = argparse.ArgumentParser()\np.add_argument('--input')\np.add_argument('--output')\n\
+        args = p.parse_args()\nimages = pd.read_csv(Path(args.input) / 'images.csv')\n\
+        print('rows:', len(images))\nPath(args.output, 'n.txt').write_text(str(len(images)))\n";
+    editor.invoke_test_run(code.into(), true);
+    drain_ui_queue();
+
+    assert_eq!(editor.get_test_state(), 2, "{}", editor.get_test_message());
+    assert!(
+        editor.get_test_message().contains(" s on “"),
+        "{}",
+        editor.get_test_message()
+    );
+    assert_eq!(editor.get_test_output(), "rows: 3\n");
+    let files: Vec<String> = editor
+        .get_test_files()
+        .iter()
+        .map(|f| f.to_string())
+        .collect();
+    assert_eq!(files, ["n.txt"]);
+    let images = editor
+        .get_test_variables()
+        .iter()
+        .find(|v| v.name == "images")
+        .expect("the table kept");
+    assert_eq!(
+        (images.type_name.as_str(), images.value.as_str()),
+        ("DataFrame", "3 rows")
+    );
+    assert!(!images.detail.is_empty());
+    let run = dir.path().join("results").join("20261124T090000Z__run");
+    assert!(
+        !run.join("images.csv").exists(),
+        "the test run wrote into the analysis"
+    );
+
+    // A failing edit: the error with its line; the input is reused.
+    editor.invoke_test_run("x = 1\ny = x / 0\n".into(), true);
+    drain_ui_queue();
+    assert_eq!(editor.get_test_state(), 3);
+    assert!(
+        editor
+            .get_test_message()
+            .starts_with("line 2: ZeroDivisionError"),
+        "{}",
+        editor.get_test_message()
+    );
+
+    let temp = controller.test.lock().unwrap().temp_folder().unwrap();
+    assert!(temp.join("input").join("images.csv").is_file());
+    editor.invoke_test_ended();
+    assert!(!temp.exists(), "the temporary folder stays");
+    assert_eq!(editor.get_test_state(), 0);
+    assert_eq!(editor.get_test_files().row_count(), 0);
 }

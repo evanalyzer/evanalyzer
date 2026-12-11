@@ -53,8 +53,8 @@ pub use evanalyzer_core::module_steps_with_values;
 pub use evanalyzer_core::set_module_parameter;
 pub use evanalyzer_core::{
     BUILTIN_DOCS, BuiltinDoc, SCRIPT_IMAGE_MEMBERS, ScriptFunctionDoc, ScriptProblem,
-    apply_command_param, command_parameters, declared_script_params, script_functions,
-    script_keyword_name, script_problems,
+    apply_command_param, command_parameters, declared_script_params, module_functions,
+    script_functions, script_keyword_name, script_problems, script_problems_with,
 };
 /// What a step does at its place in the pipeline, and what may follow.
 pub use evanalyzer_core::{RoleTracker, step_roles, tracker_after};

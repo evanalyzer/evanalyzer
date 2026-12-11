@@ -281,7 +281,12 @@ pub(crate) fn run(
         call_span: Span::default(),
     };
     let mut frame = Frame::new(&code.scope, None);
-    match it.exec_block(&mut frame, &code.body) {
+    let result = it.exec_block(&mut frame, &code.body);
+    if options.report_globals {
+        let globals = it.variables(&frame);
+        it.host.finished(globals);
+    }
+    match result {
         Ok(_) => Ok(()),
         Err(Flow::Exc(e, line)) => Err(ScriptError {
             kind: ScriptErrorKind::Exception(e.kind),

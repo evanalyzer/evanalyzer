@@ -750,7 +750,7 @@ fn script_run(dir: &Path, name: &str, source: &str, scripts: ScriptPermission) -
         dir,
         json!({ "id": 1, "name": "With script", "entries": [
             { "kind": "DATA", "outputs": ["IMAGES"] },
-            { "kind": "SCRIPT", "language": "PYTHON", "file": format!("scripts/{name}") }
+            { "kind": "SCRIPT", "runner": "PYTHON", "file": format!("scripts/{name}") }
         ]}),
     );
     run_.scripts = scripts;
@@ -1314,4 +1314,190 @@ fn the_export_folder_is_marked_ignored_for_the_image_scan() {
     assert!(report.all_written(), "{report:?}");
     let folder = dir.path().join("project").join("exports").join("chart");
     assert!(folder.join(evanalyzer_cfg::IGNORE_FILE_NAME).is_file());
+}
+
+/// An internal script (`runner: INTERNAL`) with `code`, after an images
+/// table.
+fn internal_run(dir: &Path, code: &str, scripts: ScriptPermission) -> ExportRun {
+    std::fs::create_dir_all(dir.join("project")).unwrap();
+    let mut run_ = run_of(
+        dir,
+        json!({ "id": 1, "name": "With script", "entries": [
+            { "kind": "DATA", "outputs": ["IMAGES"] },
+            { "kind": "SCRIPT", "runner": "INTERNAL", "code": code }
+        ]}),
+    );
+    run_.scripts = scripts;
+    run_
+}
+
+const INTERNAL_PLOT: &str = r#"
+import argparse
+from pathlib import Path
+import pandas as pd
+import matplotlib.pyplot as plt
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--input", required=True)
+parser.add_argument("--output", required=True)
+args = parser.parse_args()
+
+images = pd.read_csv(Path(args.input) / "images.csv")
+print("rows:", len(images))
+out = Path(args.output)
+images[["image"]].to_csv(out / "names.csv", index=False)
+fig, ax = plt.subplots()
+ax.bar(range(len(images)), [1] * len(images))
+fig.savefig(out / "plot.png")
+fig.savefig(out / "plot.svg")
+"#;
+
+/// The app runs it itself, sandboxed: no interpreter, no OK needed (also
+/// where file scripts are refused); `--input` and `--output` as for a file.
+#[test]
+fn an_internal_script_runs_in_the_app_on_the_tables_before_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let results = results(dir.path());
+    for scripts in [
+        ScriptPermission::All,
+        ScriptPermission::Refused("not on this server".into()),
+    ] {
+        let run_ = internal_run(dir.path(), INTERNAL_PLOT, scripts);
+        let report = run(&results, &run_);
+        assert!(report.all_written(), "{report:?}");
+        assert_eq!(
+            report.entries[1].files,
+            [
+                PathBuf::from("script/names.csv"),
+                PathBuf::from("script/plot.png"),
+                PathBuf::from("script/plot.svg")
+            ]
+        );
+        assert!(
+            report.entries[1].log.contains("rows: 4"),
+            "{}",
+            report.entries[1].log
+        );
+        let names = lines(&dir.path().join("script/names.csv"));
+        assert_eq!(names.len(), 5, "{names:?}");
+        let png = std::fs::read(dir.path().join("script/plot.png")).unwrap();
+        assert_eq!(&png[1..4], b"PNG");
+    }
+    // `--no-scripts` skips it like every script.
+    let run_ = internal_run(dir.path(), INTERNAL_PLOT, ScriptPermission::Skip);
+    let report = run(&results, &run_);
+    assert!(
+        matches!(report.entries[1].status, EntryStatus::Skipped(_)),
+        "{report:?}"
+    );
+}
+
+/// Reading outside `--input` or writing outside `--output` is refused;
+/// an error names its line, the other entries are written.
+#[test]
+fn an_internal_script_stays_in_its_folders() {
+    let dir = tempfile::tempdir().unwrap();
+    let results = results(dir.path());
+    std::fs::write(dir.path().join("secret.txt"), "x").unwrap();
+    let cases = [
+        // `--input` is the export folder: the results folder here, so go
+        // above it.
+        (
+            "import sys\nfrom pathlib import Path\nPath(sys.argv[2], '..', 'secret.txt').read_text()\n",
+            "PermissionError",
+        ),
+        (
+            "import sys\nfrom pathlib import Path\nPath(sys.argv[2], 'x.txt').write_text('no')\n",
+            "PermissionError",
+        ),
+        (
+            "x = 1\nimport pandas as pd\npd.read_csv('missing.csv')\n",
+            "line 3: FileNotFoundError",
+        ),
+        (
+            "import sys\nprint('bye')\nsys.exit(0)\nprint('never')\n",
+            "",
+        ),
+    ];
+    for (code, want) in cases {
+        let run_ = internal_run(dir.path(), code, ScriptPermission::All);
+        let report = run(&results, &run_);
+        assert_eq!(report.entries[0].status, EntryStatus::Written);
+        match (&report.entries[1].status, want) {
+            (EntryStatus::Written, "") => {}
+            (EntryStatus::Failed(why), want) if !want.is_empty() => {
+                assert!(why.contains(want), "{code}: {why}");
+            }
+            (other, _) => panic!("{code}: {other:?}"),
+        }
+    }
+}
+
+/// A test run hands back what it printed and its variables (R14, R33).
+#[test]
+fn a_test_run_keeps_the_top_level_variables() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("t.csv"), "a,b\n1,x\n2,y\n").unwrap();
+    let cancel = AtomicBool::new(false);
+    let done = crate::exports::internal_script::execute(
+        dir.path(),
+        "import pandas as pd\nn = 3\ndf = pd.read_csv('t.csv')\nprint(n)\nz = 1 / 0\n",
+        "script",
+        dir.path(),
+        &dir.path().join("script"),
+        &cancel,
+        true,
+    )
+    .unwrap();
+    assert_eq!(done.log, "3\nline 5: ZeroDivisionError: division by zero\n");
+    assert_eq!(
+        done.outcome,
+        crate::exports::internal_script::Outcome::Failed(
+            "line 5: ZeroDivisionError: division by zero".into()
+        )
+    );
+    let n = done.variables.iter().find(|v| v.name == "n").unwrap();
+    assert_eq!((n.type_name.as_str(), n.value.as_str()), ("int", "3"));
+    let df = done.variables.iter().find(|v| v.name == "df").unwrap();
+    assert_eq!(
+        (df.type_name.as_str(), df.value.as_str()),
+        ("DataFrame", "2 rows")
+    );
+    assert_eq!(df.detail, "   a  b\n0  1  x\n1  2  y");
+    assert!(
+        done.variables.iter().all(|v| v.name != "pd"),
+        "modules are left out"
+    );
+}
+
+/// P6's acceptance: an export script run in the app prints and writes what
+/// CPython with pandas 2.2 does (`tests/conformance_exports`: the `.out`
+/// and `lanes.csv` come from `python3 -I lanes.py --input lanes_input
+/// --output <folder>`).
+#[test]
+fn the_lane_script_writes_what_cpython_writes() {
+    use crate::exports::internal_script::{Outcome, execute};
+    let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/conformance_exports");
+    let out = tempfile::tempdir().unwrap();
+    let code = std::fs::read_to_string(here.join("lanes.py")).unwrap();
+    let cancel = AtomicBool::new(false);
+    let ran = execute(
+        &here,
+        &code,
+        "lanes",
+        &here.join("lanes_input"),
+        out.path(),
+        &cancel,
+        false,
+    )
+    .unwrap();
+    assert_eq!(ran.outcome, Outcome::Done, "{}", ran.log);
+    assert_eq!(
+        ran.log,
+        std::fs::read_to_string(here.join("lanes.out")).unwrap()
+    );
+    assert_eq!(
+        std::fs::read_to_string(out.path().join("lanes.csv")).unwrap(),
+        std::fs::read_to_string(here.join("lanes.csv")).unwrap()
+    );
 }

@@ -18,7 +18,8 @@ use crate::results::Column;
 use evanalyzer_cfg::core_types::{is_contained_rel_path, is_file_name_part};
 use evanalyzer_cfg::settings::export_settings::{
     CURRENT_TABLE_FORMAT, ExportAggregation, ExportEntry, ExportSettings, OutputLocation,
-    SplitInto, TableFileFormat, TableSplit, TimeCourseLineKind, TimeCourseTableLayout,
+    ScriptExport, ScriptRunner, SplitInto, TableFileFormat, TableSplit, TimeCourseLineKind,
+    TimeCourseTableLayout,
 };
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
 use std::collections::{BTreeMap, BTreeSet};
@@ -229,6 +230,31 @@ fn check_entry(
             );
             None
         }
+        ExportEntry::Script(script) if script_problem(script).is_some() => {
+            at(
+                Severity::Error,
+                script_problem(script).unwrap_or_default().to_string(),
+            );
+            None
+        }
+        ExportEntry::Script(script) if script.runner == ScriptRunner::Internal => {
+            if script.code.trim().is_empty() {
+                at(Severity::Error, "the script has no code yet".into());
+            }
+            // The first few: one mistake often makes several.
+            let problems = crate::exports::internal_script::problems(&script.code);
+            for p in problems.iter().take(3) {
+                at(Severity::Error, format!("script {p}"));
+            }
+            if problems.len() > 3 {
+                at(
+                    Severity::Error,
+                    format!("script: {} more problems", problems.len() - 3),
+                );
+            }
+            check_script_output(script, at);
+            None
+        }
         ExportEntry::Script(script) => {
             let file = script.file.trim().replace('\\', "/");
             if !is_contained_rel_path(&file) || !file.starts_with("scripts/") {
@@ -240,15 +266,7 @@ fn check_entry(
                     ),
                 );
             }
-            if !is_file_name_part(script.output.trim()) {
-                at(
-                    Severity::Error,
-                    format!(
-                        "the output folder “{}” has to be a single folder name",
-                        script.output
-                    ),
-                );
-            }
+            check_script_output(script, at);
             None
         }
     };
@@ -258,6 +276,32 @@ fn check_entry(
         at(
             Severity::Error,
             format!("the name “{name}” isn't usable in a file name"),
+        );
+    }
+}
+
+/// What is wrong with a script's runner: `code` with a file runner,
+/// `file` with the internal one.
+pub fn script_problem(script: &ScriptExport) -> Option<&'static str> {
+    match script.runner {
+        ScriptRunner::Internal if !script.file.is_empty() => {
+            Some("an INTERNAL script has its code, no file")
+        }
+        ScriptRunner::Python | ScriptRunner::R if !script.code.is_empty() => {
+            Some("a PYTHON or R script is a file, it has no code")
+        }
+        _ => None,
+    }
+}
+
+fn check_script_output(script: &ScriptExport, at: &mut impl FnMut(Severity, String)) {
+    if !is_file_name_part(script.output.trim()) {
+        at(
+            Severity::Error,
+            format!(
+                "the output folder “{}” has to be a single folder name",
+                script.output
+            ),
         );
     }
 }
@@ -488,7 +532,7 @@ fn check_names_within(
     let mut seen: BTreeMap<String, usize> = BTreeMap::new();
     for (i, entry) in export.entries.iter().enumerate() {
         let names = match entry {
-            ExportEntry::Script(script) => vec![naming::script_output(script)],
+            ExportEntry::Script(_) => vec![naming::script_output_at(export, i)],
             other => naming::entry_names(other),
         };
         for name in names {
@@ -527,10 +571,14 @@ fn check_names_across(exports: &[ExportSettings], problems: &mut Vec<ExportProbl
         );
         let folder = format!("{}:{}", folder.0, folder.1);
         let mut own = BTreeSet::new();
-        let names = export.entries.iter().flat_map(|entry| match entry {
-            ExportEntry::Script(script) => vec![naming::script_output(script)],
-            other => naming::entry_names(other),
-        });
+        let names = export
+            .entries
+            .iter()
+            .enumerate()
+            .flat_map(|(i, entry)| match entry {
+                ExportEntry::Script(_) => vec![naming::script_output_at(export, i)],
+                other => naming::entry_names(other),
+            });
         for name in names {
             let name = naming::with_prefix(export, &name);
             if !own.insert(name.clone()) {
@@ -589,7 +637,7 @@ mod tests {
                 { "kind": "DATA", "outputs": ["OBJECTS"], "split": "IMAGE" },
                 { "kind": "DATA", "outputs": ["IMAGES"], "name": "per_image" },
                 { "kind": "DRAWN_IMAGES" },
-                { "kind": "SCRIPT", "language": "R", "file": "scripts/a.R" }
+                { "kind": "SCRIPT", "runner": "R", "file": "scripts/a.R" }
             ]
         }]));
         assert_eq!(messages(&project), vec![]);
@@ -658,11 +706,38 @@ mod tests {
     #[test]
     fn a_script_has_to_be_in_the_scripts_folder() {
         let project = project(json!([{ "id": 1, "name": "a", "entries": [
-            { "kind": "SCRIPT", "language": "R", "file": "a.R" },
-            { "kind": "SCRIPT", "language": "PYTHON", "file": "scripts/../../x.py", "output": "o" },
-            { "kind": "SCRIPT", "language": "R", "file": "scripts/b.R", "output": "x/y" }
+            { "kind": "SCRIPT", "runner": "R", "file": "a.R" },
+            { "kind": "SCRIPT", "runner": "PYTHON", "file": "scripts/../../x.py", "output": "o" },
+            { "kind": "SCRIPT", "runner": "R", "file": "scripts/b.R", "output": "x/y" }
         ]}]));
         assert_eq!(errors(&project).len(), 3);
+    }
+
+    /// Its code is checked like in the editor; code and file go with
+    /// their runner only; two internal ones write into script, script_2.
+    #[test]
+    fn an_internal_script_is_checked_before_it_runs() {
+        let fine = project(json!([{ "id": 1, "name": "a", "entries": [
+            { "kind": "SCRIPT", "runner": "INTERNAL", "code": "import pandas as pd\nx = pd.read_csv('a.csv')\n" },
+            { "kind": "SCRIPT", "runner": "INTERNAL", "code": "print(1)\n" }
+        ]}]));
+        assert_eq!(errors(&fine), Vec::<String>::new());
+
+        let wrong = project(json!([{ "id": 1, "name": "a", "entries": [
+            { "kind": "SCRIPT", "runner": "INTERNAL", "code": "import numpy\n" },
+            { "kind": "SCRIPT", "runner": "INTERNAL", "code": "" },
+            { "kind": "SCRIPT", "runner": "INTERNAL", "code": "x = 1\n", "file": "scripts/a.py" },
+            { "kind": "SCRIPT", "runner": "R", "file": "scripts/a.R", "code": "x = 1\n" }
+        ]}]));
+        let found = errors(&wrong);
+        assert_eq!(found.len(), 4, "{found:?}");
+        assert!(
+            found[0] == "script line 1, column 8: module 'numpy' is not supported internally",
+            "{found:?}"
+        );
+        assert_eq!(found[1], "the script has no code yet");
+        assert_eq!(found[2], "an INTERNAL script has its code, no file");
+        assert_eq!(found[3], "a PYTHON or R script is a file, it has no code");
     }
 
     #[test]

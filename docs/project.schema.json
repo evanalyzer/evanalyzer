@@ -7327,34 +7327,49 @@
       }
     },
     "ScriptExport": {
-      "description": "A script run after the entries before it, on their files:\n`<interpreter> <file> --input <output folder> --output <output folder>/<output>`,\nin the project folder.",
+      "description": "A script run after the entries before it, on their files: called as\n`<script> --input <output folder> --output <output folder>/<output>`.\nAn internal one runs in the app (sandboxed: reads only below\n`--input`, writes only below `--output`); a file one with its\ninterpreter, in the project folder.",
       "type": "object",
       "properties": {
-        "file": {
-          "description": "Relative to the project folder, inside `scripts/`.",
+        "code": {
+          "description": "The Python code of an `INTERNAL` script (only there).",
           "type": "string"
         },
-        "language": {
-          "description": "Which interpreter - where it is installed is a setting of the\ncomputer (or server), never of the project.",
-          "$ref": "#/$defs/ScriptLanguage"
+        "file": {
+          "description": "A `PYTHON` or `R` script's file, relative to the project folder,\ninside `scripts/` (only there).",
+          "type": "string"
         },
         "output": {
-          "description": "The subfolder of the export's output folder the script writes into;\n`\"\"`: the file name without its extension.",
+          "description": "The subfolder of the export's output folder the script writes into;\n`\"\"`: the file name without its extension (`script`, `script_2`, …\nfor internal ones).",
           "type": "string",
           "default": ""
+        },
+        "runner": {
+          "description": "Where it runs - for a file, where the interpreter is installed is a\nsetting of the computer (or server), never of the project.",
+          "$ref": "#/$defs/ScriptRunner"
         }
       },
       "required": [
-        "language",
-        "file"
+        "runner"
       ]
     },
-    "ScriptLanguage": {
-      "description": "See [`ScriptExport::language`].",
-      "type": "string",
-      "enum": [
-        "R",
-        "PYTHON"
+    "ScriptRunner": {
+      "description": "See [`ScriptExport::runner`].",
+      "oneOf": [
+        {
+          "description": "Python code stored in the project, run by the app itself.",
+          "type": "string",
+          "const": "INTERNAL"
+        },
+        {
+          "description": "A Python file, run by the installed Python.",
+          "type": "string",
+          "const": "PYTHON"
+        },
+        {
+          "description": "An R file, run by the installed `Rscript`.",
+          "type": "string",
+          "const": "R"
+        }
       ]
     },
     "ScriptSettings": {

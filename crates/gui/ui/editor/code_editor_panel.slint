@@ -17,7 +17,7 @@
 import { Places } from "../api/layout.slint";
 import { InkButton, InkButtonKind, InkDialog, InkDialogFooter, InkDialogPlacement, InkIconButton, InkIcons, InkPopupSurface, InkSearchField, InkTextField } from "../ink/ink.slint";
 
-import { CodeAction, CodeCheck, CodeCommandDoc, CodeCompletion, CodeEdit, CodeEditorState, CodeEditorUse, CodeFont, CodeHighlight, CodeRange, CodeSignature, CodeStructure, CodeTemplate } from "../api/code_editor.slint";
+import { CodeAction, CodeCheck, CodeCommandDoc, CodeCompletion, CodeEdit, CodeEditorState, CodeEditorUse, CodeFont, CodeHighlight, CodeRange, CodeSignature, CodeStructure, CodeTemplate, CodeTestVariable } from "../api/code_editor.slint";
 
 import { PipelinesPanelState } from "../api/pipelines.slint";
 import { PreviewRunState } from "../api/pipeline_running.slint";
@@ -116,17 +116,35 @@ export component CodeEditorPanel inherits InkDialog {
     // to the preview, which runs it after a pause; Ctrl+Enter at once.
     property <string> draft-text: editor.text;
     property <bool> check-ok: root.diag.ok;
-    property <bool> run-busy: PreviewRunState.shown && !PreviewRunState.done && PreviewRunState.draft;
-    property <bool> run-failed: PreviewRunState.shown && PreviewRunState.done && PreviewRunState.has-error && PreviewRunState.draft;
-    property <int> run-error-line: root.run-failed ? CodeEditorState.error-line(PreviewRunState.status-message) : 0;
+    // An export's script: a test run on the newest analysis instead of the
+    // image preview; no breakpoints, no debugger (R14).
+    property <bool> export: CodeEditorState.use == CodeEditorUse.export-script;
+    property <bool> run-busy: root.export ? CodeEditorState.test-state == 1
+        : PreviewRunState.shown && !PreviewRunState.done && PreviewRunState.draft;
+    property <bool> run-failed: root.export ? CodeEditorState.test-state == 3
+        : PreviewRunState.shown && PreviewRunState.done && PreviewRunState.has-error && PreviewRunState.draft;
+    property <int> run-error-line: root.run-failed ? CodeEditorState.error-line(root.export ? CodeEditorState.test-message : PreviewRunState.status-message) : 0;
     // The footer's preview state when the check passes.
-    property <string> run-status: root.run-busy ? "Previewing the draft… (Esc stops)"
+    property <string> run-status: root.export ? root.test-status : root.preview-status;
+    property <string> test-status: root.run-busy ? "Test run… (Esc stops)"
+        : root.run-failed ? "Test run failed: " + CodeEditorState.test-message
+        : CodeEditorState.test-state == 4 ? "No problems · test run stopped - Ctrl+Enter runs it"
+        : CodeEditorState.test-state == 2 && CodeEditorState.test-slow ? "No problems · ran in " + CodeEditorState.test-message + " - Ctrl+Enter runs it again"
+        : CodeEditorState.test-state == 2 ? "No problems · ran in " + CodeEditorState.test-message
+        : CodeEditorState.test-message != "" ? CodeEditorState.test-message
+        : "No problems · Ctrl+Enter test-runs it on the newest analysis";
+    property <string> preview-status: root.run-busy ? "Previewing the draft… (Esc stops)"
         : root.run-failed ? "Preview failed: " + PreviewRunState.status-message
         : PreviewRunState.draft-waiting ? "No problems · the preview follows after a pause in typing"
         : !PipelinesPanelState.auto-preview-enabled ? "No problems · auto preview is off - Ctrl+Enter previews the draft"
         : PreviewRunState.draft && PreviewRunState.done && PreviewRunState.cancelled ? "No problems · preview stopped - Ctrl+Enter runs it"
         : PreviewRunState.draft && PreviewRunState.done ? "No problems · the preview shows this draft"
         : "No problems";
+
+    // The test run's strip: 0 Output, 1 Files, 2 Variables; the variable
+    // shown in full ("" the list).
+    property <int> test-tab: 0;
+    property <string> test-detail;
 
     property <bool> find-open;
     property <bool> find-case;
@@ -264,8 +282,19 @@ export component CodeEditorPanel inherits InkDialog {
             }
             return;
         }
+        if (root.export) {
+            CodeEditorState.test-run(editor.text, now);
+            return;
+        }
         PreviewRunState.draft-broken = false;
         CodeEditorState.draft(editor.text, now);
+    }
+    function stop-run() {
+        if (root.export) {
+            CodeEditorState.test-stop();
+        } else {
+            PreviewRunState.cancel();
+        }
     }
 
     changed draft-text => {
@@ -273,6 +302,9 @@ export component CodeEditorPanel inherits InkDialog {
     }
     // A finished preview's pill comes back to say it is outdated.
     changed check-ok => {
+        if (root.export) {
+            return;
+        }
         PreviewRunState.draft-broken = !root.check-ok;
         if (PreviewRunState.done && !PreviewRunState.has-error) {
             PreviewRunState.shown = !root.check-ok;
@@ -668,6 +700,7 @@ export component CodeEditorPanel inherits InkDialog {
                     TouchArea {
                         x: 28px;
                         width: parent.width - 28px;
+                        enabled: !root.export;
                         mouse-cursor: pointer;
                         clicked => {
                             CodeEditorState.toggle-line-break(Math.floor((self.mouse-y - flick.content-y - root.pad) / root.lh) + 1);
@@ -893,7 +926,9 @@ export component CodeEditorPanel inherits InkDialog {
                             // Run to cursor (R47): paused, the run steps on
                             // to the line; else a preview that pauses there.
                             if (e.text == Key.F10 && e.modifiers.control) {
-                                if (CodeEditorState.paused) {
+                                if (root.export) {
+                                    root.send-draft(true);
+                                } else if (CodeEditorState.paused) {
                                     CodeEditorState.run-to(root.shape.cursor-line + 1);
                                 } else {
                                     if (root.diag.ok) {
@@ -960,7 +995,7 @@ export component CodeEditorPanel inherits InkDialog {
                                 }
                             }
                             if (e.text == Key.Escape && root.run-busy) {
-                                PreviewRunState.cancel();
+                                root.stop-run();
                                 return accept;
                             }
                             if (e.text == Key.Escape && root.keys-open) {
@@ -1651,6 +1686,162 @@ export component CodeEditorPanel inherits InkDialog {
         }
     }
 
+    // -- An export script's test run: what it printed, wrote and kept --
+    Rectangle {
+        visible: root.export && CodeEditorState.test-state >= 2;
+        height: self.visible ? 170px : 0px;
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: Ink.border;
+        clip: true;
+        VerticalLayout {
+            Rectangle {
+                height: 26px;
+                background: Ink.raised;
+                HorizontalLayout {
+                    padding-left: 4px;
+                    padding-right: 4px;
+                    spacing: 2px;
+                    for tab[i] in [
+                        "Output",
+                        "Files (\{CodeEditorState.test-files.length})",
+                        "Variables (\{CodeEditorState.test-variables.length})",
+                    ]: Rectangle {
+                        width: tab-text.preferred-width + 16px;
+                        border-radius: 4px;
+                        background: root.test-tab == i ? Ink.ground : tab-ta.has-hover ? Ink.ground.with-alpha(0.5) : transparent;
+                        tab-text := Text {
+                            text: tab;
+                            font-size: Ink.fs-caption;
+                            font-weight: root.test-tab == i ? 600 : 400;
+                            color: root.test-tab == i ? Ink.text : Ink.text-dim;
+                            vertical-alignment: center;
+                        }
+                        tab-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.test-tab = i;
+                                root.test-detail = "";
+                            }
+                        }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
+                    if root.test-tab == 1 && CodeEditorState.test-files.length > 0: Text {
+                        text: "Open folder";
+                        font-size: Ink.fs-caption;
+                        color: open-ta.has-hover ? Ink.text : Ink.focus;
+                        vertical-alignment: center;
+                        open-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                CodeEditorState.test-open-folder();
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Output: what it printed (and its warnings).
+            if root.test-tab == 0: Flickable {
+                content-height: out-text.preferred-height + 12px;
+                content-width: max(self.width, out-text.preferred-width + 16px);
+                out-text := Text {
+                    x: 8px;
+                    y: 6px;
+                    text: CodeEditorState.test-output == "" ? "Nothing printed." : CodeEditorState.test-output;
+                    font-family: CodeFont.family;
+                    font-size: Ink.fs-secondary;
+                    color: CodeEditorState.test-output == "" ? Ink.text-mute : Ink.text;
+                    wrap: no-wrap;
+                }
+            }
+
+            if root.test-tab == 1: ListView {
+                for f in CodeEditorState.test-files: Text {
+                    x: 8px;
+                    height: 22px;
+                    text: f;
+                    font-family: CodeFont.family;
+                    font-size: Ink.fs-secondary;
+                    color: Ink.text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+
+            // Variables: a click shows more of one (a table's rows).
+            if root.test-tab == 2 && root.test-detail == "": ListView {
+                for v in CodeEditorState.test-variables: Rectangle {
+                    height: 22px;
+                    background: v.detail != "" && var-ta.has-hover ? Ink.raised : transparent;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 8px;
+                        Text {
+                            width: 120px;
+                            text: v.name;
+                            font-family: CodeFont.family;
+                            font-size: Ink.fs-secondary;
+                            color: Ink.text;
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
+
+                        Text {
+                            width: 80px;
+                            text: v.type-name;
+                            font-size: Ink.fs-caption;
+                            color: Ink.text-mute;
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: v.value;
+                            font-family: CodeFont.family;
+                            font-size: Ink.fs-secondary;
+                            color: v.detail != "" ? Ink.focus : Ink.text-dim;
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    var-ta := TouchArea {
+                        enabled: v.detail != "";
+                        mouse-cursor: v.detail != "" ? pointer : default;
+                        clicked => {
+                            root.test-detail = v.name + "\n" + v.detail;
+                        }
+                    }
+                }
+            }
+
+            if root.test-tab == 2 && root.test-detail != "": Flickable {
+                content-height: detail-text.preferred-height + 12px;
+                content-width: max(self.width, detail-text.preferred-width + 16px);
+                detail-text := Text {
+                    x: 8px;
+                    y: 6px;
+                    text: root.test-detail;
+                    font-family: CodeFont.family;
+                    font-size: Ink.fs-secondary;
+                    color: Ink.text;
+                    wrap: no-wrap;
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.test-detail = "";
+                    }
+                }
+            }
+        }
+    }
+
     status := Rectangle {
         height: 20px;
         HorizontalLayout {
@@ -1737,7 +1928,7 @@ export component CodeEditorPanel inherits InkDialog {
                 small: true;
                 keys: ["Esc"];
                 clicked => {
-                    PreviewRunState.cancel();
+                    root.stop-run();
                 }
             }
 
@@ -1750,7 +1941,7 @@ export component CodeEditorPanel inherits InkDialog {
                 }
             }
 
-            if root.diag.ok && !PipelinesPanelState.auto-preview-enabled && !root.run-busy: InkButton {
+            if root.diag.ok && !root.export && !PipelinesPanelState.auto-preview-enabled && !root.run-busy: InkButton {
                 text: "Turn on auto preview";
                 small: true;
                 clicked => {
@@ -1761,10 +1952,10 @@ export component CodeEditorPanel inherits InkDialog {
             }
 
             if root.diag.ok && !root.run-busy: InkButton {
-                text: "Preview";
+                text: root.export ? "Test run" : "Preview";
                 small: true;
                 keys: ["Ctrl", "Enter"];
-                tip: "Previews the draft now";
+                tip: root.export ? "Runs the script now on the newest analysis, into a temporary folder" : "Previews the draft now";
                 clicked => {
                     root.send-draft(true);
                     editor.focus();

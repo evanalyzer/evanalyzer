@@ -24,18 +24,29 @@ const CATEGORY_ORDER: &[&str] = &[
     "Images",
     "Objects",
     "Step settings",
+    "Read & write",
+    "Tables",
+    "Plots",
     "Math",
     "Statistics",
+    "Text",
     "Python",
 ];
 
-/// How a script names `f`'s module: `eva` for evanalyzer, else the module.
+/// The usual short names of modules: `import pandas as pd`.
+pub(super) const ALIASES: &[(&str, &str)] = &[
+    ("eva", "evanalyzer"),
+    ("pd", "pandas"),
+    ("plt", "matplotlib.pyplot"),
+];
+
+/// How a script names `f`'s module: its usual alias (`eva`, `pd`, `plt`),
+/// else the module.
 pub(super) fn module_prefix(f: &ScriptFunctionDoc) -> &str {
-    if f.module == "evanalyzer" {
-        "eva"
-    } else {
-        &f.module
-    }
+    ALIASES
+        .iter()
+        .find(|(_, module)| *module == f.module)
+        .map_or(&f.module, |(alias, _)| alias)
 }
 
 /// The table's id of `f`: `cmd:<key>`, `fn:<name>` for evanalyzer,
@@ -184,8 +195,10 @@ pub(super) fn snippet(id: &str, line_prefix: &str) -> Option<(String, usize)> {
         return Some((s, len));
     }
     if id.starts_with("fn:") {
+        // Either use's functions: an id names its module.
         let f = evanalyzer_app::modules::script_functions()
             .into_iter()
+            .chain(evanalyzer_app::exports::internal_script::functions())
             .find(|f| f.command_key.is_none() && entry_id(f) == id)?;
         // With arguments to give the cursor goes between the brackets
         // (names as placeholders would be undefined names).
@@ -369,7 +382,18 @@ mod tests {
         assert!(ids.contains(&"fn:image") && ids.contains(&"py:len"));
         let mut sections: Vec<&str> = all.iter().map(|e| e.category.as_str()).collect();
         sections.dedup();
-        assert_eq!(sections, CATEGORY_ORDER);
+        assert_eq!(
+            sections,
+            [
+                "Commands",
+                "Images",
+                "Objects",
+                "Step settings",
+                "Math",
+                "Statistics",
+                "Python"
+            ]
+        );
         let blur = all.iter().find(|e| e.id == "cmd:gaussian_blur").unwrap();
         assert_eq!(blur.call, "eva.gaussian_blur");
         assert!(!blur.tag.is_empty());

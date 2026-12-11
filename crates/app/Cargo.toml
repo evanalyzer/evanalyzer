@@ -11,6 +11,7 @@ resvg = { workspace = true }
 png = { workspace = true }
 evanalyzer_core = { workspace = true }
 evanalyzer_cfg = { workspace = true }
+evanalyzer_script = { workspace = true }
 
 log = { workspace = true }
 chrono = { workspace = true }

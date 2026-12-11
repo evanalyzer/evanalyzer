@@ -16,7 +16,7 @@ mod drawn_images;
 mod measurements;
 mod plate;
 mod reused;
-mod script;
+pub(crate) mod script;
 mod series;
 pub(crate) mod table;
 mod tracks;
@@ -119,7 +119,9 @@ pub(crate) fn run_export(
                     Ok(())
                 }
             },
-            ExportEntry::Script(script) => script::run(run, script, &output, &mut report, cancel),
+            ExportEntry::Script(script) => {
+                script::run(run, script, i, &output, &mut report, cancel)
+            }
         };
         match result {
             Ok(()) => {}
@@ -201,6 +203,7 @@ fn entry_label(
     entry: &ExportEntry,
 ) -> String {
     match entry {
+        ExportEntry::Script(script) if script.file.is_empty() => "Script".to_string(),
         ExportEntry::Script(script) => format!("Script {}", script.file),
         other => naming::entry_names(other)
             .iter()
@@ -212,7 +215,7 @@ fn entry_label(
 
 /// The folder an export writes into, and what happens to a file already
 /// there.
-pub(super) struct Output {
+pub(crate) struct Output {
     dir: PathBuf,
     if_exists: IfExists,
 }
@@ -229,7 +232,7 @@ impl Output {
         }
     }
 
-    pub(super) fn path(&self, relative: &Path) -> PathBuf {
+    pub(crate) fn path(&self, relative: &Path) -> PathBuf {
         self.dir.join(relative)
     }
 }

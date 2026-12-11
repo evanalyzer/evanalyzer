@@ -183,16 +183,32 @@ pub struct ScriptFunctionDoc {
 /// module's order (commands that can't run per tile are left out), then
 /// those of `math` and `statistics`.
 pub fn script_functions() -> Vec<ScriptFunctionDoc> {
+    MODULES.with(|modules| {
+        module_functions(
+            modules,
+            &[
+                (MODULE, None),
+                ("math", Some("Math")),
+                ("statistics", Some("Statistics")),
+            ],
+        )
+    })
+}
+
+/// The functions of `sections`' modules in `modules`, in each module's
+/// order: (module, the table's section for all its functions). A `None`
+/// section is the `evanalyzer` module: its commands (those that run per
+/// tile) under "Commands", the others by their own category.
+pub fn module_functions(
+    modules: &evanalyzer_script::Modules,
+    sections: &[(&str, Option<&str>)],
+) -> Vec<ScriptFunctionDoc> {
     use evanalyzer_cfg::settings::pipeline_command::all_command_meta;
     use evanalyzer_script::{Member, ParamKind};
     let meta = all_command_meta();
-    MODULES.with(|modules| {
+    {
         let mut out = Vec::new();
-        for (module_name, section) in [
-            (MODULE, None),
-            ("math", Some("Math")),
-            ("statistics", Some("Statistics")),
-        ] {
+        for &(module_name, section) in sections {
             let Some(module) = modules.get(module_name) else {
                 continue;
             };
@@ -200,7 +216,7 @@ pub fn script_functions() -> Vec<ScriptFunctionDoc> {
                 let Member::Function(f) = member else {
                     continue;
                 };
-                let key = if section.is_some() {
+                let key = if section.is_some() || module_name != MODULE {
                     None
                 } else {
                     command_key(name)
@@ -254,7 +270,7 @@ pub fn script_functions() -> Vec<ScriptFunctionDoc> {
             }
         }
         out
-    })
+    }
 }
 
 /// One problem the check finds in a script, as the script editor marks it.
@@ -283,6 +299,33 @@ impl ScriptProblem {
             suggestion: None,
         }
     }
+}
+
+/// The check's diagnostics as the editor marks them.
+fn diagnostic_problems(diags: &[evanalyzer_script::Diagnostic]) -> Problems {
+    diags
+        .iter()
+        .map(|d| {
+            let mut msg = d.message.clone();
+            if let Some(s) = &d.suggestion {
+                msg.push_str(&format!(" - did you mean '{s}'?"));
+            }
+            ScriptProblem {
+                unsupported: d.kind == evanalyzer_script::DiagnosticKind::Unsupported,
+                suggestion: d.suggestion.clone(),
+                ..ScriptProblem::at(d.span, msg)
+            }
+        })
+        .collect()
+}
+
+/// The problems of `source` with `modules` - the language's check only, no
+/// pipeline rules (an export script's).
+pub fn script_problems_with(
+    source: &str,
+    modules: &evanalyzer_script::Modules,
+) -> Vec<ScriptProblem> {
+    diagnostic_problems(&evanalyzer_script::check(source, modules))
 }
 
 /// Every problem in `source`, in the order the check finds them (empty: it
@@ -375,22 +418,7 @@ type Problems = Vec<ScriptProblem>;
 fn check_script(source: &str) -> Result<Compiled, Problems> {
     let program = MODULES
         .with(|m| evanalyzer_script::compile(source, m))
-        .map_err(|diags| {
-            diags
-                .iter()
-                .map(|d| {
-                    let mut msg = d.message.clone();
-                    if let Some(s) = &d.suggestion {
-                        msg.push_str(&format!(" - did you mean '{s}'?"));
-                    }
-                    ScriptProblem {
-                        unsupported: d.kind == evanalyzer_script::DiagnosticKind::Unsupported,
-                        suggestion: d.suggestion.clone(),
-                        ..ScriptProblem::at(d.span, msg)
-                    }
-                })
-                .collect::<Problems>()
-        })?;
+        .map_err(|diags| diagnostic_problems(&diags))?;
     let mut problems = Problems::new();
     let mut decls: Vec<ParamDecl> = Vec::new();
     let mut params = HashMap::new();

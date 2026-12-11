@@ -25,3 +25,4 @@ pub mod migration_v2_to_v3;
 pub mod migration_v3_to_v4;
 pub mod migration_v4_to_v5;
 pub mod migration_v5_to_v6;
+pub mod migration_v6_to_v7;

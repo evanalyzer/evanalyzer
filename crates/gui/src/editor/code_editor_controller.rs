@@ -32,8 +32,8 @@ mod templates;
 
 use crate::file_browser::FileRequest;
 use crate::{
-    AppWindow, CodeAction, CodeCompletion, CodeDoc, CodeEdit, CodeEditorState, CodeRange,
-    CodeReplaced, CodeSignature, UiState,
+    AppWindow, CodeAction, CodeCompletion, CodeDoc, CodeEdit, CodeEditorState, CodeEditorUse,
+    CodeRange, CodeReplaced, CodeSignature, UiState,
 };
 use editing::Edit;
 use evanalyzer_app::modules::ScriptFunctionDoc;
@@ -159,35 +159,43 @@ impl CodeEditorController {
         // neither the module's functions nor the table.
         let api: Rc<RefCell<Option<Api>>> = Rc::default();
         let a = api.clone();
+        let w = self.ui.clone();
         state.on_filter_commands(move |query| {
-            let rows = with_api(&a, |api| commands::table(&api.entries, &query));
+            let rows = with_api(&a, current_use(&w), |api| {
+                commands::table(&api.entries, &query)
+            });
             ModelRc::new(VecModel::from(rows))
         });
         let a = api.clone();
+        let w = self.ui.clone();
         state.on_complete(move |text, cursor, explicit| {
             let cursor = to_offset(&text, cursor);
-            let items = with_api(&a, |api| {
+            let items = with_api(&a, current_use(&w), |api| {
                 assist::complete(&text, cursor, explicit, &api.functions)
             });
             completions(items)
         });
         let a = api.clone();
+        let w = self.ui.clone();
         state.on_signature(move |text, cursor| {
             let cursor = to_offset(&text, cursor);
-            with_api(&a, |api| assist::signature(&text, cursor, &api.functions))
-                .map(|s| CodeSignature {
-                    head: s.head.into(),
-                    before: s.before.into(),
-                    current: s.current.into(),
-                    after: s.after.into(),
-                    doc: s.doc.into(),
-                })
-                .unwrap_or_default()
+            with_api(&a, current_use(&w), |api| {
+                assist::signature(&text, cursor, &api.functions)
+            })
+            .map(|s| CodeSignature {
+                head: s.head.into(),
+                before: s.before.into(),
+                current: s.current.into(),
+                after: s.after.into(),
+                doc: s.doc.into(),
+            })
+            .unwrap_or_default()
         });
         let a = api.clone();
+        let w = self.ui.clone();
         state.on_doc_at(move |text, cursor| {
             let cursor = to_offset(&text, cursor);
-            with_api(&a, |api| {
+            with_api(&a, current_use(&w), |api| {
                 match assist::doc_at(&text, cursor, &api.functions) {
                     Some(assist::DocTarget::Entry(key)) => api
                         .entries
@@ -213,7 +221,7 @@ impl CodeEditorController {
             if problems.is_empty() {
                 return completions(Vec::new());
             }
-            let items = with_api(&api, |api| {
+            let items = with_api(&api, use_, |api| {
                 assist::fixes(&text, cursor, &problems, &api.functions)
             });
             completions(items)
@@ -322,19 +330,42 @@ fn error_line(message: &str) -> usize {
 
 /// The `evanalyzer` module's functions and the command table made from
 /// them, shared by the table and the help while typing.
+/// Kept for the use the editor was last opened for.
 struct Api {
+    use_: CodeEditorUse,
     functions: Vec<ScriptFunctionDoc>,
     entries: Vec<commands::Entry>,
 }
 
-fn with_api<R>(cache: &Rc<RefCell<Option<Api>>>, f: impl FnOnce(&Api) -> R) -> R {
+fn with_api<R>(
+    cache: &Rc<RefCell<Option<Api>>>,
+    use_: CodeEditorUse,
+    f: impl FnOnce(&Api) -> R,
+) -> R {
     let mut cache = cache.borrow_mut();
+    if cache.as_ref().is_some_and(|api| api.use_ != use_) {
+        *cache = None;
+    }
     let api = cache.get_or_insert_with(|| {
-        let functions = evanalyzer_app::modules::script_functions();
+        let functions = match use_ {
+            CodeEditorUse::PipelineScript => evanalyzer_app::modules::script_functions(),
+            CodeEditorUse::ExportScript => evanalyzer_app::exports::internal_script::functions(),
+        };
         let entries = commands::entries(&functions);
-        Api { functions, entries }
+        Api {
+            use_,
+            functions,
+            entries,
+        }
     });
     f(api)
+}
+
+/// The use the editor is open for.
+fn current_use(ui: &slint::Weak<AppWindow>) -> CodeEditorUse {
+    ui.upgrade().map_or(CodeEditorUse::PipelineScript, |ui| {
+        ui.global::<CodeEditorState>().get_use()
+    })
 }
 
 fn completions(items: Vec<assist::Item>) -> ModelRc<CodeCompletion> {

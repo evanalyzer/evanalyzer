@@ -238,7 +238,7 @@ mod tests {
             export: serde_json::from_value(serde_json::json!({
                 "id": 1, "name": "Remote", "entries": [
                     { "kind": "DATA", "outputs": ["IMAGES"] },
-                    { "kind": "SCRIPT", "language": "PYTHON", "file": "scripts/touch.py" }
+                    { "kind": "SCRIPT", "runner": "PYTHON", "file": "scripts/touch.py" }
                 ]
             }))
             .unwrap(),

@@ -17,7 +17,7 @@ use evanalyzer_app::exports::naming;
 use evanalyzer_app::project::load_project;
 use evanalyzer_cfg::core_types::InternalErrors;
 use evanalyzer_cfg::settings::export_settings::{
-    ExportEntry, ExportSettings, IfExists, LengthUnit, OutputLocation,
+    ExportEntry, ExportSettings, IfExists, LengthUnit, OutputLocation, ScriptRunner,
 };
 
 pub fn run_list(args: ExportListArgs, backend: &dyn Backend) -> Result<(), InternalErrors> {
@@ -143,7 +143,7 @@ pub(crate) fn run_export_on(
             .export
             .entries
             .get(entry.entry)
-            .map(|e| entry_text(&run.export, e))
+            .map(|e| entry_text(&run.export, entry.entry, e))
             .unwrap_or_default();
         let n = entry.entry + 1;
         match &entry.status {
@@ -247,12 +247,13 @@ fn entries_summary(export: &ExportSettings) -> String {
     export
         .entries
         .iter()
-        .map(|entry| entry_text(export, entry))
+        .enumerate()
+        .map(|(i, entry)| entry_text(export, i, entry))
         .collect::<Vec<_>>()
         .join(", ")
 }
 
-fn entry_text(export: &ExportSettings, entry: &ExportEntry) -> String {
+fn entry_text(export: &ExportSettings, index: usize, entry: &ExportEntry) -> String {
     let names: Vec<String> = naming::entry_names(entry)
         .iter()
         .map(|name| naming::with_prefix(export, name))
@@ -279,9 +280,13 @@ fn entry_text(export: &ExportSettings, entry: &ExportEntry) -> String {
         }
         ExportEntry::DrawnImages(_) => format!("{} (PNG per image)", names.join(", ")),
         ExportEntry::Script(script) => format!(
-            "script {} → {}",
-            script.file,
-            naming::with_prefix(export, &naming::script_output(script))
+            "script {}→ {}",
+            if script.file.is_empty() {
+                String::new()
+            } else {
+                format!("{} ", script.file)
+            },
+            naming::with_prefix(export, &naming::script_output_at(export, index))
         ),
     }
 }
@@ -336,7 +341,11 @@ fn view_text(export: &ExportSettings) -> String {
     } else {
         out.push_str("  Writes, in this order:\n");
         for (i, entry) in export.entries.iter().enumerate() {
-            out.push_str(&format!("    {}. {}\n", i + 1, entry_text(export, entry)));
+            out.push_str(&format!(
+                "    {}. {}\n",
+                i + 1,
+                entry_text(export, i, entry)
+            ));
             out.push_str(&entry_details(entry));
         }
     }
@@ -397,7 +406,14 @@ fn entry_details(entry: &ExportEntry) -> String {
             ),
             format!("max side: {} px", drawn.max_side),
         ],
-        ExportEntry::Script(script) => vec![format!("language: {:?}", script.language)],
+        ExportEntry::Script(script) => vec![format!(
+            "runner: {}",
+            match script.runner {
+                ScriptRunner::Internal => "internal (in the project, runs in the app)",
+                ScriptRunner::Python => "Python file",
+                ScriptRunner::R => "R file",
+            }
+        )],
     };
     lines
         .iter()
@@ -419,7 +435,7 @@ mod tests {
               "entries": [
                 { "kind": "DATA", "outputs": ["OBJECTS"], "split": "IMAGE" },
                 { "kind": "DRAWN_IMAGES" },
-                { "kind": "SCRIPT", "language": "R", "file": "scripts/stats.R" }
+                { "kind": "SCRIPT", "runner": "R", "file": "scripts/stats.R" }
               ] },
             { "id": 4, "name": "Plate", "output": { "location": "FIXED_FOLDER", "folder": "exports" },
               "entries": [{ "kind": "DATA", "outputs": ["PLATE"] }] }

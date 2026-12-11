@@ -535,29 +535,41 @@ pub enum DrawnBrightness {
     Auto,
 }
 
-/// A script run after the entries before it, on their files:
-/// `<interpreter> <file> --input <output folder> --output <output folder>/<output>`,
-/// in the project folder.
+/// A script run after the entries before it, on their files: called as
+/// `<script> --input <output folder> --output <output folder>/<output>`.
+/// An internal one runs in the app (sandboxed: reads only below
+/// `--input`, writes only below `--output`); a file one with its
+/// interpreter, in the project folder.
 #[derive(Serialize, Deserialize, Debug, JsonSchema, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ScriptExport {
-    /// Which interpreter - where it is installed is a setting of the
-    /// computer (or server), never of the project.
-    pub language: ScriptLanguage,
-    /// Relative to the project folder, inside `scripts/`.
+    /// Where it runs - for a file, where the interpreter is installed is a
+    /// setting of the computer (or server), never of the project.
+    pub runner: ScriptRunner,
+    /// The Python code of an `INTERNAL` script (only there).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub code: String,
+    /// A `PYTHON` or `R` script's file, relative to the project folder,
+    /// inside `scripts/` (only there).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub file: String,
     /// The subfolder of the export's output folder the script writes into;
-    /// `""`: the file name without its extension.
+    /// `""`: the file name without its extension (`script`, `script_2`, …
+    /// for internal ones).
     #[serde(default)]
     pub output: String,
 }
 
-/// See [`ScriptExport::language`].
+/// See [`ScriptExport::runner`].
 #[derive(Serialize, Deserialize, Debug, JsonSchema, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum ScriptLanguage {
-    R,
+pub enum ScriptRunner {
+    /// Python code stored in the project, run by the app itself.
+    Internal,
+    /// A Python file, run by the installed Python.
     Python,
+    /// An R file, run by the installed `Rscript`.
+    R,
 }
 
 #[cfg(test)]
@@ -584,7 +596,7 @@ mod tests {
                   "heatmap": { "colors": "VIRIDIS" } },
                 { "kind": "DATA", "name": "tracks", "outputs": ["TRACKS"] },
                 { "kind": "DRAWN_IMAGES", "classes": [3], "style": "OUTLINE" },
-                { "kind": "SCRIPT", "language": "R", "file": "scripts/uptake_stats.R", "output": "stats" }
+                { "kind": "SCRIPT", "runner": "R", "file": "scripts/uptake_stats.R", "output": "stats" }
             ]
         }))
         .expect("the documented example");
@@ -698,8 +710,15 @@ mod tests {
                     },
                 }),
                 ExportEntry::Script(ScriptExport {
-                    language: ScriptLanguage::Python,
+                    runner: ScriptRunner::Python,
+                    code: String::new(),
                     file: "scripts/plot.py".into(),
+                    output: String::new(),
+                }),
+                ExportEntry::Script(ScriptExport {
+                    runner: ScriptRunner::Internal,
+                    code: "print(1)\n".into(),
+                    file: String::new(),
                     output: String::new(),
                 }),
             ],
@@ -728,7 +747,7 @@ mod tests {
                 { "kind": "DATA", "outputs": ["IMAGES", "VOLUMES"] },
                 { "kind": "DATA", "outputs": ["IMAGES"], "aggregations": ["AVG", "MODE"] },
                 { "kind": "DATA", "outputs": ["IMAGES"], "newKey": 1 },
-                { "kind": "SCRIPT", "language": "JULIA", "file": "scripts/a.jl" }
+                { "kind": "SCRIPT", "runner": "JULIA", "file": "scripts/a.jl" }
             ]
         });
         let export: ExportSettings = serde_json::from_value(file.clone()).unwrap();
