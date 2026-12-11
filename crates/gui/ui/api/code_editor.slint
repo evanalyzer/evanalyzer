@@ -224,6 +224,9 @@ export global CodeEditorState {
     // the code.
     in-out property <bool> steps-out: false;
     out property <bool> steps-rail: self.is-open && self.use == CodeEditorUse.pipeline-script && !self.steps-out;
+    // How the edited Script step runs on the shown image (R51): "Runs on
+    // the whole image (…)" or "Runs per tile (…)"; empty without one.
+    in-out property <string> scope-note;
     // The edited step's `step-id` - lifted in the rail.
     in-out property <string> edited-step;
     // Where the sheet starts: next to the rail, or next to the steps.

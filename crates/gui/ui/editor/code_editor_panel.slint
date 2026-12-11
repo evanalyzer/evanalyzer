@@ -17,7 +17,7 @@
 import { Places } from "../api/layout.slint";
 import { InkButton, InkButtonKind, InkDialog, InkDialogFooter, InkDialogPlacement, InkIconButton, InkIcons, InkPopupSurface, InkSearchField, InkTextField } from "../ink/ink.slint";
 
-import { CodeAction, CodeCheck, CodeCommandDoc, CodeCompletion, CodeEdit, CodeEditorState, CodeFont, CodeHighlight, CodeRange, CodeSignature, CodeStructure, CodeTemplate } from "../api/code_editor.slint";
+import { CodeAction, CodeCheck, CodeCommandDoc, CodeCompletion, CodeEdit, CodeEditorState, CodeEditorUse, CodeFont, CodeHighlight, CodeRange, CodeSignature, CodeStructure, CodeTemplate } from "../api/code_editor.slint";
 
 import { PipelinesPanelState } from "../api/pipelines.slint";
 import { PreviewRunState } from "../api/pipeline_running.slint";
@@ -390,6 +390,7 @@ export component CodeEditorPanel inherits InkDialog {
     }
 
     title: CodeEditorState.title;
+    subtitle: CodeEditorState.use == CodeEditorUse.pipeline-script ? CodeEditorState.scope-note : "";
     card-width: CodeEditorState.sheet-width;
     card-opacity: root.peeking ? 0.12 : 1;
     // Its right edge: wider or narrower, remembered (R36).

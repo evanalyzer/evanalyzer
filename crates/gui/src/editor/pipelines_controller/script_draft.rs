@@ -63,10 +63,17 @@ impl PipelinesController {
                 .map(|step| step.id);
             (step_id, self.shown_step_path(&project, pipeline_id))
         };
-        // The rail of the folded steps panel lifts it (R43).
+        let (width, height) = *self
+            .viewport_controller
+            .full_image_size
+            .lock()
+            .expect("Poisoned");
         if let Some(ui) = self.ui.upgrade() {
-            ui.global::<crate::CodeEditorState>()
-                .set_edited_step(step_id.map_or(String::new(), |id| id.0.to_string()).into());
+            let state = ui.global::<crate::CodeEditorState>();
+            // The rail of the folded steps panel lifts it (R43).
+            state.set_edited_step(step_id.map_or(String::new(), |id| id.0.to_string()).into());
+            // How the script runs on the shown image (R51).
+            state.set_scope_note(scope_note(width, height).into());
         }
         *self.script_draft.lock().unwrap() = step_id.map(|step_id| ScriptDraft {
             pipeline_id,
@@ -208,6 +215,20 @@ impl PipelinesController {
     }
 }
 
+/// How a Script step runs on an image of `width` x `height` (R51): whole,
+/// or per analysis tile - what `check_tile_scope` holds the commands to.
+/// Empty without an image.
+fn scope_note(width: i64, height: i64) -> String {
+    let tile = evanalyzer_app::memory::MAX_TILE_SIZE as i64;
+    if width <= 0 || height <= 0 {
+        String::new()
+    } else if width.max(height) <= tile {
+        format!("Runs on the whole image ({width} × {height})")
+    } else {
+        format!("Runs per tile ({tile} × {tile}) - the image is {width} × {height}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -316,6 +337,23 @@ mod tests {
         );
         controller.script_draft_ended();
         assert!(controller.script_draft_breakpoint().is_none());
+    }
+
+    #[test]
+    fn the_scope_note_says_whole_image_or_per_tile() {
+        assert_eq!(scope_note(0, 0), "");
+        assert_eq!(
+            scope_note(1024, 768),
+            "Runs on the whole image (1024 × 768)"
+        );
+        assert_eq!(
+            scope_note(4096, 100),
+            "Runs on the whole image (4096 × 100)"
+        );
+        assert_eq!(
+            scope_note(20000, 15000),
+            "Runs per tile (4096 × 4096) - the image is 20000 × 15000"
+        );
     }
 
     #[test]
