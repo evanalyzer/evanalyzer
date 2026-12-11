@@ -55,6 +55,8 @@ pub(super) struct ScriptDraft {
     breakpoint: Option<BreakpointSettings>,
     /// Its line breakpoints (R49).
     breaks: LineBreaks,
+    /// Run to cursor (R47): the next preview pauses before this line once.
+    run_to: Option<u32>,
 }
 
 /// A script's line breakpoints (R49): all of them, sorted, and those of
@@ -153,6 +155,7 @@ impl PipelinesController {
                 }
             }),
             breaks: LineBreaks::default(),
+            run_to: None,
         });
         let draft = draft.map(|mut d| {
             d.breaks = self
@@ -214,16 +217,15 @@ impl PipelinesController {
         &self,
         breakpoint: Option<&BreakpointSettings>,
     ) -> Option<Arc<evanalyzer_app::jobs::DebugSession>> {
-        let stops = self
+        let (stops, run_to) = self
             .script_draft
             .lock()
             .unwrap()
-            .as_ref()
-            .map(|d| d.breaks.stops.clone())
+            .as_mut()
+            .map(|d| (d.breaks.stops.clone(), d.run_to.take()))
             .unwrap_or_default();
-        if stops.is_empty()
-            || !breakpoint.is_some_and(|b| stops.iter().any(|l| b.lines.contains(l)))
-        {
+        let carried = |l: &u32| breakpoint.is_some_and(|b| b.lines.contains(l));
+        if !stops.iter().chain(run_to.iter()).any(carried) {
             *self.debug_session.lock().unwrap() = None;
             return None;
         }
@@ -235,8 +237,31 @@ impl PipelinesController {
                 show_pause(&ui, &viewport, paused);
             },
         ));
+        if let Some(line) = run_to {
+            session.run_to(line);
+        }
         *self.debug_session.lock().unwrap() = Some(session.clone());
         Some(session)
+    }
+
+    /// Run to cursor (R47): while paused the script steps on by itself to
+    /// `line`; else the next preview (Ctrl+F10 sends the draft) pauses
+    /// there once.
+    pub(super) fn run_script_to(&self, line: u32) {
+        let paused = self
+            .ui
+            .upgrade()
+            .is_some_and(|ui| ui.global::<crate::CodeEditorState>().get_paused());
+        // Cloned first: `answer_pause` locks the session again.
+        let session = self.debug_session.lock().unwrap().clone();
+        if paused && let Some(session) = session {
+            session.run_to(line);
+            self.answer_pause(2);
+            return;
+        }
+        if let Some(draft) = self.script_draft.lock().unwrap().as_mut() {
+            draft.run_to = Some(line);
+        }
     }
 
     /// The answer to the pause (R49): 0 continue, 1 step over, 2 step
@@ -271,9 +296,15 @@ impl PipelinesController {
         let Some(own) = draft.as_ref().and_then(|d| d.breakpoint.as_ref()) else {
             return user;
         };
-        let lines = draft
-            .as_ref()
-            .map_or(Vec::new(), |d| d.breaks.lines.clone());
+        let lines = draft.as_ref().map_or(Vec::new(), |d| {
+            let mut lines = d.breaks.lines.clone();
+            if let Some(line) = d.run_to
+                && let Err(at) = lines.binary_search(&line)
+            {
+                lines.insert(at, line);
+            }
+            lines
+        });
         match user {
             None => Some(BreakpointSettings {
                 lines,
@@ -673,6 +704,40 @@ mod tests {
         let own = controller.script_draft_breakpoint(None).unwrap();
         assert_eq!(own.lines, vec![2]);
         assert!(controller.script_debugger_for(Some(&own)).is_none());
+    }
+
+    #[test]
+    fn run_to_cursor_pauses_the_next_preview_once() {
+        let (_ui, controller) = with_script_step("x = 1\ny = 2\n");
+        controller.set_script_draft_target(1, 0, "source", "x = 1\ny = 2\n");
+        controller.run_script_to(2);
+        let own = controller.script_draft_breakpoint(None).unwrap();
+        assert_eq!(own.lines, vec![2]);
+        let session = controller.script_debugger_for(Some(&own)).unwrap();
+        assert!(session.stops_at(2));
+        // Once: the next preview neither carries nor stops at it.
+        let own = controller.script_draft_breakpoint(None).unwrap();
+        assert!(own.lines.is_empty());
+        assert!(controller.script_debugger_for(Some(&own)).is_none());
+    }
+
+    #[test]
+    fn run_to_cursor_while_paused_steps_the_session_on() {
+        let (ui, controller) = with_script_step("x = 1\ny = 2\n");
+        controller.set_script_draft_target(1, 0, "source", "x = 1\ny = 2\n");
+        controller.toggle_script_line_break(1);
+        let own = controller.script_draft_breakpoint(None).unwrap();
+        let session = controller.script_debugger_for(Some(&own)).unwrap();
+        ui.global::<crate::CodeEditorState>().set_paused(true);
+        // Returns (no lock held twice), answers and is no longer paused.
+        controller.run_script_to(2);
+        assert!(session.stops_at(2));
+        assert!(!ui.global::<crate::CodeEditorState>().get_paused());
+        // Not for the next preview: the session got it.
+        assert_eq!(
+            controller.script_draft_breakpoint(None).unwrap().lines,
+            vec![1]
+        );
     }
 
     #[test]

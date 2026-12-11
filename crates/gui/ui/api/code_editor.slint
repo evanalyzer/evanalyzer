@@ -309,6 +309,9 @@ export global CodeEditorState {
     in-out property <string> paused-where;
     in-out property <[CodeVariable]> variables;
     callback debug(int);
+    // Run to cursor (R47, Ctrl+F10): pause before this line - from a
+    // pause the run steps on to it, else the next preview pauses there.
+    callback run-to(int);
     in-out property <[CodeShown]> shown;
     in-out property <int> shown-choice: -1;
     callback pick-shown(int, string);

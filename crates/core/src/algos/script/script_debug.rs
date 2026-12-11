@@ -4,7 +4,8 @@
 //! before a line, the front end gets what is there (line, variables, the
 //! images) and answers how to go on - continue, step over, step into or
 //! stop. The script's thread waits for the answer; cancelling the preview
-//! ends the wait.
+//! ends the wait. Run to cursor (R47) is a one-off Stop line: from a pause
+//! the script steps on by itself until it gets there (or to a Stop line).
 //!
 //! **Author:** Joachim Danmayr
 //! **Date:** 2026-12-11
@@ -15,7 +16,7 @@
 
 use crate::image::ImageContainer;
 use crate::pipeline::pipeline_context::ShownImage;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -68,6 +69,8 @@ pub struct ScriptPaused {
 /// and the answer to it.
 pub struct DebugSession {
     stop_lines: Vec<u32>,
+    /// Run to cursor (R47): the line to pause at next; 0 none.
+    run_to: AtomicU32,
     answer: Mutex<Option<DebugStep>>,
     answered: Condvar,
     on_pause: Box<dyn Fn(ScriptPaused) + Send + Sync>,
@@ -90,6 +93,7 @@ impl DebugSession {
     ) -> Self {
         Self {
             stop_lines,
+            run_to: AtomicU32::new(0),
             answer: Mutex::new(None),
             answered: Condvar::new(),
             on_pause: Box::new(on_pause),
@@ -97,7 +101,14 @@ impl DebugSession {
     }
 
     pub fn stops_at(&self, line: u32) -> bool {
-        self.stop_lines.contains(&line)
+        self.stop_lines.contains(&line) || self.run_to.load(Ordering::Relaxed) == line
+    }
+
+    /// Run to cursor (R47): the next pause is before `line` (or at a Stop
+    /// line on the way). From a pause, answer [`DebugStep::StepInto`]:
+    /// the script steps on by itself until then.
+    pub fn run_to(&self, line: u32) {
+        self.run_to.store(line, Ordering::Relaxed);
     }
 
     /// The front end's answer to the pause.
@@ -109,6 +120,14 @@ impl DebugSession {
     /// Reports `paused` and waits for the answer - [`DebugStep::Stop`] once
     /// `cancel` is set.
     pub(crate) fn wait(&self, paused: ScriptPaused, cancel: Option<&AtomicBool>) -> DebugStep {
+        // Running to the cursor: on until its line or a Stop line.
+        let target = self.run_to.load(Ordering::Relaxed);
+        if target != 0 {
+            if paused.line != target && !self.stop_lines.contains(&paused.line) {
+                return DebugStep::StepInto;
+            }
+            self.run_to.store(0, Ordering::Relaxed);
+        }
         *self.answer.lock().expect("Poisoned") = None;
         (self.on_pause)(paused);
         let mut answer = self.answer.lock().expect("Poisoned");

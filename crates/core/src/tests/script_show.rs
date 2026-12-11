@@ -122,6 +122,17 @@ fn debug_run(
     stop: Vec<u32>,
     answer: impl Fn(usize) -> crate::DebugStep + Send + Sync + 'static,
 ) -> (Vec<(u32, Vec<String>)>, Result<(), InternalErrors>) {
+    debug_run_to(source, stop, 0, move |_, n| answer(n))
+}
+
+/// [`debug_run`] that starts running to `first` (R47; 0 none); `answer`
+/// may set where to run to next.
+fn debug_run_to(
+    source: &str,
+    stop: Vec<u32>,
+    first: u32,
+    answer: impl Fn(&crate::DebugSession, usize) -> crate::DebugStep + Send + Sync + 'static,
+) -> (Vec<(u32, Vec<String>)>, Result<(), InternalErrors>) {
     use std::sync::{Arc, Mutex};
     let seen = Arc::new(Mutex::new(Vec::new()));
     let session = Arc::new_cyclic(|me: &std::sync::Weak<crate::DebugSession>| {
@@ -132,9 +143,15 @@ fn debug_run(
             let names = p.images.iter().map(|i| i.label.clone()).collect();
             seen.push((p.line, names));
             // Answered at once: the wait finds it.
-            me.upgrade().unwrap().answer(answer(seen.len()));
+            let me = me.upgrade().unwrap();
+            me.answer(answer(&me, seen.len()));
         })
     });
+    let mut lines = stop;
+    if first != 0 {
+        session.run_to(first);
+        lines.push(first);
+    }
     let image = Image::<f32, 1>::new(
         ImageSize {
             width: 4,
@@ -145,7 +162,7 @@ fn debug_run(
     .unwrap();
     let mut ctx = PipelineContext::new_from_image_test(image).unwrap();
     ctx.shown = Some(Vec::new());
-    ctx.script_lines = stop;
+    ctx.script_lines = lines;
     let mut cache = GlobalPipelineCache {
         script_debugger: Some(session),
         ..Default::default()
@@ -190,4 +207,45 @@ fn stop_in_the_debugger_ends_the_run_like_a_cancel() {
     let (seen, result) = debug_run(DEBUGGED, vec![3], |_| crate::DebugStep::Stop);
     assert_eq!(seen.len(), 1);
     assert!(matches!(result, Err(InternalErrors::Cancelled)));
+}
+
+#[test]
+fn run_to_cursor_pauses_there_and_steps_on_from_a_pause() {
+    // Before the run: the first pause is at the cursor's line.
+    let (seen, result) = debug_run_to(DEBUGGED, vec![], 3, |_, _| crate::DebugStep::Continue);
+    result.unwrap();
+    assert_eq!(seen, [(3, vec!["img".to_string()])]);
+
+    // From a pause: on by itself to the line, past the lines between.
+    let (seen, result) = debug_run_to(DEBUGGED, vec![2], 0, |session, n| {
+        if n == 1 {
+            session.run_to(4);
+            crate::DebugStep::StepInto
+        } else {
+            crate::DebugStep::Continue
+        }
+    });
+    result.unwrap();
+    assert_eq!(
+        seen.iter().map(|(line, _)| *line).collect::<Vec<_>>(),
+        [2, 4]
+    );
+}
+
+#[test]
+fn run_to_cursor_halts_at_a_stop_line_on_the_way() {
+    let (seen, result) = debug_run_to(DEBUGGED, vec![2, 3], 0, |session, n| {
+        if n == 1 {
+            session.run_to(4);
+            crate::DebugStep::StepInto
+        } else {
+            crate::DebugStep::Continue
+        }
+    });
+    result.unwrap();
+    // At 3 the run to 4 is given up: Continue runs to the end.
+    assert_eq!(
+        seen.iter().map(|(line, _)| *line).collect::<Vec<_>>(),
+        [2, 3]
+    );
 }

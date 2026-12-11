@@ -396,6 +396,14 @@ impl PipelinesController {
             let manager = self.clone();
             ui.global::<crate::CodeEditorState>()
                 .on_debug(move |action| manager.answer_pause(action));
+            // Run to cursor (R47).
+            let manager = self.clone();
+            ui.global::<crate::CodeEditorState>()
+                .on_run_to(move |line| {
+                    if line > 0 {
+                        manager.run_script_to(line as u32);
+                    }
+                });
 
             // A `show()` image picked (R40): the compare shows it.
             let manager = self.clone();
