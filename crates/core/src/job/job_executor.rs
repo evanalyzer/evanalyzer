@@ -123,6 +123,9 @@ pub enum ProgressEvent {
         /// when the pipeline starts from something other than a plain
         /// channel address (e.g. scratchpad or a memory slot).
         channel_idx: Option<i32>,
+        /// What the step's script handed to `show()` (R40), this tile's
+        /// part of each; empty for every other step.
+        shown: Vec<crate::pipeline::pipeline_context::ShownImage>,
     },
 }
 
@@ -996,6 +999,7 @@ impl JobExecutor {
                                 tile_height: tile.height,
                                 nr_bits,
                                 channel_idx: breakpoint_channel_idx,
+                                shown: capture.shown,
                             })
                             .ok();
                     }
@@ -1017,6 +1021,7 @@ impl JobExecutor {
                                     tile_height: tile.height,
                                     nr_bits,
                                     channel_idx: breakpoint_channel_idx,
+                                    shown: capture.shown,
                                 })
                                 .ok();
                         }

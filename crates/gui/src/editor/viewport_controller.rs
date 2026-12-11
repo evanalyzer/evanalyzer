@@ -327,6 +327,33 @@ pub struct BreakpointChannelData {
     /// instead of an unrelated one. `None` when the pipeline didn't start
     /// from a plain channel address; falls back to channel 0 for rendering.
     pub channel_idx: Option<i32>,
+    /// What the step's script handed to `show()` (R40), this tile's part.
+    pub shown: Vec<evanalyzer_app::jobs::ShownImage>,
+}
+
+impl BreakpointChannelData {
+    /// The buffer to render: the `show()` image picked (its line and
+    /// label), else the one `mode` wants - the intensity image while the
+    /// pipeline hadn't made that one yet.
+    pub(crate) fn pick(
+        &self,
+        mode: BreakpointViewMode,
+        shown: Option<&(u32, String)>,
+    ) -> &Arc<ImageContainer> {
+        if let Some((line, label)) = shown
+            && let Some(s) = self
+                .shown
+                .iter()
+                .find(|s| s.line == *line && s.label == *label)
+        {
+            return &s.image;
+        }
+        match mode {
+            BreakpointViewMode::Image => &self.image,
+            BreakpointViewMode::Segmentation => self.segmentation.as_ref().unwrap_or(&self.image),
+            BreakpointViewMode::Instances => self.instances.as_ref().unwrap_or(&self.image),
+        }
+    }
 }
 
 pub struct DrawingTaskContainer {
@@ -361,6 +388,9 @@ pub struct ViewportController {
     /// Which of `breakpoint_tiles`' buffers to render (image/segmentation/
     /// instances). Stored as the raw `BreakpointViewMode` discriminant.
     pub(crate) breakpoint_view_mode: Arc<AtomicU8>,
+    /// The `show()` image the compare renders instead (its line and label,
+    /// R40); `None`: the step's own result.
+    pub(crate) shown_choice: RwLock<Option<(u32, String)>>,
     /// Compare (top bar, only with a breakpoint image): the original is
     /// rendered as the image and the breakpoint image as a second one over
     /// it, cut at the divider in the UI. Off: no second render.
@@ -507,6 +537,7 @@ impl ViewportController {
             compare_epoch: AtomicU64::new(0),
             compare_renders: AtomicU64::new(0),
             breakpoint_view_mode: Arc::new(AtomicU8::new(BreakpointViewMode::default() as u8)),
+            shown_choice: RwLock::new(None),
             compare: Arc::new(AtomicBool::new(false)),
             breakpoint_histogram: RwLock::new(None),
             histogram_side: AtomicU8::new(0),
@@ -1172,6 +1203,7 @@ impl ViewportController {
                 tile_height,
                 nr_bits,
                 channel_idx,
+                shown: vec![],
             },
             true,
         );
@@ -1181,6 +1213,9 @@ impl ViewportController {
     /// drops the last run's tiles, else it replaces the tile at the same
     /// place or joins them.
     pub fn add_breakpoint_tile(&self, tile: BreakpointChannelData, first: bool) {
+        if first {
+            self.publish_shown(&tile.shown);
+        }
         {
             let mut tiles = self.breakpoint_tiles.write().unwrap();
             if first {
@@ -1222,6 +1257,7 @@ impl ViewportController {
             return;
         }
         *self.breakpoint_histogram.write().unwrap() = None;
+        self.publish_shown(&[]);
         self.bump_compare();
         let ui_weak = self.ui.clone();
         crate::helper::ui_thread::invoke_from_event_loop(move || {
@@ -1390,11 +1426,8 @@ impl ViewportController {
         })?;
         let idx =
             (py as usize - bp.tile_offset_y) * bp.tile_width + (px as usize - bp.tile_offset_x);
-        let image = match self.breakpoint_view_mode() {
-            BreakpointViewMode::Image => &bp.image,
-            BreakpointViewMode::Segmentation => bp.segmentation.as_ref().unwrap_or(&bp.image),
-            BreakpointViewMode::Instances => bp.instances.as_ref().unwrap_or(&bp.image),
-        };
+        let choice = self.shown_choice.read().unwrap();
+        let image = bp.pick(self.breakpoint_view_mode(), choice.as_ref());
         match &**image {
             ImageContainer::U32(labels) => labels
                 .data
@@ -1406,6 +1439,49 @@ impl ViewportController {
                 .get(idx)
                 .map(|v| format!("{:.0}", v * 2f32.powi(bp.nr_bits as i32))),
             _ => None,
+        }
+    }
+
+    /// The chips of a run's `show()` images (R40): kept, the picked one
+    /// stays picked while the new run shows it again, else the step's
+    /// result is shown.
+    fn publish_shown(&self, shown: &[evanalyzer_app::jobs::ShownImage]) {
+        let sites: Vec<(u32, String)> = shown.iter().map(|s| (s.line, s.label.clone())).collect();
+        let picked = {
+            let mut choice = self.shown_choice.write().unwrap();
+            if choice.as_ref().is_some_and(|c| !sites.contains(c)) {
+                *choice = None;
+            }
+            choice
+                .as_ref()
+                .and_then(|c| sites.iter().position(|s| s == c))
+                .map_or(-1, |i| i as i32)
+        };
+        let ui_weak = self.ui.clone();
+        crate::helper::ui_thread::invoke_from_event_loop(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let state = ui.global::<crate::CodeEditorState>();
+                let chips: Vec<crate::CodeShown> = sites
+                    .into_iter()
+                    .map(|(line, label)| crate::CodeShown {
+                        line: line as i32,
+                        label: label.into(),
+                    })
+                    .collect();
+                state.set_shown(Rc::new(VecModel::from(chips)).into());
+                state.set_shown_choice(picked);
+            }
+        })
+        .ok();
+    }
+
+    /// Compares with the `show()` image of `line` and `label` (R40);
+    /// `None`: the step's own result.
+    pub fn set_shown_choice(&self, choice: Option<(u32, String)>) {
+        *self.shown_choice.write().unwrap() = choice;
+        self.bump_compare();
+        if self.comparing() {
+            self.trigger_image_redraw();
         }
     }
 
@@ -2135,6 +2211,77 @@ mod breakpoint_state_tests {
         assert!(object_slot(), "another view: drawn again");
         controller.sync_zoom_to_slint(0.25, 10.0, 20.0);
         assert!(!object_slot(), "the same view: not");
+    }
+
+    // -- show() images (R40) ---------------------------------------------------
+
+    fn gray_tile(value: f32) -> Arc<ImageContainer> {
+        let size = ImageSize {
+            width: 2,
+            height: 2,
+        };
+        Arc::new(ImageContainer::F32Gray(ManagedImage {
+            data: Image::<f32, 1>::new(size, vec![value; 4]).unwrap(),
+            tile_offset: Point2d { x: 0, y: 0 },
+            plane: None,
+            dimensionality: ImageDimensionality::Planar,
+        }))
+    }
+
+    #[test]
+    fn a_picked_show_image_is_rendered_instead_of_the_steps_result() {
+        let shown = |line, label: &str, value| evanalyzer_app::jobs::ShownImage {
+            line,
+            label: label.into(),
+            image: gray_tile(value),
+        };
+        let bp = BreakpointChannelData {
+            image: gray_tile(0.1),
+            segmentation: None,
+            instances: Some(gray_tile(0.2)),
+            tile_offset_x: 0,
+            tile_offset_y: 0,
+            tile_width: 2,
+            tile_height: 2,
+            nr_bits: 8,
+            channel_idx: None,
+            shown: vec![shown(4, "blurred", 0.3), shown(6, "", 0.4)],
+        };
+        let first = |i: &Arc<ImageContainer>| i.as_f32_slice().unwrap()[0];
+        assert_eq!(first(bp.pick(BreakpointViewMode::Image, None)), 0.1);
+        let pick = (4, "blurred".to_string());
+        assert_eq!(
+            first(bp.pick(BreakpointViewMode::Instances, Some(&pick))),
+            0.3
+        );
+        assert_eq!(
+            first(bp.pick(BreakpointViewMode::Image, Some(&(6, String::new())))),
+            0.4
+        );
+        // Gone in this run (an edit moved it): the view mode's buffer.
+        let gone = (5, "blurred".to_string());
+        assert_eq!(
+            first(bp.pick(BreakpointViewMode::Instances, Some(&gone))),
+            0.2
+        );
+        assert_eq!(
+            first(bp.pick(BreakpointViewMode::Segmentation, Some(&gone))),
+            0.1
+        );
+    }
+
+    #[test]
+    fn a_new_run_without_the_picked_show_image_shows_the_result_again() {
+        let controller = make_controller();
+        controller.set_shown_choice(Some((4, "blurred".into())));
+        controller.publish_shown(&[evanalyzer_app::jobs::ShownImage {
+            line: 4,
+            label: "blurred".into(),
+            image: gray_tile(0.3),
+        }]);
+        assert!(controller.shown_choice.read().unwrap().is_some());
+        controller.publish_shown(&[]);
+        assert!(controller.shown_choice.read().unwrap().is_none());
     }
 
     // -- breakpoint_view_mode / set_breakpoint_view_mode -----------------------

@@ -15,7 +15,7 @@ use evanalyzer_cfg::{
     core_types::{BreakpointSettings, InternalErrors},
     settings::{object_settings::ObjectMetricSettings, project_settings::ProjectSettings},
 };
-pub use evanalyzer_core::ProgressEvent;
+pub use evanalyzer_core::{ProgressEvent, ShownImage};
 use serde::{Deserialize, Serialize};
 use std::{
     path::PathBuf,

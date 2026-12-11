@@ -6,7 +6,7 @@
 // Pipelines, images on the left in Images; classes, objects and the image
 // controls on the right; the annotate tools on top. Results fill it.
 
-import { Ink, InkIcons, InkPanel, InkPanelHead, InkIconButton, InkDivider, InkButton, InkButtonKind, InkTipSide, InkToast, InkTone } from "../ink/ink.slint";
+import { Ink, InkIcons, InkPanel, InkPanelHead, InkIconButton, InkDivider, InkButton, InkButtonKind, InkPopupSurface, InkTipSide, InkToast, InkTone } from "../ink/ink.slint";
 import { Places, LayoutState, WorkspaceMode } from "../api/layout.slint";
 import { ChannelState, GlobalAppState, DialogType } from "../api/state.slint";
 import { Viewport } from "../editor/viewport.slint";
@@ -37,7 +37,7 @@ import { ResultsRailMode, ResultsState } from "../api/results.slint";
 import { StartState } from "../api/start.slint";
 import { StartPage } from "start_page.slint";
 import { PipelineRunningState, PreviewRunState } from "../api/pipeline_running.slint";
-import { ViewportState } from "../api/viewport.slint";
+import { ViewportObjectState, ViewportState } from "../api/viewport.slint";
 
 // Gap between the panels and the edges.
 global Float {
@@ -81,6 +81,15 @@ export component Workspace inherits Rectangle {
     property <length> editor-edge: CodeEditorState.sheet-x + CodeEditorState.sheet-width + Float.gap;
     property <length> editor-right: CodeEditorState.is-open && root.width - root.editor-edge - (root.right-shown ? Float.right-w + 2 * Float.gap : Float.gap) >= 320px ? root.editor-edge : 0px;
     property <length> dock-x: root.left-shown ? root.steps-w + 2 * Float.gap : Float.gap;
+    // The editor's compare divider goes into the middle of the image beside
+    // the sheet (R40).
+    property <float> editor-free-middle: root.width > 0px ? (max(root.dock-x, root.editor-right) + root.bar-right) / 2 / root.width : 0.5;
+    changed editor-free-middle => {
+        CodeEditorState.free-middle = self.editor-free-middle;
+    }
+    init => {
+        CodeEditorState.free-middle = self.editor-free-middle;
+    }
     property <length> dock-w: root.width - root.dock-x - (root.right-shown ? Float.right-w + 2 * Float.gap : Float.gap);
     // What the dock and the objects table take at the bottom of the image.
     property <length> bottom-room: root.tuning-shown ? root.dock-h + Float.gap : root.table-room;
@@ -166,6 +175,51 @@ export component Workspace inherits Rectangle {
         height: 100%;
         free-x: max(root.dock-x, root.editor-right);
         free-w: root.dock-w - max(0px, root.editor-right - root.dock-x);
+    }
+
+    // R40: what the edited Script step's `show()` calls handed to the
+    // preview - a chip picks the image the compare shows next to the
+    // original (Result: the step's own).
+    if CodeEditorState.is-open && CodeEditorState.shown.length > 0 && root.on-image: InkPopupSurface {
+        property <length> free-left: max(root.dock-x, root.editor-right);
+        x: self.free-left + max(0px, (root.bar-right - self.free-left - self.width) / 2);
+        y: Float.gap;
+        width: min(chips.preferred-width, max(160px, root.bar-right - self.free-left));
+        height: 36px;
+        compact: true;
+        clip: true;
+        TouchArea { }
+        chips := HorizontalLayout {
+            padding: 6px;
+            padding-left: 12px;
+            spacing: 4px;
+            Text {
+                text: "Script shows";
+                font-size: Ink.fs-caption;
+                color: Ink.text-mute;
+                vertical-alignment: center;
+            }
+
+            InkButton {
+                text: "Result";
+                small: true;
+                tip: "The image after the Script step";
+                kind: CodeEditorState.shown-choice < 0 && ViewportObjectState.compare ? InkButtonKind.primary : InkButtonKind.secondary;
+                clicked => {
+                    CodeEditorState.pick(-1);
+                }
+            }
+
+            for s[i] in CodeEditorState.shown: InkButton {
+                text: s.label == "" ? "line \{s.line}" : "\{s.label} · line \{s.line}";
+                small: true;
+                tip: "show() in line \{s.line} - compared with the original";
+                kind: CodeEditorState.shown-choice == i && ViewportObjectState.compare ? InkButtonKind.primary : InkButtonKind.secondary;
+                clicked => {
+                    CodeEditorState.pick(i);
+                }
+            }
+        }
     }
 
     // -- Left --

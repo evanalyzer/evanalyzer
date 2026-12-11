@@ -452,6 +452,7 @@ impl PipelineWorker {
                         tile_height,
                         nr_bits,
                         channel_idx,
+                        shown,
                     } => {
                         log::debug!(
                             "Breakpoint image received for tile ({},{}) {}x{}",
@@ -473,6 +474,7 @@ impl PipelineWorker {
                                 tile_height,
                                 nr_bits,
                                 channel_idx,
+                                shown,
                             },
                             first_breakpoint_tile,
                         );

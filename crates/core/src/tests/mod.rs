@@ -21,6 +21,7 @@ mod script_executor;
 mod script_image_math;
 mod script_module;
 mod script_params;
+mod script_show;
 mod spot_pipeline;
 mod subtract_reference_channel;
 mod tile_ram;

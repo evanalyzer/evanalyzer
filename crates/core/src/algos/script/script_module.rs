@@ -38,7 +38,7 @@ use crate::algos::script::script_params::{
 use crate::image::ImageContainer;
 use crate::job::algos_from_config::into_algorithm;
 use crate::pipeline::pipeline_cache::{CacheAddress, GlobalPipelineCache};
-use crate::pipeline::pipeline_context::PipelineContext;
+use crate::pipeline::pipeline_context::{PipelineContext, ShownImage};
 use evanalyzer_cfg::core_types::ObjectClass;
 use evanalyzer_cfg::settings::modules::ParamValue;
 use evanalyzer_cfg::settings::parameter_def::{ParamType, ParameterDef};
@@ -518,9 +518,26 @@ fn add_images(m: &mut ModuleDef) {
         "show",
         show_sig(),
         doc("Shows an image in the editor's preview (nothing in an analysis)."),
-        move |_ctx, args| {
+        move |ctx, args| {
             let a = args.bind(&show_sig(), "show")?;
-            image_of(a[0].as_ref().unwrap(), "img")?;
+            let image = image_of(a[0].as_ref().unwrap(), "img")?;
+            let label = match &a[1] {
+                None => String::new(),
+                Some(v) => v
+                    .as_str()
+                    .ok_or_else(|| {
+                        NativeError::type_error(format!(
+                            "show: `label` must be a text, not {}",
+                            v.type_name()
+                        ))
+                    })?
+                    .to_string(),
+            };
+            let line = ctx.span.line;
+            // Kept only while a preview looks at this step (R40).
+            if let Some(list) = step(ctx)?.ctx.shown.as_mut() {
+                ShownImage::record(list, line, label, image);
+            }
             Ok(Value::None)
         },
     );

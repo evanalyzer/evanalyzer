@@ -19,7 +19,7 @@
 use super::{PREVIEW_DEBOUNCE, PipelinesController};
 use crate::PreviewRunState;
 use crate::editor::code_editor_controller::code_signature;
-use evanalyzer_cfg::core_types::StepId;
+use evanalyzer_cfg::core_types::{BreakpointMode, BreakpointSettings, StepId};
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
 use slint::ComponentHandle;
 use std::sync::Arc;
@@ -40,6 +40,9 @@ pub(super) struct ScriptDraft {
     /// [`code_signature`] of the text the preview last got (at first the
     /// applied one): an edit that keeps it runs nothing.
     signature: String,
+    /// A snapshot at the step, for a preview without a breakpoint of the
+    /// user's (R40); `None` in a module opened to edit (no one use).
+    breakpoint: Option<BreakpointSettings>,
 }
 
 impl PipelinesController {
@@ -52,11 +55,13 @@ impl PipelinesController {
         param: &str,
         applied: &str,
     ) {
-        let step_id = {
+        let (step_id, path) = {
             let project = self.app_state.get_project();
-            self.shown_steps(&project, pipeline_id)
+            let step_id = self
+                .shown_steps(&project, pipeline_id)
                 .and_then(|steps| steps.get(step_idx))
-                .map(|step| step.id)
+                .map(|step| step.id);
+            (step_id, self.shown_step_path(&project, pipeline_id))
         };
         // The rail of the folded steps panel lifts it (R43).
         if let Some(ui) = self.ui.upgrade() {
@@ -70,7 +75,27 @@ impl PipelinesController {
             param: param.to_string(),
             source: None,
             signature: code_signature(applied),
+            breakpoint: path.map(|path| {
+                let mut ids = path.into_iter().chain([step_id]);
+                let first = ids.next().expect("the step itself");
+                BreakpointSettings {
+                    pipeline_id: evanalyzer_cfg::core_types::PipelineId(pipeline_id),
+                    step_id: first,
+                    inner: ids.collect(),
+                    mode: BreakpointMode::Snapshot,
+                }
+            }),
         });
+    }
+
+    /// The breakpoint a preview takes while the code editor is open and
+    /// the user set none: a snapshot at the edited step (R40).
+    pub(super) fn script_draft_breakpoint(&self) -> Option<BreakpointSettings> {
+        self.script_draft
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|d| d.breakpoint.clone())
     }
 
     /// The editor's text changed and passes the check: with auto preview
@@ -104,12 +129,16 @@ impl PipelinesController {
     /// The editor closed (Apply or Cancel): the draft goes. When a draft
     /// was previewed, the preview runs the applied script again.
     pub(crate) fn script_draft_ended(self: &Arc<Self>) {
-        let previewed = self
-            .script_draft
-            .lock()
-            .unwrap()
-            .take()
-            .is_some_and(|d| d.source.is_some());
+        let draft = self.script_draft.lock().unwrap().take();
+        let previewed = draft.as_ref().is_some_and(|d| d.source.is_some());
+        // The step's snapshot and its `show()` images go with the editor
+        // (a breakpoint of the user's keeps its own).
+        if let Some(draft) = &draft {
+            self.viewport_controller.set_shown_choice(None);
+            if draft.breakpoint.is_some() && self.breakpoint.lock().unwrap().is_none() {
+                self.viewport_controller.clear_breakpoint();
+            }
+        }
         if let Some(ui) = self.ui.upgrade() {
             let preview = ui.global::<PreviewRunState>();
             // The pill that only said "outdated" goes with the editor.
@@ -268,6 +297,25 @@ mod tests {
         // Closing the editor drops it.
         controller.script_draft_ended();
         assert!(controller.script_draft.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn the_edited_step_gets_a_snapshot_only_while_the_editor_is_open() {
+        let (_ui, controller) = with_script_step("x = 1\n");
+        assert!(controller.script_draft_breakpoint().is_none());
+        controller.set_script_draft_target(1, 0, "source", "x = 1\n");
+        let step_id = controller.app_state.get_project().settings.pipelines[0].steps[0].id;
+        assert_eq!(
+            controller.script_draft_breakpoint(),
+            Some(BreakpointSettings {
+                pipeline_id: PipelineId(1),
+                step_id,
+                inner: vec![],
+                mode: BreakpointMode::Snapshot,
+            })
+        );
+        controller.script_draft_ended();
+        assert!(controller.script_draft_breakpoint().is_none());
     }
 
     #[test]

@@ -39,6 +39,7 @@ pub use crate::job::job_generator::{check_image_paths, random_job_name};
 pub use crate::memory::analysis::{MAX_TILE_SIZE, estimate_ram_budget, recommended_parallelism};
 pub use crate::memory::cpu_ram_diagnostics;
 pub use crate::object::shape::{StoredObjectShape, stored_object_shape};
+pub use crate::pipeline::pipeline_context::ShownImage;
 pub use crate::storage::duckdb::shared_connection as open_results_database;
 pub use crate::storage::duckdb::{
     RESULTS_SCHEMA_VERSION, ResultsConnection, add_review_columns, reject_newer_results,

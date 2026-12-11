@@ -6,6 +6,7 @@
 
 import { DialogType, GlobalAppState } from "state.slint";
 import { Places } from "layout.slint";
+import { ViewportObjectState } from "viewport.slint";
 
 // What a script is for: decides the check and the command table.
 export enum CodeEditorUse {
@@ -142,6 +143,12 @@ export struct CodeCommandDoc {
 }
 
 // A script to start from (R34).
+// An image a script's `show(img, "label")` handed to the preview (R40).
+export struct CodeShown {
+    line: int,
+    label: string,
+}
+
 export struct CodeTemplate {
     title: string,
     description: string,
@@ -273,6 +280,30 @@ export global CodeEditorState {
     // run now - Ctrl+Enter); the editor closed.
     callback draft(string, bool);
     callback draft-ended();
+    // R40: the last preview's `show()` images - chips on the image and a
+    // ◉ in the gutter; `shown-choice` the one compared (-1: the step's
+    // result). `pick-shown` tells Rust (line 0: the result).
+    in-out property <[CodeShown]> shown;
+    in-out property <int> shown-choice: -1;
+    callback pick-shown(int, string);
+    // Where the image beside the sheet has its middle (a fraction of the
+    // viewport's width; kept by the workspace).
+    in-out property <float> free-middle: 0.5;
+    // Shown in the compare (original | this image), switched on - the
+    // divider then in the middle of the image beside the sheet.
+    public function pick(index: int) {
+        if !ViewportObjectState.compare {
+            ViewportObjectState.compare-at = self.free-middle;
+        }
+        ViewportObjectState.compare = true;
+        self.shown-choice = index;
+        if index < 0 || index >= self.shown.length {
+            self.shown-choice = -1;
+            self.pick-shown(0, "");
+        } else {
+            self.pick-shown(self.shown[index].line, self.shown[index].label);
+        }
+    }
     // The 1-based line a run error names; 0: none.
     pure callback error-line(string) -> int;
 

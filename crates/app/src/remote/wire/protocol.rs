@@ -120,7 +120,8 @@ use std::sync::Arc;
 // count Manual | Auto).
 // 78: `Column::CentroidXPx` / `CentroidYPx` / `CentroidXNm` / `CentroidYNm`
 // (after `Extent`: the later variants' indices move).
-pub const PROTOCOL_VERSION: u32 = 81;
+// 82: `BreakpointReached::shown` (the Script step's `show()` images, R40).
+pub const PROTOCOL_VERSION: u32 = 82;
 
 pub(crate) const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -393,6 +394,9 @@ impl WireError {
     }
 }
 
+// `BreakpointReached` (the images' sizes and the `show()` list) is the big
+// one, sent once per breakpoint - as in `ProgressEvent`, not boxed.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) enum WireProgressEvent {
     Started {
@@ -422,7 +426,8 @@ pub(crate) enum WireProgressEvent {
     ImageStarted {
         path: PathBuf,
     },
-    /// Blobs: `image`, then `segmentation` and `instances` if present.
+    /// Blobs: `image`, then `segmentation` and `instances` if present,
+    /// then each of `shown`.
     BreakpointReached {
         image: RawImageInfo,
         segmentation: Option<RawImageInfo>,
@@ -433,7 +438,16 @@ pub(crate) enum WireProgressEvent {
         tile_height: usize,
         nr_bits: u16,
         channel_idx: Option<i32>,
+        shown: Vec<WireShownImage>,
     },
+}
+
+/// A `show()` image without its pixels (those travel as a blob).
+#[derive(Clone, Serialize, Deserialize, Debug)]
+pub(crate) struct WireShownImage {
+    line: u32,
+    label: String,
+    image: RawImageInfo,
 }
 
 pub(crate) fn event_to_wire(event: ProgressEvent) -> (WireProgressEvent, Vec<Vec<u8>>) {
@@ -474,6 +488,7 @@ pub(crate) fn event_to_wire(event: ProgressEvent) -> (WireProgressEvent, Vec<Vec
             tile_height,
             nr_bits,
             channel_idx,
+            shown,
         } => {
             let mut blobs = Vec::new();
             let mut push = |img: &crate::images::ImageContainer| {
@@ -484,6 +499,14 @@ pub(crate) fn event_to_wire(event: ProgressEvent) -> (WireProgressEvent, Vec<Vec
             let image = push(&image);
             let segmentation = segmentation.as_ref().map(&mut push);
             let instances = instances.as_ref().map(&mut push);
+            let shown = shown
+                .iter()
+                .map(|s| WireShownImage {
+                    line: s.line,
+                    label: s.label.clone(),
+                    image: push(&s.image),
+                })
+                .collect();
             return (
                 WireProgressEvent::BreakpointReached {
                     image,
@@ -495,6 +518,7 @@ pub(crate) fn event_to_wire(event: ProgressEvent) -> (WireProgressEvent, Vec<Vec
                     tile_height,
                     nr_bits,
                     channel_idx,
+                    shown,
                 },
                 blobs,
             );
@@ -544,6 +568,7 @@ pub(crate) fn event_from_wire(
             tile_height,
             nr_bits,
             channel_idx,
+            shown,
         } => {
             let mut blobs = blobs.into_iter();
             let mut pull = |info: &RawImageInfo| {
@@ -562,6 +587,16 @@ pub(crate) fn event_from_wire(
                 tile_height,
                 nr_bits,
                 channel_idx,
+                shown: shown
+                    .iter()
+                    .map(|s| {
+                        Ok(evanalyzer_core::ShownImage {
+                            line: s.line,
+                            label: s.label.clone(),
+                            image: std::sync::Arc::new(pull(&s.image)?),
+                        })
+                    })
+                    .collect::<Result<_, InternalErrors>>()?,
             }
         }
     })
@@ -839,9 +874,14 @@ mod tests {
             tile_height: 2,
             nr_bits: 12,
             channel_idx: Some(1),
+            shown: vec![evanalyzer_core::ShownImage {
+                line: 7,
+                label: "blurred".into(),
+                image: std::sync::Arc::new(gray(vec![1.0, 2.0, 3.0, 4.0])),
+            }],
         };
         let (wire, blobs) = event_to_wire(event);
-        assert_eq!(blobs.len(), 2);
+        assert_eq!(blobs.len(), 3);
         let ProgressEvent::BreakpointReached {
             image,
             segmentation,
@@ -849,6 +889,7 @@ mod tests {
             tile_offset_x,
             nr_bits,
             channel_idx,
+            shown,
             ..
         } = event_from_wire(wire, blobs).unwrap()
         else {
@@ -862,6 +903,12 @@ mod tests {
         };
         assert_eq!(instances.as_slice(), &[0, 1, 1, 2]);
         assert_eq!((tile_offset_x, nr_bits, channel_idx), (256, 12, Some(1)));
+        assert_eq!(shown.len(), 1);
+        assert_eq!((shown[0].line, shown[0].label.as_str()), (7, "blurred"));
+        assert_eq!(
+            shown[0].image.as_f32_slice(),
+            Some(&[1.0, 2.0, 3.0, 4.0][..])
+        );
     }
 
     #[test]
@@ -876,6 +923,7 @@ mod tests {
             tile_height: 2,
             nr_bits: 8,
             channel_idx: None,
+            shown: vec![],
         });
         assert!(event_from_wire(wire, Vec::new()).is_err());
     }

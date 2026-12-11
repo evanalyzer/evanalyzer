@@ -725,15 +725,15 @@ impl ViewportWorker {
         self.viewport_controller
             .compare_renders
             .fetch_add(1, Ordering::Relaxed);
-        let mode = self.viewport_controller.breakpoint_view_mode();
-        let source = |bp: &crate::editor::viewport_controller::BreakpointChannelData| match mode {
-            BreakpointViewMode::Image => bp.image.clone(),
-            BreakpointViewMode::Segmentation => {
-                bp.segmentation.clone().unwrap_or_else(|| bp.image.clone())
-            }
-            BreakpointViewMode::Instances => {
-                bp.instances.clone().unwrap_or_else(|| bp.image.clone())
-            }
+        let mode: BreakpointViewMode = self.viewport_controller.breakpoint_view_mode();
+        let choice = self
+            .viewport_controller
+            .shown_choice
+            .read()
+            .unwrap()
+            .clone();
+        let source = |bp: &crate::editor::viewport_controller::BreakpointChannelData| {
+            bp.pick(mode, choice.as_ref()).clone()
         };
         let channel_of = |bp: &crate::editor::viewport_controller::BreakpointChannelData| {
             let image = source(bp);
@@ -3105,6 +3105,7 @@ mod tests {
                 tile_height: 1,
                 nr_bits: 8,
                 channel_idx: Some(0),
+                shown: vec![],
             };
         vc.add_breakpoint_tile(tile(0, 0.25), true);
         vc.add_breakpoint_tile(tile(4, 0.5), false);

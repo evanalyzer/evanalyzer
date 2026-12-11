@@ -50,6 +50,35 @@ pub struct PipelineContext {
     /// (`ImageAlgorithm::kept_image`) - set by the pipeline before each
     /// command; `None` for every other command.
     pub kept_image: Option<KeptImage>,
+    /// The images the Script step's `show()` calls handed over (R40) -
+    /// `Some` only while the step a preview's breakpoint is at runs, so
+    /// `show()` keeps nothing in an analysis.
+    pub shown: Option<Vec<ShownImage>>,
+}
+
+/// An image a script's `show(img, "label")` handed to the preview (R40).
+#[derive(Clone)]
+pub struct ShownImage {
+    /// The line of the `show()` call.
+    pub line: u32,
+    pub label: String,
+    pub image: Arc<ImageContainer>,
+}
+
+impl ShownImage {
+    /// Adds `image` to `list`; a `show()` that runs again (in a loop)
+    /// replaces its earlier image, so a run keeps one per call site.
+    pub fn record(
+        list: &mut Vec<ShownImage>,
+        line: u32,
+        label: String,
+        image: Arc<ImageContainer>,
+    ) {
+        match list.iter_mut().find(|s| s.line == line && s.label == label) {
+            Some(slot) => slot.image = image,
+            None => list.push(ShownImage { line, label, image }),
+        }
+    }
 }
 
 impl PipelineContext {
@@ -74,6 +103,7 @@ impl PipelineContext {
             scope: Scope::Global,
             role: None,
             kept_image: None,
+            shown: None,
             image_meta,
             image: Arc::new(T::create_container(size, tile_offset, plane)?),
             scratch_pad: Arc::new(T::create_container(size, tile_offset, plane)?),
@@ -100,6 +130,7 @@ impl PipelineContext {
             scope: Scope::Global,
             role: None,
             kept_image: None,
+            shown: None,
             image_meta,
             image,
             scratch_pad: Arc::new(empty_image),
@@ -145,6 +176,7 @@ impl PipelineContext {
             scope: Scope::Global,
             role: None,
             kept_image: None,
+            shown: None,
             image: placeholder()?,
             scratch_pad: placeholder()?,
             segmentation_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
@@ -179,6 +211,7 @@ impl PipelineContext {
             scope: Scope::Global,
             role: None,
             kept_image: None,
+            shown: None,
             image_meta: self.image_meta.clone(),
             image: placeholder(),
             scratch_pad: placeholder(),
@@ -698,6 +731,7 @@ mod tests {
                 scope: Scope::Global,
                 role: None,
                 kept_image: None,
+                shown: None,
                 image: Arc::new(image),
                 scratch_pad: Arc::new(empty_image),
                 segmentation_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
@@ -740,6 +774,7 @@ mod tests {
                 scope: Scope::Global,
                 role: None,
                 kept_image: None,
+                shown: None,
                 image: Arc::new(image),
                 scratch_pad: Arc::new(empty_image),
                 segmentation_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
@@ -782,6 +817,7 @@ mod tests {
                 scope: Scope::Global,
                 role: None,
                 kept_image: None,
+                shown: None,
                 image: Arc::new(image),
                 scratch_pad: Arc::new(empty_image),
                 segmentation_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
@@ -817,6 +853,7 @@ mod tests {
                 scope: Scope::Global,
                 role: None,
                 kept_image: None,
+                shown: None,
                 image: Arc::new(T::create_container(
                     size,
                     Point2d { x: 0, y: 0 },
@@ -862,6 +899,7 @@ mod tests {
                 scope: Scope::Global,
                 role: None,
                 kept_image: None,
+                shown: None,
                 image: Arc::new(T::create_container(
                     size,
                     offset,

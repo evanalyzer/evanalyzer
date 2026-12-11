@@ -16,7 +16,7 @@ use crate::{
     image::{ImageContainer, PixelSizes},
     pipeline::{
         pipeline_cache::{CacheAddress, GlobalPipelineCache},
-        pipeline_context::PipelineContext,
+        pipeline_context::{PipelineContext, ShownImage},
     },
 };
 use evanalyzer_cfg::core_types::{ImageAddress, InternalErrors, MemoryId, PipelineId, StepId};
@@ -36,6 +36,9 @@ pub struct BreakpointCapture {
     /// `None` if this pipeline step runs before instance labeling (e.g.
     /// before `ConnectedComponents`/`Watershed`).
     pub instances: Option<Arc<ImageContainer>>,
+    /// The images the step's script handed to `show()` (R40), in call
+    /// order; empty for every other step.
+    pub shown: Vec<ShownImage>,
 }
 
 pub struct PipelineResult {
@@ -242,6 +245,11 @@ impl Pipeline {
             ctx.role = place.role;
             ctx.kept_image = place.kept;
             let step_start = Instant::now();
+            // The breakpoint's step keeps what its script shows (R40).
+            let at_breakpoint = step_id != StepId::UNASSIGNED && breakpoint_step == Some(step_id);
+            if at_breakpoint {
+                ctx.shown = Some(Vec::new());
+            }
             // Which step failed: front ends point at it.
             command
                 .run(&mut ctx, &mut cache)
@@ -255,8 +263,9 @@ impl Pipeline {
             // run. Comparing against the command's step id (not its
             // position in `commands`) is what lets a breakpoint resolve
             // correctly regardless of which scope's list it's run through.
-            if step_id != StepId::UNASSIGNED && breakpoint_step == Some(step_id) {
+            if at_breakpoint {
                 let capture = BreakpointCapture {
+                    shown: ctx.shown.take().unwrap_or_default(),
                     image: ctx.image.clone(),
                     segmentation: ctx.segmentation_map.as_ref().map(|s| {
                         Arc::new(ImageContainer::U32(ManagedImage {

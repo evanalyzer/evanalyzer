@@ -681,6 +681,35 @@ export component CodeEditorPanel inherits InkDialog {
                         }
                         property <bool> has-hover: mark-ta.has-hover;
                     }
+
+                    // R40: a `show()` line of the last preview - a click
+                    // compares its image (again: the step's result).
+                    for shown[i] in CodeEditorState.shown: Rectangle {
+                        x: 16px;
+                        y: flick.content-y + root.pad + (shown.line - 1) * root.lh;
+                        width: 12px;
+                        height: root.lh;
+                        Rectangle {
+                            width: 9px;
+                            height: 9px;
+                            border-radius: 4.5px;
+                            border-width: 1.5px;
+                            border-color: Ink.focus;
+                            background: CodeEditorState.shown-choice == i ? Ink.focus : shown-ta.has-hover ? Ink.focus.with-alpha(0.3) : transparent;
+                        }
+
+                        shown-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                CodeEditorState.pick(CodeEditorState.shown-choice == i ? -1 : i);
+                            }
+                        }
+
+                        changed has-hover => {
+                            root.hovered-problem = self.has-hover ? "Line \{shown.line}: show() - click to compare its image" : "";
+                        }
+                        property <bool> has-hover: shown-ta.has-hover;
+                    }
                 }
 
                 flick := Flickable {

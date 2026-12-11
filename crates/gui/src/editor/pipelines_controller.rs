@@ -374,6 +374,14 @@ impl PipelinesController {
                     manager.viewport_controller.set_breakpoint_view_mode(mode);
                 });
 
+            // A `show()` image picked (R40): the compare shows it.
+            let manager = self.clone();
+            ui.global::<crate::CodeEditorState>()
+                .on_pick_shown(move |line, label| {
+                    let choice = (line > 0).then(|| (line as u32, label.to_string()));
+                    manager.viewport_controller.set_shown_choice(choice);
+                });
+
             // Full run pipeline - opens the job-name confirm dialog first
             // rather than dispatching immediately (see `open_run_analysis_dialog`).
             let manager = self.clone();
@@ -3046,7 +3054,14 @@ impl PipelinesController {
         // The code editor's script, not yet applied.
         let draft = self.apply_script_draft(&mut project_tmp);
 
-        let breakpoint = self.breakpoint.lock().unwrap().clone();
+        // Without a breakpoint the code editor's step gets one (a snapshot):
+        // its result and its `show()` images can be compared (R40).
+        let breakpoint = self
+            .breakpoint
+            .lock()
+            .unwrap()
+            .clone()
+            .or_else(|| self.script_draft_breakpoint());
 
         let task: PipelineTask = PipelineTask {
             project_settings: project_tmp,
