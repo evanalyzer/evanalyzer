@@ -29,6 +29,8 @@
   C. own bar everywhere - most consistent, most risk (Wayland: no shadow/rounded corners, Windows 11 Snap Layouts on the maximise button lost).
   Needs Slint's unstable winit API (`with_winit_window` → `drag_window` / `drag_resize_window`); can't be tested here (no display). Decide by the users' OS mix.
 
+- [ ] Later (2026-12-11, docs/python_scripting_plan.md R52): Python scripts - script libraries: own functions shared between scripts (`from lib.spots import find_spots`), stored in the project file (T11: one file to send). Managed like modules: insert from the two templates folders (bundled `templates/` next to the app, the user's templates folder) as a copy that remembers its origin (file, version, fingerprint) - a newer file shows as an update that knows whether the project changed the copy; "Save to templates" writes a `.py` to the user's folder. Libraries obey the pipeline-script rules (T10, only commands) and join the static check (commands, citations, planning, tile check) of every script importing them; "Export to .py" writes them next to the script.
+
 ## Next (decided 2026-10-18)
 
 - [x] Results split view: the selected object marked with the viewer's yellow crosshair (as a list row opened in the full view), its card beside it; the ring and the faint lines are gone.

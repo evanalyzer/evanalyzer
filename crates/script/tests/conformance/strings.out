@@ -1,0 +1,24 @@
+12 H d World Hello Hlo ol dlroW ,olleH  Hel
+HELLO, WORLD hello, world hELLO, wORLD Hello, World Hello world
+4 8 -1 7 3 1
+True True True
+HeLLo, WorLd HeLlo, World -a-b-c-
+pad| pad  |   pad| hi
+['a', 'b', '', 'c'] ['a', 'b', 'c'] ['a', 'b,c'] ['a b', 'c']
+['l1', 'l2', 'l3'] ['l1\n', 'l2\n']
+a-b-c cba 0, 1, 2
+***abc*** abc...    abc 00042 -0042
+('key', '=', 'value=x') ('key=value', '=', 'x') ('abc', '', '')
+name file
+True True True True True True
+xxx ababab ab True True True True True
+"it's" 'say "hi"' 'tab\there' 'nl\n' 'back\\slash' 'é'
+1.0 None [1, 'a'] (1,) {'a': 1} {1, 2} ()
+ÜNÏCÖDÉ 7 ï nïc SS
+C:\new\table 12
+line one
+line two
+concatenated
+Ann is 30 years, 99.50%     a|b    | ff 10 1.234568e+04
+n=007 'q' A
+a b 

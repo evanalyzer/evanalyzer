@@ -4093,6 +4093,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "evanalyzer_script"
+version = "0.0.0-dev"
+dependencies = [
+ "indexmap",
+]
+
+[[package]]
 name = "evanalyzer_server"
 version = "0.0.0-dev"
 dependencies = [

@@ -29,15 +29,22 @@ same result" is far easier to keep. The indentation risk is handled by the edito
 | T6 | One reusable script editor for pipeline scripts and export scripts, with a command table whose content depends on the use. |
 | T7 | The editor exports a script to a `.py` file. |
 | T8 | R stays "bring your own"; nothing GPL is shipped. |
+| T9 | (2026-12-11) **One Python function per command** (`eva.gaussian_blur(img, kernel_size=5)`), generated from the command list - no `run("key", …)`. The same names are the API of later Python bindings, so a pipeline script exported to `.py` runs unchanged in real Python once they exist. |
+| T10 | (2026-12-11) **Scripts orchestrate commands, they are not an image library.** A pipeline script gets the power of loops, branches and conditions over the existing `algos` commands, at their speed - the gap between image libraries (OpenCV, scikit-image) and no-code tools. No pixel access, no object manipulation from Python: what a script needs beyond the commands becomes a new Rust command. |
+| T11 | (2026-12-11) **The project file stays self-contained**: internal scripts and the script libraries they import live in the project file, so one file can be sent to others. No pipeline script lives as an outside `.py` file (no "edit in VS Code" link); only the Python / R file export runners use files, by their nature. |
 
 ## Non-goals
 
 - Full Python, full pandas, full matplotlib, numpy, C extensions, `pip`.
 - Pixel-identical matplotlib output: it looks like matplotlib (Q5), but anti-aliasing
   and text rendering may differ slightly.
-- Running pipeline scripts in real Python (they need the app's commands; a pip package
-  driving `serve` is a possible later idea, not planned).
-- Per-pixel Python loops being fast (vectorized image maths is the documented way).
+- Running pipeline scripts in real Python *now*: that needs Python bindings of the
+  commands (a later project, R46). The API is designed so that scripts need no change
+  when they come.
+- Pixel access (`img[y, x]`, slicing, numpy arrays) and object manipulation (iterating,
+  editing, creating objects, own measurement columns) in pipeline scripts (T10): a new
+  need becomes a Rust command, so scripts stay as fast as steps. Reading a command's
+  result for a decision (`instance_count()`, image `mean/min/max`) stays.
 
 ## Requirements
 
@@ -94,8 +101,8 @@ same result" is far easier to keep. The indentation risk is handled by the edito
 - **R12 Export to `.py`** (and `.R` for R files: *Save as…*): writes the script to a
   file the user picks (default `scripts/<entry name>.py`). For internal export scripts
   the dialog offers "Switch this entry to Python (file)" afterwards. Pipeline scripts
-  export too (for versioning / reading in VS Code), with a header comment that they need
-  EVAnalyzer to run.
+  export too, with a run block at the end (R45) so they run in real Python once the
+  bindings exist (R46).
 - **R13 Find** (`Ctrl+F`, next/previous) and **Format** (`Ctrl+Shift+F`: normalize
   indentation to 4 spaces, trailing blanks; no reflow).
 - **R14 Test run** for export scripts: runs the script on the newest analysis into a
@@ -115,8 +122,9 @@ same result" is far easier to keep. The indentation risk is handled by the edito
   analysis of R3 - no code is run:
   - names in scope (variables, functions, imports) and members of the module / type
     (`pd.`, `df.`, `ax.`, `Path(...).`);
-  - pipeline scripts: command keys in `run("…")`, then the command's settings as keyword
-    arguments with type and default (board A); class names and channel numbers;
+  - pipeline scripts: command functions after `eva.` (or by name with the star import),
+    then the command's settings as keyword arguments with type and default (board A);
+    class names and channel numbers;
   - export scripts: file names of this export's entries in `Path(args.input) / "…"`,
     and **column names** after `df["` for a frame read from such a file (board B).
   `↵`/`Tab` insert, `Esc` closes.
@@ -142,7 +150,7 @@ same result" is far easier to keep. The indentation risk is handled by the edito
 - **Not planned**: code folding, multiple cursors, minimap (expensive on Slint's
   `TextInput`, little gain for scripts of a few hundred lines).
 
-### Editor: preview while editing (proposal 2026-12-11, canvas boards F, G, H)
+### Editor: preview while editing (decided 2026-12-11: board K = J in the real design, 600 ms)
 
 The same comfort as with step settings: change the code, the preview follows.
 
@@ -175,22 +183,88 @@ The same comfort as with step settings: change the code, the preview follows.
   failed (run error at a line, Go to line), auto preview off (Turn on, Ctrl+Enter).
 - **R42 Export scripts**: no viewport; the test run (R14, R33) is the preview. It reruns
   by itself only if the last run took under 1 s, else on Ctrl+Enter.
+- **R43 Steps panel folds**: while the editor is open, the steps panel (left) folds to a
+  48 px rail: the step numbers with their category stripe, the edited step lifted, the
+  pipeline name upright; its caret or Ctrl+B slides the steps over the editor (floating,
+  blur) until the next click into the code; closing the editor unfolds them. The sheet's
+  x follows the rail (72 instead of 384). The right column (Image, Classes, Objects)
+  stays - it shows what the preview found. On the image: a "Script shows" bar for the
+  `show()` images, the preview pill adds "draft · not applied", the stack bar moves
+  next to the sheet (board K).
 
 ### Pipeline scripts
 
 - **R17** The Script step runs Python. API module `evanalyzer` (explicit import, so an
-  exported `.py` reads correctly):
+  exported `.py` reads correctly); templates and exported files use
+  `import evanalyzer as eva` (`eva.` lists every command, no clash with Python's own
+  names); `from evanalyzer import *` is allowed too:
   `param(default, name=…)`, `param_channel`, `param_class`, `param_choice`,
-  `channel(i)` (numbered as the UI shows channels, Q2), `image()`, `set_image(img)`, `run(command, img=None, **settings)`,
+  `channel(i)` (numbered as the UI shows channels, Q2), `image()`, `set_image(img)`,
   `instance_count()`, `show(img, label)`; images support `+ - * /`, comparisons,
   `.width/.height`, `mean/min/max`, `dot`.
-- **R18** Command names, classes and channels in `run`/`channel`/`param_class` must be
-  literals - read statically for planning (today's `referenced_commands`,
-  `check_referenced_commands`, citations). Settings are keyword arguments with nested
-  values for list settings (`thresholds=[{"method": "otsu"}]`); `class` → `object_class`.
+- **R17a Command functions** (T9): every tile command is a function named by its key,
+  `eva.gaussian_blur(img=None, *, kernel_size=5, …)`: the input image first (default:
+  the current image), the settings as keyword-only arguments with the command's
+  defaults; it returns the result image; commands that make objects
+  (`eva.connected_components(mask, object_class="Nuclei")`) store them in that class as
+  today's `run` does and return nothing - `instance_count()` reads them. Generated from the command list at
+  start-up - a new command is a new function without extra code. A command key that
+  is a Python built-in or keyword (`min`, `filter`, …) gets one fixed new name, checked
+  by a test over all keys.
+- **R18** Command functions, classes and channels must be named literally
+  (`eva.threshold(...)`, not `f = eva.threshold; f(...)`, no `getattr`) - read
+  statically for planning (today's `referenced_commands`,
+  `check_referenced_commands`, citations); anything else is refused by the check with
+  the reason. Settings are keyword arguments with nested values for list settings
+  (`thresholds=[{"method": "otsu"}]`); `class` → `object_class`. A renamed command is
+  rewritten in stored scripts by the project migration (as for every renamed setting).
 - **R19 Same speed and RAM as steps**: compiled once per thread and source (today's
   cache); images freed after their last use (liveness from the parse tree), so a command
   can write in place instead of copy-on-write. Acceptance: see "Benchmarks".
+- **R45 Run block**: "Export to .py" of a pipeline script adds at the end
+  `if __name__ == "__main__": eva.run_script_main()` - with the bindings,
+  `python find_nuclei.py --image A01.tif [--series 0] [--out result.tif]` opens that image
+  as the current one, runs the script and writes the result. In the app the block is
+  never executed (`__name__` is not `"__main__"` there) and the code above it is
+  unchanged.
+- **R46 Python bindings (later, own project)**: a pip package `evanalyzer` built from
+  the Rust crates (pyo3/maturin, permissive) exposing the same functions with the same
+  signatures, plus a `.pyi` stub generated from the command list so VS Code / PyCharm
+  complete them. Until then a pipeline script runs only in the app.
+- **R47 Run to cursor** (low priority): Ctrl+Enter on a line runs the draft up to that
+  line and shows the image there, without `show()`; a Variables panel for pipeline
+  scripts lists the image variables (a click shows one in the viewport).
+- **R48 print → log**: `print()` in a pipeline script writes a log entry (level info,
+  with image, step and line) into the run's log, like the commands' own messages; in the
+  preview it shows in the editor's Output. `warnings.warn` writes a warning entry. Never
+  to stdout, never held beyond the run's log.
+- **R49 Debugger, breakpoints like the steps'**: a click on a line number sets a
+  breakpoint, drawn like a step's breakpoint (the number in a red circle). Same two
+  modes as the steps (click again to switch, third click off): **Stop** - the preview
+  halts before the line, the viewport shows the current image, a Variables panel shows
+  the values, the editor marks the line; *Continue* (F5), *Step over* (F10), *Step into*
+  (F11, into own functions and library functions), *Stop* (Shift+F5). **Snapshot** -
+  the image at that line is captured and the run goes on; the snapshot shows as a chip
+  in the "Script shows" bar. Breakpoints act in the preview only, like the steps'
+  breakpoints; an analysis run ignores them. They are kept per script while the project
+  is open, not stored in the project file. The interpreter checks one flag per line
+  (one per statement, not per operation) - measured: no cost without breakpoints.
+- **R50 Time per line** (low priority, later): a faint column beside the line numbers
+  with each line's time in the last preview.
+- **R51 Tiles on whole slides**: the editor head says how the script runs for the shown
+  image - "runs per tile (2048 × 2048)" for a tiled whole slide, "whole image" otherwise;
+  commands that need the whole image are marked in the code (gutter + hover) and the
+  check refuses them where today's `check_tile_scope` would.
+- **R52 Script libraries** (*later*, on the TODO list since 2026-12-11; not in P1-P7): own functions shared between scripts, as Python modules
+  stored in the project file (T11) - `from lib.spots import find_spots`. Managed like
+  modules: a library can be inserted from the **two templates folders** (the bundled
+  `templates/` next to the app and the user's templates folder) as a copy that
+  remembers its origin (file, version, fingerprint), so a newer file shows as an update
+  and the update knows whether the project changed the copy (the module library's
+  `origin` mechanism). "Save to templates" writes a library to the user's folder as a
+  `.py` file. Libraries may only use what a pipeline script may (T10); they are part of
+  the static check (commands, citations, planning) of every script that imports them.
+  "Export to .py" writes the libraries the script imports next to it.
 - **R20** "Copy pipeline as Python" (steps → script, always works) and "Convert script to
   steps" (straight-line scripts only, otherwise refused with the reason). *Later phase.*
 
@@ -277,7 +351,7 @@ Generated from the registered modules (see Architecture), grouped like this:
 
 | Use | Categories (top to bottom) |
 |---|---|
-| Pipeline script | **Commands** (every tile command, `run("key", …)` with its settings - today's list), **Images** (`channel`, `image`, `set_image`, `show`, image maths), **Objects** (`instance_count`, …), **Step settings** (`param*`), **Python** (built-ins, `math`, `statistics`) |
+| Pipeline script | **Commands** (every tile command as `eva.<key>(img, …)` with its settings - today's list), **Images** (`channel`, `image`, `set_image`, `show`, image maths), **Objects** (`instance_count`, …), **Step settings** (`param*`), **Python** (built-ins, `math`, `statistics`) |
 | Export script (internal) | **Read & write** (`pd.read_csv`, `to_csv`, `Path`, `argparse` boilerplate), **Tables** (pandas subset), **Plots** (pyplot subset), **Statistics** (`scipy.stats` subset), **Python** (built-ins, `math`, `re`, …), **This export's files** (the tables the entries before it write, with their columns - inserts `pd.read_csv(Path(args.input) / "objects.csv")`) |
 | Export script (Python file) | same as internal - a hint says the installed Python may offer more |
 | Export script (R file) | **This export's files** only (with `read.csv(...)` snippets) |
@@ -326,14 +400,15 @@ Release build (`cargo build-linux`), old/new alternated, one thread per image:
 
 | Phase | Content | Done when |
 |---|---|---|
-| P1 | script crate: lexer, parser, static check, evaluator, built-ins, limits, sandbox host trait | language unit tests + first conformance scripts (no pandas) pass |
-| P2 | Script step on Python (`evanalyzer` module, liveness, param reading, citations), Rhai removed | ported tests pass, benchmark gate met, `about.toml` without smartstring |
-| P3 | Reusable editor: Python lexer/indent/guides/check/find/format, command table generated per use, export to `.py`, completion / signature / hover / quick fixes / editing comforts (R28-R32), templates (R34), draft preview (R35-R41); used by the Script step | gui tests, looked at live with blur on |
+| P1 | script crate: lexer, parser, static check, evaluator, built-ins, limits, sandbox host trait, line hooks for the debugger (R49) | language unit tests + first conformance scripts (no pandas) pass - *built 2026-12-11* (`crates/script`, 59 tests, 8 conformance scripts vs CPython 3.13) |
+| P2 | Script step on Python (`evanalyzer` module with command functions R17a, print → log R48, tile check R51, liveness, param reading, citations), Rhai removed | ported tests pass, benchmark gate met, `about.toml` without smartstring |
+| P3 | Reusable editor (+ debugger R49, tile hint R51, run to cursor R47 last): Python lexer/indent/guides/check/find/format, command table generated per use, export to `.py`, completion / signature / hover / quick fixes / editing comforts (R28-R32), templates (R34), draft preview (R35-R41), steps fold (R43); used by the Script step | gui tests, looked at live with blur on |
 | P4 | Stdlib subset (R2) + pandas subset (R22) | conformance tables match CPython |
 | P5 | matplotlib subset (R23) on `charts` | figure-model conformance + visual check |
 | P6 | Export runners (R21, R25 schema + migration), Exports tab UI, editor use for exports, test run (R14) with variables (R33) and auto rerun (R42), CLI/server (R27), `docs/exports.md` | lane script runs internally from the Exports tab and the CLI; exported `.py` runs in CPython with the same CSV |
 | P7 | `scipy.stats` subset (R24) | matches SciPy within tolerance |
-| P8 (later) | steps ↔ script conversion (R20), seaborn subset, numpy subset, breakpoints on script lines | - |
+| P8 (later) | steps ↔ script conversion (R20), seaborn subset, time per line (R50), script libraries (R52) | - |
+| P9 (later, own project) | Python bindings (R46): pip package, `.pyi` stubs, `run_script_main` (R45) | an exported pipeline script gives the same objects in CPython as in the app |
 
 The user reviews and commits each phase.
 

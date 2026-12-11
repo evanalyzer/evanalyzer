@@ -1,0 +1,545 @@
+//! # host
+//!
+//! What the program embedding the interpreter provides: native modules
+//! (their functions with signatures and docs - the static check and the
+//! editor's command table read them), where `print` goes, cancelling,
+//! the debugger's pauses, and the limits of a run.
+//!
+//! A script has no ambient authority: no files, clock, network or
+//! processes unless a registered module offers them (the sandbox, R4).
+//!
+//! **Author:** Joachim Danmayr
+//! **Date:** 2026-12-11
+//!
+//! ## License
+//! Copyright 2026 Joachim Danmayr.
+//! Licensed under the **PolyForm Noncommercial License 1.0.0**.
+
+use crate::value::{ExcKind, Value};
+use indexmap::IndexMap;
+use std::any::Any;
+use std::fmt;
+use std::rc::Rc;
+
+/// An error raised by a native function, as a Python exception.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NativeError {
+    pub kind: ExcKind,
+    pub message: String,
+}
+
+impl NativeError {
+    pub fn new(kind: ExcKind, message: impl Into<String>) -> Self {
+        NativeError {
+            kind,
+            message: message.into(),
+        }
+    }
+
+    pub fn type_error(message: impl Into<String>) -> Self {
+        Self::new(ExcKind::TypeError, message)
+    }
+
+    pub fn value_error(message: impl Into<String>) -> Self {
+        Self::new(ExcKind::ValueError, message)
+    }
+
+    pub fn runtime_error(message: impl Into<String>) -> Self {
+        Self::new(ExcKind::RuntimeError, message)
+    }
+}
+
+/// How a parameter is passed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParamKind {
+    /// By position or by name.
+    Normal,
+    /// Only by name (after `*`).
+    KeywordOnly,
+    /// `*args`
+    VarArgs,
+    /// `**kwargs`
+    VarKw,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParamSpec {
+    pub name: Rc<str>,
+    pub kind: ParamKind,
+    /// The default as Python source (`"5"`, `"None"`); `None` = required.
+    pub default: Option<String>,
+    /// Type and meaning, for completion and docs ("odd, 3-49").
+    pub doc: String,
+}
+
+impl ParamSpec {
+    pub fn required(name: &str) -> Self {
+        ParamSpec {
+            name: Rc::from(name),
+            kind: ParamKind::Normal,
+            default: None,
+            doc: String::new(),
+        }
+    }
+
+    pub fn optional(name: &str, default: &str) -> Self {
+        ParamSpec {
+            name: Rc::from(name),
+            kind: ParamKind::Normal,
+            default: Some(default.to_string()),
+            doc: String::new(),
+        }
+    }
+
+    pub fn keyword(name: &str, default: &str) -> Self {
+        ParamSpec {
+            name: Rc::from(name),
+            kind: ParamKind::KeywordOnly,
+            default: Some(default.to_string()),
+            doc: String::new(),
+        }
+    }
+
+    pub fn with_doc(mut self, doc: &str) -> Self {
+        self.doc = doc.to_string();
+        self
+    }
+}
+
+/// The parameters of a native function.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Signature {
+    pub params: Vec<ParamSpec>,
+}
+
+impl Signature {
+    pub fn new(params: Vec<ParamSpec>) -> Self {
+        Signature { params }
+    }
+
+    /// Any number of positional and keyword arguments, unchecked.
+    pub fn any() -> Self {
+        Signature {
+            params: vec![
+                ParamSpec {
+                    name: Rc::from("args"),
+                    kind: ParamKind::VarArgs,
+                    default: None,
+                    doc: String::new(),
+                },
+                ParamSpec {
+                    name: Rc::from("kwargs"),
+                    kind: ParamKind::VarKw,
+                    default: None,
+                    doc: String::new(),
+                },
+            ],
+        }
+    }
+
+    pub fn has_varargs(&self) -> bool {
+        self.params.iter().any(|p| p.kind == ParamKind::VarArgs)
+    }
+
+    pub fn has_varkw(&self) -> bool {
+        self.params.iter().any(|p| p.kind == ParamKind::VarKw)
+    }
+
+    /// `name(a, b=1, *, c=2)`
+    pub fn render(&self, name: &str) -> String {
+        let mut parts = Vec::new();
+        let mut star = false;
+        for p in &self.params {
+            match p.kind {
+                ParamKind::VarArgs => {
+                    star = true;
+                    parts.push(format!("*{}", p.name));
+                }
+                ParamKind::VarKw => parts.push(format!("**{}", p.name)),
+                ParamKind::KeywordOnly => {
+                    if !star {
+                        star = true;
+                        parts.push("*".to_string());
+                    }
+                    parts.push(param_text(p));
+                }
+                ParamKind::Normal => parts.push(param_text(p)),
+            }
+        }
+        format!("{name}({})", parts.join(", "))
+    }
+}
+
+fn param_text(p: &ParamSpec) -> String {
+    match &p.default {
+        Some(d) => format!("{}={d}", p.name),
+        None => p.name.to_string(),
+    }
+}
+
+/// What the command table and hover docs show.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Doc {
+    pub summary: String,
+    pub category: String,
+    /// Inserted by "Insert at cursor"; default: the signature.
+    pub snippet: Option<String>,
+}
+
+/// The arguments of a call.
+#[derive(Debug, Clone, Default)]
+pub struct Args {
+    pub positional: Vec<Value>,
+    pub keywords: Vec<(Rc<str>, Value)>,
+}
+
+impl Args {
+    pub fn new(positional: Vec<Value>) -> Self {
+        Args {
+            positional,
+            keywords: Vec::new(),
+        }
+    }
+
+    /// The arguments in parameter order (`None`: not given, take the
+    /// default). `*args` collects into a tuple, `**kwargs` into a dict.
+    pub fn bind(self, sig: &Signature, fname: &str) -> Result<Vec<Option<Value>>, NativeError> {
+        let mut out: Vec<Option<Value>> = vec![None; sig.params.len()];
+        let normal: Vec<usize> = sig
+            .params
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.kind == ParamKind::Normal)
+            .map(|(i, _)| i)
+            .collect();
+        let varargs = sig.params.iter().position(|p| p.kind == ParamKind::VarArgs);
+        let varkw = sig.params.iter().position(|p| p.kind == ParamKind::VarKw);
+        let n_given = self.positional.len();
+        let mut extra = Vec::new();
+        for (i, v) in self.positional.into_iter().enumerate() {
+            if i < normal.len() {
+                out[normal[i]] = Some(v);
+            } else if varargs.is_some() {
+                extra.push(v);
+            } else {
+                return Err(NativeError::type_error(format!(
+                    "{fname}() takes {} positional argument{} but {n_given} {} given",
+                    normal.len(),
+                    if normal.len() == 1 { "" } else { "s" },
+                    if n_given == 1 { "was" } else { "were" },
+                )));
+            }
+        }
+        if let Some(i) = varargs {
+            out[i] = Some(Value::tuple(extra));
+        }
+        let mut kwextra = crate::value::Dict::default();
+        for (k, v) in self.keywords {
+            let idx = sig.params.iter().position(|p| {
+                p.name == k && matches!(p.kind, ParamKind::Normal | ParamKind::KeywordOnly)
+            });
+            match idx {
+                Some(i) => {
+                    if out[i].is_some() {
+                        return Err(NativeError::type_error(format!(
+                            "{fname}() got multiple values for argument '{k}'"
+                        )));
+                    }
+                    out[i] = Some(v);
+                }
+                None if varkw.is_some() => {
+                    let key = Value::Str(k.clone());
+                    kwextra.insert(crate::value::Key::Str(k), key, v);
+                }
+                None => {
+                    return Err(NativeError::type_error(format!(
+                        "{fname}() got an unexpected keyword argument '{k}'"
+                    )));
+                }
+            }
+        }
+        if let Some(i) = varkw {
+            out[i] = Some(Value::dict(kwextra));
+        }
+        for (i, p) in sig.params.iter().enumerate() {
+            if out[i].is_none()
+                && p.default.is_none()
+                && matches!(p.kind, ParamKind::Normal | ParamKind::KeywordOnly)
+            {
+                return Err(NativeError::type_error(format!(
+                    "{fname}() missing required argument: '{}'",
+                    p.name
+                )));
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// What a native function gets besides its arguments.
+pub struct CallCtx<'a> {
+    pub host: &'a mut dyn Host,
+}
+
+impl CallCtx<'_> {
+    /// The host as its concrete type.
+    pub fn host<T: 'static>(&mut self) -> Option<&mut T> {
+        self.host.as_any_mut().downcast_mut::<T>()
+    }
+}
+
+pub type NativeFn = dyn Fn(&mut CallCtx<'_>, Args) -> Result<Value, NativeError>;
+
+/// A function a module offers.
+pub struct NativeFunction {
+    pub name: Rc<str>,
+    pub sig: Signature,
+    pub doc: Doc,
+    pub f: Box<NativeFn>,
+}
+
+impl fmt::Debug for NativeFunction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "<built-in function {}>", self.name)
+    }
+}
+
+/// A member of a native module.
+#[derive(Clone)]
+pub enum Member {
+    Function(Rc<NativeFunction>),
+    Value(Value),
+}
+
+/// A native module (`evanalyzer`, `math`, `matplotlib.pyplot`, ...).
+pub struct ModuleDef {
+    /// Full dotted name.
+    pub name: Rc<str>,
+    pub doc: String,
+    pub members: IndexMap<Rc<str>, Member>,
+}
+
+impl fmt::Debug for ModuleDef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "<module '{}'>", self.name)
+    }
+}
+
+impl ModuleDef {
+    pub fn new(name: &str) -> Self {
+        ModuleDef {
+            name: Rc::from(name),
+            doc: String::new(),
+            members: IndexMap::new(),
+        }
+    }
+
+    /// Adds a function.
+    pub fn function(
+        &mut self,
+        name: &str,
+        sig: Signature,
+        doc: Doc,
+        f: impl Fn(&mut CallCtx<'_>, Args) -> Result<Value, NativeError> + 'static,
+    ) -> &mut Self {
+        let nf = NativeFunction {
+            name: Rc::from(name),
+            sig,
+            doc,
+            f: Box::new(f),
+        };
+        self.members
+            .insert(Rc::from(name), Member::Function(Rc::new(nf)));
+        self
+    }
+
+    /// Adds a constant.
+    pub fn constant(&mut self, name: &str, value: Value) -> &mut Self {
+        self.members.insert(Rc::from(name), Member::Value(value));
+        self
+    }
+
+    pub fn member_value(&self, name: &str) -> Option<Value> {
+        self.members.get(name).map(|m| match m {
+            Member::Function(f) => Value::Native(f.clone()),
+            Member::Value(v) => v.clone(),
+        })
+    }
+}
+
+/// The native modules a use offers, by full dotted name.
+#[derive(Default, Clone)]
+pub struct Modules {
+    map: IndexMap<Rc<str>, Rc<ModuleDef>>,
+}
+
+impl Modules {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn register(&mut self, module: ModuleDef) {
+        self.map.insert(module.name.clone(), Rc::new(module));
+    }
+
+    pub fn get(&self, name: &str) -> Option<&Rc<ModuleDef>> {
+        self.map.get(name)
+    }
+
+    /// A registered module or the package of one (`matplotlib` for
+    /// `matplotlib.pyplot`).
+    pub fn exists(&self, name: &str) -> bool {
+        self.map.contains_key(name)
+            || self
+                .map
+                .keys()
+                .any(|k| k.len() > name.len() && k.starts_with(name) && k.as_bytes()[name.len()] == b'.')
+    }
+
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.map.keys().map(|k| &**k)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Rc<ModuleDef>> {
+        self.map.values()
+    }
+}
+
+/// An object a native module hands to scripts (an image, a data frame).
+pub trait NativeObject: Any {
+    fn type_name(&self) -> &str;
+
+    fn repr(&self) -> String {
+        format!("<{} object>", self.type_name())
+    }
+
+    fn truthy(&self) -> bool {
+        true
+    }
+
+    /// `obj.name`; `None`: no such attribute.
+    fn get_attr(&self, _name: &str) -> Option<Value> {
+        None
+    }
+
+    /// `obj.name(args)`; `None`: no such method.
+    fn call_method(
+        &self,
+        _ctx: &mut CallCtx<'_>,
+        _name: &str,
+        _args: Args,
+    ) -> Option<Result<Value, NativeError>> {
+        None
+    }
+
+    /// `self op other` (or `other op self` when `reflected`); `None`: not
+    /// supported for these operands.
+    fn binary_op(
+        &self,
+        _op: crate::ast::BinOp,
+        _other: &Value,
+        _reflected: bool,
+    ) -> Option<Result<Value, NativeError>> {
+        None
+    }
+
+    fn as_any(&self) -> &dyn Any;
+}
+
+/// What the debugger does after a pause.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DebugAction {
+    /// Run to the next breakpoint.
+    Continue,
+    /// Pause at the next line of this function (or its caller).
+    StepOver,
+    /// Pause at the next line, inside a called function too.
+    StepInto,
+    /// End the run.
+    Stop,
+}
+
+/// Why the run paused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PauseReason {
+    Breakpoint,
+    Step,
+}
+
+/// A pause before a line: what the debugger shows.
+pub struct Pause {
+    pub line: u32,
+    pub reason: PauseReason,
+    /// The function paused in (`<script>` at the top level).
+    pub function: Rc<str>,
+    /// How many calls deep (0 at the top level).
+    pub depth: usize,
+    /// The names bound where it paused, with their values.
+    pub variables: Vec<(Rc<str>, Value)>,
+}
+
+/// The program running a script.
+pub trait Host {
+    /// The text of one `print` call (with its `end`).
+    fn print(&mut self, text: &str);
+
+    /// Polled every few hundred operations; `true` ends the run.
+    fn cancelled(&mut self) -> bool {
+        false
+    }
+
+    /// The run paused before a line (a breakpoint or a step).
+    fn pause(&mut self, _pause: &Pause) -> DebugAction {
+        DebugAction::Continue
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn Any;
+}
+
+/// Caps of a run (R5).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Limits {
+    /// `None`: no cap (export scripts, Q4) - cancelling still works.
+    pub max_operations: Option<u64>,
+    pub max_call_depth: usize,
+    pub max_string_len: usize,
+    pub max_collection_len: usize,
+    /// How often (in operations) [`Host::cancelled`] is asked.
+    pub cancel_check_every: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            max_operations: Some(1_000_000),
+            max_call_depth: 64,
+            max_string_len: 1 << 20,
+            max_collection_len: 1_000_000,
+            cancel_check_every: 256,
+        }
+    }
+}
+
+impl Limits {
+    /// No operation cap; generous sizes (export scripts).
+    pub fn unlimited_operations() -> Self {
+        Limits {
+            max_operations: None,
+            max_call_depth: 200,
+            max_string_len: 64 << 20,
+            max_collection_len: 50_000_000,
+            cancel_check_every: 256,
+        }
+    }
+}
+
+/// How to run a compiled script.
+#[derive(Debug, Clone, Default)]
+pub struct RunOptions {
+    pub limits: Limits,
+    /// Lines to pause before (empty: no debugging, no cost).
+    pub breakpoints: Vec<u32>,
+    /// What `__name__` is (`"__main__"` only when the script is the
+    /// program, never inside the app).
+    pub dunder_name: Option<String>,
+}

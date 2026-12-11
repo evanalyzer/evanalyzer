@@ -1,0 +1,93 @@
+//! # evanalyzer_script
+//!
+//! The internal script language: a strict subset of Python 3, interpreted
+//! in Rust (docs/python_scripting_plan.md). What it runs, CPython runs the
+//! same; what it doesn't support is refused before the run with its line
+//! and a reason, never run differently.
+//!
+//! ```text
+//! let program = compile(source, &modules)?;   // parse + static check
+//! program.run(&mut host, &modules, &RunOptions::default())?;
+//! ```
+//!
+//! Scripts only orchestrate what native modules offer (T10): loops,
+//! branches and conditions around the commands; no files, clock or
+//! network unless a registered module offers them.
+//!
+//! **Author:** Joachim Danmayr
+//! **Date:** 2026-12-11
+//!
+//! ## License
+//! Copyright 2026 Joachim Danmayr.
+//! Licensed under the **PolyForm Noncommercial License 1.0.0**.
+
+mod ast;
+mod builtins;
+mod diagnostic;
+mod format;
+mod host;
+mod interp;
+mod iter;
+mod lexer;
+mod methods;
+mod ops;
+mod parser;
+mod resolve;
+mod span;
+mod value;
+
+pub use ast::BinOp;
+pub use diagnostic::{Diagnostic, DiagnosticKind};
+pub use host::{
+    Args, CallCtx, DebugAction, Doc, Host, Limits, Member, ModuleDef, Modules, NativeError, NativeFn,
+    NativeFunction, NativeObject, ParamKind, ParamSpec, Pause, PauseReason, RunOptions, Signature,
+};
+pub use interp::{FatalKind, ScriptError, ScriptErrorKind};
+pub use resolve::Reference;
+pub use span::Span;
+pub use value::{Dict, ExcKind, Key, Set, Ty, Value};
+
+/// The built-in names (for completion and highlighting).
+pub fn builtin_names() -> &'static [&'static str] {
+    builtins::NAMES
+}
+
+/// A checked script, ready to run (any number of times).
+pub struct Program {
+    code: ast::ModuleCode,
+    references: Vec<Reference>,
+}
+
+impl Program {
+    /// Every use of a module member (`eva.gaussian_blur`), in source order.
+    pub fn references(&self) -> &[Reference] {
+        &self.references
+    }
+
+    /// Runs the script. `modules` must be the ones it was compiled with.
+    pub fn run(&self, host: &mut dyn Host, modules: &Modules, options: &RunOptions) -> Result<(), ScriptError> {
+        interp::run(&self.code, host, modules, options)
+    }
+}
+
+/// Parses and statically checks `source`: all problems found, or the
+/// program.
+pub fn compile(source: &str, modules: &Modules) -> Result<Program, Vec<Diagnostic>> {
+    let body = parser::parse_module(source).map_err(|d| vec![d])?;
+    let r = resolve::resolve(body, modules)?;
+    Ok(Program {
+        code: r.code,
+        references: r.references,
+    })
+}
+
+/// The problems in `source` (empty: it is fine) - for the editor.
+pub fn check(source: &str, modules: &Modules) -> Vec<Diagnostic> {
+    match compile(source, modules) {
+        Ok(_) => Vec::new(),
+        Err(d) => d,
+    }
+}
+
+#[cfg(test)]
+mod tests;

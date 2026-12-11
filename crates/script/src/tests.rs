@@ -1,0 +1,554 @@
+//! Tests of the whole pipeline (source to output), the static check, the
+//! limits and the debugger hooks, plus the conformance suite: every
+//! script in `tests/conformance/` must print exactly what CPython printed
+//! (`<name>.out`, made by the ignored `regenerate_conformance_outputs`).
+
+use super::*;
+use std::any::Any;
+use std::path::PathBuf;
+
+#[derive(Default)]
+struct TestHost {
+    out: String,
+    cancel_after: Option<u32>,
+    polls: u32,
+    pauses: Vec<(u32, PauseReason, String, Vec<String>)>,
+    actions: Vec<DebugAction>,
+}
+
+impl Host for TestHost {
+    fn print(&mut self, text: &str) {
+        self.out.push_str(text);
+    }
+
+    fn cancelled(&mut self) -> bool {
+        self.polls += 1;
+        self.cancel_after.is_some_and(|n| self.polls >= n)
+    }
+
+    fn pause(&mut self, pause: &Pause) -> DebugAction {
+        let vars = pause
+            .variables
+            .iter()
+            .map(|(n, v)| format!("{n}={}", format::repr(v)))
+            .collect();
+        self.pauses.push((pause.line, pause.reason, pause.function.to_string(), vars));
+        if self.actions.is_empty() {
+            DebugAction::Continue
+        } else {
+            self.actions.remove(0)
+        }
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+}
+
+fn test_modules() -> Modules {
+    let mut m = ModuleDef::new("evanalyzer");
+    m.function(
+        "gaussian_blur",
+        Signature::new(vec![
+            ParamSpec::optional("img", "None"),
+            ParamSpec::keyword("kernel_size", "3"),
+        ]),
+        Doc::default(),
+        |_, args| {
+            let a = args.bind(
+                &Signature::new(vec![
+                    ParamSpec::optional("img", "None"),
+                    ParamSpec::keyword("kernel_size", "3"),
+                ]),
+                "gaussian_blur",
+            )?;
+            let k = a[1].as_ref().and_then(Value::as_int).unwrap_or(3);
+            if k % 2 == 0 {
+                return Err(NativeError::value_error("kernel_size must be odd"));
+            }
+            Ok(Value::str(&format!("blurred({k})")))
+        },
+    );
+    m.function(
+        "count",
+        Signature::new(vec![ParamSpec::required("name")]),
+        Doc::default(),
+        |ctx, args| {
+            let n = ctx.host::<TestHost>().map_or(0, |h| h.out.len());
+            let a = args.bind(&Signature::new(vec![ParamSpec::required("name")]), "count")?;
+            Ok(Value::tuple(vec![a[0].clone().unwrap(), Value::Int(n as i64)]))
+        },
+    );
+    m.constant("VERSION", Value::Int(1));
+    let mut mods = Modules::new();
+    mods.register(m);
+    let mut pyplot = ModuleDef::new("matplotlib.pyplot");
+    pyplot.function("plot", Signature::any(), Doc::default(), |_, _| Ok(Value::None));
+    mods.register(pyplot);
+    mods
+}
+
+fn run_with(src: &str, host: &mut TestHost, options: &RunOptions) -> Result<(), ScriptError> {
+    let modules = test_modules();
+    let p = compile(src, &modules).unwrap_or_else(|d| {
+        panic!(
+            "does not compile: {}",
+            d.iter().map(|x| x.to_string()).collect::<Vec<_>>().join("; ")
+        )
+    });
+    p.run(host, &modules, options)
+}
+
+/// The printed output of `src`.
+fn run(src: &str) -> String {
+    let mut h = TestHost::default();
+    if let Err(e) = run_with(src, &mut h, &RunOptions::default()) {
+        panic!("{e}\noutput so far:\n{}", h.out);
+    }
+    h.out
+}
+
+/// The error `src` ends with.
+fn run_err(src: &str) -> String {
+    let mut h = TestHost::default();
+    run_with(src, &mut h, &RunOptions::default())
+        .expect_err("the script should fail")
+        .to_string()
+}
+
+fn diagnostics(src: &str) -> Vec<String> {
+    check(src, &test_modules()).iter().map(|d| d.to_string()).collect()
+}
+
+// ------------------------------------------------------------ language
+
+#[test]
+fn arithmetic_and_printing() {
+    assert_eq!(run("print(1 + 2 * 3, 7 // 2, -7 % 3, 2 ** 10, 10 / 4)"), "7 3 2 1024 2.5\n");
+    assert_eq!(run("print(0.1 + 0.2, 1e16, 1/3)"), "0.30000000000000004 1e+16 0.3333333333333333\n");
+    assert_eq!(run("print('a', 'b', sep='-', end='!')"), "a-b!");
+}
+
+#[test]
+fn closures_share_cells() {
+    let src = "
+def counter():
+    n = [0]
+    def inc():
+        n[0] += 1
+        return n[0]
+    return inc
+c = counter()
+c(); c()
+print(c())
+def outer():
+    x = 1
+    f = lambda: x
+    x = 2
+    return f()
+print(outer())
+";
+    assert_eq!(run(src), "3\n2\n");
+}
+
+#[test]
+fn comprehension_variables_do_not_leak() {
+    let src = "
+x = 'outer'
+ys = [x * 2 for x in range(3)]
+print(x, ys)
+fs = [lambda: i for i in range(3)]
+print([f() for f in fs])
+print({k: v for k, v in zip('ab', [1, 2])}, {c for c in 'aab'})
+print(sum(i for i in range(5) if i % 2))
+";
+    assert_eq!(run(src), "outer [0, 2, 4]\n[2, 2, 2]\n{'a': 1, 'b': 2} {'a', 'b'}\n4\n");
+}
+
+#[test]
+fn exceptions_are_caught_by_class() {
+    let src = "
+def f(d):
+    try:
+        return d['x']
+    except KeyError as e:
+        print('missing', e)
+        raise ValueError('bad') from e
+    finally:
+        print('finally')
+try:
+    f({})
+except (TypeError, ValueError) as e:
+    print(type(e).__name__, e.args)
+try:
+    1 / 0
+except ArithmeticError:
+    print('arith')
+else:
+    print('no')
+";
+    assert_eq!(run(src), "missing 'x'\nfinally\nValueError ('bad',)\narith\n");
+}
+
+#[test]
+fn uncaught_errors_name_the_line() {
+    assert_eq!(run_err("x = 1\ny = [1][5]"), "line 2: IndexError: list index out of range");
+    assert_eq!(
+        run_err("def f():\n    return x\n    x = 1\nf()"),
+        "line 2: UnboundLocalError: cannot access local variable 'x' where it is not associated with a value"
+    );
+    assert_eq!(run_err("raise KeyError('k')"), "line 1: KeyError: 'k'");
+    assert_eq!(run_err("assert 1 == 2"), "line 1: AssertionError");
+    assert_eq!(
+        run_err("def f(a, b=1):\n    pass\nf(1, 2, 3)"),
+        "line 3: TypeError: f() takes from 1 to 2 positional arguments but 3 were given"
+    );
+}
+
+#[test]
+fn integer_overflow_is_an_error() {
+    assert!(run_err("print(2 ** 64)").contains("OverflowError"));
+    assert!(run_err("x = 9223372036854775807\nx += 1").contains("OverflowError"));
+}
+
+#[test]
+fn aliasing_matches_python() {
+    let src = "
+a = [1]
+b = a
+b += [2]
+b.append(3)
+print(a, a is b)
+t = (a, 1)
+a.append(4)
+print(t)
+s = {1}
+s |= {2}
+print(s)
+";
+    assert_eq!(run(src), "[1, 2, 3] True\n([1, 2, 3, 4], 1)\n{1, 2}\n");
+}
+
+#[test]
+fn unpacking_and_slicing() {
+    let src = "
+a, *b, c = range(5)
+print(a, b, c)
+x = list(range(10))
+print(x[::3], x[-3:], x[8:2:-2])
+x[1:4] = ['a']
+del x[::2]
+print(x, 'héllo'[1:3], 'abc'[::-1])
+";
+    assert_eq!(run(src), "0 [1, 2, 3] 4\n[0, 3, 6, 9] [7, 8, 9] [8, 6, 4]\n['a', 5, 7, 9] él cba\n");
+}
+
+// ------------------------------------------------------------ modules
+
+#[test]
+fn module_functions_are_called_by_name() {
+    let src = "
+import evanalyzer as eva
+from evanalyzer import gaussian_blur as gb
+print(eva.gaussian_blur(kernel_size=5), gb(), eva.VERSION)
+try:
+    eva.gaussian_blur(kernel_size=4)
+except ValueError as e:
+    print('error:', e)
+print(eva.count('x'))
+";
+    assert_eq!(run(src), "blurred(5) blurred(3) 1\nerror: kernel_size must be odd\n('x', 55)\n");
+}
+
+#[test]
+fn star_import_binds_public_members() {
+    assert_eq!(run("from evanalyzer import *\nprint(gaussian_blur(kernel_size=7))"), "blurred(7)\n");
+}
+
+#[test]
+fn packages_resolve_to_submodules() {
+    assert_eq!(
+        run("import matplotlib.pyplot as plt\nimport matplotlib.pyplot\nprint(plt.plot(1), matplotlib.pyplot.plot())"),
+        "None None\n"
+    );
+}
+
+#[test]
+fn references_list_the_commands_used() {
+    let m = test_modules();
+    let p = compile("import evanalyzer as eva\neva.gaussian_blur()\nx = eva.VERSION", &m).ok().unwrap();
+    let names: Vec<String> = p.references().iter().map(|r| format!("{}.{}", r.module, r.member)).collect();
+    assert_eq!(names, ["evanalyzer.gaussian_blur", "evanalyzer.VERSION"]);
+}
+
+// ------------------------------------------------------------ static check
+
+#[test]
+fn static_check_finds_every_problem_before_running() {
+    let d = diagnostics(
+        "import evanalyzer as eva\nimport pandas\nprint(prnt)\neva.gausian_blur()\neva.gaussian_blur(kernal_size=3)\neva.count()\n",
+    );
+    assert_eq!(
+        d,
+        [
+            "line 2, column 8: module 'pandas' is not supported internally",
+            "line 3, column 7: name 'prnt' is not defined - did you mean 'print'?",
+            "line 4, column 1: module 'evanalyzer' has no attribute 'gausian_blur' - did you mean 'gaussian_blur'?",
+            "line 5, column 19: gaussian_blur() got an unexpected keyword argument 'kernal_size' - did you mean 'kernel_size'?",
+            "line 6, column 1: count() missing required argument: 'name'",
+        ]
+    );
+}
+
+#[test]
+fn unsupported_syntax_is_refused_with_its_place() {
+    assert_eq!(diagnostics("class A:\n    pass"), ["line 1, column 1: 'class' is not supported internally"]);
+    let d = diagnostics("x = 1\ndef f():\n    global x\n");
+    assert_eq!(d.len(), 1);
+    assert!(d[0].starts_with("line 3"), "{d:?}");
+    assert!(diagnostics("open('x')")[0].contains("name 'open' is not defined"));
+    assert!(diagnostics("x = (y := 1)")[0].contains("not supported internally"));
+}
+
+#[test]
+fn control_flow_errors_are_static() {
+    assert_eq!(diagnostics("break"), ["line 1, column 1: 'break' outside loop"]);
+    assert_eq!(diagnostics("return 1"), ["line 1, column 1: 'return' outside function"]);
+    assert!(diagnostics("for i in range(3):\n    def f():\n        continue").len() == 1);
+}
+
+#[test]
+fn names_defined_later_in_a_function_are_fine() {
+    assert_eq!(run("def f():\n    return g()\ndef g():\n    return 1\nprint(f())"), "1\n");
+}
+
+// ------------------------------------------------------------ limits
+
+#[test]
+fn endless_loops_hit_the_operation_cap() {
+    let mut h = TestHost::default();
+    let mut o = RunOptions::default();
+    o.limits.max_operations = Some(10_000);
+    let e = run_with("while True:\n    pass", &mut h, &o).unwrap_err();
+    assert_eq!(e.kind, ScriptErrorKind::Fatal(FatalKind::OperationLimit));
+    assert_eq!(e.line, 2);
+}
+
+#[test]
+fn the_operation_cap_is_not_catchable() {
+    let mut h = TestHost::default();
+    let mut o = RunOptions::default();
+    o.limits.max_operations = Some(1000);
+    let e = run_with("try:\n    while True:\n        pass\nexcept Exception:\n    print('caught')", &mut h, &o)
+        .unwrap_err();
+    assert_eq!(e.kind, ScriptErrorKind::Fatal(FatalKind::OperationLimit));
+    assert_eq!(h.out, "");
+}
+
+#[test]
+fn cancelling_ends_the_run() {
+    let mut h = TestHost {
+        cancel_after: Some(3),
+        ..TestHost::default()
+    };
+    let mut o = RunOptions::default();
+    o.limits.max_operations = None;
+    let e = run_with("while True:\n    pass", &mut h, &o).unwrap_err();
+    assert_eq!(e.kind, ScriptErrorKind::Fatal(FatalKind::Cancelled));
+    assert_eq!(h.polls, 3);
+}
+
+#[test]
+fn deep_recursion_is_a_recursion_error() {
+    let e = run_err("def f(n):\n    return f(n + 1)\nf(0)");
+    assert_eq!(e, "line 2: RecursionError: maximum recursion depth exceeded");
+    assert_eq!(
+        run("def f(n):\n    return 0 if n == 0 else 1 + f(n - 1)\nprint(f(60))"),
+        "60\n"
+    );
+}
+
+#[test]
+fn export_limits_allow_deep_recursion_without_a_stack_overflow() {
+    let mut h = TestHost::default();
+    let o = RunOptions {
+        limits: Limits::unlimited_operations(),
+        ..RunOptions::default()
+    };
+    let src = "def f(n):\n    if n == 0:\n        return 0\n    return 1 + f(n - 1)\nprint(f(40))";
+    if let Err(e) = run_with(src, &mut h, &o) {
+        panic!("{e}, peak {}", crate::interp::STACK_PEAK.with(|p| p.get()));
+    }
+    let per_level = crate::interp::STACK_PEAK.with(|p| p.get()) / 40;
+    eprintln!("stack per call level: {per_level} bytes");
+    let src = "def f(n):\n    if n == 0:\n        return 0\n    return 1 + f(n - 1)\nf(100000)";
+    let e = run_with(src, &mut h, &o).unwrap_err();
+    assert_eq!(e.kind, ScriptErrorKind::Exception(ExcKind::RecursionError));
+}
+
+#[test]
+fn the_deepest_allowed_nesting_runs() {
+    let src = format!("x = {}1{}\nprint(x)", "(".repeat(45), ")".repeat(45));
+    assert_eq!(run(&src), "1\n");
+    let src = format!("x = [{}1{}]\nprint(x)", "[".repeat(45), "]".repeat(45));
+    assert!(run(&src).starts_with("[[[[[[[[[[[["));
+}
+
+#[test]
+fn huge_collections_are_refused() {
+    let mut h = TestHost::default();
+    let mut o = RunOptions::default();
+    o.limits.max_collection_len = 1000;
+    let e = run_with("x = [0] * 2000", &mut h, &o).unwrap_err();
+    assert_eq!(e.kind, ScriptErrorKind::Exception(ExcKind::OverflowError));
+    let e = run_with("x = [i for i in range(5000)]", &mut h, &o).unwrap_err();
+    assert_eq!(e.kind, ScriptErrorKind::Exception(ExcKind::OverflowError));
+    o.limits.max_string_len = 100;
+    let e = run_with("s = 'ab' * 60", &mut h, &o).unwrap_err();
+    assert_eq!(e.kind, ScriptErrorKind::Exception(ExcKind::OverflowError));
+}
+
+// ------------------------------------------------------------ debugger
+
+const DEBUGGEE: &str = "x = 1
+def f(a):
+    b = a * 2
+    return b
+for i in range(2):
+    y = f(i)
+print(y)
+";
+
+fn debug(breakpoints: &[u32], actions: &[DebugAction]) -> TestHost {
+    let mut h = TestHost {
+        actions: actions.to_vec(),
+        ..TestHost::default()
+    };
+    let o = RunOptions {
+        breakpoints: breakpoints.to_vec(),
+        ..RunOptions::default()
+    };
+    assert!(run_with(DEBUGGEE, &mut h, &o).is_ok());
+    h
+}
+
+#[test]
+fn breakpoints_pause_on_every_pass() {
+    let h = debug(&[6], &[]);
+    let lines: Vec<u32> = h.pauses.iter().map(|p| p.0).collect();
+    assert_eq!(lines, [6, 6]);
+    assert_eq!(h.pauses[1].3, ["x=1", "i=1", "y=0"]);
+    assert_eq!(h.out, "2\n");
+}
+
+#[test]
+fn breakpoints_in_functions_show_locals() {
+    let h = debug(&[4], &[]);
+    assert_eq!(h.pauses.len(), 2);
+    assert_eq!(h.pauses[0].2, "f");
+    assert_eq!(h.pauses[0].3, ["a=0", "b=0"]);
+}
+
+#[test]
+fn step_over_stays_in_the_frame_and_step_into_enters_calls() {
+    let h = debug(&[6], &[DebugAction::StepOver, DebugAction::StepOver, DebugAction::Continue]);
+    let lines: Vec<u32> = h.pauses.iter().map(|p| p.0).collect();
+    // 6 (bp), step over -> 5 (next iteration), step over -> 6, continue.
+    assert_eq!(lines, [6, 5, 6]);
+    let h = debug(&[6], &[DebugAction::StepInto, DebugAction::Continue]);
+    let lines: Vec<(u32, String)> = h.pauses.iter().map(|p| (p.0, p.2.clone())).collect();
+    assert_eq!(lines[1], (3, "f".to_string()));
+}
+
+#[test]
+fn stop_ends_the_run() {
+    let mut h = TestHost {
+        actions: vec![DebugAction::Stop],
+        ..TestHost::default()
+    };
+    let o = RunOptions {
+        breakpoints: vec![3],
+        ..RunOptions::default()
+    };
+    let e = run_with(DEBUGGEE, &mut h, &o).unwrap_err();
+    assert_eq!(e.kind, ScriptErrorKind::Fatal(FatalKind::Stopped));
+    assert_eq!(h.out, "");
+}
+
+// ------------------------------------------------------------ conformance
+
+fn conformance_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/conformance")
+}
+
+fn conformance_scripts() -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(conformance_dir())
+        .expect("tests/conformance exists")
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "py"))
+        .collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn conformance_scripts_print_what_cpython_prints() {
+    let scripts = conformance_scripts();
+    assert!(!scripts.is_empty());
+    let mut failures = Vec::new();
+    for script in scripts {
+        let src = std::fs::read_to_string(&script).unwrap();
+        let expected = std::fs::read_to_string(script.with_extension("out"))
+            .unwrap_or_else(|_| panic!("{} has no .out file", script.display()));
+        let modules = Modules::new();
+        let mut h = TestHost::default();
+        let result = match compile(&src, &modules) {
+            Ok(p) => p
+                .run(
+                    &mut h,
+                    &modules,
+                    &RunOptions {
+                        dunder_name: Some("__main__".into()),
+                        ..RunOptions::default()
+                    },
+                )
+                .map_err(|e| e.to_string()),
+            Err(d) => Err(d.iter().map(|x| x.to_string()).collect::<Vec<_>>().join("; ")),
+        };
+        let name = script.file_name().unwrap().to_string_lossy().to_string();
+        if let Err(e) = result {
+            failures.push(format!("{name}: {e}"));
+            continue;
+        }
+        if h.out != expected {
+            let line = h
+                .out
+                .lines()
+                .zip(expected.lines())
+                .position(|(a, b)| a != b)
+                .unwrap_or(h.out.lines().count().min(expected.lines().count()));
+            failures.push(format!(
+                "{name}: output differs at line {}\n  got:      {:?}\n  expected: {:?}",
+                line + 1,
+                h.out.lines().nth(line).unwrap_or("<end>"),
+                expected.lines().nth(line).unwrap_or("<end>"),
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Writes `<name>.out` for every script, by running it in CPython.
+#[test]
+#[ignore = "needs python3; run after adding or changing a conformance script"]
+fn regenerate_conformance_outputs() {
+    for script in conformance_scripts() {
+        let out = std::process::Command::new("python3")
+            .arg("-I")
+            .arg(&script)
+            .output()
+            .expect("python3 runs");
+        assert!(out.status.success(), "{}: {}", script.display(), String::from_utf8_lossy(&out.stderr));
+        std::fs::write(script.with_extension("out"), out.stdout).unwrap();
+    }
+}
