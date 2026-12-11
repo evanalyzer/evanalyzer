@@ -512,6 +512,7 @@ impl PipelineWorker {
             let mut objects_found = None;
             // The step a run failed in, if the error says.
             let mut failed_at = None;
+            let mut cancelled = false;
             let (status_message, is_error) = match job_result {
                 Err(_) if connection_lost && job_id.is_some() => (
                     "The connection to the server was lost. The analysis keeps running \
@@ -521,6 +522,7 @@ impl PipelineWorker {
                 ),
                 Err(InternalErrors::Cancelled) => {
                     info!("Pipeline cancelled by user");
+                    cancelled = true;
                     ("Cancelled by user.".to_string(), false)
                 }
                 Err(e) => {
@@ -606,6 +608,7 @@ impl PipelineWorker {
                         preview.set_failed_where(failed_where.into());
                         preview.set_failed_pipeline(pipeline as i32);
                         preview.set_failed_step(step as i32);
+                        preview.set_cancelled(cancelled);
                     }
                     // The steps unlock with the run's end (a lost server
                     // connection isn't one: it goes on there).

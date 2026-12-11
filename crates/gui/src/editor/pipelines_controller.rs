@@ -74,6 +74,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::{Condvar, Mutex};
 
+mod script_draft;
+
 /// Quiet period (in ms) the user must pause editing before an auto preview
 /// runs. Resets on every parameter change. See `pipeline_settings_changed`.
 const PREVIEW_DEBOUNCE_MS: u64 = 400;
@@ -162,6 +164,10 @@ pub struct PipelinesController {
     /// The folded pipeline sections: (pipeline, the section's first step).
     /// Only how the list is shown - not saved.
     folded_sections: Mutex<std::collections::HashSet<(u32, StepId)>>,
+
+    /// The Script step setting the code editor edits and its draft, which
+    /// the preview runs instead of the applied script (R37).
+    script_draft: Mutex<Option<script_draft::ScriptDraft>>,
 }
 
 /// One level of [`PipelinesController::open_module`].
@@ -205,6 +211,7 @@ impl PipelinesController {
             debug_mode: std::sync::atomic::AtomicBool::new(false),
             open_sections: Mutex::new(std::collections::HashSet::new()),
             folded_sections: Mutex::new(std::collections::HashSet::new()),
+            script_draft: Mutex::new(None),
         }
     }
 
@@ -2339,6 +2346,14 @@ impl PipelinesController {
                 }
             });
 
+            // The code editor's draft (R37).
+            let manager = self.clone();
+            ui.global::<crate::CodeEditorState>()
+                .on_draft(move |text, now| manager.script_draft_changed(text.into(), now));
+            let manager = self.clone();
+            ui.global::<crate::CodeEditorState>()
+                .on_draft_ended(move || manager.script_draft_ended());
+
             // Step parameter changed
             let manager = self.clone();
             ui.global::<PipelinesPanelState>().on_param_changed(
@@ -2348,6 +2363,17 @@ impl PipelinesController {
                     };
                     let pipeline_id =
                         ui.global::<PipelinesPanelState>().get_active_pipeline_id() as u32;
+                    // The code editor opened for this setting: only which
+                    // step its draft is for, nothing changes.
+                    if let Some(applied) = value.strip_prefix("draft-target:") {
+                        manager.set_script_draft_target(
+                            pipeline_id,
+                            step_idx.max(0) as usize,
+                            &parameter_name,
+                            applied,
+                        );
+                        return;
+                    }
                     if manager.viewing(pipeline_id) {
                         manager.sync_steps_of_selected_pipeline_to_slint(
                             PipelineId(pipeline_id),
@@ -3012,11 +3038,13 @@ impl PipelinesController {
         // Only the selected image is needed for a preview - build the settings
         // fresh instead of cloning every other image's settings (and their
         // stored object results) just to discard them.
-        let project_tmp = Self::build_preview_project_settings(
+        let mut project_tmp = Self::build_preview_project_settings(
             &project.settings,
             current_image_path,
             current_image_settings.clone(),
         );
+        // The code editor's script, not yet applied.
+        let draft = self.apply_script_draft(&mut project_tmp);
 
         let breakpoint = self.breakpoint.lock().unwrap().clone();
 
@@ -3047,6 +3075,9 @@ impl PipelinesController {
             preview.set_failed_where("".into());
             preview.set_failed_pipeline(0);
             preview.set_failed_step(0);
+            preview.set_draft(draft);
+            preview.set_draft_waiting(false);
+            preview.set_cancelled(false);
             preview.set_shown(true);
         }
 
@@ -3518,20 +3549,26 @@ impl PipelinesController {
     fn schedule_auto_preview(self: &Arc<Self>) {
         let auto_preview = *self.auto_preview_enabled.lock().expect("Poisned");
         if auto_preview {
-            let this = self.clone();
-            PREVIEW_DEBOUNCE.with(|timer| {
-                // Cancel any fire still pending from a previous change
-                timer.stop();
-                timer.start(
-                    slint::TimerMode::SingleShot,
-                    std::time::Duration::from_millis(PREVIEW_DEBOUNCE_MS),
-                    move || {
-                        debug!("Auto preview triggered (debounced)!");
-                        this.trigger_pipeline_preview_execution();
-                    },
-                );
-            });
+            self.schedule_preview_in(PREVIEW_DEBOUNCE_MS);
         }
+    }
+
+    /// The preview in `ms`, unless something changes before (each call
+    /// restarts the wait). On the UI thread.
+    fn schedule_preview_in(self: &Arc<Self>, ms: u64) {
+        let this = self.clone();
+        PREVIEW_DEBOUNCE.with(|timer| {
+            // Cancel any fire still pending from a previous change
+            timer.stop();
+            timer.start(
+                slint::TimerMode::SingleShot,
+                std::time::Duration::from_millis(ms),
+                move || {
+                    debug!("Auto preview triggered (debounced)!");
+                    this.trigger_pipeline_preview_execution();
+                },
+            );
+        });
     }
 
     /// Dispatches a drawing task to the background worker threads based on the specified scope.
@@ -8158,7 +8195,7 @@ mod pipeline_list_tests {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
 
     #[test]
     fn a_step_moves_one_place_and_not_past_the_ends() {
@@ -9092,7 +9129,9 @@ mod tests {
 
     use crate::editor::test_support::{test_ui_state, test_ui_window};
 
-    fn make_controller(ui: slint::Weak<AppWindow>) -> (Arc<UiState>, Arc<PipelinesController>) {
+    pub(crate) fn make_controller(
+        ui: slint::Weak<AppWindow>,
+    ) -> (Arc<UiState>, Arc<PipelinesController>) {
         let ui_state = test_ui_state();
         let viewport_controller = Arc::new(ViewportController::new(
             ui.clone(),

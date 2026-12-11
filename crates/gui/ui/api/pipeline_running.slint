@@ -67,6 +67,15 @@ export global PreviewRunState {
     in-out property <string> failed-where: "";
     in-out property <int> failed-pipeline: 0;
     in-out property <int> failed-step: 0;
+    // It was stopped (Cancel, or a new edit of the draft).
+    in-out property <bool> cancelled: false;
+    // It runs the code editor's script, not yet applied (R37).
+    in-out property <bool> draft: false;
+    // A draft waits for a pause in typing (R38).
+    in-out property <bool> draft-waiting: false;
+    // The editor's script has a problem: nothing runs, the last good
+    // preview stays, outdated (R39).
+    in-out property <bool> draft-broken: false;
     callback cancel();
     callback close();
     // Shows the step it failed in, in the Steps panel.

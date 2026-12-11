@@ -147,14 +147,16 @@ export component PreviewRendering inherits Rectangle {
                 Text {
                     text: root.opening ? (ViewportState.opening_name == "" ? "Opening image…" : "Opening " + ViewportState.opening_name + "…")
                         : !PreviewRunState.done
-                        ? (PreviewRunState.whole-image ? "Previewing the whole image…" : "Generating preview…")
+                        ? (PreviewRunState.whole-image ? "Previewing the whole image…" : PreviewRunState.draft ? "Previewing the draft…" : "Generating preview…")
                         : root.failed ? "Preview failed" + root.failed-in + ": " + PreviewRunState.status-message
+                        : PreviewRunState.draft-broken ? "Outdated - the script has a problem"
                         : PreviewRunState.whole-image && PreviewRunState.outdated ? "Whole image: outdated - settings changed"
                         : PreviewRunState.whole-image ? "Whole image: " + PreviewRunState.objects + (PreviewRunState.objects == 1 ? " object" : " objects")
+                        : PreviewRunState.draft ? "Preview ready · draft, not applied"
                         : "Preview ready";
                     font-size: Ink.fs-body;
                     color: root.failed ? Overlay.err
-                        : !root.opening && PreviewRunState.done && PreviewRunState.outdated ? Ink.warn : #FFFFFF;
+                        : !root.opening && PreviewRunState.done && (PreviewRunState.outdated || PreviewRunState.draft-broken) ? Ink.warn : #FFFFFF;
                     vertical-alignment: center;
                     overflow: elide;
                 }

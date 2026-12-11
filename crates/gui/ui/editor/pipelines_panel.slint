@@ -830,6 +830,8 @@ component ScalarControls inherits Rectangle {
                 clicked => {
                     CodeEditorState.token-counter += 1;
                     root.script-token = CodeEditorState.token-counter;
+                    // Tells which step the draft preview is for.
+                    root.changed("draft-target:" + p.value);
                     CodeEditorState.open(p.display-name, p.value, root.script-token, CodeEditorUse.pipeline-script);
                 }
             }

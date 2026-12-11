@@ -236,6 +236,7 @@ impl CodeEditorController {
                 None => unchanged(&text, cursor, cursor),
             }
         });
+        state.on_error_line(|message| error_line(&message) as i32);
         state.on_templates(|use_| ModelRc::new(VecModel::from(templates::templates(use_))));
 
         // The code size is a user setting.
@@ -256,6 +257,60 @@ impl CodeEditorController {
             }
         });
     }
+}
+
+/// The script's code without its comments, blank lines and spacing: two
+/// texts with the same signature run the same (R38 - an edit that only
+/// changes those starts no preview). Each line keeps its indentation.
+pub(crate) fn code_signature(src: &str) -> String {
+    let mut out = String::with_capacity(src.len());
+    let mut line_start = true;
+    let mut indent = 0;
+    for t in lexer::tokenize(src) {
+        let text = &src[t.start..t.end];
+        match t.kind {
+            lexer::TokenKind::Whitespace => {
+                if let Some((_, last)) = text.rsplit_once('\n') {
+                    line_start = true;
+                    indent = last
+                        .chars()
+                        .map(|c| if c == '\t' { INDENT_WIDTH } else { 1 })
+                        .sum();
+                } else if line_start && out.is_empty() {
+                    indent = text.len();
+                }
+            }
+            lexer::TokenKind::Comment => {}
+            _ => {
+                if line_start {
+                    if !out.is_empty() {
+                        out.push('\n');
+                    }
+                    out.push_str(&indent.to_string());
+                    line_start = false;
+                }
+                out.push('\u{1}');
+                out.push_str(text);
+            }
+        }
+    }
+    out
+}
+
+/// The 1-based line a run error names ("… line 6 …"), 0 when none.
+fn error_line(message: &str) -> usize {
+    let lower = message.to_lowercase();
+    lower
+        .match_indices("line ")
+        .filter(|(at, _)| !lower[..*at].ends_with(|c: char| c.is_alphanumeric()))
+        .find_map(|(at, word)| {
+            let digits: String = lower[at + word.len()..]
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect();
+            digits.parse().ok()
+        })
+        .unwrap_or(0)
 }
 
 /// The `evanalyzer` module's functions and the command table made from
@@ -501,6 +556,36 @@ mod tests {
                 (text, anchor, cursor)
             );
         }
+    }
+
+    #[test]
+    fn the_signature_ignores_comments_blank_lines_and_spacing() {
+        let a = "x = f(1, 2)\nif x:\n    y = 1\n";
+        let same = "x=f( 1,2 )  # note\n\n# only a comment\nif x :\n    y =1";
+        assert_eq!(code_signature(a), code_signature(same));
+        // Indentation and values count.
+        assert_ne!(
+            code_signature(a),
+            code_signature("x = f(1, 2)\nif x:\n    y = 1\ny = 2")
+        );
+        assert_ne!(
+            code_signature(a),
+            code_signature("x = f(1, 2)\nif x:\n    y = 2\n")
+        );
+        assert_ne!(
+            code_signature("if a:\n    b\nc"),
+            code_signature("if a:\n    b\n    c")
+        );
+        // Inside a string spacing counts.
+        assert_ne!(code_signature("s = 'a b'"), code_signature("s = 'a  b'"));
+    }
+
+    #[test]
+    fn a_run_errors_line_is_found() {
+        assert_eq!(error_line("NameError: name 'x' is not defined (line 6)"), 6);
+        assert_eq!(error_line("Script step, Line 12: boom"), 12);
+        assert_eq!(error_line("no place"), 0);
+        assert_eq!(error_line("the outline 3"), 0);
     }
 
     #[test]

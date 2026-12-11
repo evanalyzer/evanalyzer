@@ -250,6 +250,12 @@ export global CodeEditorState {
     pure callback templates(CodeEditorUse) -> [CodeTemplate];
     // Save as .py: asks for the file (text, the script's title); sets `notice`.
     callback save-as(string, string);
+    // The draft preview (R37): the text changed and passes the check (text,
+    // run now - Ctrl+Enter); the editor closed.
+    callback draft(string, bool);
+    callback draft-ended();
+    // The 1-based line a run error names; 0: none.
+    pure callback error-line(string) -> int;
 
     public function open(title: string, text: string, token: int, use: CodeEditorUse) {
         self.title = title;
@@ -274,6 +280,7 @@ export global CodeEditorState {
     function close() {
         // Nothing kept while the editor is closed.
         self.reset-history("");
+        self.draft-ended();
         GlobalAppState.active_dialog = DialogType.none;
     }
 }

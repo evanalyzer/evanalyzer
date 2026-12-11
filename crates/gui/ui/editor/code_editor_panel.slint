@@ -19,6 +19,8 @@ import { InkButton, InkButtonKind, InkDialog, InkDialogFooter, InkDialogPlacemen
 
 import { CodeAction, CodeCheck, CodeCommandDoc, CodeCompletion, CodeEdit, CodeEditorState, CodeFont, CodeHighlight, CodeRange, CodeSignature, CodeStructure, CodeTemplate } from "../api/code_editor.slint";
 
+import { PipelinesPanelState } from "../api/pipelines.slint";
+import { PreviewRunState } from "../api/pipeline_running.slint";
 import { ListView } from "std-widgets.slint";
 import { LineEdit } from "../ink/std_compat.slint";
 import { Ink } from "../ink/palette.slint";
@@ -99,6 +101,22 @@ export component CodeEditorPanel inherits InkDialog {
     // A short answer to a key ("No quick fix on this line"), in the status
     // line until the next edit or cursor move.
     property <string> note;
+
+    // The draft preview (R37-R41): every change that passes the check goes
+    // to the preview, which runs it after a pause; Ctrl+Enter at once.
+    property <string> draft-text: editor.text;
+    property <bool> check-ok: root.diag.ok;
+    property <bool> run-busy: PreviewRunState.shown && !PreviewRunState.done && PreviewRunState.draft;
+    property <bool> run-failed: PreviewRunState.shown && PreviewRunState.done && PreviewRunState.has-error && PreviewRunState.draft;
+    property <int> run-error-line: root.run-failed ? CodeEditorState.error-line(PreviewRunState.status-message) : 0;
+    // The footer's preview state when the check passes.
+    property <string> run-status: root.run-busy ? "Previewing the draft… (Esc stops)"
+        : root.run-failed ? "Preview failed: " + PreviewRunState.status-message
+        : PreviewRunState.draft-waiting ? "No problems · the preview follows after a pause in typing"
+        : !PipelinesPanelState.auto-preview-enabled ? "No problems · auto preview is off - Ctrl+Enter previews the draft"
+        : PreviewRunState.draft && PreviewRunState.done && PreviewRunState.cancelled ? "No problems · preview stopped - Ctrl+Enter runs it"
+        : PreviewRunState.draft && PreviewRunState.done ? "No problems · the preview shows this draft"
+        : "No problems";
 
     property <bool> find-open;
     property <bool> find-case;
@@ -219,6 +237,31 @@ export component CodeEditorPanel inherits InkDialog {
         } else {
             root.selected-key = d.key;
             root.selected-doc = d.doc;
+        }
+    }
+
+    // The draft to the preview - not while the check fails: then nothing
+    // runs and the last good preview stays, outdated.
+    function send-draft(now: bool) {
+        if (!root.diag.ok) {
+            PreviewRunState.draft-broken = true;
+            if (now) {
+                root.note = "Not run: fix the problem first";
+            }
+            return;
+        }
+        PreviewRunState.draft-broken = false;
+        CodeEditorState.draft(editor.text, now);
+    }
+
+    changed draft-text => {
+        root.send-draft(false);
+    }
+    // A finished preview's pill comes back to say it is outdated.
+    changed check-ok => {
+        PreviewRunState.draft-broken = !root.check-ok;
+        if (PreviewRunState.done && !PreviewRunState.has-error) {
+            PreviewRunState.shown = !root.check-ok;
         }
     }
 
@@ -715,6 +758,10 @@ export component CodeEditorPanel inherits InkDialog {
                                     return accept;
                                 }
                             }
+                            if (e.text == Key.Escape && root.run-busy) {
+                                PreviewRunState.cancel();
+                                return accept;
+                            }
                             if (e.text == Key.Escape && root.keys-open) {
                                 root.keys-open = false;
                                 return accept;
@@ -738,6 +785,10 @@ export component CodeEditorPanel inherits InkDialog {
                                 }
                             }
                             if (e.modifiers.control && !e.modifiers.alt) {
+                                if (e.text == Key.Return) {
+                                    root.send-draft(true);
+                                    return accept;
+                                }
                                 if (e.text == "k" || e.text == "K") {
                                     if (e.modifiers.shift) {
                                         root.key(CodeAction.delete-lines);
@@ -1276,15 +1327,15 @@ export component CodeEditorPanel inherits InkDialog {
                 Image {
                     width: 12px;
                     height: 12px;
-                    source: root.diag.ok ? InkIcons.check : InkIcons.close;
-                    colorize: root.diag.ok ? Ink.ok : Ink.err;
+                    source: root.diag.ok && !root.run-failed ? InkIcons.check : InkIcons.close;
+                    colorize: root.diag.ok && !root.run-failed ? Ink.ok : Ink.err;
                 }
             }
 
             Text {
-                text: root.hovered-problem != "" ? root.hovered-problem : root.note != "" ? root.note : root.diag.ok ? "No problems" : root.diag.status;
+                text: root.hovered-problem != "" ? root.hovered-problem : root.note != "" ? root.note : root.diag.ok ? root.run-status : root.diag.status + " · not run";
                 font-size: Ink.fs-secondary;
-                color: root.note != "" && root.hovered-problem == "" ? Ink.text-dim : root.diag.ok ? Ink.text-dim : Ink.err;
+                color: root.note != "" && root.hovered-problem == "" ? Ink.text-dim : root.diag.ok && !root.run-failed ? Ink.text-dim : Ink.err;
                 vertical-alignment: center;
                 horizontal-stretch: 1;
                 overflow: elide;
@@ -1295,6 +1346,45 @@ export component CodeEditorPanel inherits InkDialog {
                 font-size: Ink.fs-secondary;
                 color: Ink.text-mute;
                 vertical-alignment: center;
+            }
+
+            if root.diag.ok && root.run-busy: InkButton {
+                text: "Stop";
+                small: true;
+                keys: ["Esc"];
+                clicked => {
+                    PreviewRunState.cancel();
+                }
+            }
+
+            if root.diag.ok && root.run-error-line > 0: InkButton {
+                text: "Go to line \{root.run-error-line}";
+                small: true;
+                clicked => {
+                    let at = CodeEditorState.go-to-line(editor.text, root.run-error-line);
+                    root.select-range(at, at);
+                }
+            }
+
+            if root.diag.ok && !PipelinesPanelState.auto-preview-enabled && !root.run-busy: InkButton {
+                text: "Turn on auto preview";
+                small: true;
+                clicked => {
+                    PipelinesPanelState.auto-preview-enabled = true;
+                    PipelinesPanelState.auto-preview(true);
+                    editor.focus();
+                }
+            }
+
+            if root.diag.ok && !root.run-busy: InkButton {
+                text: "Preview";
+                small: true;
+                keys: ["Ctrl", "Enter"];
+                tip: "Previews the draft now";
+                clicked => {
+                    root.send-draft(true);
+                    editor.focus();
+                }
             }
         }
 
