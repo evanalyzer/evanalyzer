@@ -37,6 +37,11 @@ pub struct BreakpointSettings {
     #[serde(default)]
     pub inner: Vec<StepId>,
     pub mode: BreakpointMode,
+    /// On a Script step: the lines of its script whose image variables a
+    /// snapshot captures (R49; the code editor's line breakpoints). Empty
+    /// for every other breakpoint.
+    #[serde(default)]
+    pub lines: Vec<u32>,
 }
 
 impl BreakpointSettings {

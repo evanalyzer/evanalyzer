@@ -684,6 +684,11 @@ fn generate_job_from_project_settings_intenal(
             },
         );
 
+        // A Script step's line breakpoints (R49), used at the breakpoint.
+        if let Some(b) = breakpoint.filter(|b| b.pipeline_id == pipeline_setting.id) {
+            pipeline_pre_process.script_lines.clone_from(&b.lines);
+        }
+
         let mut pipeline_post_process = Pipeline::new(
             pipeline_setting.id,
             CorePipelineSettings {
@@ -1779,6 +1784,7 @@ mod tests {
             step_id: module_id,
             inner: vec![evanalyzer_cfg::core_types::StepId(1)],
             mode: evanalyzer_cfg::core_types::BreakpointMode::Stop,
+            lines: vec![],
         };
 
         let (job, _) = generate_preview_job_with_breakpoint(

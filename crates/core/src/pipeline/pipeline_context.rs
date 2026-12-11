@@ -54,6 +54,10 @@ pub struct PipelineContext {
     /// `Some` only while the step a preview's breakpoint is at runs, so
     /// `show()` keeps nothing in an analysis.
     pub shown: Option<Vec<ShownImage>>,
+    /// The script lines whose image variables `shown` takes (R49): set
+    /// with `shown`, empty otherwise (the script then runs without a
+    /// debugger, at no cost).
+    pub script_lines: Vec<u32>,
 }
 
 /// An image a script's `show(img, "label")` handed to the preview (R40).
@@ -104,6 +108,7 @@ impl PipelineContext {
             role: None,
             kept_image: None,
             shown: None,
+            script_lines: Vec::new(),
             image_meta,
             image: Arc::new(T::create_container(size, tile_offset, plane)?),
             scratch_pad: Arc::new(T::create_container(size, tile_offset, plane)?),
@@ -131,6 +136,7 @@ impl PipelineContext {
             role: None,
             kept_image: None,
             shown: None,
+            script_lines: Vec::new(),
             image_meta,
             image,
             scratch_pad: Arc::new(empty_image),
@@ -177,6 +183,7 @@ impl PipelineContext {
             role: None,
             kept_image: None,
             shown: None,
+            script_lines: Vec::new(),
             image: placeholder()?,
             scratch_pad: placeholder()?,
             segmentation_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
@@ -212,6 +219,7 @@ impl PipelineContext {
             role: None,
             kept_image: None,
             shown: None,
+            script_lines: Vec::new(),
             image_meta: self.image_meta.clone(),
             image: placeholder(),
             scratch_pad: placeholder(),
@@ -732,6 +740,7 @@ mod tests {
                 role: None,
                 kept_image: None,
                 shown: None,
+                script_lines: Vec::new(),
                 image: Arc::new(image),
                 scratch_pad: Arc::new(empty_image),
                 segmentation_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
@@ -775,6 +784,7 @@ mod tests {
                 role: None,
                 kept_image: None,
                 shown: None,
+                script_lines: Vec::new(),
                 image: Arc::new(image),
                 scratch_pad: Arc::new(empty_image),
                 segmentation_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
@@ -818,6 +828,7 @@ mod tests {
                 role: None,
                 kept_image: None,
                 shown: None,
+                script_lines: Vec::new(),
                 image: Arc::new(image),
                 scratch_pad: Arc::new(empty_image),
                 segmentation_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
@@ -854,6 +865,7 @@ mod tests {
                 role: None,
                 kept_image: None,
                 shown: None,
+                script_lines: Vec::new(),
                 image: Arc::new(T::create_container(
                     size,
                     Point2d { x: 0, y: 0 },
@@ -900,6 +912,7 @@ mod tests {
                 role: None,
                 kept_image: None,
                 shown: None,
+                script_lines: Vec::new(),
                 image: Arc::new(T::create_container(
                     size,
                     offset,

@@ -78,6 +78,10 @@ pub struct Pipeline {
     /// correctly although `Tile` and `WholeImage` commands are split into
     /// two separately-run lists - and with where it runs (see [`StepPlace`]).
     pub commands: Vec<(StepId, StepPlace, Box<dyn ImageAlgorithm>)>,
+    /// The lines of the breakpoint step's script to capture at (R49) -
+    /// empty unless a preview's breakpoint is on a Script step with line
+    /// breakpoints.
+    pub script_lines: Vec<u32>,
 }
 
 /// Where a command of a pipeline runs: in which scope and in which role.
@@ -123,6 +127,7 @@ impl Pipeline {
             dependencies: Vec::new(),
             settings,
             commands: Vec::new(),
+            script_lines: Vec::new(),
         }
     }
 
@@ -249,6 +254,7 @@ impl Pipeline {
             let at_breakpoint = step_id != StepId::UNASSIGNED && breakpoint_step == Some(step_id);
             if at_breakpoint {
                 ctx.shown = Some(Vec::new());
+                ctx.script_lines.clone_from(&self.script_lines);
             }
             // Which step failed: front ends point at it.
             command
@@ -264,6 +270,7 @@ impl Pipeline {
             // position in `commands`) is what lets a breakpoint resolve
             // correctly regardless of which scope's list it's run through.
             if at_breakpoint {
+                ctx.script_lines.clear();
                 let capture = BreakpointCapture {
                     shown: ctx.shown.take().unwrap_or_default(),
                     image: ctx.image.clone(),

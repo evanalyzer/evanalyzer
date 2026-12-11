@@ -44,8 +44,8 @@ use evanalyzer_cfg::settings::modules::ParamValue;
 use evanalyzer_cfg::settings::parameter_def::{ParamType, ParameterDef};
 use evanalyzer_cfg::settings::pipeline_command::PipelineCommand;
 use evanalyzer_script::{
-    Args, BinOp, CallCtx, CmpOp, Doc, Host, ModuleDef, Modules, NativeError, NativeObject,
-    ParamSpec, Signature, Value,
+    Args, BinOp, CallCtx, CmpOp, DebugAction, Doc, Host, ModuleDef, Modules, NativeError,
+    NativeObject, ParamSpec, Pause, Signature, Value,
 };
 use log::info;
 use std::any::Any;
@@ -230,6 +230,21 @@ impl Host for StepHost {
 
     fn cancelled(&mut self) -> bool {
         self.is_cancelled()
+    }
+
+    /// A line breakpoint (R49, Snapshot): the image variables there go to
+    /// the preview, named, and the run goes on.
+    fn pause(&mut self, pause: &Pause) -> DebugAction {
+        if let Some(list) = self.ctx.shown.as_mut() {
+            for (name, value) in &pause.variables {
+                if let Value::Object(o) = value
+                    && let Some(image) = o.as_any().downcast_ref::<ScriptImage>()
+                {
+                    ShownImage::record(list, pause.line, name.to_string(), image.0.clone());
+                }
+            }
+        }
+        DebugAction::Continue
     }
 
     fn as_any_mut(&mut self) -> &mut dyn Any {

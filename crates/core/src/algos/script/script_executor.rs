@@ -81,6 +81,11 @@ impl ImageAlgorithm for Script {
         cache: &mut GlobalPipelineCache,
     ) -> Result<(), InternalErrors> {
         let compiled = compiled(&self.source)?;
+        // Line breakpoints only where a preview captures them (R49).
+        let options = RunOptions {
+            breakpoints: ctx.script_lines.clone(),
+            ..RunOptions::default()
+        };
         let mut lent = LentHost::lend(
             ctx,
             cache,
@@ -88,11 +93,8 @@ impl ImageAlgorithm for Script {
             self.values.clone(),
             compiled.params.clone(),
         );
-        let result = MODULES.with(|modules| {
-            compiled
-                .program
-                .run(&mut lent.host, modules, &RunOptions::default())
-        });
+        let result =
+            MODULES.with(|modules| compiled.program.run(&mut lent.host, modules, &options));
         let cancelled = lent.host.is_cancelled();
         drop(lent);
         match result {

@@ -4654,6 +4654,7 @@ mod full_run_integration_tests {
             step_id: threshold_step(&job), // right after Threshold
             inner: vec![],
             mode,
+            lines: vec![],
         });
         let (tx, rx) = std::sync::mpsc::channel();
         job.run(1, tx, Arc::new(AtomicBool::new(false)))
@@ -4710,6 +4711,7 @@ mod full_run_integration_tests {
             step_id: threshold_step(&job), // right after Threshold, before ConnectedComponents/ExtractObjects
             inner: vec![],
             mode: BreakpointMode::Stop,
+            lines: vec![],
         });
 
         let (tx, rx) = std::sync::mpsc::channel();
@@ -4744,6 +4746,7 @@ mod full_run_integration_tests {
             step_id: threshold_step(&job),
             inner: vec![],
             mode: BreakpointMode::Snapshot,
+            lines: vec![],
         });
 
         let (tx, rx) = std::sync::mpsc::channel();
@@ -5133,6 +5136,7 @@ mod full_run_integration_tests {
             step_id: evanalyzer_cfg::core_types::StepId(20),
             inner: vec![],
             mode: BreakpointMode::Stop,
+            lines: vec![],
         });
         let (tx, _rx) = std::sync::mpsc::channel();
         job.run(1, tx, Arc::new(AtomicBool::new(false))).unwrap();

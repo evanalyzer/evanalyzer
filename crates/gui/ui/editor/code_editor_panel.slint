@@ -658,6 +658,37 @@ export component CodeEditorPanel inherits InkDialog {
                         wrap: no-wrap;
                     }
 
+                    // R49: a click on a line number sets a line breakpoint
+                    // (Snapshot: the image variables there become chips),
+                    // a second one clears it.
+                    TouchArea {
+                        x: 28px;
+                        width: parent.width - 28px;
+                        mouse-cursor: pointer;
+                        clicked => {
+                            CodeEditorState.toggle-line-break(Math.floor((self.mouse-y - flick.content-y - root.pad) / root.lh) + 1);
+                        }
+                    }
+
+                    for l in CodeEditorState.line-breaks: Rectangle {
+                        x: parent.width - 8px - self.width + 4px;
+                        y: flick.content-y + root.pad + (l - 1) * root.lh;
+                        width: max(root.lh, (l >= 100 ? 3 : l >= 10 ? 2 : 1) * root.cw + 8px);
+                        height: root.lh;
+                        border-radius: root.lh / 2;
+                        background: Ink.warn;
+                        Text {
+                            x: 4px;
+                            width: parent.width - 8px;
+                            text: l;
+                            font-family: CodeFont.family;
+                            font-size: root.code-font-size;
+                            color: #FFFFFF;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+                    }
+
                     for p in root.diag.problems: Rectangle {
                         x: 4px;
                         y: flick.content-y + root.pad + p.line * root.lh;

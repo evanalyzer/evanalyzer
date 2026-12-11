@@ -168,6 +168,9 @@ pub struct PipelinesController {
     /// The Script step setting the code editor edits and its draft, which
     /// the preview runs instead of the applied script (R37).
     script_draft: Mutex<Option<script_draft::ScriptDraft>>,
+    /// The code editor's line breakpoints (R49) per script, while the app
+    /// runs - never in the project file.
+    script_line_breaks: Mutex<std::collections::HashMap<script_draft::ScriptKey, Vec<u32>>>,
 }
 
 /// One level of [`PipelinesController::open_module`].
@@ -212,6 +215,7 @@ impl PipelinesController {
             open_sections: Mutex::new(std::collections::HashSet::new()),
             folded_sections: Mutex::new(std::collections::HashSet::new()),
             script_draft: Mutex::new(None),
+            script_line_breaks: Mutex::new(std::collections::HashMap::new()),
         }
     }
 
@@ -338,6 +342,7 @@ impl PipelinesController {
                                 step_id,
                                 inner,
                                 mode: bp_mode,
+                                lines: vec![],
                             }
                         });
                     manager.show_breakpoint_marks();
@@ -372,6 +377,15 @@ impl PipelinesController {
             ui.global::<PipelinesPanelState>()
                 .on_breakpoint_view_mode_changed(move |mode| {
                     manager.viewport_controller.set_breakpoint_view_mode(mode);
+                });
+
+            // A line breakpoint set or cleared in the code editor (R49).
+            let manager = self.clone();
+            ui.global::<crate::CodeEditorState>()
+                .on_toggle_line_break(move |line| {
+                    if line > 0 {
+                        manager.toggle_script_line_break(line as u32);
+                    }
                 });
 
             // A `show()` image picked (R40): the compare shows it.
@@ -3056,12 +3070,8 @@ impl PipelinesController {
 
         // Without a breakpoint the code editor's step gets one (a snapshot):
         // its result and its `show()` images can be compared (R40).
-        let breakpoint = self
-            .breakpoint
-            .lock()
-            .unwrap()
-            .clone()
-            .or_else(|| self.script_draft_breakpoint());
+        let user_breakpoint = self.breakpoint.lock().unwrap().clone();
+        let breakpoint = self.script_draft_breakpoint(user_breakpoint);
 
         let task: PipelineTask = PipelineTask {
             project_settings: project_tmp,
@@ -9217,6 +9227,7 @@ pub(crate) mod tests {
             step_id: step,
             inner: vec![],
             mode,
+            lines: vec![],
         };
         assert_eq!(
             *controller.breakpoint.lock().unwrap(),
@@ -13542,6 +13553,7 @@ pub(crate) mod tests {
                 step_id: evanalyzer_cfg::core_types::StepId(0),
                 inner: vec![],
                 mode: evanalyzer_cfg::core_types::BreakpointMode::Stop,
+                lines: vec![],
             });
         dry_run();
         let task = controller
@@ -15177,6 +15189,7 @@ mod breakpoint_path_tests {
             step_id: StepId(step),
             inner: inner.iter().map(|id| StepId(*id)).collect(),
             mode: BreakpointMode::Stop,
+            lines: vec![],
         }
     }
 

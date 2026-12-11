@@ -286,6 +286,10 @@ export global CodeEditorState {
     // R40: the last preview's `show()` images - chips on the image and a
     // ◉ in the gutter; `shown-choice` the one compared (-1: the step's
     // result). `pick-shown` tells Rust (line 0: the result).
+    // R49: the script's line breakpoints (Snapshot: the image variables
+    // there become chips); a click on a line number toggles one.
+    in-out property <[int]> line-breaks;
+    callback toggle-line-break(int);
     in-out property <[CodeShown]> shown;
     in-out property <int> shown-choice: -1;
     callback pick-shown(int, string);

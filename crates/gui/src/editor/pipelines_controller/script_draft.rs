@@ -27,6 +27,16 @@ use std::sync::Arc;
 /// The pause in typing before a draft runs (R38).
 const DRAFT_DEBOUNCE_MS: u64 = 600;
 
+/// A script while the project is open: the project file, its pipeline,
+/// the opened module, the step and the setting.
+pub(super) type ScriptKey = (
+    Option<std::path::PathBuf>,
+    u32,
+    Option<String>,
+    StepId,
+    String,
+);
+
 /// The step setting the code editor edits, and its draft.
 #[derive(Debug, Clone)]
 pub(super) struct ScriptDraft {
@@ -43,6 +53,20 @@ pub(super) struct ScriptDraft {
     /// A snapshot at the step, for a preview without a breakpoint of the
     /// user's (R40); `None` in a module opened to edit (no one use).
     breakpoint: Option<BreakpointSettings>,
+    /// Its line breakpoints (R49), sorted.
+    lines: Vec<u32>,
+}
+
+impl ScriptDraft {
+    fn key(&self, project: Option<std::path::PathBuf>) -> ScriptKey {
+        (
+            project,
+            self.pipeline_id,
+            self.module.clone(),
+            self.step_id,
+            self.param.clone(),
+        )
+    }
 }
 
 impl PipelinesController {
@@ -55,13 +79,17 @@ impl PipelinesController {
         param: &str,
         applied: &str,
     ) {
-        let (step_id, path) = {
+        let (step_id, path, project_path) = {
             let project = self.app_state.get_project();
             let step_id = self
                 .shown_steps(&project, pipeline_id)
                 .and_then(|steps| steps.get(step_idx))
                 .map(|step| step.id);
-            (step_id, self.shown_step_path(&project, pipeline_id))
+            (
+                step_id,
+                self.shown_step_path(&project, pipeline_id),
+                project.tmp_settings.current_project.clone(),
+            )
         };
         let (width, height) = *self
             .viewport_controller
@@ -75,7 +103,7 @@ impl PipelinesController {
             // How the script runs on the shown image (R51).
             state.set_scope_note(scope_note(width, height).into());
         }
-        *self.script_draft.lock().unwrap() = step_id.map(|step_id| ScriptDraft {
+        let draft = step_id.map(|step_id| ScriptDraft {
             pipeline_id,
             module: self.open_module_key(pipeline_id),
             step_id,
@@ -90,19 +118,91 @@ impl PipelinesController {
                     step_id: first,
                     inner: ids.collect(),
                     mode: BreakpointMode::Snapshot,
+                    lines: vec![],
                 }
             }),
+            lines: Vec::new(),
         });
+        let draft = draft.map(|mut d| {
+            d.lines = self
+                .script_line_breaks
+                .lock()
+                .unwrap()
+                .get(&d.key(project_path))
+                .cloned()
+                .unwrap_or_default();
+            d
+        });
+        self.publish_line_breaks(draft.as_ref().map_or(&[][..], |d| &d.lines));
+        *self.script_draft.lock().unwrap() = draft;
     }
 
-    /// The breakpoint a preview takes while the code editor is open and
-    /// the user set none: a snapshot at the edited step (R40).
-    pub(super) fn script_draft_breakpoint(&self) -> Option<BreakpointSettings> {
-        self.script_draft
-            .lock()
-            .unwrap()
-            .as_ref()
-            .and_then(|d| d.breakpoint.clone())
+    /// A click on line number `line` (R49): a Snapshot breakpoint there,
+    /// or none any more - kept for the script while the app runs; the
+    /// preview runs again.
+    pub(super) fn toggle_script_line_break(self: &Arc<Self>, line: u32) {
+        let project_path = self
+            .app_state
+            .get_project()
+            .tmp_settings
+            .current_project
+            .clone();
+        let lines = {
+            let mut draft = self.script_draft.lock().unwrap();
+            let Some(draft) = draft.as_mut() else {
+                return;
+            };
+            match draft.lines.binary_search(&line) {
+                Ok(i) => {
+                    draft.lines.remove(i);
+                }
+                Err(i) => draft.lines.insert(i, line),
+            }
+            let mut all = self.script_line_breaks.lock().unwrap();
+            if draft.lines.is_empty() {
+                all.remove(&draft.key(project_path));
+            } else {
+                all.insert(draft.key(project_path), draft.lines.clone());
+            }
+            draft.lines.clone()
+        };
+        self.publish_line_breaks(&lines);
+        self.schedule_auto_preview_of_shown_image();
+    }
+
+    fn publish_line_breaks(&self, lines: &[u32]) {
+        if let Some(ui) = self.ui.upgrade() {
+            let model: Vec<i32> = lines.iter().map(|l| *l as i32).collect();
+            ui.global::<crate::CodeEditorState>()
+                .set_line_breaks(std::rc::Rc::new(slint::VecModel::from(model)).into());
+        }
+    }
+
+    /// The breakpoint a preview takes: the user's, else while the code
+    /// editor is open a snapshot at the edited step (R40) - on that step
+    /// with the editor's line breakpoints (R49).
+    pub(super) fn script_draft_breakpoint(
+        &self,
+        user: Option<BreakpointSettings>,
+    ) -> Option<BreakpointSettings> {
+        let draft = self.script_draft.lock().unwrap();
+        let Some(own) = draft.as_ref().and_then(|d| d.breakpoint.as_ref()) else {
+            return user;
+        };
+        let lines = draft.as_ref().map_or(Vec::new(), |d| d.lines.clone());
+        match user {
+            None => Some(BreakpointSettings {
+                lines,
+                ..own.clone()
+            }),
+            Some(user)
+                if (user.pipeline_id, user.step_id, &user.inner)
+                    == (own.pipeline_id, own.step_id, &own.inner) =>
+            {
+                Some(BreakpointSettings { lines, ..user })
+            }
+            Some(user) => Some(user),
+        }
     }
 
     /// The editor's text changed and passes the check: with auto preview
@@ -323,20 +423,59 @@ mod tests {
     #[test]
     fn the_edited_step_gets_a_snapshot_only_while_the_editor_is_open() {
         let (_ui, controller) = with_script_step("x = 1\n");
-        assert!(controller.script_draft_breakpoint().is_none());
+        assert!(controller.script_draft_breakpoint(None).is_none());
         controller.set_script_draft_target(1, 0, "source", "x = 1\n");
         let step_id = controller.app_state.get_project().settings.pipelines[0].steps[0].id;
         assert_eq!(
-            controller.script_draft_breakpoint(),
+            controller.script_draft_breakpoint(None),
             Some(BreakpointSettings {
                 pipeline_id: PipelineId(1),
                 step_id,
                 inner: vec![],
                 mode: BreakpointMode::Snapshot,
+                lines: vec![],
             })
         );
         controller.script_draft_ended();
-        assert!(controller.script_draft_breakpoint().is_none());
+        assert!(controller.script_draft_breakpoint(None).is_none());
+    }
+
+    #[test]
+    fn line_breakpoints_ride_on_the_steps_snapshot_and_stay_with_the_script() {
+        let (_ui, controller) = with_script_step("x = 1\ny = 2\n");
+        controller.set_script_draft_target(1, 0, "source", "x = 1\ny = 2\n");
+        controller.toggle_script_line_break(2);
+        controller.toggle_script_line_break(1);
+        let lines = |c: &PipelinesController, user| {
+            c.script_draft_breakpoint(user)
+                .map(|b: BreakpointSettings| b.lines)
+        };
+        assert_eq!(lines(&controller, None), Some(vec![1, 2]));
+        controller.toggle_script_line_break(2);
+        assert_eq!(lines(&controller, None), Some(vec![1]));
+
+        // The user's breakpoint on another step keeps none; on this step
+        // it gets them (and keeps its own mode).
+        let own = controller.script_draft_breakpoint(None).unwrap();
+        let other = BreakpointSettings {
+            step_id: StepId(own.step_id.0 + 7),
+            mode: BreakpointMode::Stop,
+            lines: vec![],
+            ..own.clone()
+        };
+        assert_eq!(lines(&controller, Some(other)), Some(vec![]));
+        let same = BreakpointSettings {
+            mode: BreakpointMode::Stop,
+            lines: vec![],
+            ..own
+        };
+        let merged = controller.script_draft_breakpoint(Some(same)).unwrap();
+        assert_eq!((merged.lines, merged.mode), (vec![1], BreakpointMode::Stop));
+
+        // Closed and opened again: still there.
+        controller.script_draft_ended();
+        controller.set_script_draft_target(1, 0, "source", "x = 1\ny = 2\n");
+        assert_eq!(lines(&controller, None), Some(vec![1]));
     }
 
     #[test]

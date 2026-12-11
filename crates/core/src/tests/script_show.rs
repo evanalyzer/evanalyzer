@@ -18,6 +18,14 @@ use crate::pipeline::pipeline_context::PipelineContext;
 use evanalyzer_cfg::core_types::InternalErrors;
 
 fn run(source: &str, collect: bool) -> (PipelineContext, Result<(), InternalErrors>) {
+    run_at(source, collect, vec![])
+}
+
+fn run_at(
+    source: &str,
+    collect: bool,
+    lines: Vec<u32>,
+) -> (PipelineContext, Result<(), InternalErrors>) {
     let image = Image::<f32, 1>::new(
         ImageSize {
             width: 4,
@@ -30,6 +38,7 @@ fn run(source: &str, collect: bool) -> (PipelineContext, Result<(), InternalErro
     if collect {
         ctx.shown = Some(Vec::new());
     }
+    ctx.script_lines = lines;
     let mut cache = GlobalPipelineCache::default();
     let result = Script {
         classes: vec![],
@@ -76,4 +85,32 @@ fn show_wants_an_image_and_a_text_label() {
     let (_, result) = run("import evanalyzer as eva\neva.show(5)\n", true);
     let e = result.unwrap_err().to_string();
     assert!(e.contains("must be an image"), "{e}");
+}
+
+#[test]
+fn a_line_breakpoint_snapshots_the_image_variables_there() {
+    let source = "import evanalyzer as eva
+img = eva.image()
+n = 3
+bright = img + 1
+total = 0
+";
+    let (ctx, result) = run_at(source, true, vec![4, 5]);
+    result.unwrap();
+    let sites: Vec<(u32, &str)> = ctx
+        .shown
+        .as_ref()
+        .unwrap()
+        .iter()
+        .map(|s| (s.line, s.label.as_str()))
+        .collect();
+    // Before line 4 only `img` is an image; before line 5 `bright` too
+    // (`n` is no image).
+    assert!(sites.contains(&(4, "img")), "{sites:?}");
+    assert!(!sites.contains(&(4, "bright")), "{sites:?}");
+    assert!(
+        sites.contains(&(5, "img")) && sites.contains(&(5, "bright")),
+        "{sites:?}"
+    );
+    assert!(sites.iter().all(|(_, name)| *name != "n"));
 }

@@ -121,7 +121,8 @@ use std::sync::Arc;
 // 78: `Column::CentroidXPx` / `CentroidYPx` / `CentroidXNm` / `CentroidYNm`
 // (after `Extent`: the later variants' indices move).
 // 82: `BreakpointReached::shown` (the Script step's `show()` images, R40).
-pub const PROTOCOL_VERSION: u32 = 82;
+// 83: `BreakpointSettings::lines` (a Script step's line breakpoints, R49).
+pub const PROTOCOL_VERSION: u32 = 83;
 
 pub(crate) const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
