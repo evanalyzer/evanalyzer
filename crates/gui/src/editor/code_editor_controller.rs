@@ -181,12 +181,13 @@ impl CodeEditorController {
         let api: Rc<RefCell<Option<Api>>> = Rc::default();
         let a = api.clone();
         let w = self.ui.clone();
-        state.on_hover(move |text, line, col| {
+        state.on_hover(move |text, line, col, cols| {
             let Some(offset) = offset_at(&text, line, col) else {
                 return CodeHover::default();
             };
+            let cols = usize::try_from(cols).unwrap_or(0).max(20);
             with_api(&a, current_use(&w), |api| {
-                assist::hover(&text, offset, &api.functions)
+                assist::hover(&text, offset, cols, &api.functions)
             })
             .map(|h| hover_card(&text, h))
             .unwrap_or_default()
@@ -202,10 +203,17 @@ impl CodeEditorController {
         });
         let a = api.clone();
         let w = self.ui.clone();
+        let app_state = self.app_state.clone();
         state.on_complete(move |text, cursor, explicit| {
             let cursor = to_offset(&text, cursor);
-            let items = with_api(&a, current_use(&w), |api| {
-                assist::complete(&text, cursor, explicit, &api.functions)
+            let use_ = current_use(&w);
+            // Only a pipeline's script sets commands' settings.
+            let sources = match (&app_state, use_) {
+                (Some(s), CodeEditorUse::PipelineScript) => value_sources(s),
+                _ => assist::ValueSources::default(),
+            };
+            let items = with_api(&a, use_, |api| {
+                assist::complete(&text, cursor, explicit, &api.functions, &sources)
             });
             completions(items)
         });
@@ -540,6 +548,79 @@ fn offset_at(text: &str, line: i32, col: i32) -> Option<usize> {
     row.char_indices().nth(col).map(|(i, _)| start + i)
 }
 
+/// What the open project offers as a setting's value (classes, the selected
+/// image's channels, the memory slots its pipelines use) - read when asked,
+/// nothing kept.
+fn value_sources(state: &UiState) -> assist::ValueSources {
+    use evanalyzer_cfg::settings::pipeline_settings::StepContent;
+    use std::collections::BTreeSet;
+    fn walk(value: &serde_json::Value, kind: &str, out: &mut BTreeSet<u64>) {
+        match value {
+            serde_json::Value::Object(map) => {
+                if map.len() == 1
+                    && let Some(slot) = map.get(kind).and_then(|v| v.as_u64())
+                {
+                    out.insert(slot);
+                    return;
+                }
+                map.values().for_each(|v| walk(v, kind, out));
+            }
+            serde_json::Value::Array(items) => items.iter().for_each(|v| walk(v, kind, out)),
+            _ => {}
+        }
+    }
+    let project = state.get_project();
+    let classes = project
+        .classification
+        .classes()
+        .iter()
+        .map(|c| (c.id.to_string(), c.name.clone()))
+        .collect();
+    let channels = project
+        .get_selected_image_series()
+        .map(|series| {
+            series
+                .channels
+                .iter()
+                .map(|(idx, c)| {
+                    (
+                        idx.to_string(),
+                        evanalyzer_app::project::utils::channel_display_name(&c.name, *idx),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let (mut memory, mut cache) = (BTreeSet::new(), BTreeSet::new());
+    for step in project.pipelines.iter().flat_map(|p| p.steps.iter()) {
+        if let StepContent::Command(command) = &step.content
+            && let Ok(value) = serde_json::to_value(command)
+        {
+            walk(&value, "pipelineContext", &mut memory);
+            walk(&value, "projectCache", &mut cache);
+        }
+    }
+    let slots = memory
+        .into_iter()
+        .map(|n| {
+            (
+                format!("\"memory:{n}\""),
+                "used in the pipelines".to_string(),
+            )
+        })
+        .chain(
+            cache
+                .into_iter()
+                .map(|n| (format!("\"cache:{n}\""), "project cache".to_string())),
+        )
+        .collect();
+    assist::ValueSources {
+        classes,
+        channels,
+        slots,
+    }
+}
+
 /// A hover card for Slint: the token's place as line and character columns.
 fn hover_card(text: &str, h: assist::Hover) -> CodeHover {
     let line_start = text[..h.start].rfind('\n').map_or(0, |n| n + 1);
@@ -555,8 +636,12 @@ fn hover_card(text: &str, h: assist::Hover) -> CodeHover {
         line: text[..line_start].matches('\n').count() as i32,
         col_start: col_start as i32,
         col_end: col_end as i32,
+        head_cols: h.head.lines().map(|l| l.chars().count()).max().unwrap_or(0) as i32,
+        head_hl: highlight::highlight(&h.head).into(),
         head: h.head.into(),
         title: h.title.into(),
+        problem: h.problem.into(),
+        suggested: h.suggested.map_or(-1, |c| c as i32),
         doc: h.doc.into(),
         choices: ModelRc::new(VecModel::from(
             h.choices
@@ -819,13 +904,13 @@ mod tests {
         let text = "import evanalyzer as eva\nimg = eva.morphological_command(op=\"erode\")\n";
 
         // On `morphological_command` (line 1, column 12): the function.
-        let card = state.invoke_hover(text.into(), 1, 12);
+        let card = state.invoke_hover(text.into(), 1, 12, 80);
         assert_eq!(card.kind, 1);
         assert_eq!((card.line, card.col_start, card.col_end), (1, 10, 31));
         assert!(card.head.starts_with("eva.morphological_command("));
 
         // On the value: the choices, the set one, the bytes it replaces.
-        let card = state.invoke_hover(text.into(), 1, 37);
+        let card = state.invoke_hover(text.into(), 1, 37, 80);
         assert_eq!(card.kind, 2);
         let choices: Vec<_> = card.choices.iter().collect();
         assert_eq!(choices[card.current as usize], "\"erode\"");
@@ -835,8 +920,8 @@ mod tests {
         assert!(edit.text.contains("op=\"dilate\")"));
 
         // Past the end of a line, a blank line: nothing.
-        assert_eq!(state.invoke_hover(text.into(), 0, 40).kind, 0);
-        assert_eq!(state.invoke_hover(text.into(), 2, 0).kind, 0);
+        assert_eq!(state.invoke_hover(text.into(), 0, 40, 80).kind, 0);
+        assert_eq!(state.invoke_hover(text.into(), 2, 0, 80).kind, 0);
     }
 
     #[test]

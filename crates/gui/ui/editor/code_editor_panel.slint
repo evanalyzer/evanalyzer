@@ -499,7 +499,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
             if !hover-ta.has-hover || root.items.length > 0 || editor.anchor-position-byte-offset != editor.cursor-position-byte-offset || root.mouse-col < 0 {
                 return;
             }
-            let h = CodeEditorState.hover(editor.text, root.mouse-line, root.mouse-col);
+            let h = CodeEditorState.hover(editor.text, root.mouse-line, root.mouse-col, Math.floor((root.card-max - 22px) / root.head-cw));
             root.hov = h;
             root.hover-shown = h.kind > 0;
         }
@@ -535,6 +535,16 @@ export component CodeEditorPanel inherits InkPanelSurface {
         font-family: CodeFont.family;
         font-size: root.code-font-size;
     }
+    // The hover card's code: its character width, and the widest the card
+    // gets (a signature wider gets one parameter per line).
+    head-metric := Text {
+        visible: false;
+        text: "0000000000";
+        font-family: CodeFont.family;
+        font-size: Ink.fs-secondary;
+    }
+    property <length> head-cw: head-metric.preferred-width / 10;
+    property <length> card-max: min(code-area.width - 8px, 560px);
 
     property <length> menu-x;
     property <length> menu-y;
@@ -707,7 +717,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
         spacing: 12px;
 
         // -- Code area --
-        Rectangle {
+        code-area := Rectangle {
             horizontal-stretch: 1;
             background: Ink.ground;
             border-radius: 6px;
@@ -827,15 +837,18 @@ export component CodeEditorPanel inherits InkPanelSurface {
                         kind: 2;
                     }
 
+                    // A problem's line: a thin bar at the far left (red,
+                    // amber for what the app doesn't run) - no dot, a red
+                    // dot is a Stop.
                     for p in root.diag.problems: Rectangle {
-                        x: 4px;
+                        x: 0px;
                         y: flick.content-y + root.pad + p.line * root.lh;
-                        width: 12px;
+                        width: 4px;
                         height: root.lh;
                         Rectangle {
-                            width: 7px;
-                            height: 7px;
-                            border-radius: 3.5px;
+                            x: 0px;
+                            width: 3px;
+                            height: parent.height;
                             background: p.unsupported ? Ink.warn : Ink.err;
                         }
 
@@ -859,7 +872,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
                         width: parent.width;
                         height: parent.height;
                         for shown[i] in CodeEditorState.shown: Rectangle {
-                            x: 2px;
+                            x: 4px;
                             y: flick.content-y + root.pad + (shown.line - 1) * root.lh;
                             width: 12px;
                             height: root.lh;
@@ -1192,10 +1205,20 @@ export component CodeEditorPanel inherits InkPanelSurface {
                                 return root.key(CodeAction.open-brace) ? accept : reject;
                             }
                             if (e.text == "\"") {
-                                return root.key(CodeAction.double-quote) ? accept : reject;
+                                // In a setting's value: its choices.
+                                if (root.key(CodeAction.double-quote)) {
+                                    root.complete(false);
+                                    return accept;
+                                }
+                                return reject;
                             }
                             if (e.text == "'") {
-                                return root.key(CodeAction.single-quote) ? accept : reject;
+                                // In a setting's value: its choices.
+                                if (root.key(CodeAction.single-quote)) {
+                                    root.complete(false);
+                                    return accept;
+                                }
+                                return reject;
                             }
                             if (e.text == ")") {
                                 return root.key(CodeAction.close-paren) ? accept : reject;
@@ -1268,6 +1291,20 @@ export component CodeEditorPanel inherits InkPanelSurface {
                         width: p.len * root.cw;
                         height: 2px;
                         background: p.unsupported ? Ink.warn : Ink.err;
+                    }
+
+                    // The line's first problem, faint after its code.
+                    for p in root.diag.problems: Text {
+                        visible: p.first-on-line;
+                        x: root.pad + (p.line-len + 3) * root.cw;
+                        y: root.pad + p.line * root.lh;
+                        height: root.lh;
+                        text: p.message;
+                        font-family: CodeFont.family;
+                        font-size: root.code-font-size;
+                        color: (p.unsupported ? Ink.warn : Ink.err).with-alpha(0.6);
+                        wrap: no-wrap;
+                        vertical-alignment: center;
                     }
 
                     // End-of-block markers, drawn only.
@@ -1370,6 +1407,27 @@ export component CodeEditorPanel inherits InkPanelSurface {
                     }
                 }
             }
+            // Nothing to scroll: the problems still get their marks at the
+            // right edge, beside their lines; a click goes to the problem.
+            if self.v-room <= 0.5px && root.diag.problems.length > 0: Rectangle {
+                x: parent.width - self.width - 1px;
+                y: 1px;
+                width: 8px;
+                height: parent.height - 2px;
+                for p in root.diag.problems: Rectangle {
+                    y: flick.content-y + root.pad + p.line * root.lh + (root.lh - self.height) / 2;
+                    height: 4px;
+                    background: p.unsupported ? Ink.warn : Ink.err;
+                    TouchArea {
+                        y: -3px;
+                        height: parent.height + 6px;
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.select-range(p.start, p.end);
+                        }
+                    }
+                }
+            }
             if self.h-room > 0.5px: hbar := Rectangle {
                 property <bool> wide: hbar-ta.has-hover || hbar-ta.pressed;
                 property <length> room: parent.h-room;
@@ -1416,8 +1474,9 @@ export component CodeEditorPanel inherits InkPanelSurface {
                 property <length> word-x: 1px + root.gutter-width + flick.content-x + root.pad + root.hov.col-start * root.cw;
                 property <length> below: flick.content-y + root.pad + (root.hov.line + 1) * root.lh + 2px;
                 compact: true;
-                width: min(parent.width - 8px, 440px);
-                height: min(parent.height - 8px, card-layout.preferred-height);
+                width: min(root.card-max, max(360px, root.hov.head-cols * root.head-cw + 22px));
+                // Past 60 % of the editor's height it scrolls.
+                height: min(parent.height * 0.6, card-layout.preferred-height);
                 x: clamp(self.word-x - 8px, 4px, max(4px, parent.width - self.width - 4px));
                 y: self.below + self.height <= parent.height ? self.below : max(4px, self.below - root.lh - 4px - self.height);
                 clip: true;
@@ -1425,65 +1484,149 @@ export component CodeEditorPanel inherits InkPanelSurface {
                     changed has-hover => {
                         root.on-card = self.has-hover;
                     }
-                    card-layout := VerticalLayout {
-                        padding-left: 10px;
-                        padding-right: 10px;
-                        padding-top: 8px;
-                        padding-bottom: 8px;
-                        spacing: 4px;
-                        Text {
-                            text: root.hov.head;
-                            font-family: CodeFont.family;
-                            font-size: Ink.fs-secondary;
-                            color: Ink.text;
-                            wrap: word-wrap;
-                        }
+                    Flickable {
+                        content-height: card-layout.preferred-height;
+                        content-width: self.width;
+                        card-layout := VerticalLayout {
+                            width: parent.width;
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            padding-top: 8px;
+                            padding-bottom: 8px;
+                            spacing: 6px;
 
-                        if root.hov.title != "": Text {
-                            text: root.hov.title;
-                            font-size: Ink.fs-caption;
-                            color: Ink.text-mute;
-                            overflow: elide;
-                        }
-
-                        if root.hov.doc != "": Text {
-                            text: root.hov.doc;
-                            font-size: Ink.fs-secondary;
-                            color: Ink.text-dim;
-                            wrap: word-wrap;
-                        }
-
-                        for c[i] in root.hov.choices: Rectangle {
-                            height: 22px;
-                            border-radius: 4px;
-                            background: i == root.hov.current ? Ink.focus.with-alpha(0.2) : choice-ta.has-hover && root.hov.value-start >= 0 ? Ink.hover : transparent;
-                            HorizontalLayout {
-                                padding-left: 6px;
-                                padding-right: 6px;
+                            // A value the setting doesn't take: first.
+                            if root.hov.problem != "": HorizontalLayout {
                                 spacing: 8px;
-                                Text {
-                                    text: c;
-                                    font-family: CodeFont.family;
-                                    font-size: Ink.fs-secondary;
-                                    color: i == root.hov.current ? Ink.text : Ink.text-dim;
-                                    vertical-alignment: center;
-                                    horizontal-stretch: 1;
-                                    overflow: elide;
+                                Rectangle {
+                                    width: 3px;
+                                    border-radius: 1.5px;
+                                    background: Ink.err;
                                 }
 
-                                if i == root.hov.current: Text {
-                                    text: "set";
-                                    font-size: Ink.fs-caption;
-                                    color: Ink.focus;
-                                    vertical-alignment: center;
+                                Text {
+                                    text: root.hov.problem;
+                                    font-size: Ink.fs-secondary;
+                                    color: Ink.text;
+                                    wrap: word-wrap;
+                                    horizontal-stretch: 1;
                                 }
                             }
 
-                            choice-ta := TouchArea {
-                                enabled: root.hov.value-start >= 0 && i != root.hov.current;
-                                mouse-cursor: self.enabled ? pointer : default;
-                                clicked => {
-                                    root.pick-choice(c);
+                            if root.hov.problem != "": Rectangle {
+                                height: 1px;
+                                background: Ink.border;
+                            }
+
+                            // The signature in the editor's colours.
+                            Rectangle {
+                                height: head-text.preferred-height;
+                                head-text := Text {
+                                    x: 0px;
+                                    y: 0px;
+                                    text: root.hov.head;
+                                    font-family: CodeFont.family;
+                                    font-size: Ink.fs-secondary;
+                                    color: Ink.text;
+                                    wrap: no-wrap;
+                                    vertical-alignment: top;
+                                }
+
+                                HighlightLayer {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    font-size: Ink.fs-secondary;
+                                    text: root.hov.head-hl.comments;
+                                    color: Ink.text-mute;
+                                }
+
+                                HighlightLayer {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    font-size: Ink.fs-secondary;
+                                    text: root.hov.head-hl.strings;
+                                    color: root.c-string;
+                                }
+
+                                HighlightLayer {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    font-size: Ink.fs-secondary;
+                                    text: root.hov.head-hl.numbers;
+                                    color: root.c-number;
+                                }
+
+                                HighlightLayer {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    font-size: Ink.fs-secondary;
+                                    text: root.hov.head-hl.keywords;
+                                    color: root.c-keyword;
+                                }
+
+                                HighlightLayer {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    font-size: Ink.fs-secondary;
+                                    text: root.hov.head-hl.functions;
+                                    color: root.c-function;
+                                }
+                            }
+
+                            if root.hov.title != "" && root.hov.head-hl.line-count > 1: Rectangle {
+                                height: 1px;
+                                background: Ink.border;
+                            }
+
+                            if root.hov.title != "": Text {
+                                text: root.hov.title;
+                                font-size: Ink.fs-caption;
+                                color: Ink.text-mute;
+                                overflow: elide;
+                            }
+
+                            if root.hov.doc != "": Text {
+                                text: root.hov.doc;
+                                font-size: Ink.fs-secondary;
+                                color: Ink.text-dim;
+                                wrap: word-wrap;
+                            }
+
+                            for c[i] in root.hov.choices: Rectangle {
+                                property <bool> marked: i == root.hov.current || i == root.hov.suggested;
+                                height: 22px;
+                                border-radius: 4px;
+                                border-width: i == root.hov.suggested ? 1px : 0px;
+                                border-color: Ink.focus;
+                                background: self.marked ? Ink.focus.with-alpha(0.2) : choice-ta.has-hover && root.hov.value-start >= 0 ? Ink.hover : transparent;
+                                HorizontalLayout {
+                                    padding-left: 6px;
+                                    padding-right: 6px;
+                                    spacing: 8px;
+                                    Text {
+                                        text: c;
+                                        font-family: CodeFont.family;
+                                        font-size: Ink.fs-secondary;
+                                        color: i == root.hov.current || i == root.hov.suggested ? Ink.text : Ink.text-dim;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        overflow: elide;
+                                    }
+
+                                    if i == root.hov.current || i == root.hov.suggested: Text {
+                                        text: i == root.hov.current ? "set" : "meant?";
+                                        font-size: Ink.fs-caption;
+                                        color: Ink.focus;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                choice-ta := TouchArea {
+                                    enabled: root.hov.value-start >= 0 && i != root.hov.current;
+                                    mouse-cursor: self.enabled ? pointer : default;
+                                    clicked => {
+                                        root.pick-choice(c);
+                                    }
                                 }
                             }
                         }

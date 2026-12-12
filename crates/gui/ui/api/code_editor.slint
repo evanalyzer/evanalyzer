@@ -78,6 +78,10 @@ export struct CodeProblem {
     message: string,
     // Valid Python the app doesn't run.
     unsupported: bool,
+    // The line's length in characters: the message is drawn after it, by
+    // the first problem of the line only.
+    line-len: int,
+    first-on-line: bool,
 }
 
 export struct CodeCheck {
@@ -137,17 +141,24 @@ export struct CodeReplaced {
 // and `doc`) or a setting (`kind` 2: `head` its parameter with the default,
 // `doc` its meaning, `choices` as Python literals, `current` the one the
 // code sets or -1; a picked choice replaces bytes `value-start..value-end`,
-// -1 none). `kind` 0: nothing to show.
+// -1 none). `kind` 0: nothing to show. `head` is code (several lines when
+// the signature doesn't fit), drawn in the editor's colours (`head-hl`),
+// `head-cols` characters at its widest; `problem` a value the setting
+// doesn't take, with `suggested` the choice meant (or -1).
 export struct CodeHover {
     kind: int,
     line: int,
     col-start: int,
     col-end: int,
     head: string,
+    head-hl: CodeHighlight,
+    head-cols: int,
     title: string,
     doc: string,
+    problem: string,
     choices: [string],
     current: int,
+    suggested: int,
     value-start: int,
     value-end: int,
 }
@@ -301,8 +312,10 @@ export global CodeEditorState {
     pure callback signature(string, int) -> CodeSignature;
     // F1: the documentation of the name at the cursor.
     pure callback doc-at(string, int) -> CodeDoc;
-    // The hover card for 0-based `line` and character `col` of the text.
-    pure callback hover(string, int, int) -> CodeHover;
+    // The hover card for 0-based `line` and character `col` of the text; a
+    // signature wider than the last argument (characters) gets one
+    // parameter per line.
+    pure callback hover(string, int, int, int) -> CodeHover;
     // The text with bytes `start..end` replaced (a hover choice picked);
     // the cursor after it.
     pure callback put-text(string, int, int, string) -> CodeEdit;

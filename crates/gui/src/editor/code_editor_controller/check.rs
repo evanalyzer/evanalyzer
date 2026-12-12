@@ -1,8 +1,9 @@
 //! # check
 //!
 //! The code editor's live check (R10): every problem the use's check finds,
-//! placed for drawing - a mark in the gutter, a line under the token - and
-//! the status line naming the first one.
+//! placed for drawing - a bar at the line's left edge, a line under the
+//! token, its message after the line, a mark on the scrollbar - and the
+//! status line naming the first one.
 //!
 //! **Author:** Joachim Danmayr
 //! **Date:** 2026-12-11
@@ -28,6 +29,9 @@ pub(super) struct Problem {
     pub unsupported: bool,
     /// The name meant, for a quick fix.
     pub suggestion: Option<String>,
+    /// The line's length in characters (without trailing blanks): its
+    /// message is drawn after it.
+    pub line_len: usize,
 }
 
 impl From<&Problem> for CodeProblem {
@@ -40,6 +44,8 @@ impl From<&Problem> for CodeProblem {
             len: p.len as i32,
             message: p.message.as_str().into(),
             unsupported: p.unsupported,
+            line_len: p.line_len as i32,
+            first_on_line: true,
         }
     }
 }
@@ -82,6 +88,7 @@ fn place(src: &str, start: usize, end: usize, message: String, unsupported: bool
         message,
         unsupported,
         suggestion: None,
+        line_len: src[line_start..line_end].trim_end().chars().count(),
     }
 }
 
@@ -107,7 +114,14 @@ pub(super) fn next_problem(problems: &[Problem], cursor: usize) -> Option<&Probl
 }
 
 pub(super) fn to_slint(problems: &[Problem]) -> CodeCheck {
-    let shown: Vec<CodeProblem> = problems.iter().map(CodeProblem::from).collect();
+    let shown: Vec<CodeProblem> = problems
+        .iter()
+        .enumerate()
+        .map(|(i, p)| CodeProblem {
+            first_on_line: i == 0 || problems[i - 1].line != p.line,
+            ..CodeProblem::from(p)
+        })
+        .collect();
     CodeCheck {
         ok: problems.is_empty(),
         status: status(problems).into(),

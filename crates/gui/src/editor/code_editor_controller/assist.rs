@@ -561,14 +561,232 @@ fn short(text: &str) -> String {
     }
 }
 
+/// What the project offers as a setting's value: its classes, the selected
+/// image's channels and the memory slots its pipelines use - each as
+/// (value as the script writes it, what it is).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(super) struct ValueSources {
+    pub classes: Vec<(String, String)>,
+    pub channels: Vec<(String, String)>,
+    pub slots: Vec<(String, String)>,
+}
+
+/// `ImageMath` as people read it: `Image Math` (`AIObject` → `AI Object`).
+fn spaced(name: &str) -> String {
+    let chars: Vec<char> = name.chars().collect();
+    let mut out = String::with_capacity(name.len() + 4);
+    for (i, &c) in chars.iter().enumerate() {
+        if i > 0 && c.is_uppercase() && chars[i - 1] != ' ' {
+            let prev_lower = chars[i - 1].is_lowercase() || chars[i - 1].is_ascii_digit();
+            let next_lower = chars.get(i + 1).is_some_and(|n| n.is_lowercase());
+            if prev_lower || (chars[i - 1].is_uppercase() && next_lower) {
+                out.push(' ');
+            }
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// The values setting `name` of `call` takes: (literal, what it is), in
+/// the setting's order. Empty for free values (numbers, text).
+fn value_choices(call: &Callable, name: &str, sources: &ValueSources) -> Vec<(String, String)> {
+    let Some(def) = call
+        .function
+        .as_ref()
+        .and_then(|f| f.command_key)
+        .and_then(|key| evanalyzer_app::modules::script_setting(key, name))
+    else {
+        return Vec::new();
+    };
+    let default = call
+        .params
+        .iter()
+        .find(|p| p.name == name)
+        .and_then(|p| p.shown.split_once('='))
+        .map_or("", |(_, d)| d.trim());
+    let mark = |literal: &str, detail: String| {
+        if literal == default {
+            if detail.is_empty() {
+                "default".to_string()
+            } else {
+                format!("{detail} · default")
+            }
+        } else {
+            detail
+        }
+    };
+    let squash = |s: &str| s.to_lowercase().replace([' ', '_', '-'], "");
+    match def.param_type {
+        ParamType::Dropdown | ParamType::PixelUnits | ParamType::SizeUnits => def
+            .options
+            .iter()
+            .map(|label| {
+                let literal = format!("{:?}", def.script_choice(label));
+                let detail = if squash(label) == squash(def.script_choice(label)) {
+                    String::new()
+                } else {
+                    label.clone()
+                };
+                let detail = mark(&literal, detail);
+                (literal, detail)
+            })
+            .collect(),
+        ParamType::Toggle => ["True", "False"]
+            .iter()
+            .map(|v| (v.to_string(), mark(v, String::new())))
+            .collect(),
+        ParamType::ObjClass | ParamType::SegClass => sources
+            .classes
+            .iter()
+            .map(|(v, d)| (v.clone(), mark(v, d.clone())))
+            .collect(),
+        ParamType::ImageChannel => sources
+            .channels
+            .iter()
+            .map(|(v, d)| (v.clone(), mark(v, d.clone())))
+            .collect(),
+        ParamType::ImageAddress => {
+            let mut out = vec![(
+                "\"scratchpad\"".to_string(),
+                "the image being worked on".into(),
+            )];
+            out.extend(
+                sources
+                    .channels
+                    .iter()
+                    .map(|(v, d)| (format!("\"channel:{v}\""), d.clone())),
+            );
+            out.extend(sources.slots.iter().cloned());
+            out.into_iter()
+                .map(|(v, d)| {
+                    let d = mark(&v, d);
+                    (v, d)
+                })
+                .collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Completions for a setting's value: right after `name=`, in the string
+/// after it, or on a word after it. The item replaces the whole value.
+/// `None`: the cursor is on no setting's value (or it takes free values).
+fn complete_value(
+    src: &str,
+    cursor: usize,
+    explicit: bool,
+    functions: &[ScriptFunctionDoc],
+    sources: &ValueSources,
+) -> Option<Vec<Item>> {
+    let code = Code::new(src);
+    let at = code
+        .tokens
+        .iter()
+        .position(|t| t.start < cursor && cursor <= t.end);
+    // (index of `=`, value start, value end, typed prefix)
+    let (eq, start, end, prefix) = match at {
+        Some(i) if code.is_assign(i) && code.tokens[i].end == cursor => (i, cursor, cursor, ""),
+        Some(i) if i >= 1 && code.is_assign(i - 1) => {
+            let t = code.tokens[i];
+            match t.kind {
+                TokenKind::String => {
+                    let body = &src[t.start..t.end];
+                    let quote = body.find(['"', '\''])?;
+                    let closed = string_closed(body);
+                    // Right after the closing quote: the value is written.
+                    if closed && cursor == t.end {
+                        return None;
+                    }
+                    let inner = (t.start + quote + 1).min(cursor);
+                    (i - 1, t.start, t.end, &src[inner..cursor])
+                }
+                TokenKind::Ident | TokenKind::Keyword | TokenKind::Number if cursor == t.end => {
+                    (i - 1, t.start, t.end, &src[t.start..cursor])
+                }
+                _ => return None,
+            }
+        }
+        Some(_) => return None,
+        None => {
+            // After `= ` (blanks only).
+            let i = code.tokens.iter().rposition(|t| t.end <= cursor)?;
+            let t = code.tokens[i];
+            if !code.is_assign(i) || !src[t.end..cursor].chars().all(|c| c == ' ' || c == '\t') {
+                return None;
+            }
+            (i, cursor, cursor, "")
+        }
+    };
+    if eq == 0 || !code.is_name(eq - 1) {
+        return None;
+    }
+    let name = code.text(eq - 1);
+    let scope = Scope::new(src, functions);
+    let (call, _, keyword, _) = scope.call_at(cursor)?;
+    if keyword.as_deref() != Some(name) {
+        return None;
+    }
+    let choices = value_choices(&call, name, sources);
+    if choices.is_empty() {
+        return None;
+    }
+    let squash = |s: &str| {
+        s.trim_matches(|c| c == '"' || c == '\'')
+            .to_lowercase()
+            .replace([' ', '_', '-'], "")
+    };
+    let typed = squash(prefix);
+    let mut scored: Vec<(u8, usize, Item)> = Vec::new();
+    for (i, (literal, detail)) in choices.into_iter().enumerate() {
+        let value = squash(&literal);
+        let score = if value.starts_with(&typed) {
+            0
+        } else if value.contains(&typed) || squash(&detail).contains(&typed) {
+            1
+        } else {
+            continue;
+        };
+        // The value is already written.
+        if !explicit && literal == src[start..end] {
+            return Some(Vec::new());
+        }
+        scored.push((
+            score,
+            i,
+            Item {
+                label: literal.clone(),
+                detail,
+                cursor: literal.len(),
+                insert: literal,
+                start,
+                end,
+            },
+        ));
+    }
+    scored.sort_by_key(|(s, i, _)| (*s, *i));
+    Some(
+        scored
+            .into_iter()
+            .take(MAX_ITEMS)
+            .map(|(.., item)| item)
+            .collect(),
+    )
+}
+
 /// Completions at `cursor`. Typing (`explicit` false) offers them only
-/// after a letter or `.`; Ctrl+Space (`explicit`) also on an empty word.
+/// after a letter or `.`, and a setting's values right after its `=`;
+/// Ctrl+Space (`explicit`) also on an empty word.
 pub(super) fn complete(
     src: &str,
     cursor: usize,
     explicit: bool,
     functions: &[ScriptFunctionDoc],
+    sources: &ValueSources,
 ) -> Vec<Item> {
+    if let Some(items) = complete_value(src, cursor, explicit, functions, sources) {
+        return items;
+    }
     if in_literal(src, cursor) {
         return Vec::new();
     }
@@ -622,7 +840,7 @@ pub(super) fn complete(
         if let Some(module) = scope.imports.module_of(&object) {
             for f in functions.iter().filter(|f| f.module == module) {
                 let detail = if f.command_key.is_some() {
-                    format!("{} · {}", f.title, f.group)
+                    format!("{} · {}", spaced(&f.title), f.group)
                 } else {
                     short(&f.summary)
                 };
@@ -897,25 +1115,28 @@ pub(super) fn doc_at(
     }
 }
 
-/// Parameters shown in a hover card's signature before `…`.
-const HOVER_PARAMS: usize = 5;
-
 /// What the hover card shows for the word under the mouse (canvas C).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct Hover {
     /// The hovered token's bytes: the card stays while the mouse is on it.
     pub start: usize,
     pub end: usize,
-    /// A function: `eva.blur(img=None, *, kernel_size=3, …)`; a setting:
-    /// its parameter with the default, `op="erode"`.
+    /// A function: its whole signature, `eva.blur(img=None, *, kernel_size=3)`
+    /// on one line when it fits in the card, else one parameter per line;
+    /// a setting: its parameter with the default, `op="erode"  # default`.
     pub head: String,
-    /// A command's name and category ("Blur · Preprocess"); "" else.
+    /// A command's name and category ("Image Math · Preprocess"); "" else.
     pub title: String,
     pub doc: String,
+    /// A value the setting doesn't take: what is wrong and the choice
+    /// meant (shown first); "" else.
+    pub problem: String,
     /// A setting's choices as Python literals (`"white_top_hat"`, `True`).
     pub choices: Vec<String>,
     /// The choice the code sets.
     pub current: Option<usize>,
+    /// The choice `problem` suggests (the first).
+    pub suggested: Option<usize>,
     /// The bytes of the setting's value in the code - a picked choice
     /// replaces them.
     pub value: Option<(usize, usize)>,
@@ -923,8 +1144,14 @@ pub(super) struct Hover {
 
 /// The hover card for the token at byte `offset`: a function's signature
 /// and summary, or a setting's meaning and choices (on its name or its
-/// value). `None` on anything else (blanks, comments, other names).
-pub(super) fn hover(src: &str, offset: usize, functions: &[ScriptFunctionDoc]) -> Option<Hover> {
+/// value). A signature longer than `cols` characters gets one parameter per
+/// line. `None` on anything else (blanks, comments, other names).
+pub(super) fn hover(
+    src: &str,
+    offset: usize,
+    cols: usize,
+    functions: &[ScriptFunctionDoc],
+) -> Option<Hover> {
     let token = tokenize(src)
         .into_iter()
         .find(|t| t.start <= offset && offset < t.end)?;
@@ -949,12 +1176,56 @@ pub(super) fn hover(src: &str, offset: usize, functions: &[ScriptFunctionDoc]) -
     let setting = keyword.and_then(|k| setting_hover(&scope, &code, k));
     let mut out = match setting {
         Some(h) => h,
-        None if code.is_name(i) => function_hover(&scope, &code, i)?,
+        None if code.is_name(i) => function_hover(&scope, &code, i, cols)?,
         None => return None,
     };
     out.start = token.start;
     out.end = token.end;
     Some(out)
+}
+
+/// The choice `wrong` most likely meant: one it starts or is contained in,
+/// else the nearest by edits (at most a third of its letters wrong).
+fn meant(wrong: &str, choices: &[String]) -> Option<usize> {
+    let squash = |s: &str| {
+        s.trim_matches(|c| c == '"' || c == '\'')
+            .to_lowercase()
+            .replace([' ', '_', '-'], "")
+    };
+    let wrong = squash(wrong);
+    if wrong.is_empty() {
+        return None;
+    }
+    let all: Vec<String> = choices.iter().map(|c| squash(c)).collect();
+    if let Some(i) = all.iter().position(|c| c.starts_with(&wrong)) {
+        return Some(i);
+    }
+    if let Some(i) = all.iter().position(|c| c.contains(&wrong)) {
+        return Some(i);
+    }
+    let edits = |a: &str, b: &str| {
+        let b: Vec<char> = b.chars().collect();
+        let mut row: Vec<usize> = (0..=b.len()).collect();
+        for (i, ca) in a.chars().enumerate() {
+            let mut prev = row[0];
+            row[0] = i + 1;
+            for j in 0..b.len() {
+                let cur = row[j + 1];
+                row[j + 1] = (prev + usize::from(ca != b[j]))
+                    .min(row[j] + 1)
+                    .min(cur + 1);
+                prev = cur;
+            }
+        }
+        row[b.len()]
+    };
+    let limit = (wrong.chars().count() / 3).max(1);
+    all.iter()
+        .enumerate()
+        .map(|(i, c)| (edits(&wrong, c), i))
+        .filter(|(d, _)| *d <= limit)
+        .min()
+        .map(|(_, i)| i)
 }
 
 /// The card of keyword argument `code.tokens[k]` (`op` in `op="erode"`).
@@ -972,7 +1243,7 @@ fn setting_hover(scope: &Scope, code: &Code, k: usize) -> Option<Hover> {
         .as_ref()
         .and_then(|f| f.command_key)
         .and_then(|key| evanalyzer_app::modules::script_setting(key, name));
-    let choices: Vec<String> = match &def {
+    let mut choices: Vec<String> = match &def {
         Some(d)
             if matches!(
                 d.param_type,
@@ -1004,42 +1275,96 @@ fn setting_hover(scope: &Scope, code: &Code, k: usize) -> Option<Hover> {
         let set = squash(&code.src[a..b]);
         choices.iter().position(|c| squash(c) == set)
     });
+    // A string none of the choices: what is wrong, the meant one first.
+    let mut problem = String::new();
+    let mut suggested = None;
+    if let Some((a, b)) = value
+        && current.is_none()
+        && !choices.is_empty()
+        && code.src[a..b].starts_with(['"', '\''])
+    {
+        let wrong = &code.src[a..b];
+        problem = format!("{wrong} is no choice of {name}.");
+        if let Some(i) = meant(wrong, &choices) {
+            let c = choices.remove(i);
+            problem.push_str(&format!(" Did you mean {c}?"));
+            choices.insert(0, c);
+            suggested = Some(0);
+        }
+    }
+    let head = if param.shown.contains('=') {
+        format!("{}  # default", param.shown)
+    } else {
+        param.shown.clone()
+    };
     Some(Hover {
-        head: param.shown.clone(),
+        head,
         doc,
+        problem,
         choices,
         current,
+        suggested,
         value,
         ..Hover::default()
     })
 }
 
+/// `label(params)` on one line when it has at most `cols` characters,
+/// else one parameter per line, indented, each with a comma (as code
+/// formatters write it).
+fn format_call(label: &str, params: &[Param], cols: usize) -> String {
+    let mut parts: Vec<&str> = Vec::with_capacity(params.len() + 1);
+    let mut star = false;
+    for p in params {
+        if p.keyword_only && !p.star && !star {
+            parts.push("*");
+        }
+        star |= p.keyword_only || p.star;
+        parts.push(&p.shown);
+    }
+    let one = format!("{label}({})", parts.join(", "));
+    if one.chars().count() <= cols || parts.is_empty() {
+        return one;
+    }
+    let mut out = format!("{label}(\n");
+    for p in parts {
+        out.push_str("    ");
+        out.push_str(p);
+        out.push_str(",\n");
+    }
+    out.push(')');
+    out
+}
+
+/// A signature `name(a, b=1)` formatted for the card, called as `label`.
+fn format_signature(label: &str, signature: &str, cols: usize) -> String {
+    if !signature.trim_end().ends_with(')') {
+        return signature.replacen(signature.split('(').next().unwrap_or(""), label, 1);
+    }
+    format_call(label, &parse_signature(signature), cols)
+}
+
 /// The card of the function name `code.tokens[i]` (`blur` in `eva.blur(`,
 /// `len`, `img.mean`).
-fn function_hover(scope: &Scope, code: &Code, i: usize) -> Option<Hover> {
+fn function_hover(scope: &Scope, code: &Code, i: usize, cols: usize) -> Option<Hover> {
     let name = code.text(i);
     let object = (i >= 2 && code.is(i - 1, ".") && code.is_name(i - 2)).then(|| code.text(i - 2));
-    let short = |label: &str, signature: &str| {
-        let params = parse_signature(signature);
-        let mut shown: Vec<&str> = params
-            .iter()
-            .take(HOVER_PARAMS)
-            .map(|p| p.shown.as_str())
-            .collect();
-        if params.len() > HOVER_PARAMS {
-            shown.push("…");
-        }
-        format!("{label}({})", shown.join(", "))
-    };
-    let of_function = |label: String, f: &ScriptFunctionDoc| Hover {
-        head: short(&label, &f.signature),
-        title: if f.group.is_empty() {
-            f.title.clone()
+    let of_function = |label: String, f: &ScriptFunctionDoc| {
+        let title = if f.command_key.is_some() {
+            spaced(&f.title)
         } else {
-            format!("{} · {}", f.title, f.group)
-        },
-        doc: f.summary.clone(),
-        ..Hover::default()
+            f.title.clone()
+        };
+        Hover {
+            head: format_signature(&label, &f.signature, cols),
+            title: if f.group.is_empty() {
+                title
+            } else {
+                format!("{title} · {}", f.group)
+            },
+            doc: f.summary.clone(),
+            ..Hover::default()
+        }
     };
     match object {
         Some(obj) if scope.imports.has_alias(obj) => scope
@@ -1054,7 +1379,7 @@ fn function_hover(scope: &Scope, code: &Code, i: usize) -> Option<Hover> {
                 head: if sig.is_empty() {
                     format!("{obj}.{n}")
                 } else {
-                    format!("{obj}.{sig}")
+                    format_signature(&format!("{obj}.{n}"), sig, cols)
                 },
                 doc: summary.to_string(),
                 ..Hover::default()
@@ -1065,7 +1390,7 @@ fn function_hover(scope: &Scope, code: &Code, i: usize) -> Option<Hover> {
                 return Some(of_function(name.to_string(), f));
             }
             BUILTIN_DOCS.iter().find(|d| d.name == name).map(|d| Hover {
-                head: d.signature.to_string(),
+                head: format_signature(d.name, d.signature, cols),
                 doc: d.summary.to_string(),
                 ..Hover::default()
             })
@@ -1207,7 +1532,7 @@ mod tests {
 
     fn hover_at(text: &str) -> Option<Hover> {
         let (src, cursor) = at(text);
-        hover(&src, cursor, &script_functions())
+        hover(&src, cursor, 1000, &script_functions())
     }
 
     #[test]
@@ -1216,11 +1541,17 @@ mod tests {
             .expect("a card");
         assert!(
             h.head
-                .starts_with("eva.morphological_command(img=None, op="),
+                .starts_with("eva.morphological_command(img=None, *, op="),
             "{}",
             h.head
         );
-        assert!(h.head.ends_with(", …)"), "{}", h.head);
+        // Never cut: every parameter, on one line while it fits.
+        assert!(
+            !h.head.contains('…') && !h.head.contains('\n'),
+            "{}",
+            h.head
+        );
+        assert!(h.head.ends_with(')'), "{}", h.head);
         assert!(h.title.starts_with("Morphological"), "{}", h.title);
         assert!(!h.doc.is_empty());
         assert!(h.choices.is_empty());
@@ -1278,8 +1609,187 @@ mod tests {
     }
 
     fn complete_at(text: &str, explicit: bool) -> Vec<Item> {
+        complete_with(text, explicit, &ValueSources::default())
+    }
+
+    fn complete_with(text: &str, explicit: bool, sources: &ValueSources) -> Vec<Item> {
         let (src, cursor) = at(text);
-        complete(&src, cursor, explicit, &script_functions())
+        complete(&src, cursor, explicit, &script_functions(), sources)
+    }
+
+    #[test]
+    fn a_long_signature_gets_one_parameter_per_line() {
+        let (src, cursor) = at("import evanalyzer as eva
+eva.image_ma|th(operand=\"invert\")
+");
+        let h = hover(&src, cursor, 40, &script_functions()).expect("a card");
+        let lines: Vec<&str> = h.head.lines().collect();
+        assert_eq!(lines[0], "eva.image_math(");
+        assert_eq!(*lines.last().unwrap(), ")");
+        assert!(
+            lines[1..lines.len() - 1]
+                .iter()
+                .all(|l| l.starts_with("    ") && l.ends_with(',')),
+            "{}",
+            h.head
+        );
+        assert!(
+            lines.iter().any(|l| l.trim_start().starts_with("operand=")),
+            "{}",
+            h.head
+        );
+        // The title as people read it, not the command's key.
+        assert!(h.title.starts_with("Image Math"), "{}", h.title);
+    }
+
+    #[test]
+    fn camel_case_names_are_spaced() {
+        assert_eq!(spaced("ImageMath"), "Image Math");
+        assert_eq!(spaced("AIObjectClassifier"), "AI Object Classifier");
+        assert_eq!(spaced("Image Math"), "Image Math");
+        assert_eq!(spaced("Blur"), "Blur");
+    }
+
+    #[test]
+    fn a_wrong_value_names_the_problem_and_the_choice_meant_first() {
+        let h = hover_at(
+            "import evanalyzer as eva
+eva.image_math(operand=\"in|v\")
+",
+        )
+        .expect("a card");
+        assert_eq!(h.suggested, Some(0));
+        assert_eq!(h.choices[0], "\"invert\"");
+        assert_eq!(
+            h.problem,
+            "\"inv\" is no choice of operand. Did you mean \"invert\"?"
+        );
+        assert_eq!(h.current, None);
+        // A right value: no problem.
+        let ok = hover_at(
+            "import evanalyzer as eva
+eva.image_math(operand=\"inv|ert\")
+",
+        )
+        .unwrap();
+        assert!(ok.problem.is_empty() && ok.suggested.is_none());
+        // Nothing near: the problem without a guess.
+        let far = hover_at(
+            "import evanalyzer as eva
+eva.image_math(operand=\"qq|qqqqqq\")
+",
+        )
+        .unwrap();
+        assert_eq!(far.problem, "\"qqqqqqqq\" is no choice of operand.");
+        assert_eq!(far.suggested, None);
+    }
+
+    #[test]
+    fn a_setting_value_completes_right_after_its_equals_sign() {
+        let items = complete_at(
+            "import evanalyzer as eva
+eva.image_math(operand=|)",
+            false,
+        );
+        assert!(
+            labels(&items).contains(&"\"invert\""),
+            "{:?}",
+            labels(&items)
+        );
+        let none = items.iter().find(|i| i.label == "\"none\"").unwrap();
+        assert!(none.detail.contains("default"), "{}", none.detail);
+        let start = "import evanalyzer as eva
+eva.image_math(operand="
+            .len();
+        assert_eq!((none.start, none.end), (start, start));
+        // Also after a blank, and with Ctrl+Space.
+        assert!(
+            !complete_at(
+                "import evanalyzer as eva
+eva.image_math(operand= |)",
+                false
+            )
+            .is_empty()
+        );
+        assert!(
+            !complete_at(
+                "import evanalyzer as eva
+eva.image_math(operand=|)",
+                true
+            )
+            .is_empty()
+        );
+        // A number takes no list: the usual names instead (none while typing).
+        assert!(
+            complete_at(
+                "import evanalyzer as eva
+eva.gaussian_blur(sigma=|)",
+                false
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn typing_in_the_quotes_filters_and_replaces_the_whole_string() {
+        let src = "import evanalyzer as eva
+eva.image_math(operand=\"inv|\")";
+        let items = complete_at(src, false);
+        assert_eq!(labels(&items)[0], "\"invert\"");
+        let start = "import evanalyzer as eva
+eva.image_math(operand="
+            .len();
+        assert_eq!(
+            (items[0].start, items[0].end),
+            (start, start + "\"inv\"".len())
+        );
+        assert_eq!(items[0].cursor, "\"invert\"".len());
+        // Done: the value written, the cursor after it - no list.
+        assert!(
+            complete_at(
+                "import evanalyzer as eva
+eva.image_math(operand=\"invert\"|)",
+                false
+            )
+            .is_empty()
+        );
+        // Toggles: True / False.
+        let t = complete_at(
+            "import evanalyzer as eva
+eva.image_math(swap_operands=Fa|)",
+            false,
+        );
+        assert_eq!(labels(&t), ["False"]);
+    }
+
+    #[test]
+    fn project_values_complete_classes_channels_and_slots() {
+        let sources = ValueSources {
+            classes: vec![("1".into(), "Nuclei".into()), ("2".into(), "Spots".into())],
+            channels: vec![("0".into(), "DAPI".into())],
+            slots: vec![("\"memory:1\"".into(), "used in the pipelines".into())],
+        };
+        let a = complete_with(
+            "import evanalyzer as eva
+eva.image_math(second_image_address=|)",
+            false,
+            &sources,
+        );
+        let l = labels(&a);
+        assert!(
+            l.contains(&"\"scratchpad\"")
+                && l.contains(&"\"channel:0\"")
+                && l.contains(&"\"memory:1\""),
+            "{l:?}"
+        );
+        // Filtered by the name too ("DAPI").
+        let d = complete_with(
+            "import evanalyzer as eva
+eva.image_math(second_image_address=\"dap|\")",
+            false,
+            &sources,
+        );
+        assert_eq!(labels(&d), ["\"channel:0\""]);
     }
 
     #[test]
