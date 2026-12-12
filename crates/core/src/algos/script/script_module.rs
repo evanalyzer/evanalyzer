@@ -245,6 +245,7 @@ impl Host for StepHost {
                 DebugStep::Continue => DebugAction::Continue,
                 DebugStep::StepOver => DebugAction::StepOver,
                 DebugStep::StepInto => DebugAction::StepInto,
+                DebugStep::StepOut => DebugAction::StepOut,
                 DebugStep::Stop => DebugAction::Stop,
             };
         }

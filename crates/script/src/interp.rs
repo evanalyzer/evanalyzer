@@ -493,6 +493,8 @@ impl Interp<'_> {
             DebugAction::Continue => Step::None,
             DebugAction::StepOver => Step::Over(depth),
             DebugAction::StepInto => Step::Into,
+            DebugAction::StepOut if depth == 0 => Step::None,
+            DebugAction::StepOut => Step::Over(depth - 1),
             DebugAction::Stop => return Err(Flow::Fatal(FatalKind::Stopped, line)),
         };
         Ok(())

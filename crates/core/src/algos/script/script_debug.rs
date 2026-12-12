@@ -29,6 +29,9 @@ pub enum DebugStep {
     StepOver,
     /// To the next line, inside a called function too.
     StepInto,
+    /// To the next line of the caller (at the top level: to the next Stop
+    /// line).
+    StepOut,
     /// The run ends.
     Stop,
 }

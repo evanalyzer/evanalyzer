@@ -588,6 +588,22 @@ fn step_over_stays_in_the_frame_and_step_into_enters_calls() {
 }
 
 #[test]
+fn step_out_pauses_in_the_caller_and_continues_at_the_top() {
+    // In f (line 4): out -> the caller's next line (the loop, 5), then out
+    // at the top level runs on to the breakpoint's next pass.
+    let h = debug(&[4], &[DebugAction::StepOut, DebugAction::StepOut]);
+    let lines: Vec<(u32, String)> = h.pauses.iter().map(|p| (p.0, p.2.clone())).collect();
+    assert_eq!(
+        lines,
+        [
+            (4, "f".to_string()),
+            (5, "<script>".to_string()),
+            (4, "f".to_string())
+        ]
+    );
+}
+
+#[test]
 fn stop_ends_the_run() {
     let mut h = TestHost {
         actions: vec![DebugAction::Stop],

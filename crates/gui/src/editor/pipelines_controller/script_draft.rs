@@ -26,6 +26,8 @@ use std::sync::Arc;
 
 /// The pause in typing before a draft runs (R38).
 const DRAFT_DEBOUNCE_MS: u64 = 600;
+/// The pause after a click on a line number before the preview runs.
+const BREAK_DEBOUNCE_MS: u64 = 350;
 
 /// A script while the project is open: the project file, its pipeline,
 /// the opened module, the step and the setting.
@@ -173,7 +175,7 @@ impl PipelinesController {
 
     /// A click on line number `line` (R49): a Stop breakpoint there, then a
     /// Snapshot, then none - kept for the script while the app runs; the
-    /// preview runs again.
+    /// preview runs again (also with auto preview off).
     pub(super) fn toggle_script_line_break(self: &Arc<Self>, line: u32) {
         let project_path = self
             .app_state
@@ -196,7 +198,14 @@ impl PipelinesController {
             draft.breaks.clone()
         };
         self.publish_line_breaks(&breaks);
-        self.schedule_auto_preview_of_shown_image();
+        // A breakpoint asks to see the run there: the preview runs again
+        // after a short pause (a few clicks through the kinds run once),
+        // with auto preview off too - else the old pause and its images
+        // would stay. A pause is outdated at once: it ends now.
+        self.end_debug_session();
+        if self.image_shown() {
+            self.schedule_preview_in(BREAK_DEBOUNCE_MS);
+        }
     }
 
     fn publish_line_breaks(&self, breaks: &LineBreaks) {
@@ -277,13 +286,14 @@ impl PipelinesController {
     }
 
     /// The answer to the pause (R49): 0 continue, 1 step over, 2 step
-    /// into, 3 stop - stop also cancels the preview.
+    /// into, 4 step out, 3 stop - stop also cancels the preview.
     pub(super) fn answer_pause(&self, action: i32) {
         use evanalyzer_app::jobs::DebugStep;
         let step = match action {
             0 => DebugStep::Continue,
             1 => DebugStep::StepOver,
             2 => DebugStep::StepInto,
+            4 => DebugStep::StepOut,
             _ => DebugStep::Stop,
         };
         if let Some(ui) = self.ui.upgrade() {

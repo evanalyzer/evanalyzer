@@ -177,7 +177,9 @@ export component CodeEditorPanel inherits InkPanelSurface {
         { keys: "Click a line number", does: "Stop / snapshot / no breakpoint" },
         { keys: "Ctrl+F10", does: "Run to the cursor's line" },
         { keys: "F5 / F10 / F11", does: "Paused: continue / step over / step into" },
+        { keys: "Shift+F11", does: "Paused: step out of the function" },
         { keys: "Shift+F5", does: "Paused: stop the run" },
+        { keys: "Ctrl+Shift+F5", does: "Paused: restart the preview" },
         { keys: "Ctrl+Shift+F", does: "Format the script" },
         { keys: "Ctrl+wheel / Ctrl+0", does: "Code size / back to normal" },
         { keys: "Ctrl+K", does: "This list" },
@@ -928,6 +930,10 @@ export component CodeEditorPanel inherits InkPanelSurface {
                             }
                             // The debugger's keys while paused (R49).
                             if (CodeEditorState.paused) {
+                                if (e.text == Key.F5 && e.modifiers.control && e.modifiers.shift) {
+                                    root.send-draft(true);
+                                    return accept;
+                                }
                                 if (e.text == Key.F5) {
                                     CodeEditorState.debug(e.modifiers.shift ? 3 : 0);
                                     return accept;
@@ -937,7 +943,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
                                     return accept;
                                 }
                                 if (e.text == Key.F11) {
-                                    CodeEditorState.debug(2);
+                                    CodeEditorState.debug(e.modifiers.shift ? 4 : 2);
                                     return accept;
                                 }
                             }
@@ -1707,21 +1713,22 @@ export component CodeEditorPanel inherits InkPanelSurface {
                         overflow: elide;
                     }
 
-                    VerticalLayout {
-                        alignment: center;
-                        InkButton {
-                            text: "Continue";
-                            small: true;
-                            keys: ["F5"];
-                            clicked => {
-                                CodeEditorState.debug(0);
-                            }
+                    // A1: the usual debugger icons; the tip names the
+                    // action, its keys and what it does.
+                    InkIconButton {
+                        icon: InkIcons.debug-continue;
+                        tint: Ink.focus;
+                        label: "Continue - on to the next Stop line or the end";
+                        keys: ["F5"];
+                        size: 26px;
+                        clicked => {
+                            CodeEditorState.debug(0);
                         }
                     }
 
                     InkIconButton {
-                        icon: InkIcons.caret-right;
-                        label: "Step over";
+                        icon: InkIcons.debug-step-over;
+                        label: "Step over - runs this line (a call whole), stops at the next";
                         keys: ["F10"];
                         size: 26px;
                         clicked => {
@@ -1730,8 +1737,8 @@ export component CodeEditorPanel inherits InkPanelSurface {
                     }
 
                     InkIconButton {
-                        icon: InkIcons.caret-down;
-                        label: "Step into";
+                        icon: InkIcons.debug-step-into;
+                        label: "Step into - stops at the first line of a called function";
                         keys: ["F11"];
                         size: 26px;
                         clicked => {
@@ -1740,8 +1747,40 @@ export component CodeEditorPanel inherits InkPanelSurface {
                     }
 
                     InkIconButton {
-                        icon: InkIcons.close;
-                        label: "Stop the run";
+                        icon: InkIcons.debug-step-out;
+                        label: "Step out - runs to the end of this function, stops in its caller";
+                        keys: ["Shift", "F11"];
+                        size: 26px;
+                        clicked => {
+                            CodeEditorState.debug(4);
+                        }
+                    }
+
+                    Rectangle {
+                        width: 9px;
+                        Rectangle {
+                            x: 4px;
+                            width: 1px;
+                            height: 16px;
+                            y: (parent.height - self.height) / 2;
+                            background: Ink.border;
+                        }
+                    }
+
+                    InkIconButton {
+                        icon: InkIcons.debug-restart;
+                        label: "Restart - runs the preview again from the top";
+                        keys: ["Ctrl", "Shift", "F5"];
+                        size: 26px;
+                        clicked => {
+                            root.send-draft(true);
+                        }
+                    }
+
+                    InkIconButton {
+                        icon: InkIcons.debug-stop;
+                        tint: Ink.err;
+                        label: "Stop - ends the run";
                         keys: ["Shift", "F5"];
                         size: 26px;
                         clicked => {

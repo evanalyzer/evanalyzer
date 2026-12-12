@@ -596,6 +596,8 @@ pub enum DebugAction {
     StepOver,
     /// Pause at the next line, inside a called function too.
     StepInto,
+    /// Pause at the next line of the caller (at the top level: continue).
+    StepOut,
     /// End the run.
     Stop,
 }

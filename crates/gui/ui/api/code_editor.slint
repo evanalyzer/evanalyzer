@@ -328,7 +328,8 @@ export global CodeEditorState {
     callback toggle-line-break(int);
     // The preview paused before `paused-line` (R49, Stop); `paused-where`
     // " in f()" inside a function. `debug(action)` answers: 0 continue
-    // (F5), 1 step over (F10), 2 step into (F11), 3 stop (Shift+F5).
+    // (F5), 1 step over (F10), 2 step into (F11), 4 step out (Shift+F11),
+    // 3 stop (Shift+F5).
     in-out property <bool> paused;
     in-out property <int> paused-line;
     in-out property <string> paused-where;
