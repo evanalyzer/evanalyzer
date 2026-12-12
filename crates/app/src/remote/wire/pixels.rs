@@ -157,6 +157,37 @@ pub fn image_from_raw(info: &RawImageInfo, bytes: &[u8]) -> Result<ImageContaine
     Ok(container)
 }
 
+/// A label map (a step's segmentation or instances) as [`image_to_raw`]
+/// sends it: a `Label32U` image placed and planed like `like`, the image
+/// it was made from.
+pub fn labels_to_raw(labels: &Image<u32, 1>, like: &ImageContainer) -> (RawImageInfo, Vec<u8>) {
+    let offset = like.tile_offset();
+    let info = RawImageInfo {
+        kind: PixelKind::Label32U,
+        width: labels.width(),
+        height: labels.height(),
+        tile_offset_x: offset.x,
+        tile_offset_y: offset.y,
+        plane: like.plane(),
+        dimensionality: like.dimensionality(),
+    };
+    (
+        info,
+        samples_to_le_bytes(labels.as_slice(), u32::to_le_bytes),
+    )
+}
+
+/// Inverse of [`labels_to_raw`]: fails when `info` isn't a label map.
+pub fn labels_from_raw(info: &RawImageInfo, bytes: &[u8]) -> Result<Image<u32, 1>, InternalErrors> {
+    match image_from_raw(info, bytes)? {
+        ImageContainer::U32(labels) => Ok(labels.data),
+        other => Err(InternalErrors::InvalidArgument(format!(
+            "a label map must be {:?}, not {other:?}",
+            PixelKind::Label32U
+        ))),
+    }
+}
+
 fn samples_to_le_bytes<T: Copy, const N: usize>(samples: &[T], to_le: fn(T) -> [u8; N]) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(samples.len() * N);
     for &sample in samples {

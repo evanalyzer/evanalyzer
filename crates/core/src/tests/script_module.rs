@@ -249,7 +249,13 @@ if img.dot(img, mask=img > 0.5) != 1.0:
 #[test]
 fn instance_count_counts_distinct_labels() {
     let mut h = host();
-    let data = h.ctx.instance_map.as_mut().unwrap().as_slice_mut();
+    let data = h
+        .ctx
+        .instance_map
+        .as_mut()
+        .map(std::sync::Arc::make_mut)
+        .unwrap()
+        .as_slice_mut();
     data[0] = 3;
     data[1] = 3;
     data[5] = 8;

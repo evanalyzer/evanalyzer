@@ -346,7 +346,7 @@ mod tests {
         data[3 * 5 + 2] = 9; // (2,3)
 
         let mut ctx = PipelineContext::new_test::<F32Gray>(size)?;
-        ctx.segmentation_map = Some(Image::<u32, 1>::new(size, data)?);
+        ctx.segmentation_map = Some(std::sync::Arc::new(Image::<u32, 1>::new(size, data)?));
 
         FillHoles {}.execute(&mut ctx, &mut GlobalPipelineCache::default())?;
 

@@ -101,12 +101,13 @@ pub enum ProgressEvent {
     /// Emitted when the pipeline stops at a breakpoint.  Carries the
     /// intermediate image so the UI can display it in the viewport.
     BreakpointReached {
-        image: crate::image::ImageContainer,
+        /// Shared with the run, not copied.
+        image: Arc<crate::image::ImageContainer>,
         /// The segmentation/instance label maps captured at the same step,
         /// if the pipeline had produced them by then (`None` before
         /// `Threshold`/`ConnectedComponents`/`Watershed` respectively).
-        segmentation: Option<crate::image::ImageContainer>,
-        instances: Option<crate::image::ImageContainer>,
+        segmentation: Option<Arc<crate::image::Image<u32, 1>>>,
+        instances: Option<Arc<crate::image::Image<u32, 1>>>,
         /// Tile origin in image-pixel coordinates.
         tile_offset_x: usize,
         tile_offset_y: usize,
@@ -977,9 +978,9 @@ impl JobExecutor {
                     {
                         sender
                             .send(ProgressEvent::BreakpointReached {
-                                image: (*capture.image).clone(),
-                                segmentation: capture.segmentation.map(|s| (*s).clone()),
-                                instances: capture.instances.map(|i| (*i).clone()),
+                                image: capture.image,
+                                segmentation: capture.segmentation,
+                                instances: capture.instances,
                                 tile_offset_x: tile.offset_x,
                                 tile_offset_y: tile.offset_y,
                                 tile_width: tile.width,

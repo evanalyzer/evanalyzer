@@ -34,10 +34,15 @@ pub struct PipelineContext {
     pub image: Arc<ImageContainer>,
     // A secondary buffer used as a workspace to avoid re-allocation
     pub scratch_pad: Arc<ImageContainer>,
-    // Instance map: Every unique object gets its own unique ID
-    pub instance_map: Option<Image<u32, 1>>,
-    // Segmentation map: Every pixel is assigned a category label (e.g., "Background", "Cell", "Nucleus").
-    pub segmentation_map: Option<Image<u32, 1>>,
+    // Instance map: Every unique object gets its own unique ID.
+    // Segmentation map: Every pixel is assigned a category label (e.g.,
+    // "Background", "Cell", "Nucleus").
+    // Both `Arc`-wrapped like `image`: a preview's pause or Show shares them
+    // with the front end instead of copying them; `Arc::make_mut` copies
+    // only when a later command writes to one the front end still holds
+    // (in an analysis nobody else holds them: no copy).
+    pub instance_map: Option<Arc<Image<u32, 1>>>,
+    pub segmentation_map: Option<Arc<Image<u32, 1>>>,
     /// The scope the running command is in - set by the pipeline before
     /// each command. A local class names objects of this scope only.
     pub scope: Scope,
@@ -127,8 +132,14 @@ impl PipelineContext {
             image_meta,
             image: Arc::new(T::create_container(size, tile_offset, plane)?),
             scratch_pad: Arc::new(T::create_container(size, tile_offset, plane)?),
-            segmentation_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
-            instance_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
+            segmentation_map: Some(Arc::new(Image::<u32, 1>::new(
+                size,
+                vec![0u32; pixel_count],
+            )?)),
+            instance_map: Some(Arc::new(Image::<u32, 1>::new(
+                size,
+                vec![0u32; pixel_count],
+            )?)),
         })
     }
 
@@ -155,8 +166,14 @@ impl PipelineContext {
             image_meta,
             image,
             scratch_pad: Arc::new(empty_image),
-            segmentation_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
-            instance_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
+            segmentation_map: Some(Arc::new(Image::<u32, 1>::new(
+                size,
+                vec![0u32; pixel_count],
+            )?)),
+            instance_map: Some(Arc::new(Image::<u32, 1>::new(
+                size,
+                vec![0u32; pixel_count],
+            )?)),
         })
     }
 
@@ -201,8 +218,14 @@ impl PipelineContext {
             script_debug: None,
             image: placeholder()?,
             scratch_pad: placeholder()?,
-            segmentation_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
-            instance_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
+            segmentation_map: Some(Arc::new(Image::<u32, 1>::new(
+                size,
+                vec![0u32; pixel_count],
+            )?)),
+            instance_map: Some(Arc::new(Image::<u32, 1>::new(
+                size,
+                vec![0u32; pixel_count],
+            )?)),
             image_meta,
         })
     }
@@ -263,12 +286,13 @@ impl PipelineContext {
     }
 
     pub fn swap_scratch_with_segmentations(&mut self) -> Result<(), InternalErrors> {
-        let segmentation_map = self
-            .segmentation_map
-            .as_mut()
-            .ok_or(InternalErrors::Internal(
-                "Cannot swap: Segmentation buffer not initialized".into(),
-            ))?;
+        let segmentation_map =
+            self.segmentation_map
+                .as_mut()
+                .map(Arc::make_mut)
+                .ok_or(InternalErrors::Internal(
+                    "Cannot swap: Segmentation buffer not initialized".into(),
+                ))?;
 
         // 2. Destructure the scratch_pad to get the other image. scratch_pad is
         // always freshly/uniquely allocated by this point, so make_mut never
@@ -485,10 +509,10 @@ impl PipelineContext {
         if self.segmentation_map.is_none() {
             let size = self.image.size();
             let pixel_count = size.width * size.height;
-            self.segmentation_map = Some(
+            self.segmentation_map = Some(Arc::new(
                 Image::<u32, 1>::new(size, vec![0u32; pixel_count])
                     .map_err(|e| InternalErrors::Internal(e.to_string()))?,
-            );
+            ));
         }
         Ok(())
     }
@@ -553,7 +577,7 @@ impl PipelineContext {
 
     pub fn get_segmentation_map(&self) -> Result<&Image<u32, 1>, InternalErrors> {
         self.segmentation_map
-            .as_ref()
+            .as_deref()
             .ok_or(InternalErrors::FormatMismatch {
                 expected: "Initialized segmentation buffer".into(),
                 found: "None (Buffer not initialized)".into(),
@@ -566,6 +590,7 @@ impl PipelineContext {
         self.prepare_segmentation_map()?;
         self.segmentation_map
             .as_mut()
+            .map(Arc::make_mut)
             .ok_or(InternalErrors::FormatMismatch {
                 expected: "Initialized segmentation buffer".into(),
                 found: "None (Buffer not initialized)".into(),
@@ -586,18 +611,17 @@ impl PipelineContext {
         if self.segmentation_map.is_none() {
             let size = self.image.size();
             let pixel_count = size.width * size.height;
-            self.segmentation_map = Some(
+            self.segmentation_map = Some(Arc::new(
                 Image::<u32, 1>::new(size, vec![0u32; pixel_count])
                     .map_err(|e| InternalErrors::Internal(e.to_string()))?,
-            );
+            ));
         }
-        let segmentation_ref =
-            self.segmentation_map
-                .as_mut()
-                .ok_or(InternalErrors::FormatMismatch {
-                    expected: "Initialized segmentation buffer".into(),
-                    found: "None (Buffer not initialized)".into(),
-                })?;
+        let segmentation_ref = self.segmentation_map.as_mut().map(Arc::make_mut).ok_or(
+            InternalErrors::FormatMismatch {
+                expected: "Initialized segmentation buffer".into(),
+                found: "None (Buffer not initialized)".into(),
+            },
+        )?;
         Ok((image, segmentation_ref))
     }
 
@@ -619,32 +643,30 @@ impl PipelineContext {
         let pixel_count = size.width * size.height;
 
         if self.segmentation_map.is_none() {
-            self.segmentation_map = Some(
+            self.segmentation_map = Some(Arc::new(
                 Image::<u32, 1>::new(size, vec![0u32; pixel_count])
                     .map_err(|e| InternalErrors::Internal(e.to_string()))?,
-            );
+            ));
         }
         if self.instance_map.is_none() {
-            self.instance_map = Some(
+            self.instance_map = Some(Arc::new(
                 Image::<u32, 1>::new(size, vec![0u32; pixel_count])
                     .map_err(|e| InternalErrors::Internal(e.to_string()))?,
-            );
+            ));
         }
 
-        let segmentation_mut =
-            self.segmentation_map
-                .as_mut()
-                .ok_or(InternalErrors::FormatMismatch {
-                    expected: "Initialized segmentation buffer".into(),
-                    found: "None (Buffer not initialized)".into(),
-                })?;
-        let instance_mut = self
-            .instance_map
-            .as_mut()
-            .ok_or(InternalErrors::FormatMismatch {
+        let segmentation_mut = self.segmentation_map.as_mut().map(Arc::make_mut).ok_or(
+            InternalErrors::FormatMismatch {
+                expected: "Initialized segmentation buffer".into(),
+                found: "None (Buffer not initialized)".into(),
+            },
+        )?;
+        let instance_mut = self.instance_map.as_mut().map(Arc::make_mut).ok_or(
+            InternalErrors::FormatMismatch {
                 expected: "Initialized instance buffer".into(),
                 found: "None (Buffer not initialized)".into(),
-            })?;
+            },
+        )?;
 
         Ok((image, segmentation_mut, instance_mut))
     }
@@ -669,13 +691,14 @@ impl PipelineContext {
 
         if self.segmentation_map.is_none() {
             if create_segmentation_if_not_exist {
-                self.segmentation_map =
-                    Some(Image::new(size, vec![0u32; pixel_count]).map_err(|_e| {
+                self.segmentation_map = Some(Arc::new(
+                    Image::new(size, vec![0u32; pixel_count]).map_err(|_e| {
                         InternalErrors::FormatMismatch {
                             expected: "Initialized segmentation buffer".into(),
                             found: "None (Buffer not initialized)".into(),
                         }
-                    })?);
+                    })?,
+                ));
             } else {
                 return Err(InternalErrors::FormatMismatch {
                     expected: "Initialized segmentation buffer".into(),
@@ -685,17 +708,19 @@ impl PipelineContext {
         }
 
         if self.instance_map.is_none() {
-            self.instance_map = Some(Image::new(size, vec![0u32; pixel_count]).map_err(|_e| {
-                InternalErrors::FormatMismatch {
-                    expected: "Initialized instance buffer".into(),
-                    found: "None (Buffer not initialized)".into(),
-                }
-            })?);
+            self.instance_map = Some(Arc::new(
+                Image::new(size, vec![0u32; pixel_count]).map_err(|_e| {
+                    InternalErrors::FormatMismatch {
+                        expected: "Initialized instance buffer".into(),
+                        found: "None (Buffer not initialized)".into(),
+                    }
+                })?,
+            ));
         }
 
         // We get a shared reference from segmentarion and a mut reference from classes
         let segmentation_ref = self.segmentation_map.as_ref().unwrap();
-        let instances_mut = self.instance_map.as_mut().unwrap();
+        let instances_mut = self.instance_map.as_mut().map(Arc::make_mut).unwrap();
 
         Ok((segmentation_ref, instances_mut))
     }
@@ -758,8 +783,14 @@ mod tests {
                 script_debug: None,
                 image: Arc::new(image),
                 scratch_pad: Arc::new(empty_image),
-                segmentation_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
-                instance_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
+                segmentation_map: Some(Arc::new(Image::<u32, 1>::new(
+                    size,
+                    vec![0u32; pixel_count],
+                )?)),
+                instance_map: Some(Arc::new(Image::<u32, 1>::new(
+                    size,
+                    vec![0u32; pixel_count],
+                )?)),
                 image_meta: PipelineImageMeta {
                     image_tile_info: crate::ImageTile {
                         offset_x: 0,
@@ -802,8 +833,14 @@ mod tests {
                 script_debug: None,
                 image: Arc::new(image),
                 scratch_pad: Arc::new(empty_image),
-                segmentation_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
-                instance_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
+                segmentation_map: Some(Arc::new(Image::<u32, 1>::new(
+                    size,
+                    vec![0u32; pixel_count],
+                )?)),
+                instance_map: Some(Arc::new(Image::<u32, 1>::new(
+                    size,
+                    vec![0u32; pixel_count],
+                )?)),
                 image_meta: PipelineImageMeta {
                     image_tile_info: crate::ImageTile {
                         offset_x: 0,
@@ -846,8 +883,14 @@ mod tests {
                 script_debug: None,
                 image: Arc::new(image),
                 scratch_pad: Arc::new(empty_image),
-                segmentation_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
-                instance_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
+                segmentation_map: Some(Arc::new(Image::<u32, 1>::new(
+                    size,
+                    vec![0u32; pixel_count],
+                )?)),
+                instance_map: Some(Arc::new(Image::<u32, 1>::new(
+                    size,
+                    vec![0u32; pixel_count],
+                )?)),
                 image_meta: PipelineImageMeta {
                     image_tile_info: crate::ImageTile {
                         offset_x: 0,
@@ -891,8 +934,14 @@ mod tests {
                     Point2d { x: 0, y: 0 },
                     ImagePlane { z: 0, c: 0, t: 0 },
                 )?),
-                segmentation_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
-                instance_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
+                segmentation_map: Some(Arc::new(Image::<u32, 1>::new(
+                    size,
+                    vec![0u32; pixel_count],
+                )?)),
+                instance_map: Some(Arc::new(Image::<u32, 1>::new(
+                    size,
+                    vec![0u32; pixel_count],
+                )?)),
                 image_meta: PipelineImageMeta {
                     image_tile_info: crate::ImageTile {
                         offset_x: 0,
@@ -938,8 +987,14 @@ mod tests {
                     offset,
                     ImagePlane { z: 0, c: 0, t: 0 },
                 )?),
-                segmentation_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
-                instance_map: Some(Image::<u32, 1>::new(size, vec![0u32; pixel_count])?),
+                segmentation_map: Some(Arc::new(Image::<u32, 1>::new(
+                    size,
+                    vec![0u32; pixel_count],
+                )?)),
+                instance_map: Some(Arc::new(Image::<u32, 1>::new(
+                    size,
+                    vec![0u32; pixel_count],
+                )?)),
                 image_meta: PipelineImageMeta {
                     image_tile_info: crate::ImageTile {
                         offset_x: 0,

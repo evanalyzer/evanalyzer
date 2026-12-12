@@ -2794,7 +2794,7 @@ graphics driver).
 | Track LAP, 2.6M objects of a class | ~850 MB | 2026-11-09 | Measure Track Motion |
 | Cellpose-SAM, one 1024² image, CPU | ~1.9 GB | 2026-10-19 | AI models |
 | Running a pipeline: 200 images 2048², 8 threads | ~1 GB (1.05 GB with masks) | 2026-10-23 | Object masks in the results |
-| Preview while debugging, one 2048² / 8192² image (Stops, stepping) | 170-180 MB / ~1.6 GB (test process; +30-40 / +200-240 MB over no breakpoints) | 2026-12-12 | Breakpoints for steps and script lines |
+| Preview while debugging, one 2048² / 8192² image (Stops, stepping) | 143-168 MB / 1.33-1.39 GB (test process; as without breakpoints since label maps are shared, was +30-40 / +200-240 MB) | 2026-12-12 | Breakpoints for steps and script lines |
 | Running a pipeline: 50 images 2048², 8 threads, with the z columns | 860-963 MB | 2026-10-25 | 3D-ready results |
 | Image viewer, whole slide, after the 3D viewer changes (2D) | 260-275 MB (test process) | 2026-10-25 | 3D viewer |
 | Orthogonal views of a z-stack (57 planes, 256²) | +66 KB kept | 2026-10-25 | 3D viewer |
@@ -3259,4 +3259,32 @@ round, peak RSS of the process.
 - A Show copies the image once: +13 % / +6 % time, RAM of one copy.
 - Not in these numbers: the front end turning a paused image into the shown
   one, and the time a person spends at a pause.
+
+### Label maps shared with a pause, not copied (2026-12-12)
+
+The run's segmentation and instance maps are `Arc`-shared like the image
+(copy on write): a pause or a Show hands them to the front end without a
+copy, the Show event no longer copies the image either. A command writing to
+a map the front end still holds copies it then. Before = 9a002ffe, after =
+this change; same benchmarks as above, order alternated.
+
+Analysis without breakpoints, 3 rounds (same rows hash, identical results):
+
+| | Before: time / peak RAM | After: time / peak RAM |
+|---|---|---|
+| 100 images 2048², 8 threads | 3.13, 2.99, 3.00 s / 913-1026 MB | 2.90, 2.98, 2.93 s / 967-994 MB |
+| 1 image 16384² | 0.84, 0.85, 0.84 s / 2234-2294 MB | 0.84, 0.85, 0.83 s / 2182-2364 MB |
+
+Preview while debugging (median per round, 2 rounds):
+
+| Mode (pauses per run) | 2048² before → after | 8192² before → after |
+|---|---|---|
+| No breakpoints (0) | 153-154 → 153-155 ms, 142-161 MB both | 1313-1325 → 1337-1359 ms, 1319-1368 MB both |
+| Stop after every step (5) | 204-205 → 158-163 ms, 179-180 → 143-168 MB | 1552-1601 → 1304-1308 ms, 1515-1588 → 1363-1386 MB |
+| Step into through everything (409) | 187-188 → 158-162 ms, 167-168 → 154-155 MB | 1501-1508 → 1259-1264 ms, 1504-1597 → 1334-1366 MB |
+| Stop on every script line (404) | 153-154 → 156 ms, 109-124 MB both | 1250-1270 → 1253-1290 ms, 1400-1453 MB both |
+| Show after Threshold (0) | 168-169 → 154-155 ms, 126-141 → 109 MB | 1362-1364 → 1270-1272 ms, 1461-1490 → 1331-1409 MB |
+
+Pausing after steps now costs about as much as running without breakpoints
+(was +35 % / +21 % time and +30-40 / +200-240 MB); the Show is free too.
 

@@ -37,9 +37,10 @@ impl ImageAlgorithm for FillObjectHoles {
         ctx: &mut PipelineContext,
         _cache: &mut GlobalPipelineCache,
     ) -> Result<(), InternalErrors> {
-        let (Some(segmentation), Some(instances)) =
-            (ctx.segmentation_map.as_mut(), ctx.instance_map.as_mut())
-        else {
+        let (Some(segmentation), Some(instances)) = (
+            ctx.segmentation_map.as_mut().map(std::sync::Arc::make_mut),
+            ctx.instance_map.as_mut().map(std::sync::Arc::make_mut),
+        ) else {
             return Err(InternalErrors::FormatMismatch {
                 expected: "Objects (segmentation and instance map) - place Fill Object Holes \
                            after a step that creates objects, e.g. Connected Components, \
@@ -295,8 +296,8 @@ mod tests {
         let mut ctx =
             PipelineContext::new_from_image_test(Image::new(size, vec![0f32; w * h]).unwrap())
                 .unwrap();
-        ctx.segmentation_map = Some(Image::new(size, segmentation).unwrap());
-        ctx.instance_map = Some(Image::new(size, instances).unwrap());
+        ctx.segmentation_map = Some(std::sync::Arc::new(Image::new(size, segmentation).unwrap()));
+        ctx.instance_map = Some(std::sync::Arc::new(Image::new(size, instances).unwrap()));
         ctx
     }
 

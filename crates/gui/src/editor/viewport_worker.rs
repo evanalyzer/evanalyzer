@@ -732,30 +732,36 @@ impl ViewportWorker {
             .read()
             .unwrap()
             .clone();
-        let source = |bp: &crate::editor::viewport_controller::BreakpointChannelData| {
-            bp.pick(mode, choice.as_ref()).clone()
+        // The image to render, `None` for a label map.
+        let source = |bp: &crate::editor::viewport_controller::BreakpointChannelData| match bp
+            .pick(mode, choice.as_ref())
+        {
+            crate::editor::viewport_controller::PickedBuffer::Image(image) => Some(image.clone()),
+            crate::editor::viewport_controller::PickedBuffer::Labels(_) => None,
         };
-        let channel_of = |bp: &crate::editor::viewport_controller::BreakpointChannelData| {
-            let image = source(bp);
-            let is_rgb = matches!(&*image, ImageContainer::F32Rgb(_));
-            ViewChannel::wrap(&ImageChannel {
-                image,
-                color: [1.0, 1.0, 1.0],
-                // The channel the breakpointed pipeline started from: its
-                // settings are looked up by `c_stack`.
-                c_stack: bp.channel_idx.unwrap_or(0),
-                name: "Breakpoint".to_string(),
-                is_rgb,
-                is_visible: true,
-            })
-        };
+        let channel_of =
+            |image: Arc<ImageContainer>,
+             bp: &crate::editor::viewport_controller::BreakpointChannelData| {
+                let is_rgb = matches!(&*image, ImageContainer::F32Rgb(_));
+                ViewChannel::wrap(&ImageChannel {
+                    image,
+                    color: [1.0, 1.0, 1.0],
+                    // The channel the breakpointed pipeline started from: its
+                    // settings are looked up by `c_stack`.
+                    c_stack: bp.channel_idx.unwrap_or(0),
+                    name: "Breakpoint".to_string(),
+                    is_rgb,
+                    is_visible: true,
+                })
+            };
 
         // One window for all tiles: set, or auto-adjusted from the first.
         let histogram = self.viewport_controller.breakpoint_histogram().or_else(|| {
-            let first = channel_of(&tiles[0]);
-            if matches!(&*source(&tiles[0]), ImageContainer::U32(_)) {
+            let image = source(&tiles[0])?;
+            if matches!(&*image, ImageContainer::U32(_)) {
                 return None;
             }
+            let first = channel_of(image, &tiles[0]);
             let (min, max, min_limit, max_limit) = auto_adjust_range(first.slice(), first.is_rgb);
             let auto = HistogramSettings {
                 min,
@@ -784,8 +790,30 @@ impl ViewportWorker {
             let mut native =
                 SharedPixelBuffer::<Rgb8Pixel>::new(bp.tile_width as u32, bp.tile_height as u32);
             let slice = native.make_mut_slice();
-            let channel = channel_of(bp);
-            if let ImageContainer::U32(img) = &*source(bp) {
+            let image = match bp.pick(mode, choice.as_ref()) {
+                crate::editor::viewport_controller::PickedBuffer::Labels(labels) => {
+                    // Label maps have no histogram.
+                    render_labels_to_rgb8(labels.as_slice(), slice);
+                    None
+                }
+                crate::editor::viewport_controller::PickedBuffer::Image(image) => {
+                    Some(image.clone())
+                }
+            };
+            let Some(image) = image else {
+                rendered.push((
+                    native,
+                    CompareTile {
+                        offset_x: bp.tile_offset_x,
+                        offset_y: bp.tile_offset_y,
+                        width: bp.tile_width,
+                        height: bp.tile_height,
+                    },
+                ));
+                continue;
+            };
+            let channel = channel_of(image.clone(), bp);
+            if let ImageContainer::U32(img) = &*image {
                 // Label maps have no histogram.
                 render_labels_to_rgb8(img.data.as_slice(), slice);
             } else if let (Some(data), Some(window)) = (channel.slice(), histogram.clone()) {
@@ -2937,19 +2965,14 @@ mod tests {
         r.draw(TaskDispatch::HighRes, DrawingTask::default());
         assert_eq!(compare_image(&r).size().width, 0);
 
-        let labels = ImageContainer::U32(ManagedImage {
-            data: Image::<u32, 1>::new(
-                ImageSize {
-                    width: 4,
-                    height: 2,
-                },
-                vec![0, 1, 1, 2, 0, 2, 3, 3],
-            )
-            .unwrap(),
-            tile_offset: Point2d { x: 0, y: 0 },
-            plane: None,
-            dimensionality: ImageDimensionality::Planar,
-        });
+        let labels = Image::<u32, 1>::new(
+            ImageSize {
+                width: 4,
+                height: 2,
+            },
+            vec![0, 1, 1, 2, 0, 2, 3, 3],
+        )
+        .unwrap();
         r.worker.viewport_controller.set_breakpoint_channel(
             gray_container(vec![0.1, 0.5, 0.9, 0.2, 0.3, 0.4, 0.6, 0.7]),
             Some(labels),
@@ -2976,19 +2999,14 @@ mod tests {
     #[test]
     fn the_breakpoint_value_is_read_at_the_full_image_pixel() {
         let r = render_fixture(project_with_fixture_image());
-        let labels = ImageContainer::U32(ManagedImage {
-            data: Image::<u32, 1>::new(
-                ImageSize {
-                    width: 8,
-                    height: 1,
-                },
-                vec![0, 1, 7, 2, 0, 2, 3, 3],
-            )
-            .unwrap(),
-            tile_offset: Point2d { x: 0, y: 0 },
-            plane: None,
-            dimensionality: ImageDimensionality::Planar,
-        });
+        let labels = Image::<u32, 1>::new(
+            ImageSize {
+                width: 8,
+                height: 1,
+            },
+            vec![0, 1, 7, 2, 0, 2, 3, 3],
+        )
+        .unwrap();
         let vc = &r.worker.viewport_controller;
         vc.set_breakpoint_channel(
             gray_container(vec![0.1, 0.5, 0.5, 0.2, 0.3, 0.4, 0.6, 0.7]),

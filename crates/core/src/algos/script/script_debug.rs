@@ -70,8 +70,8 @@ pub struct Paused {
     /// The image as it is now.
     pub image: Arc<ImageContainer>,
     /// The label maps after a step, if the pipeline made them by then.
-    pub segmentation: Option<Arc<ImageContainer>>,
-    pub instances: Option<Arc<ImageContainer>>,
+    pub segmentation: Option<Arc<crate::image::Image<u32, 1>>>,
+    pub instances: Option<Arc<crate::image::Image<u32, 1>>>,
     /// The channel the paused pipeline starts from, if it is one.
     pub channel_idx: Option<i32>,
     pub tile_offset_x: usize,

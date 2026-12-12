@@ -12,9 +12,9 @@ use crate::image::ImageSize;
 use crate::pipeline::pipeline_cache::KeptImage;
 use crate::pipeline::scope::Scope;
 use crate::{
-    ImageTile, ManagedImage,
+    ImageTile,
     algos::ImageAlgorithm,
-    image::{ImageContainer, PixelSizes},
+    image::{Image, ImageContainer, PixelSizes},
     pipeline::{
         pipeline_cache::{CacheAddress, GlobalPipelineCache},
         pipeline_context::{PipelineContext, ScriptDebug, ShownImage},
@@ -34,10 +34,10 @@ pub struct BreakpointCapture {
     pub image: Arc<ImageContainer>,
     /// `None` if this pipeline step runs before segmentation (e.g. before
     /// `Threshold`).
-    pub segmentation: Option<Arc<ImageContainer>>,
+    pub segmentation: Option<Arc<Image<u32, 1>>>,
     /// `None` if this pipeline step runs before instance labeling (e.g.
     /// before `ConnectedComponents`/`Watershed`).
-    pub instances: Option<Arc<ImageContainer>>,
+    pub instances: Option<Arc<Image<u32, 1>>>,
     /// The images the step's script handed to `show()` (R40), in call
     /// order; empty for every other step.
     pub shown: Vec<ShownImage>,
@@ -389,21 +389,15 @@ impl Pipeline {
         Ok(())
     }
 
-    /// The image and label maps as they are now, with `shown`.
+    /// The image and label maps as they are now, with `shown`: shared
+    /// with the run, not copied (a later command that writes to one copies
+    /// it then).
     fn capture(ctx: &PipelineContext, shown: Vec<ShownImage>) -> BreakpointCapture {
-        let label_map = |data: &crate::image::Image<u32, 1>| {
-            Arc::new(ImageContainer::U32(ManagedImage {
-                data: data.clone(),
-                tile_offset: ctx.image.tile_offset(),
-                plane: ctx.image.plane(),
-                dimensionality: ctx.image.dimensionality(),
-            }))
-        };
         BreakpointCapture {
             shown,
             image: ctx.image.clone(),
-            segmentation: ctx.segmentation_map.as_ref().map(label_map),
-            instances: ctx.instance_map.as_ref().map(label_map),
+            segmentation: ctx.segmentation_map.clone(),
+            instances: ctx.instance_map.clone(),
         }
     }
 }
@@ -448,8 +442,12 @@ mod tests {
                     inst[y * w + x] = 1;
                 }
             }
-            ctx.segmentation_map = Some(Image::<u32, 1>::new(size, seg).unwrap());
-            ctx.instance_map = Some(Image::<u32, 1>::new(size, inst).unwrap());
+            ctx.segmentation_map = Some(std::sync::Arc::new(
+                Image::<u32, 1>::new(size, seg).unwrap(),
+            ));
+            ctx.instance_map = Some(std::sync::Arc::new(
+                Image::<u32, 1>::new(size, inst).unwrap(),
+            ));
             Ok(())
         }
 
@@ -602,6 +600,35 @@ mod tests {
             .expect("whole-image stage must not fail");
 
         result.cache
+    }
+
+    /// A pause shares the label maps with the front end (no copy); a
+    /// command writing to them afterwards gets its own, the pause keeps
+    /// what it showed.
+    #[test]
+    fn a_pause_shares_the_label_maps_and_a_later_write_copies_them() {
+        let image = Image::<f32, 1>::new(
+            ImageSize {
+                width: 2,
+                height: 2,
+            },
+            vec![0.0; 4],
+        )
+        .unwrap();
+        let mut ctx = PipelineContext::new_from_image_test(image).unwrap();
+        ctx.get_segmentation_map_mut().unwrap().as_slice_mut()[0] = 1;
+        let capture = Pipeline::capture(&ctx, Vec::new());
+        let shared = capture.segmentation.expect("segmentation captured");
+        assert!(Arc::ptr_eq(&shared, ctx.segmentation_map.as_ref().unwrap()));
+        assert!(Arc::ptr_eq(&capture.image, &ctx.image));
+
+        ctx.get_segmentation_map_mut().unwrap().as_slice_mut()[0] = 7;
+        assert_eq!(shared.as_slice()[0], 1, "the pause keeps what it showed");
+        assert_eq!(ctx.get_segmentation_map().unwrap().as_slice()[0], 7);
+        assert!(!Arc::ptr_eq(
+            &shared,
+            ctx.segmentation_map.as_ref().unwrap()
+        ));
     }
 
     #[test]

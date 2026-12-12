@@ -409,7 +409,9 @@ mod tests {
                 height: size,
             };
             let mut ctx = PipelineContext::new_test::<F32Gray>(image_size).unwrap();
-            ctx.segmentation_map = Some(Image::<u32, 1>::new(image_size, mask).unwrap());
+            ctx.segmentation_map = Some(std::sync::Arc::new(
+                Image::<u32, 1>::new(image_size, mask).unwrap(),
+            ));
             let mut cache = GlobalPipelineCache::default();
 
             let t0 = std::time::Instant::now();
@@ -492,7 +494,9 @@ mod tests {
                 height: size,
             };
             let mut ctx = PipelineContext::new_test::<F32Gray>(image_size).unwrap();
-            ctx.segmentation_map = Some(Image::<u32, 1>::new(image_size, mask).unwrap());
+            ctx.segmentation_map = Some(std::sync::Arc::new(
+                Image::<u32, 1>::new(image_size, mask).unwrap(),
+            ));
             let mut cache = GlobalPipelineCache::default();
 
             crate::algos::segmentation::connected_components::ConnectedComponents { min_size: 0 }
@@ -548,7 +552,9 @@ mod tests {
         let seed = vec![1u32, 1, 0, 0, 2, 2, 0, 0, 0];
         for tolerance in [0.0f32, -1.0] {
             let mut ctx = PipelineContext::new_test::<F32Gray>(size).unwrap();
-            ctx.instance_map = Some(Image::<u32, 1>::new(size, seed.clone()).unwrap());
+            ctx.instance_map = Some(std::sync::Arc::new(
+                Image::<u32, 1>::new(size, seed.clone()).unwrap(),
+            ));
             let mut cache = GlobalPipelineCache::default();
 
             let cmd = Watershed {
@@ -595,7 +601,9 @@ mod tests {
         })
         .unwrap();
 
-        ctx.instance_map = Some(Image::<u32, 1>::new(size, class_data.clone()).unwrap());
+        ctx.instance_map = Some(std::sync::Arc::new(
+            Image::<u32, 1>::new(size, class_data.clone()).unwrap(),
+        ));
 
         ctx.instance_map
             .as_ref()
@@ -681,7 +689,9 @@ mod tests {
 
         // Setup Context
         let mut ctx = PipelineContext::new_test::<F32Gray>(size).unwrap();
-        ctx.instance_map = Some(Image::<u32, 1>::new(size, data).unwrap());
+        ctx.instance_map = Some(std::sync::Arc::new(
+            Image::<u32, 1>::new(size, data).unwrap(),
+        ));
 
         println!("--- Input Mask ---");
         ctx.get_instance_map().unwrap().print_window();
@@ -929,7 +939,9 @@ mod tests {
         }
 
         let mut ctx = PipelineContext::new_test::<F32Gray>(size).unwrap();
-        ctx.instance_map = Some(Image::<u32, 1>::new(size, data).unwrap());
+        ctx.instance_map = Some(std::sync::Arc::new(
+            Image::<u32, 1>::new(size, data).unwrap(),
+        ));
 
         let mut cache = GlobalPipelineCache::default();
         let watershed = Watershed {
@@ -998,7 +1010,9 @@ mod tests {
         }
 
         let mut ctx = PipelineContext::new_test::<F32Gray>(size).unwrap();
-        ctx.instance_map = Some(Image::<u32, 1>::new(size, data).unwrap());
+        ctx.instance_map = Some(std::sync::Arc::new(
+            Image::<u32, 1>::new(size, data).unwrap(),
+        ));
 
         let mut cache = GlobalPipelineCache::default();
         // High enough to swallow the shallow saddle between the two disc peaks
@@ -1062,7 +1076,9 @@ mod tests {
         }
 
         let mut ctx = PipelineContext::new_test::<F32Gray>(size).unwrap();
-        ctx.instance_map = Some(Image::<u32, 1>::new(size, data).unwrap());
+        ctx.instance_map = Some(std::sync::Arc::new(
+            Image::<u32, 1>::new(size, data).unwrap(),
+        ));
 
         let mut cache = GlobalPipelineCache::default();
         // Comfortably above the bump's own prominence (~0.24) but far below
@@ -1127,7 +1143,9 @@ mod tests {
 
         let count_instances = |min_object_size: i32| -> usize {
             let mut ctx = PipelineContext::new_test::<F32Gray>(size).unwrap();
-            ctx.instance_map = Some(Image::<u32, 1>::new(size, build()).unwrap());
+            ctx.instance_map = Some(std::sync::Arc::new(
+                Image::<u32, 1>::new(size, build()).unwrap(),
+            ));
             let mut cache = GlobalPipelineCache::default();
             Watershed {
                 // Low enough that the bump's ~0.24px prominence is NOT merged,
@@ -1188,7 +1206,9 @@ mod tests {
         let footprint = data.clone();
 
         let mut ctx = PipelineContext::new_test::<F32Gray>(size).unwrap();
-        ctx.instance_map = Some(Image::<u32, 1>::new(size, data).unwrap());
+        ctx.instance_map = Some(std::sync::Arc::new(
+            Image::<u32, 1>::new(size, data).unwrap(),
+        ));
         let mut cache = GlobalPipelineCache::default();
         Watershed {
             maximum_finder_tolerance: 0.5,
@@ -1246,7 +1266,9 @@ mod tests {
         }
 
         let mut ctx = PipelineContext::new_test::<F32Gray>(size).unwrap();
-        ctx.instance_map = Some(Image::<u32, 1>::new(size, input_labels).unwrap());
+        ctx.instance_map = Some(std::sync::Arc::new(
+            Image::<u32, 1>::new(size, input_labels).unwrap(),
+        ));
 
         let mut cache = GlobalPipelineCache::default();
 
@@ -1333,7 +1355,9 @@ mod tests {
         }
 
         let mut ctx = PipelineContext::new_test::<F32Gray>(size).unwrap();
-        ctx.instance_map = Some(Image::<u32, 1>::new(size, data).unwrap());
+        ctx.instance_map = Some(std::sync::Arc::new(
+            Image::<u32, 1>::new(size, data).unwrap(),
+        ));
         let mut cache = GlobalPipelineCache::default();
 
         Watershed {
@@ -1401,7 +1425,9 @@ mod tests {
 
         let size = ImageSize { width, height };
         let mut ctx = PipelineContext::new_test::<F32Gray>(size).unwrap();
-        ctx.instance_map = Some(Image::<u32, 1>::new(size, data).unwrap());
+        ctx.instance_map = Some(std::sync::Arc::new(
+            Image::<u32, 1>::new(size, data).unwrap(),
+        ));
         let mut cache = GlobalPipelineCache::default();
 
         Watershed {
@@ -1477,7 +1503,9 @@ mod tests {
         let mut ctx =
             PipelineContext::new_from_image_test(Image::<f32, 1>::new(size, intensity).unwrap())
                 .unwrap();
-        ctx.instance_map = Some(Image::<u32, 1>::new(size, instances).unwrap());
+        ctx.instance_map = Some(std::sync::Arc::new(
+            Image::<u32, 1>::new(size, instances).unwrap(),
+        ));
         ctx
     }
 
@@ -1604,7 +1632,9 @@ mod tests {
         // Reference: the lower-level EDM watershed API directly (unaffected
         // by `seed_source` - it doesn't exist at that layer).
         let mut ctx_ref = PipelineContext::new_test::<F32Gray>(size).unwrap();
-        ctx_ref.instance_map = Some(Image::<u32, 1>::new(size, data.clone()).unwrap());
+        ctx_ref.instance_map = Some(std::sync::Arc::new(
+            Image::<u32, 1>::new(size, data.clone()).unwrap(),
+        ));
         let mut cache_ref = GlobalPipelineCache::default();
         let seed_instances_ref = ctx_ref.get_instance_map().unwrap().clone();
         {
@@ -1640,7 +1670,9 @@ mod tests {
 
         // Actual: the real `Watershed::execute` entry point, `DistanceMap`.
         let mut ctx = PipelineContext::new_test::<F32Gray>(size).unwrap();
-        ctx.instance_map = Some(Image::<u32, 1>::new(size, data).unwrap());
+        ctx.instance_map = Some(std::sync::Arc::new(
+            Image::<u32, 1>::new(size, data).unwrap(),
+        ));
         let mut cache = GlobalPipelineCache::default();
         Watershed {
             maximum_finder_tolerance: 0.5,
@@ -1698,7 +1730,9 @@ mod tests {
             height: size,
         };
         let mut ctx = PipelineContext::new_test::<F32Gray>(image_size).unwrap();
-        ctx.segmentation_map = Some(Image::<u32, 1>::new(image_size, mask.clone()).unwrap());
+        ctx.segmentation_map = Some(std::sync::Arc::new(
+            Image::<u32, 1>::new(image_size, mask.clone()).unwrap(),
+        ));
         let mut cache = GlobalPipelineCache::default();
         crate::algos::segmentation::connected_components::ConnectedComponents { min_size: 0 }
             .execute(&mut ctx, &mut cache)

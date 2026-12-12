@@ -396,7 +396,7 @@ mod tests {
         img.pixel_mut(2, 2)[0] = 7;
 
         let mut ctx = PipelineContext::new_test::<F32Gray>(size).unwrap();
-        ctx.segmentation_map = Some(img);
+        ctx.segmentation_map = Some(std::sync::Arc::new(img));
         ctx.role = Some(CommandCategory::InstanceSegmentation);
 
         let cmd = MorphologicalCommand {
@@ -431,7 +431,7 @@ mod tests {
             let mut ctx = PipelineContext::new_from_image_test(img.clone()).unwrap();
             let mut labels = Image::<u32, 1>::filled(size, 0);
             labels.pixel_mut(2, 2)[0] = 7;
-            ctx.segmentation_map = Some(labels.clone());
+            ctx.segmentation_map = Some(std::sync::Arc::new(labels.clone()));
             ctx.role = role;
             let cmd = MorphologicalCommand {
                 op: MorphOps::Dilate,
@@ -462,7 +462,7 @@ mod tests {
         let mut img = Image::<u32, 1>::filled(size, 0);
         img.pixel_mut(2, 2)[0] = 7;
         let mut ctx = PipelineContext::new_test::<F32Gray>(size).unwrap();
-        ctx.segmentation_map = Some(img);
+        ctx.segmentation_map = Some(std::sync::Arc::new(img));
         ctx.role = Some(CommandCategory::InstanceSegmentation);
         ctx
     }

@@ -313,8 +313,9 @@ pub struct BreakpointChannelData {
     /// `Threshold`/`ConnectedComponents`/`Watershed` respectively - the
     /// render loop falls back to `image` when the buffer the current
     /// `BreakpointViewMode` wants isn't available yet.
-    pub segmentation: Option<Arc<ImageContainer>>,
-    pub instances: Option<Arc<ImageContainer>>,
+    /// Shared with the paused run, not copied (see `PipelineContext`).
+    pub segmentation: Option<Arc<LabelMap>>,
+    pub instances: Option<Arc<LabelMap>>,
     pub tile_offset_x: usize,
     pub tile_offset_y: usize,
     pub tile_width: usize,
@@ -331,6 +332,15 @@ pub struct BreakpointChannelData {
     pub shown: Vec<evanalyzer_app::jobs::ShownImage>,
 }
 
+/// A step's segmentation or instance label map.
+pub type LabelMap = evanalyzer_app::images::Image<u32, 1>;
+
+/// What [`BreakpointChannelData::pick`] renders: an image or a label map.
+pub(crate) enum PickedBuffer<'a> {
+    Image(&'a Arc<ImageContainer>),
+    Labels(&'a Arc<LabelMap>),
+}
+
 impl BreakpointChannelData {
     /// The buffer to render: the `show()` image picked (its line and
     /// label), else the one `mode` wants - the intensity image while the
@@ -339,19 +349,23 @@ impl BreakpointChannelData {
         &self,
         mode: BreakpointViewMode,
         shown: Option<&(u32, String)>,
-    ) -> &Arc<ImageContainer> {
+    ) -> PickedBuffer<'_> {
         if let Some((line, label)) = shown
             && let Some(s) = self
                 .shown
                 .iter()
                 .find(|s| s.line == *line && s.label == *label)
         {
-            return &s.image;
+            return PickedBuffer::Image(&s.image);
         }
-        match mode {
-            BreakpointViewMode::Image => &self.image,
-            BreakpointViewMode::Segmentation => self.segmentation.as_ref().unwrap_or(&self.image),
-            BreakpointViewMode::Instances => self.instances.as_ref().unwrap_or(&self.image),
+        let labels = match mode {
+            BreakpointViewMode::Image => None,
+            BreakpointViewMode::Segmentation => self.segmentation.as_ref(),
+            BreakpointViewMode::Instances => self.instances.as_ref(),
+        };
+        match labels {
+            Some(labels) => PickedBuffer::Labels(labels),
+            None => PickedBuffer::Image(&self.image),
         }
     }
 }
@@ -1183,8 +1197,8 @@ impl ViewportController {
     pub fn set_breakpoint_channel(
         &self,
         image: ImageContainer,
-        segmentation: Option<ImageContainer>,
-        instances: Option<ImageContainer>,
+        segmentation: Option<LabelMap>,
+        instances: Option<LabelMap>,
         tile_offset_x: usize,
         tile_offset_y: usize,
         tile_width: usize,
@@ -1427,7 +1441,15 @@ impl ViewportController {
         let idx =
             (py as usize - bp.tile_offset_y) * bp.tile_width + (px as usize - bp.tile_offset_x);
         let choice = self.shown_choice.read().unwrap();
-        let image = bp.pick(self.breakpoint_view_mode(), choice.as_ref());
+        let image = match bp.pick(self.breakpoint_view_mode(), choice.as_ref()) {
+            PickedBuffer::Labels(labels) => {
+                return labels
+                    .as_slice()
+                    .get(idx)
+                    .map(|label| format!("label {label}"));
+            }
+            PickedBuffer::Image(image) => image,
+        };
         match &**image {
             ImageContainer::U32(labels) => labels
                 .data
@@ -2238,7 +2260,16 @@ mod breakpoint_state_tests {
         let bp = BreakpointChannelData {
             image: gray_tile(0.1),
             segmentation: None,
-            instances: Some(gray_tile(0.2)),
+            instances: Some(Arc::new(
+                LabelMap::new(
+                    ImageSize {
+                        width: 2,
+                        height: 2,
+                    },
+                    vec![2; 4],
+                )
+                .unwrap(),
+            )),
             tile_offset_x: 0,
             tile_offset_y: 0,
             tile_width: 2,
@@ -2247,7 +2278,10 @@ mod breakpoint_state_tests {
             channel_idx: None,
             shown: vec![shown(4, "blurred", 0.3), shown(6, "", 0.4)],
         };
-        let first = |i: &Arc<ImageContainer>| i.as_f32_slice().unwrap()[0];
+        let first = |p: PickedBuffer| match p {
+            PickedBuffer::Image(i) => i.as_f32_slice().unwrap()[0],
+            PickedBuffer::Labels(l) => l.as_slice()[0] as f32 / 10.0,
+        };
         assert_eq!(first(bp.pick(BreakpointViewMode::Image, None)), 0.1);
         let pick = (4, "blurred".to_string());
         assert_eq!(
@@ -2330,7 +2364,16 @@ mod breakpoint_state_tests {
 
         controller.set_breakpoint_channel(
             gray_image(),
-            Some(gray_image()),
+            Some(
+                LabelMap::new(
+                    ImageSize {
+                        width: 2,
+                        height: 2,
+                    },
+                    vec![1; 4],
+                )
+                .unwrap(),
+            ),
             None,
             10,
             20,

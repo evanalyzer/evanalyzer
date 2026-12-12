@@ -466,9 +466,9 @@ impl PipelineWorker {
                         // re-render it with live histogram/LUT settings.
                         self_handle.viewport_controller.add_breakpoint_tile(
                             BreakpointChannelData {
-                                image: Arc::new(image),
-                                segmentation: segmentation.map(Arc::new),
-                                instances: instances.map(Arc::new),
+                                image,
+                                segmentation,
+                                instances,
                                 tile_offset_x,
                                 tile_offset_y,
                                 tile_width,

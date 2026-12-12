@@ -512,10 +512,12 @@ fn write_maps(
 ) -> Result<(), InternalErrors> {
     let size = ctx.image.size();
     let pixels = size.width * size.height;
-    let blank = |map: &mut Option<Image<u32, 1>>| -> Result<(), InternalErrors> {
-        match map {
+    // Overwritten whole: a map another holder still shares (a paused
+    // preview) is replaced instead of copied first.
+    let blank = |map: &mut Option<std::sync::Arc<Image<u32, 1>>>| -> Result<(), InternalErrors> {
+        match map.as_mut().and_then(std::sync::Arc::get_mut) {
             Some(map) if map.size() == size => map.as_slice_mut().fill(0),
-            _ => *map = Some(Image::new(size, vec![0u32; pixels])?),
+            _ => *map = Some(std::sync::Arc::new(Image::new(size, vec![0u32; pixels])?)),
         }
         Ok(())
     };
@@ -524,6 +526,7 @@ fn write_maps(
     let segmentation = ctx
         .segmentation_map
         .as_mut()
+        .map(std::sync::Arc::make_mut)
         .expect("created above")
         .as_slice_mut();
     for &p in maxima {
@@ -532,6 +535,7 @@ fn write_maps(
     let instances = ctx
         .instance_map
         .as_mut()
+        .map(std::sync::Arc::make_mut)
         .expect("created above")
         .as_slice_mut();
     for (id, &p) in maxima.iter().enumerate() {
@@ -737,8 +741,12 @@ mod tests {
         let mut ctx = example();
         let size = ctx.image.size();
         let pixels = size.width * size.height;
-        ctx.segmentation_map = Some(Image::new(size, vec![7u32; pixels]).unwrap());
-        ctx.instance_map = Some(Image::new(size, vec![9u32; pixels]).unwrap());
+        ctx.segmentation_map = Some(std::sync::Arc::new(
+            Image::new(size, vec![7u32; pixels]).unwrap(),
+        ));
+        ctx.instance_map = Some(std::sync::Arc::new(
+            Image::new(size, vec![9u32; pixels]).unwrap(),
+        ));
         let command = FindMaxima {
             min_quality: 0.5,
             ..command()
@@ -755,7 +763,7 @@ mod tests {
         let mask: Vec<u32> = (0..size.width * size.height)
             .map(|p| u32::from(p % size.width < 5))
             .collect();
-        ctx.segmentation_map = Some(Image::new(size, mask).unwrap());
+        ctx.segmentation_map = Some(std::sync::Arc::new(Image::new(size, mask).unwrap()));
         let command = FindMaxima {
             inside_segmentation: true,
             min_quality: 0.5,

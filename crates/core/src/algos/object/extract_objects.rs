@@ -402,7 +402,7 @@ mod tests {
             dimensionality: ImageDimensionality::Planar,
         }));
 
-        ctx.segmentation_map = Some(
+        ctx.segmentation_map = Some(std::sync::Arc::new(
             Image::<u32, 1>::new(
                 ImageSize {
                     width: 10,
@@ -411,9 +411,9 @@ mod tests {
                 labels.to_vec(),
             )
             .expect("Failed to create test image"),
-        );
+        ));
 
-        ctx.instance_map = Some(
+        ctx.instance_map = Some(std::sync::Arc::new(
             Image::<u32, 1>::new(
                 ImageSize {
                     width: 10,
@@ -422,7 +422,7 @@ mod tests {
                 classes.to_vec(),
             )
             .expect("Failed to create test image"),
-        );
+        ));
 
         cache.add_to_channel_cache(ctx.image.clone(), 0, ImageTile::default());
 
@@ -498,8 +498,12 @@ mod tests {
                 dimensionality: ImageDimensionality::Planar,
             }));
             let semantic: Vec<u32> = case.labels.iter().map(|&l| u32::from(l > 0)).collect();
-            ctx.segmentation_map = Some(Image::<u32, 1>::new(size, semantic.to_vec()).unwrap());
-            ctx.instance_map = Some(Image::<u32, 1>::new(size, case.labels.to_vec()).unwrap());
+            ctx.segmentation_map = Some(std::sync::Arc::new(
+                Image::<u32, 1>::new(size, semantic.to_vec()).unwrap(),
+            ));
+            ctx.instance_map = Some(std::sync::Arc::new(
+                Image::<u32, 1>::new(size, case.labels.to_vec()).unwrap(),
+            ));
             cache.add_to_channel_cache(ctx.image.clone(), 0, ImageTile::default());
             ExtractObjects {
                 max_objects_before_fail: 100_000,
@@ -554,11 +558,15 @@ mod tests {
             dimensionality: ImageDimensionality::Planar,
         }));
 
-        ctx.instance_map = Some(Image::<u32, 1>::new(tile_size, classes.to_vec()).unwrap());
+        ctx.instance_map = Some(std::sync::Arc::new(
+            Image::<u32, 1>::new(tile_size, classes.to_vec()).unwrap(),
+        ));
 
         // Semantic labels are required by the logic
         let labels = vec![1u32; 15 * 20];
-        ctx.segmentation_map = Some(Image::<u32, 1>::new(tile_size, labels.to_vec()).unwrap());
+        ctx.segmentation_map = Some(std::sync::Arc::new(
+            Image::<u32, 1>::new(tile_size, labels.to_vec()).unwrap(),
+        ));
 
         cache.add_to_channel_cache(ctx.image.clone(), 0, ImageTile::default());
 
@@ -628,9 +636,13 @@ mod tests {
             dimensionality: ImageDimensionality::Planar,
         }));
 
-        ctx.instance_map = Some(Image::<u32, 1>::new(tile_size, classes.to_vec()).unwrap());
+        ctx.instance_map = Some(std::sync::Arc::new(
+            Image::<u32, 1>::new(tile_size, classes.to_vec()).unwrap(),
+        ));
         let labels = vec![1u32; 15 * 20];
-        ctx.segmentation_map = Some(Image::<u32, 1>::new(tile_size, labels.to_vec()).unwrap());
+        ctx.segmentation_map = Some(std::sync::Arc::new(
+            Image::<u32, 1>::new(tile_size, labels.to_vec()).unwrap(),
+        ));
 
         cache.add_to_channel_cache(ctx.image.clone(), 0, ImageTile::default());
 
@@ -682,8 +694,12 @@ mod tests {
         }
         labels[0] = 2;
         instances[0] = 2;
-        ctx.segmentation_map = Some(Image::<u32, 1>::new(size, labels.to_vec()).unwrap());
-        ctx.instance_map = Some(Image::<u32, 1>::new(size, instances.to_vec()).unwrap());
+        ctx.segmentation_map = Some(std::sync::Arc::new(
+            Image::<u32, 1>::new(size, labels.to_vec()).unwrap(),
+        ));
+        ctx.instance_map = Some(std::sync::Arc::new(
+            Image::<u32, 1>::new(size, instances.to_vec()).unwrap(),
+        ));
         ctx
     }
 

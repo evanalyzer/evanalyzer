@@ -494,22 +494,26 @@ pub(crate) fn event_to_wire(event: ProgressEvent) -> (WireProgressEvent, Vec<Vec
             shown,
         } => {
             let mut blobs = Vec::new();
-            let mut push = |img: &crate::images::ImageContainer| {
-                let (info, bytes) = image_to_raw(img);
+            let mut push = |(info, bytes): (RawImageInfo, Vec<u8>)| {
                 blobs.push(bytes);
                 info
             };
-            let image = push(&image);
-            let segmentation = segmentation.as_ref().map(&mut push);
-            let instances = instances.as_ref().map(&mut push);
+            let image_info = push(image_to_raw(&image));
+            let segmentation = segmentation
+                .as_ref()
+                .map(|l| push(super::pixels::labels_to_raw(l, &image)));
+            let instances = instances
+                .as_ref()
+                .map(|l| push(super::pixels::labels_to_raw(l, &image)));
             let shown = shown
                 .iter()
                 .map(|s| WireShownImage {
                     line: s.line,
                     label: s.label.clone(),
-                    image: push(&s.image),
+                    image: push(image_to_raw(&s.image)),
                 })
                 .collect();
+            let image = image_info;
             return (
                 WireProgressEvent::BreakpointReached {
                     image,
@@ -574,16 +578,26 @@ pub(crate) fn event_from_wire(
             shown,
         } => {
             let mut blobs = blobs.into_iter();
-            let mut pull = |info: &RawImageInfo| {
-                let bytes = blobs
+            let mut next = || {
+                blobs
                     .next()
-                    .ok_or_else(|| InternalErrors::Internal("missing breakpoint image".into()))?;
-                image_from_raw(info, &bytes)
+                    .ok_or_else(|| InternalErrors::Internal("missing breakpoint image".into()))
             };
+            let image = std::sync::Arc::new(image_from_raw(&image, &next()?)?);
+            let mut labels = |info: &Option<RawImageInfo>| {
+                info.as_ref()
+                    .map(|info| {
+                        super::pixels::labels_from_raw(info, &next()?).map(std::sync::Arc::new)
+                    })
+                    .transpose()
+            };
+            let segmentation = labels(&segmentation)?;
+            let instances = labels(&instances)?;
+            let mut pull = |info: &RawImageInfo| image_from_raw(info, &next()?);
             ProgressEvent::BreakpointReached {
-                image: pull(&image)?,
-                segmentation: segmentation.as_ref().map(&mut pull).transpose()?,
-                instances: instances.as_ref().map(&mut pull).transpose()?,
+                image,
+                segmentation,
+                instances,
                 tile_offset_x,
                 tile_offset_y,
                 tile_width,
@@ -849,9 +863,9 @@ mod tests {
         })
     }
 
-    fn labels(values: Vec<u32>) -> ImageContainer {
-        ImageContainer::U32(ManagedImage {
-            data: evanalyzer_core::Image::new(
+    fn labels(values: Vec<u32>) -> std::sync::Arc<evanalyzer_core::Image<u32, 1>> {
+        std::sync::Arc::new(
+            evanalyzer_core::Image::new(
                 evanalyzer_core::ImageSize {
                     width: 2,
                     height: 2,
@@ -859,16 +873,13 @@ mod tests {
                 values,
             )
             .unwrap(),
-            tile_offset: Point2d::default(),
-            plane: None,
-            dimensionality: ImageDimensionality::Planar,
-        })
+        )
     }
 
     #[test]
     fn breakpoint_images_survive_the_wire_in_the_right_slots() {
         let event = ProgressEvent::BreakpointReached {
-            image: gray(vec![0.0, 0.25, 0.5, 1.0]),
+            image: std::sync::Arc::new(gray(vec![0.0, 0.25, 0.5, 1.0])),
             segmentation: None,
             instances: Some(labels(vec![0, 1, 1, 2])),
             tile_offset_x: 256,
@@ -901,7 +912,7 @@ mod tests {
         assert_eq!(image.as_f32_slice(), Some(&[0.0, 0.25, 0.5, 1.0][..]));
         assert_eq!(image.plane(), Some(ImagePlane { z: 0, c: 1, t: 0 }));
         assert!(segmentation.is_none());
-        let Some(ImageContainer::U32(instances)) = instances else {
+        let Some(instances) = instances else {
             panic!("expected the instance labels");
         };
         assert_eq!(instances.as_slice(), &[0, 1, 1, 2]);
@@ -917,7 +928,7 @@ mod tests {
     #[test]
     fn a_breakpoint_event_missing_its_pixels_is_an_error() {
         let (wire, _) = event_to_wire(ProgressEvent::BreakpointReached {
-            image: gray(vec![0.0; 4]),
+            image: std::sync::Arc::new(gray(vec![0.0; 4])),
             segmentation: None,
             instances: None,
             tile_offset_x: 0,
