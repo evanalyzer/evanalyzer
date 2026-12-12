@@ -2794,6 +2794,7 @@ graphics driver).
 | Track LAP, 2.6M objects of a class | ~850 MB | 2026-11-09 | Measure Track Motion |
 | Cellpose-SAM, one 1024² image, CPU | ~1.9 GB | 2026-10-19 | AI models |
 | Running a pipeline: 200 images 2048², 8 threads | ~1 GB (1.05 GB with masks) | 2026-10-23 | Object masks in the results |
+| Preview while debugging, one 2048² / 8192² image (Stops, stepping) | 170-180 MB / ~1.6 GB (test process; +30-40 / +200-240 MB over no breakpoints) | 2026-12-12 | Breakpoints for steps and script lines |
 | Running a pipeline: 50 images 2048², 8 threads, with the z columns | 860-963 MB | 2026-10-25 | 3D-ready results |
 | Image viewer, whole slide, after the 3D viewer changes (2D) | 260-275 MB (test process) | 2026-10-25 | 3D viewer |
 | Orthogonal views of a z-stack (57 planes, 256²) | +66 KB kept | 2026-10-25 | 3D viewer |
@@ -3211,3 +3212,51 @@ every run.
 A command run from a script costs the same as before; the interpreter
 itself is ~7 % faster on the loop (≈2 ms per tile for 50,000 rounds).
 Peak RSS is within the run-to-run spread of the small images (±15 MB).
+
+## Breakpoints for steps and script lines (plan C, 2026-12-12)
+
+What the one breakpoint mechanism (docs/breakpoints_plan.md, b2ee947e) costs.
+Release builds (`cargo build-linux`), 22 cores. Old = 2997b1ec (before plan C,
+`/workspaces/target-baseline`).
+
+### Without breakpoints (analysis, also a preview without any): no cost
+
+`bench_pipeline` (blur, threshold, objects), 8 threads, 3 rounds, order
+alternated, 10 s between runs. Same rows hash old and new (identical results).
+
+| | Old: time / CPU / peak RAM | New: time / CPU / peak RAM |
+|---|---|---|
+| 100 images 2048² | 3.27, 2.98, 2.90 s / 19.2-22.0 s / 1002-1026 MB | 3.69, 3.03, 2.89 s / 19.1-24.9 s / 933-1042 MB |
+| 1 image 16384² (whole slide size) | 0.88, 0.82, 0.86 s / 3.9-4.1 s / 2307-2401 MB | 0.92, 0.86, 0.87 s / 4.0-4.2 s / 2221-2403 MB |
+
+The first round (right after making the images) was noisy for both; rounds 2-3
+are equal within 1-5 %, RAM within run-to-run noise. Without breakpoints each
+command does one check of an `Option`.
+
+### While debugging: the preview with breakpoints
+
+Scratch example `bench_debug` (core examples, temporary): the app's preview
+job (viewport = the whole image), Gaussian blur → Script (6 lines, a loop of
+200 rounds) → Threshold → Connected Components → Extract Objects. The debugger
+answers each pause at once (no human waiting); the last pause is held as the
+front end holds it. 5 runs per mode, 2 rounds in opposite order; median per
+round, peak RSS of the process.
+
+| Mode (pauses per run) | 2048²: time / CPU / peak RAM | 8192²: time / CPU / peak RAM |
+|---|---|---|
+| No breakpoints (0) | 145-147 ms / 152 ms / 136-142 MB | 1299-1311 ms / 3.2 s / 1344-1361 MB |
+| Stop after every step, Continue (5) | 193-201 ms / 202-208 ms / 169-180 MB | 1560-1592 ms / 3.5-3.6 s / 1544-1573 MB |
+| Step into through everything (409: 5 steps, 404 lines) | 177-188 ms / 190-198 ms / 167 MB | 1541-1553 ms / 3.5-3.6 s / 1543-1600 MB |
+| Stop on every script line, Continue (404) | 147-152 ms / 156-158 ms / 109-111 MB | 1312-1335 ms / 3.2 s / 1414-1420 MB |
+| Show after Threshold (0) | 164-166 ms / 172-180 ms / 125 MB | 1384-1390 ms / 3.3 s / 1466-1490 MB |
+
+- A pause after a step copies the image and the label maps of the paused tile
+  for the front end: ~10 ms at 2048², ~55 ms at 8192² per pause, and RAM for
+  one such copy while it is held (+30-40 MB at 2048², +200-240 MB at 8192²).
+  Only one tile pauses.
+- A pause on a script line costs ~0.01 ms (variables and image names, the
+  images are shared): 404 line pauses add 1-4 % to the run.
+- A Show copies the image once: +13 % / +6 % time, RAM of one copy.
+- Not in these numbers: the front end turning a paused image into the shown
+  one, and the time a person spends at a pause.
+
