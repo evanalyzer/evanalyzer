@@ -49,6 +49,8 @@ pub(super) struct Structure {
     pub markers: Vec<Marker>,
     /// 0-based line of the cursor.
     pub cursor_line: usize,
+    /// 0-based column of the cursor (characters into its line).
+    pub cursor_col: usize,
     /// Number of lines of the text.
     pub lines: usize,
     /// Only blanks: the editor offers the templates.
@@ -82,6 +84,7 @@ impl From<Structure> for CodeStructure {
             guides: ModelRc::new(VecModel::from(guides)),
             markers: ModelRc::new(VecModel::from(markers)),
             cursor_line: s.cursor_line as i32,
+            cursor_col: s.cursor_col as i32,
             lines: s.lines as i32,
             empty: s.empty,
             brackets: ModelRc::new(VecModel::from(
@@ -181,6 +184,10 @@ pub(super) fn structure(src: &str, cursor: usize) -> Structure {
     close(&mut open, 0, lines.len().saturating_sub(1), &mut guides);
 
     let cursor_line = src[..cursor.min(src.len())].matches('\n').count();
+    let before = &src[..cursor.min(src.len())];
+    let cursor_col = before[before.rfind('\n').map_or(0, |n| n + 1)..]
+        .chars()
+        .count();
     // The cursor's block: on a header (`for ...:`) the block it opens.
     let cursor_level = level.get(cursor_line).copied().unwrap_or(0);
     let header = lines
@@ -243,6 +250,7 @@ pub(super) fn structure(src: &str, cursor: usize) -> Structure {
         guides,
         markers,
         cursor_line,
+        cursor_col,
         lines: text_lines.len(),
         empty: src.trim().is_empty(),
         brackets: matching_brackets(src, cursor)

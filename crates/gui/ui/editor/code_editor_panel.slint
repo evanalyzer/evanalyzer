@@ -2,7 +2,10 @@
 // Licensed under the PolyForm Noncommercial License 1.0.0.
 
 // The code editor (R7): one editor for every kind of script, configured by
-// its use (`CodeEditorState.use`) - today the Script step's Python.
+// its use (`CodeEditorState.use`) - a Script step's or an export's Python.
+// Docked at the left of its tab in the place of that tab's panel (canvas F),
+// a head with ⋯, the code with its scrollbars and hover cards (C, D), one
+// status row with Cancel and Apply (A, B3).
 //
 // Syntax highlighting: Slint's `TextInput` draws its text in one color, so
 // the editable text is drawn in the default color and one `Text` layer per
@@ -14,15 +17,13 @@
 // line × line height, both measured from one character of the font. All of
 // it, the check and the editing keys come from Rust
 // (src/editor/code_editor_controller.rs).
-import { Places } from "../api/layout.slint";
-import { InkButton, InkButtonKind, InkDialog, InkDialogFooter, InkDialogPlacement, InkIconButton, InkIcons, InkPopupSurface, InkSearchField, InkTextField } from "../ink/ink.slint";
+import { InkButton, InkButtonKind, InkIconButton, InkIcons, InkMenuFrame, InkMenuItem, InkMenuSeparator, InkPanelHead, InkPanelSurface, InkPopupSurface, InkSearchField, InkTextField } from "../ink/ink.slint";
 
-import { CodeAction, CodeCheck, CodeCommandDoc, CodeCompletion, CodeEdit, CodeEditorState, CodeEditorUse, CodeFont, CodeHighlight, CodeRange, CodeSignature, CodeStructure, CodeTemplate, CodeTestVariable } from "../api/code_editor.slint";
+import { CodeAction, CodeCheck, CodeCompletion, CodeHover, CodeEdit, CodeEditorState, CodeEditorUse, CodeFont, CodeHighlight, CodeRange, CodeSignature, CodeStructure, CodeTemplate, CodeTestVariable } from "../api/code_editor.slint";
 
 import { PipelinesPanelState } from "../api/pipelines.slint";
 import { PreviewRunState } from "../api/pipeline_running.slint";
 import { ListView } from "std-widgets.slint";
-import { LineEdit } from "../ink/std_compat.slint";
 import { Ink } from "../ink/palette.slint";
 // Embedded so the editor is monospace on every system - the highlight layers
 // only line up with the text when every character has the same width.
@@ -36,11 +37,22 @@ component HighlightLayer inherits Text {
     vertical-alignment: top;
 }
 
-export component CodeEditorPanel inherits InkDialog {
-    // Next to the steps panel, or to its rail (R43).
-    anchor-x: CodeEditorState.sheet-x;
-    // Docked on the right; the image stays usable.
-    placement: InkDialogPlacement.sheet;
+export component CodeEditorPanel inherits InkPanelSurface {
+    // On its tab: the code takes the keys again; away, it gives them up.
+    in property <bool> shown: true;
+    clip: true;
+    init => {
+        CodeEditorState.text = CodeEditorState.source;
+        CodeEditorState.text-ok = root.check-ok;
+    }
+    changed shown => {
+        if self.shown {
+            editor.focus();
+        } else {
+            root.hide-hover();
+            editor.clear-focus();
+        }
+    }
     // Syntax colors, readable on both themes.
     property <color> c-keyword: Ink.dark ? #C586C0 : #AF00DB;
     property <color> c-function: Ink.dark ? #DCDCAA : #795E26;
@@ -63,19 +75,8 @@ export component CodeEditorPanel inherits InkDialog {
     property <CodeHighlight> hl: CodeEditorState.highlight(editor.text);
     property <CodeCheck> diag: CodeEditorState.check(editor.text, CodeEditorState.use);
     property <CodeStructure> shape: CodeEditorState.structure(editor.text, editor.cursor-position-byte-offset);
-    property <[CodeCommandDoc]> commands: CodeEditorState.filter-commands(search.text);
-    property <string> selected-key;
-    // R36: the command table beside the code (a wide sheet), or a rail
-    // whose list slides over the code (a click, Ctrl+Shift+C).
-    property <bool> table-inline: CodeEditorState.sheet-width >= CodeEditorState.table-inline-from;
-    property <bool> table-open;
-    property <bool> table-shown: root.table-inline || root.table-open;
-    // Peek: Alt held alone, or the Peek button held - the sheet fades so
-    // the image behind it shows.
-    property <bool> peek-armed;
-    property <bool> peek-held;
-    property <bool> peeking: root.peek-held || peek-button.pressed;
-    property <string> selected-doc;
+    // F1: the name's documentation in a card at the cursor.
+    property <string> doc-card;
     // A problem mark under the mouse: its message replaces the status.
     property <string> hovered-problem;
 
@@ -182,11 +183,6 @@ export component CodeEditorPanel inherits InkDialog {
         { keys: "Ctrl+K", does: "This list" },
     ];
 
-    function insert-command(key: string) {
-        root.set-edit(CodeEditorState.insert-command(editor.text, editor.cursor-position-byte-offset, key));
-        editor.focus();
-    }
-
     // Sets the text and selection of an edit made in Rust and records it
     // as one undo step.
     function set-edit(edit: CodeEdit) {
@@ -261,14 +257,13 @@ export component CodeEditorPanel inherits InkDialog {
         }
     }
 
-    // F1: the name's documentation in the reference panel.
+    // F1: the name's documentation in a card at the cursor.
     function show-doc() {
         let d = CodeEditorState.doc-at(editor.text, root.cursor);
         if (d.key == "") {
             root.note = "No documentation for the text at the cursor";
         } else {
-            root.selected-key = d.key;
-            root.selected-doc = d.doc;
+            root.doc-card = d.doc;
         }
     }
 
@@ -298,10 +293,14 @@ export component CodeEditorPanel inherits InkDialog {
     }
 
     changed draft-text => {
+        CodeEditorState.dirty = editor.text != CodeEditorState.source;
+        CodeEditorState.text = editor.text;
+        CodeEditorState.text-ok = root.check-ok;
         root.send-draft(false);
     }
     // A finished preview's pill comes back to say it is outdated.
     changed check-ok => {
+        CodeEditorState.text-ok = root.check-ok;
         if (root.export) {
             return;
         }
@@ -313,11 +312,10 @@ export component CodeEditorPanel inherits InkDialog {
 
     changed cursor => {
         root.note = "";
-        // The next move in the code folds the steps again (R43) and closes
-        // the function list over the code.
-        CodeEditorState.steps-out = false;
-        root.table-open = false;
+        CodeEditorState.notice = "";
+        root.doc-card = "";
         root.keys-open = false;
+        root.hide-hover();
         if (root.items.length > 0 && (root.cursor < root.items-from || root.cursor > root.items-to)) {
             root.close-items();
         }
@@ -425,35 +423,56 @@ export component CodeEditorPanel inherits InkDialog {
         editor.focus();
     }
 
-    title: CodeEditorState.title;
-    subtitle: CodeEditorState.use == CodeEditorUse.pipeline-script ? CodeEditorState.scope-note : "";
-    card-width: CodeEditorState.sheet-width;
-    card-opacity: root.peeking ? 0.12 : 1;
-    // Its right edge: wider or narrower, remembered (R36).
-    width-grip: true;
-    width-dragged(d) => {
-        CodeEditorState.width-px = Math.round(Math.max(480, Math.min(1400, CodeEditorState.sheet-width / 1px + d / 1px)));
+    // The hover card (canvas C): after the mouse rests on a word; it stays
+    // while the mouse is on the word or the card.
+    property <CodeHover> hov;
+    property <bool> hover-shown;
+    property <bool> on-card;
+    function hide-hover() {
+        root.hover-shown = false;
+        hover-wait.running = false;
     }
-    width-drag-ended => {
-        CodeEditorState.width-changed(CodeEditorState.width-px);
-    }
-    card-height: 800px;
-    // Deliberately no cancel on a click outside or Esc: neither may throw
-    // away an edited script. ✕ is Cancel.
-    close-on-escape: false;
-    close => {
-        CodeEditorState.cancel();
-    }
-
-    // Alt held alone starts a Peek after a moment (Alt+↑ moves lines).
-    Timer {
-        interval: 300ms;
-        running: root.peek-armed;
+    // The word under the mouse (0-based line, character column).
+    property <int> mouse-line: Math.floor((hover-ta.mouse-y - flick.content-y - root.pad) / root.lh);
+    property <int> mouse-col: Math.floor((hover-ta.mouse-x - flick.content-x - root.pad) / root.cw);
+    property <bool> on-word: root.hover-shown && hover-ta.has-hover && root.mouse-line == root.hov.line && root.mouse-col >= root.hov.col-start && root.mouse-col < root.hov.col-end;
+    hover-wait := Timer {
+        interval: 400ms;
+        running: false;
         triggered => {
-            root.peek-armed = false;
-            root.peek-held = true;
+            self.running = false;
+            if !hover-ta.has-hover || root.items.length > 0 || editor.anchor-position-byte-offset != editor.cursor-position-byte-offset || root.mouse-col < 0 {
+                return;
+            }
+            let h = CodeEditorState.hover(editor.text, root.mouse-line, root.mouse-col);
+            root.hov = h;
+            root.hover-shown = h.kind > 0;
         }
     }
+    // Leaving the word: a moment to reach the card.
+    Timer {
+        interval: 250ms;
+        running: root.hover-shown && !root.on-word && !root.on-card;
+        triggered => {
+            root.hide-hover();
+        }
+    }
+    function mouse-moved() {
+        if root.hover-shown && (root.on-word || root.on-card) {
+            return;
+        }
+        // `restart()` alone doesn't start a stopped timer.
+        hover-wait.running = true;
+        hover-wait.restart();
+    }
+    function pick-choice(c: string) {
+        root.set-edit(CodeEditorState.put-text(editor.text, root.hov.value-start, root.hov.value-end, c));
+        root.hide-hover();
+        editor.focus();
+    }
+
+    // Clicks on the panel don't reach the image below.
+    TouchArea { }
 
     metric := Text {
         visible: false;
@@ -462,69 +481,33 @@ export component CodeEditorPanel inherits InkDialog {
         font-size: root.code-font-size;
     }
 
-    // -- Toolbar --
-    HorizontalLayout {
-        spacing: 8px;
-        Text {
-            text: CodeEditorState.notice != "" ? CodeEditorState.notice : "Python · Ctrl+Space complete · F1 help · Ctrl+. fix · F8 next problem · Ctrl+K all keys";
-            font-size: Ink.fs-secondary;
-            color: CodeEditorState.notice != "" ? Ink.text-dim : Ink.text-mute;
-            vertical-alignment: center;
-            horizontal-stretch: 1;
-            overflow: elide;
-        }
+    property <length> menu-x;
+    property <length> menu-y;
 
-        InkButton {
-            text: "Templates";
-            tip: "Start from a template - replaces the script (Ctrl+Z brings it back)";
-            clicked => {
-                root.templates-open = !root.templates-open;
-            }
+    VerticalLayout {
+    // -- Head: the script's name, how it runs (R51), ⋯ and ✕ (= Cancel) --
+    InkPanelHead {
+        title: CodeEditorState.title;
+        subtitle: CodeEditorState.use == CodeEditorUse.pipeline-script ? CodeEditorState.scope-note : "";
+        has-more: true;
+        more(x, y) => {
+            // x is the button's place in the head's own row: the menu goes
+            // under ⋯ at the panel's right edge instead.
+            root.menu-x = max(0px, root.width - 236px - 6px);
+            root.menu-y = y;
+            menu.show();
         }
-
-        InkButton {
-            text: "Save as .py";
-            tip: "Writes the script to a Python file, with a block that runs it in Python";
-            clicked => {
-                // The title is the setting's label ("Source"); a Script step's file is
-                // `script.py`.
-                CodeEditorState.save-as(editor.text, "script");
-            }
-        }
-
-        InkButton {
-            text: "Find";
-            icon: InkIcons.search;
-            keys: ["Ctrl", "F"];
-            clicked => {
-                root.open-find(false);
-            }
-        }
-
-        InkButton {
-            text: "Format";
-            keys: ["Ctrl", "Shift", "F"];
-            clicked => {
-                root.format-script();
-            }
-        }
-
-        InkIconButton {
-            icon: root.table-inline ? InkIcons.collapse : InkIcons.expand;
-            label: root.table-inline ? "Compact - the functions in a rail" : "Wide - the functions beside the code";
-            clicked => {
-                CodeEditorState.width-px = root.table-inline ? 0 : 900;
-                CodeEditorState.width-changed(CodeEditorState.width-px);
-                root.table-open = false;
-            }
-        }
-
-        peek-button := InkIconButton {
-            icon: InkIcons.visible;
-            label: "Peek at the image - hold (or hold Alt)";
+        close => {
+            CodeEditorState.cancel();
         }
     }
 
+    VerticalLayout {
+    padding: 8px;
+    padding-top: 6px;
+    // No spacing: hidden parts (find bar, variables, test run) would still
+    // add it. Each gap is its own spacer, there only with its part.
+    spacing: 0px;
     // -- Find bar --
     Rectangle {
         height: !root.find-open ? 0px : root.replace-open ? 2 * Ink.control-h + 6px : Ink.control-h;
@@ -658,6 +641,10 @@ export component CodeEditorPanel inherits InkDialog {
             }
             }
         }
+    }
+
+    Rectangle {
+        height: root.find-open ? 6px : 0px;
     }
 
     HorizontalLayout {
@@ -801,7 +788,13 @@ export component CodeEditorPanel inherits InkDialog {
                     }
                 }
 
+                // Not a click target itself: the mouse over the code (its
+                // children take the clicks).
+                hover-ta := TouchArea {
+                mouse-cursor: text;
                 flick := Flickable {
+                    width: 100%;
+                    height: 100%;
                     // A mouse drag selects text, it doesn't move the code
                     // (wheel and touch still scroll).
                     mouse-drag-pan-enabled: false;
@@ -917,14 +910,6 @@ export component CodeEditorPanel inherits InkDialog {
                             root.complete(false);
                         }
 
-                        key-released(e) => {
-                            if (e.text == Key.Alt) {
-                                root.peek-armed = false;
-                                root.peek-held = false;
-                            }
-                            reject
-                        }
-
                         key-pressed(e) => {
                             // Run to cursor (R47): paused, the run steps on
                             // to the line; else a preview that pauses there.
@@ -956,26 +941,9 @@ export component CodeEditorPanel inherits InkDialog {
                                     return accept;
                                 }
                             }
-                            // Alt alone: Peek; any other key ends it.
-                            if (e.text == Key.Alt) {
-                                root.peek-armed = !root.peek-held;
-                                return accept;
-                            }
-                            root.peek-armed = false;
-                            root.peek-held = false;
-                            if (e.text == Key.Escape && root.table-open) {
-                                root.table-open = false;
-                                return accept;
-                            }
-                            if (e.modifiers.control && !e.modifiers.alt && (e.text == "b" || e.text == "B") && !e.modifiers.shift) {
-                                CodeEditorState.steps-out = !CodeEditorState.steps-out;
-                                return accept;
-                            }
-                            if (e.modifiers.control && e.modifiers.shift && !e.modifiers.alt && (e.text == "c" || e.text == "C") && !root.table-inline) {
-                                root.table-open = !root.table-open;
-                                if (root.table-open) {
-                                    search.focus();
-                                }
+                            root.hide-hover();
+                            if (e.text == Key.Escape && root.doc-card != "") {
+                                root.doc-card = "";
                                 return accept;
                             }
                             // The open list takes the arrows, Enter, Tab and Esc.
@@ -1208,6 +1176,252 @@ export component CodeEditorPanel inherits InkDialog {
                         font-size: root.code-font-size;
                         color: Ink.text-faint;
                         wrap: no-wrap;
+                    }
+                }
+
+                // Hovering a word (C): its card after a moment.
+                changed mouse-x => {
+                    root.mouse-moved();
+                }
+                changed mouse-y => {
+                    root.mouse-moved();
+                }
+                changed has-hover => {
+                    if !self.has-hover {
+                        hover-wait.running = false;
+                    }
+                }
+                }
+            }
+
+            // -- Scrollbars (D): thin over the code, wider under the mouse;
+            // the vertical one marks problems, matches, the cursor's and the
+            // paused line. A click jumps there, the thumb drags. --
+            property <length> v-room: flick.content-height - flick.height;
+            property <length> h-room: flick.content-width - flick.width;
+            if self.v-room > 0.5px: vbar := Rectangle {
+                property <bool> wide: vbar-ta.has-hover || vbar-ta.pressed;
+                property <length> room: parent.v-room;
+                property <length> thumb-h: max(24px, self.height * flick.height / flick.content-height);
+                property <length> thumb-y: (self.height - self.thumb-h) * (-flick.content-y) / self.room;
+                property <length> grab;
+                property <bool> on-thumb;
+                x: parent.width - self.width - 1px;
+                y: 1px;
+                width: self.wide ? 12px : 8px;
+                height: parent.height - 2px - (parent.h-room > 0.5px ? 8px : 0px);
+                background: self.wide ? Ink.text.with-alpha(0.05) : transparent;
+                animate width { duration: 120ms; }
+                for p in root.diag.problems: Rectangle {
+                    x: 0px;
+                    y: min(vbar.height - 3px, vbar.height * (root.pad + p.line * root.lh) / flick.content-height);
+                    width: vbar.width;
+                    height: 3px;
+                    background: p.unsupported ? Ink.warn : Ink.err;
+                }
+                for m in root.matches: Rectangle {
+                    x: vbar.width / 2;
+                    y: min(vbar.height - 2px, vbar.height * (root.pad + m.line * root.lh) / flick.content-height);
+                    width: vbar.width / 2;
+                    height: 2px;
+                    background: #E2B93B;
+                }
+                if CodeEditorState.paused: Rectangle {
+                    y: min(vbar.height - 3px, vbar.height * (root.pad + (CodeEditorState.paused-line - 1) * root.lh) / flick.content-height);
+                    height: 3px;
+                    background: Ink.warn;
+                }
+                Rectangle {
+                    y: min(vbar.height - 2px, vbar.height * (root.pad + root.shape.cursor-line * root.lh) / flick.content-height);
+                    height: 2px;
+                    background: Ink.focus;
+                }
+                Rectangle {
+                    x: 2px;
+                    y: vbar.thumb-y;
+                    width: vbar.width - 4px;
+                    height: vbar.thumb-h;
+                    border-radius: self.width / 2;
+                    background: Ink.text.with-alpha(vbar-ta.pressed ? 0.4 : vbar.wide ? 0.28 : 0.16);
+                }
+                vbar-ta := TouchArea {
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.down {
+                            vbar.on-thumb = self.mouse-y >= vbar.thumb-y && self.mouse-y <= vbar.thumb-y + vbar.thumb-h;
+                            if !vbar.on-thumb {
+                                // Jump: the clicked place in the middle.
+                                flick.content-y = -clamp(self.mouse-y / vbar.height * flick.content-height - flick.height / 2, 0px, vbar.room);
+                            }
+                            vbar.grab = self.mouse-y - vbar.thumb-y;
+                            vbar.on-thumb = true;
+                        }
+                    }
+                    moved => {
+                        if self.pressed && vbar.on-thumb && vbar.height > vbar.thumb-h {
+                            flick.content-y = -clamp((self.mouse-y - vbar.grab) / (vbar.height - vbar.thumb-h) * vbar.room, 0px, vbar.room);
+                        }
+                    }
+                    scroll-event(e) => {
+                        flick.content-y = -clamp(-flick.content-y - e.delta-y, 0px, vbar.room);
+                        accept
+                    }
+                }
+            }
+            if self.h-room > 0.5px: hbar := Rectangle {
+                property <bool> wide: hbar-ta.has-hover || hbar-ta.pressed;
+                property <length> room: parent.h-room;
+                property <length> thumb-w: max(24px, self.width * flick.width / flick.content-width);
+                property <length> thumb-x: (self.width - self.thumb-w) * (-flick.content-x) / self.room;
+                property <length> grab;
+                property <bool> on-thumb;
+                x: 1px + root.gutter-width;
+                y: parent.height - self.height - 1px;
+                width: parent.width - 2px - root.gutter-width - (parent.v-room > 0.5px ? 8px : 0px);
+                height: self.wide ? 12px : 8px;
+                background: self.wide ? Ink.text.with-alpha(0.05) : transparent;
+                animate height { duration: 120ms; }
+                Rectangle {
+                    x: hbar.thumb-x;
+                    y: 2px;
+                    width: hbar.thumb-w;
+                    height: hbar.height - 4px;
+                    border-radius: self.height / 2;
+                    background: Ink.text.with-alpha(hbar-ta.pressed ? 0.4 : hbar.wide ? 0.28 : 0.16);
+                }
+                hbar-ta := TouchArea {
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.down {
+                            hbar.on-thumb = self.mouse-x >= hbar.thumb-x && self.mouse-x <= hbar.thumb-x + hbar.thumb-w;
+                            if !hbar.on-thumb {
+                                flick.content-x = -clamp(self.mouse-x / hbar.width * flick.content-width - flick.width / 2, 0px, hbar.room);
+                            }
+                            hbar.grab = self.mouse-x - hbar.thumb-x;
+                            hbar.on-thumb = true;
+                        }
+                    }
+                    moved => {
+                        if self.pressed && hbar.on-thumb && hbar.width > hbar.thumb-w {
+                            flick.content-x = -clamp((self.mouse-x - hbar.grab) / (hbar.width - hbar.thumb-w) * hbar.room, 0px, hbar.room);
+                        }
+                    }
+                }
+            }
+
+            // -- Hover card (C): a function's signature and summary, or a
+            // setting's meaning and choices (a click sets one). --
+            if root.hover-shown: InkPopupSurface {
+                property <length> word-x: 1px + root.gutter-width + flick.content-x + root.pad + root.hov.col-start * root.cw;
+                property <length> below: flick.content-y + root.pad + (root.hov.line + 1) * root.lh + 2px;
+                compact: true;
+                width: min(parent.width - 8px, 440px);
+                height: min(parent.height - 8px, card-layout.preferred-height);
+                x: clamp(self.word-x - 8px, 4px, max(4px, parent.width - self.width - 4px));
+                y: self.below + self.height <= parent.height ? self.below : max(4px, self.below - root.lh - 4px - self.height);
+                clip: true;
+                card-ta := TouchArea {
+                    changed has-hover => {
+                        root.on-card = self.has-hover;
+                    }
+                    card-layout := VerticalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        padding-top: 8px;
+                        padding-bottom: 8px;
+                        spacing: 4px;
+                        Text {
+                            text: root.hov.head;
+                            font-family: CodeFont.family;
+                            font-size: Ink.fs-secondary;
+                            color: Ink.text;
+                            wrap: word-wrap;
+                        }
+
+                        if root.hov.title != "": Text {
+                            text: root.hov.title;
+                            font-size: Ink.fs-caption;
+                            color: Ink.text-mute;
+                            overflow: elide;
+                        }
+
+                        if root.hov.doc != "": Text {
+                            text: root.hov.doc;
+                            font-size: Ink.fs-secondary;
+                            color: Ink.text-dim;
+                            wrap: word-wrap;
+                        }
+
+                        for c[i] in root.hov.choices: Rectangle {
+                            height: 22px;
+                            border-radius: 4px;
+                            background: i == root.hov.current ? Ink.focus.with-alpha(0.2) : choice-ta.has-hover && root.hov.value-start >= 0 ? Ink.hover : transparent;
+                            HorizontalLayout {
+                                padding-left: 6px;
+                                padding-right: 6px;
+                                spacing: 8px;
+                                Text {
+                                    text: c;
+                                    font-family: CodeFont.family;
+                                    font-size: Ink.fs-secondary;
+                                    color: i == root.hov.current ? Ink.text : Ink.text-dim;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                }
+
+                                if i == root.hov.current: Text {
+                                    text: "set";
+                                    font-size: Ink.fs-caption;
+                                    color: Ink.focus;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            choice-ta := TouchArea {
+                                enabled: root.hov.value-start >= 0 && i != root.hov.current;
+                                mouse-cursor: self.enabled ? pointer : default;
+                                clicked => {
+                                    root.pick-choice(c);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // F1: the documentation of the name at the cursor.
+            if root.doc-card != "": InkPopupSurface {
+                property <length> below: flick.content-y + editor.y + root.caret-y + root.lh + 4px;
+                compact: true;
+                width: min(parent.width - 8px, 440px);
+                height: min(parent.height - 8px, doc-layout.preferred-height);
+                x: clamp(1px + root.gutter-width + flick.content-x + editor.x + root.caret-x - 16px, 4px, max(4px, parent.width - self.width - 4px));
+                y: self.below + self.height <= parent.height ? self.below : max(4px, self.below - root.lh - 8px - self.height);
+                clip: true;
+                doc-layout := HorizontalLayout {
+                    padding: 10px;
+                    padding-right: 4px;
+                    spacing: 4px;
+                    alignment: stretch;
+                    Text {
+                        text: root.doc-card;
+                        font-size: Ink.fs-secondary;
+                        color: Ink.text-dim;
+                        wrap: word-wrap;
+                        horizontal-stretch: 1;
+                    }
+
+                    VerticalLayout {
+                        alignment: start;
+                        InkIconButton {
+                            icon: InkIcons.close;
+                            label: "Close";
+                            keys: ["Esc"];
+                            size: 22px;
+                            clicked => {
+                                root.doc-card = "";
+                                editor.focus();
+                            }
+                        }
                     }
                 }
             }
@@ -1458,184 +1672,82 @@ export component CodeEditorPanel inherits InkDialog {
             }
         }
 
-        // -- Command reference: beside the code, or a rail whose list
-        // slides over the code (R36) --
-        Rectangle {
-            width: root.table-inline ? 280px : 28px;
-
-            Rectangle {
-                visible: !root.table-inline;
-                border-radius: 6px;
-                border-width: 1px;
-                border-color: Ink.border;
-                background: rail-ta.has-hover || root.table-open ? Ink.raised : transparent;
-                rail-text := Text {
-                    x: (parent.width - self.width) / 2;
-                    y: 12px + self.width / 2 - self.height / 2;
-                    text: "Functions";
-                    font-size: Ink.fs-caption;
-                    color: root.table-open ? Ink.text : Ink.text-dim;
-                    transform-rotation: -90deg;
-                }
-
-                rail-ta := TouchArea {
-                    mouse-cursor: pointer;
-                    accessible-role: button;
-                    accessible-label: "Functions (Ctrl+Shift+C)";
-                    clicked => {
-                        root.table-open = !root.table-open;
-                        if (root.table-open) {
-                            search.focus();
-                        } else {
-                            editor.focus();
-                        }
-                    }
-                }
-            }
-
-            InkPopupSurface {
-                visible: root.table-shown;
-                x: root.table-inline ? 0px : -self.width - 6px;
-                width: root.table-inline ? parent.width : 300px;
-                background: root.table-inline ? transparent : Ink.panel-blur ? Ink.glass : Ink.panel;
-                backdrop-blur: root.table-inline ? 0px : Ink.backdrop;
-                border-width: root.table-inline ? 0px : 1px;
-                drop-shadow-blur: root.table-inline ? 0px : 20px;
-
-                // Clicks on its free parts stay on it.
-                TouchArea { }
-
-        // Esc in its search closes it (over the code).
-        FocusScope {
-            width: 100%;
-            height: 100%;
-            key-pressed(e) => {
-                if (e.text == Key.Escape && root.table-open) {
-                    root.table-open = false;
-                    editor.focus();
-                    return accept;
-                }
-                reject
-            }
-        VerticalLayout {
-            padding: root.table-inline ? 0px : 8px;
-            spacing: 6px;
-
-            search := LineEdit {
-                placeholder-text: "Search functions";
-                font-size: Ink.fs-secondary;
-            }
-
-            Rectangle {
-                vertical-stretch: 1;
-                border-radius: 6px;
-                border-width: 1px;
-                border-color: Ink.border;
-                clip: true;
-
-                ListView {
-                    for cmd in root.commands: Rectangle {
-                        height: cmd.header ? 26px : 38px;
-                        background: cmd.header ? transparent : cmd.key == root.selected-key ? Ink.focus.with-alpha(0.18) : (cmd-ta.has-hover ? Ink.raised : transparent);
-                        // A section's title.
-                        if cmd.header: Text {
-                            x: 8px;
-                            y: parent.height - self.height - 4px;
-                            text: cmd.name;
-                            font-size: Ink.fs-caption;
-                            font-weight: 600;
-                            color: Ink.text-mute;
-                        }
-                        if !cmd.header: VerticalLayout {
-                            padding-left: 8px;
-                            padding-right: 8px;
-                            alignment: center;
-                            Text {
-                                text: cmd.name;
-                                font-size: Ink.fs-secondary;
-                                color: Ink.text;
-                                overflow: elide;
-                            }
-
-                            Text {
-                                text: cmd.tag == "" ? cmd.call : "\{cmd.call} · \{cmd.tag}";
-                                font-size: Ink.fs-caption;
-                                font-family: CodeFont.family;
-                                color: Ink.text-mute;
-                                overflow: elide;
-                            }
-                        }
-
-                        cmd-ta := TouchArea {
-                            enabled: !cmd.header;
-                            clicked => {
-                                root.selected-key = cmd.key;
-                                root.selected-doc = cmd.doc;
-                            }
-                            double-clicked => {
-                                root.insert-command(cmd.key);
-                            }
-                        }
-                    }
-                }
-            }
-
-            Rectangle {
-                height: 180px;
-                border-radius: 6px;
-                background: Ink.raised;
-                clip: true;
-                Flickable {
-                    content-height: max(self.height, doc-text.preferred-height + 16px);
-                    doc-text := Text {
-                        x: 8px;
-                        y: 8px;
-                        width: parent.width - 16px;
-                        text: root.selected-key == "" ? "Select a function to see what it does and its parameters. Double-click or Insert adds it at the cursor." : root.selected-doc;
-                        font-size: Ink.fs-caption;
-                        color: Ink.text-dim;
-                        wrap: word-wrap;
-                        vertical-alignment: top;
-                    }
-                }
-            }
-
-            InkButton {
-                text: "Insert at cursor";
-                enabled: root.selected-key != "";
-                disabled-reason: "Pick an entry first";
-                clicked => {
-                    root.insert-command(root.selected-key);
-                }
-            }
-        }
-        }
-            }
-        }
     }
 
     // -- Check: the first problem (or the one under the mouse); a click
     // goes there. --
     // -- Variables where the run paused (R49); an image one compares --
     Rectangle {
+        height: CodeEditorState.paused ? 6px : 0px;
+    }
+
+    Rectangle {
         visible: CodeEditorState.paused;
-        height: CodeEditorState.paused ? 150px : 0px;
+        height: CodeEditorState.paused ? 156px : 0px;
         border-radius: 6px;
         border-width: 1px;
         border-color: Ink.border;
         clip: true;
         VerticalLayout {
+            // Its head: where it paused, the debugger's buttons (B3).
             Rectangle {
-                height: 24px;
+                height: 30px;
                 background: Ink.raised;
-                Text {
-                    x: 8px;
-                    text: "Variables · paused before line \{CodeEditorState.paused-line}\{CodeEditorState.paused-where}";
-                    font-size: Ink.fs-caption;
-                    font-weight: 600;
-                    color: Ink.text-dim;
-                    vertical-alignment: center;
-                    height: parent.height;
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 4px;
+                    spacing: 4px;
+                    Text {
+                        text: "Variables · paused before line \{CodeEditorState.paused-line}\{CodeEditorState.paused-where}";
+                        font-size: Ink.fs-caption;
+                        font-weight: 600;
+                        color: Ink.text-dim;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        InkButton {
+                            text: "Continue";
+                            small: true;
+                            keys: ["F5"];
+                            clicked => {
+                                CodeEditorState.debug(0);
+                            }
+                        }
+                    }
+
+                    InkIconButton {
+                        icon: InkIcons.caret-right;
+                        label: "Step over";
+                        keys: ["F10"];
+                        size: 26px;
+                        clicked => {
+                            CodeEditorState.debug(1);
+                        }
+                    }
+
+                    InkIconButton {
+                        icon: InkIcons.caret-down;
+                        label: "Step into";
+                        keys: ["F11"];
+                        size: 26px;
+                        clicked => {
+                            CodeEditorState.debug(2);
+                        }
+                    }
+
+                    InkIconButton {
+                        icon: InkIcons.close;
+                        label: "Stop the run";
+                        keys: ["Shift", "F5"];
+                        size: 26px;
+                        clicked => {
+                            CodeEditorState.debug(3);
+                        }
+                    }
                 }
             }
 
@@ -1690,6 +1802,10 @@ export component CodeEditorPanel inherits InkDialog {
     }
 
     // -- An export script's test run: what it printed, wrote and kept --
+    Rectangle {
+        height: root.export && CodeEditorState.test-state >= 2 ? 6px : 0px;
+    }
+
     Rectangle {
         visible: root.export && CodeEditorState.test-state >= 2;
         height: self.visible ? 170px : 0px;
@@ -1845,8 +1961,14 @@ export component CodeEditorPanel inherits InkDialog {
         }
     }
 
+    // -- Status row (B3): the check or the run, where the cursor is, the
+    // run's buttons, Cancel and Apply. --
+    Rectangle {
+        height: 6px;
+    }
+
     status := Rectangle {
-        height: 20px;
+        height: Ink.button-h;
         HorizontalLayout {
             spacing: 6px;
             // Drawn: ✕ is not in the UI font (see ink/glyph.slint).
@@ -1874,13 +1996,30 @@ export component CodeEditorPanel inherits InkDialog {
 
             Text {
                 text: root.hovered-problem != "" ? root.hovered-problem : root.note != "" ? root.note
+                    : CodeEditorState.notice != "" ? CodeEditorState.notice
                     : CodeEditorState.paused ? "Paused before line \{CodeEditorState.paused-line}\{CodeEditorState.paused-where}"
                     : root.diag.ok ? root.run-status : root.diag.status + " · not run";
                 font-size: Ink.fs-secondary;
-                color: root.note != "" && root.hovered-problem == "" ? Ink.text-dim : root.diag.ok && !root.run-failed ? Ink.text-dim : Ink.err;
+                color: (root.note != "" || CodeEditorState.notice != "") && root.hovered-problem == "" ? Ink.text-dim : root.diag.ok && !root.run-failed ? Ink.text-dim : Ink.err;
                 vertical-alignment: center;
                 horizontal-stretch: 1;
                 overflow: elide;
+                // A problem: a click goes there.
+                TouchArea {
+                    enabled: !root.diag.ok;
+                    mouse-cursor: root.diag.ok ? default : pointer;
+                    clicked => {
+                        root.select-range(root.diag.problems[0].start, root.diag.problems[0].end);
+                    }
+                }
+            }
+
+            Text {
+                text: "Ln \{root.shape.cursor-line + 1}, Col \{root.shape.cursor-col + 1}";
+                font-size: Ink.fs-caption;
+                font-family: CodeFont.family;
+                color: Ink.text-mute;
+                vertical-alignment: center;
             }
 
             if root.fixable: Text {
@@ -1888,42 +2027,6 @@ export component CodeEditorPanel inherits InkDialog {
                 font-size: Ink.fs-secondary;
                 color: Ink.text-mute;
                 vertical-alignment: center;
-            }
-
-            if CodeEditorState.paused: InkButton {
-                text: "Continue";
-                small: true;
-                keys: ["F5"];
-                clicked => {
-                    CodeEditorState.debug(0);
-                }
-            }
-
-            if CodeEditorState.paused: InkButton {
-                text: "Step over";
-                small: true;
-                keys: ["F10"];
-                clicked => {
-                    CodeEditorState.debug(1);
-                }
-            }
-
-            if CodeEditorState.paused: InkButton {
-                text: "Step into";
-                small: true;
-                keys: ["F11"];
-                clicked => {
-                    CodeEditorState.debug(2);
-                }
-            }
-
-            if CodeEditorState.paused: InkButton {
-                text: "Stop";
-                small: true;
-                keys: ["Shift", "F5"];
-                clicked => {
-                    CodeEditorState.debug(3);
-                }
             }
 
             if root.diag.ok && root.run-busy && !CodeEditorState.paused: InkButton {
@@ -1944,16 +2047,6 @@ export component CodeEditorPanel inherits InkDialog {
                 }
             }
 
-            if root.diag.ok && !root.export && !PipelinesPanelState.auto-preview-enabled && !root.run-busy: InkButton {
-                text: "Turn on auto preview";
-                small: true;
-                clicked => {
-                    PipelinesPanelState.auto-preview-enabled = true;
-                    PipelinesPanelState.auto-preview(true);
-                    editor.focus();
-                }
-            }
-
             if root.diag.ok && !root.run-busy: InkButton {
                 text: root.export ? "Test run" : "Preview";
                 small: true;
@@ -1964,31 +2057,107 @@ export component CodeEditorPanel inherits InkDialog {
                     editor.focus();
                 }
             }
+
+            Rectangle {
+                width: 1px;
+                background: Ink.border-soft;
+            }
+
+            InkButton {
+                text: "Cancel";
+                small: true;
+                tip: "Closes the editor - the script stays as it was";
+                clicked => {
+                    CodeEditorState.cancel();
+                }
+            }
+
+            InkButton {
+                kind: InkButtonKind.primary;
+                text: "Apply";
+                small: true;
+                clicked => {
+                    CodeEditorState.apply(editor.text);
+                }
+            }
         }
 
-        TouchArea {
-            enabled: !root.diag.ok;
-            mouse-cursor: root.diag.ok ? default : pointer;
-            clicked => {
-                root.select-range(root.diag.problems[0].start, root.diag.problems[0].end);
+    }
+    }
+    }
+
+    // Its right edge: wider or narrower, remembered (480 - 1400 px).
+    TouchArea {
+        x: parent.width - self.width;
+        width: 6px;
+        mouse-cursor: MouseCursor.ew-resize;
+        property <length> start-x;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                self.start-x = self.mouse-x;
+            }
+            if e.kind == PointerEventKind.up {
+                CodeEditorState.width-changed(CodeEditorState.width-px);
+            }
+        }
+        moved => {
+            if self.pressed {
+                CodeEditorState.width-px = Math.round(Math.max(480, Math.min(1400, CodeEditorState.sheet-width / 1px + (self.mouse-x - self.start-x) / 1px)));
             }
         }
     }
 
-    // -- Footer --
-    InkDialogFooter {
-        InkButton {
-            text: "Cancel";
-            clicked => {
-                CodeEditorState.cancel();
+    // ⋯ in the head. Floats: blurred like every menu (InkMenuFrame).
+    menu := PopupWindow {
+        x: root.menu-x;
+        y: root.menu-y;
+        InkMenuFrame {
+            menu-width: 236px;
+            open-y: root.absolute-position.y + root.menu-y;
+            InkMenuItem {
+                text: "Templates…";
+                clicked => {
+                    root.templates-open = true;
+                }
             }
-        }
-
-        InkButton {
-            kind: InkButtonKind.primary;
-            text: "Apply";
-            clicked => {
-                CodeEditorState.apply(editor.text);
+            InkMenuItem {
+                text: "Format";
+                shortcut: "Ctrl+Shift+F";
+                clicked => {
+                    root.format-script();
+                }
+            }
+            InkMenuItem {
+                icon: InkIcons.search;
+                text: "Find";
+                shortcut: "Ctrl+F";
+                clicked => {
+                    root.open-find(false);
+                }
+            }
+            InkMenuItem {
+                text: "Save as .py…";
+                clicked => {
+                    // A Script step's file is `script.py`.
+                    CodeEditorState.save-as(editor.text, "script");
+                }
+            }
+            if !root.export: InkMenuItem {
+                text: "Auto preview";
+                checked: PipelinesPanelState.auto-preview-enabled;
+                clicked => {
+                    PipelinesPanelState.auto-preview-enabled = !PipelinesPanelState.auto-preview-enabled;
+                    PipelinesPanelState.auto-preview(PipelinesPanelState.auto-preview-enabled);
+                    editor.focus();
+                }
+            }
+            InkMenuSeparator { }
+            InkMenuItem {
+                text: "All keys";
+                shortcut: "Ctrl+K";
+                clicked => {
+                    root.keys-open = true;
+                }
             }
         }
     }

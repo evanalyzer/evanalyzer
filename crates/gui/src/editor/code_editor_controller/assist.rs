@@ -17,6 +17,7 @@ use super::check::Problem;
 use super::editing::string_closed;
 use super::lexer::{Token, TokenKind, tokenize};
 use evanalyzer_app::modules::{BUILTIN_DOCS, SCRIPT_IMAGE_MEMBERS, ScriptFunctionDoc};
+use evanalyzer_cfg::settings::parameter_def::ParamType;
 
 /// The module scripts import.
 const MODULE: &str = "evanalyzer";
@@ -383,6 +384,9 @@ struct Callable {
     params: Vec<Param>,
     /// Docs per parameter name.
     docs: Vec<(String, String)>,
+    /// The module function it calls (a command's settings); `None` for a
+    /// built-in or an image's member.
+    function: Option<ScriptFunctionDoc>,
 }
 
 /// Everything known about the script: imports, names, the module.
@@ -430,6 +434,7 @@ impl<'a> Scope<'a> {
                     (name.to_string(), doc.clone())
                 })
                 .collect(),
+            function: Some(f.clone()),
         }
     }
 
@@ -448,6 +453,7 @@ impl<'a> Scope<'a> {
                     label: format!("{obj}.{name}"),
                     params: parse_signature(sig),
                     docs: Vec::new(),
+                    function: None,
                 }),
             Some(_) => None,
             None => {
@@ -461,6 +467,7 @@ impl<'a> Scope<'a> {
                         label: name.to_string(),
                         params: parse_signature(d.signature),
                         docs: Vec::new(),
+                        function: None,
                     })
             }
         }
@@ -890,6 +897,182 @@ pub(super) fn doc_at(
     }
 }
 
+/// Parameters shown in a hover card's signature before `…`.
+const HOVER_PARAMS: usize = 5;
+
+/// What the hover card shows for the word under the mouse (canvas C).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(super) struct Hover {
+    /// The hovered token's bytes: the card stays while the mouse is on it.
+    pub start: usize,
+    pub end: usize,
+    /// A function: `eva.blur(img=None, *, kernel_size=3, …)`; a setting:
+    /// its parameter with the default, `op="erode"`.
+    pub head: String,
+    /// A command's name and category ("Blur · Preprocess"); "" else.
+    pub title: String,
+    pub doc: String,
+    /// A setting's choices as Python literals (`"white_top_hat"`, `True`).
+    pub choices: Vec<String>,
+    /// The choice the code sets.
+    pub current: Option<usize>,
+    /// The bytes of the setting's value in the code - a picked choice
+    /// replaces them.
+    pub value: Option<(usize, usize)>,
+}
+
+/// The hover card for the token at byte `offset`: a function's signature
+/// and summary, or a setting's meaning and choices (on its name or its
+/// value). `None` on anything else (blanks, comments, other names).
+pub(super) fn hover(src: &str, offset: usize, functions: &[ScriptFunctionDoc]) -> Option<Hover> {
+    let token = tokenize(src)
+        .into_iter()
+        .find(|t| t.start <= offset && offset < t.end)?;
+    if !matches!(
+        token.kind,
+        TokenKind::Ident | TokenKind::Function | TokenKind::String | TokenKind::Keyword
+    ) {
+        return None;
+    }
+    let code = Code::new(src);
+    let i = code.tokens.iter().position(|t| t.start == token.start)?;
+    // A setting: its name before `=`, or its value after `name=`.
+    let keyword = if code.is_name(i) && code.is_assign(i + 1) {
+        Some(i)
+    } else if i >= 2 && code.is_assign(i - 1) && code.is_name(i - 2) {
+        Some(i - 2)
+    } else {
+        None
+    };
+    let scope = Scope::new(src, functions);
+    // `name = value` outside a call is an assignment: the name itself.
+    let setting = keyword.and_then(|k| setting_hover(&scope, &code, k));
+    let mut out = match setting {
+        Some(h) => h,
+        None if code.is_name(i) => function_hover(&scope, &code, i)?,
+        None => return None,
+    };
+    out.start = token.start;
+    out.end = token.end;
+    Some(out)
+}
+
+/// The card of keyword argument `code.tokens[k]` (`op` in `op="erode"`).
+fn setting_hover(scope: &Scope, code: &Code, k: usize) -> Option<Hover> {
+    let (call, ..) = scope.call_at(code.tokens[k].start)?;
+    let name = code.text(k);
+    let param = call.params.iter().find(|p| p.name == name && !p.star)?;
+    let doc = call
+        .docs
+        .iter()
+        .find(|(n, _)| n == name)
+        .map_or(String::new(), |(_, d)| d.clone());
+    let def = call
+        .function
+        .as_ref()
+        .and_then(|f| f.command_key)
+        .and_then(|key| evanalyzer_app::modules::script_setting(key, name));
+    let choices: Vec<String> = match &def {
+        Some(d)
+            if matches!(
+                d.param_type,
+                ParamType::Dropdown | ParamType::PixelUnits | ParamType::SizeUnits
+            ) =>
+        {
+            d.script_choices()
+                .iter()
+                .map(|c| format!("{c:?}"))
+                .collect()
+        }
+        Some(d) if d.param_type == ParamType::Toggle => vec!["True".into(), "False".into()],
+        _ => Vec::new(),
+    };
+    // The value right after `=`: a literal a choice can replace.
+    let v = k + 2;
+    let value = (v < code.tokens.len()
+        && matches!(
+            code.tokens[v].kind,
+            TokenKind::String | TokenKind::Number | TokenKind::Keyword | TokenKind::Ident
+        ))
+    .then(|| (code.tokens[v].start, code.tokens[v].end));
+    let squash = |s: &str| {
+        s.trim_matches(|c| c == '"' || c == '\'')
+            .to_lowercase()
+            .replace([' ', '_', '-'], "")
+    };
+    let current = value.and_then(|(a, b)| {
+        let set = squash(&code.src[a..b]);
+        choices.iter().position(|c| squash(c) == set)
+    });
+    Some(Hover {
+        head: param.shown.clone(),
+        doc,
+        choices,
+        current,
+        value,
+        ..Hover::default()
+    })
+}
+
+/// The card of the function name `code.tokens[i]` (`blur` in `eva.blur(`,
+/// `len`, `img.mean`).
+fn function_hover(scope: &Scope, code: &Code, i: usize) -> Option<Hover> {
+    let name = code.text(i);
+    let object = (i >= 2 && code.is(i - 1, ".") && code.is_name(i - 2)).then(|| code.text(i - 2));
+    let short = |label: &str, signature: &str| {
+        let params = parse_signature(signature);
+        let mut shown: Vec<&str> = params
+            .iter()
+            .take(HOVER_PARAMS)
+            .map(|p| p.shown.as_str())
+            .collect();
+        if params.len() > HOVER_PARAMS {
+            shown.push("…");
+        }
+        format!("{label}({})", shown.join(", "))
+    };
+    let of_function = |label: String, f: &ScriptFunctionDoc| Hover {
+        head: short(&label, &f.signature),
+        title: if f.group.is_empty() {
+            f.title.clone()
+        } else {
+            format!("{} · {}", f.title, f.group)
+        },
+        doc: f.summary.clone(),
+        ..Hover::default()
+    };
+    match object {
+        Some(obj) if scope.imports.has_alias(obj) => scope
+            .imports
+            .module_of(obj)
+            .and_then(|m| scope.function(m, name))
+            .map(|f| of_function(format!("{obj}.{name}"), f)),
+        Some(obj) if scope.names.images.iter().any(|n| n == obj) => SCRIPT_IMAGE_MEMBERS
+            .iter()
+            .find(|(n, ..)| *n == name)
+            .map(|(n, sig, summary)| Hover {
+                head: if sig.is_empty() {
+                    format!("{obj}.{n}")
+                } else {
+                    format!("{obj}.{sig}")
+                },
+                doc: summary.to_string(),
+                ..Hover::default()
+            }),
+        Some(_) => None,
+        None => {
+            if let Some(f) = scope.imported(name) {
+                return Some(of_function(name.to_string(), f));
+            }
+            BUILTIN_DOCS.iter().find(|d| d.name == name).map(|d| Hover {
+                head: d.signature.to_string(),
+                doc: d.summary.to_string(),
+                ..Hover::default()
+            })
+        }
+    }
+}
+
 /// Quick fixes for the problems on the cursor's line (Ctrl+.).
 pub(super) fn fixes(
     src: &str,
@@ -1020,6 +1203,78 @@ mod tests {
     fn at(text: &str) -> (String, usize) {
         let cursor = text.find('|').unwrap();
         (text.replacen('|', "", 1), cursor)
+    }
+
+    fn hover_at(text: &str) -> Option<Hover> {
+        let (src, cursor) = at(text);
+        hover(&src, cursor, &script_functions())
+    }
+
+    #[test]
+    fn hover_on_a_command_shows_its_signature_title_and_summary() {
+        let h = hover_at("import evanalyzer as eva\neva.mor|phological_command(op=\"close\")\n")
+            .expect("a card");
+        assert!(
+            h.head
+                .starts_with("eva.morphological_command(img=None, op="),
+            "{}",
+            h.head
+        );
+        assert!(h.head.ends_with(", …)"), "{}", h.head);
+        assert!(h.title.starts_with("Morphological"), "{}", h.title);
+        assert!(!h.doc.is_empty());
+        assert!(h.choices.is_empty());
+        // The card stays on the whole name.
+        assert_eq!(h.start, 29);
+        assert_eq!(h.end, 29 + "morphological_command".len());
+    }
+
+    #[test]
+    fn hover_on_a_setting_or_its_value_shows_the_choices_and_the_one_set() {
+        let src =
+            "import evanalyzer as eva\neva.morphological_command(\n    o|p=\"white_top_hat\",\n)\n";
+        let h = hover_at(src).expect("a card");
+        assert!(h.head.starts_with("op="), "{}", h.head);
+        assert!(
+            h.choices.contains(&"\"erode\"".to_string()),
+            "{:?}",
+            h.choices
+        );
+        let set = h.current.expect("the value is a choice");
+        assert_eq!(h.choices[set], "\"white_top_hat\"");
+        let (plain, _) = at(src);
+        let (a, b) = h.value.unwrap();
+        assert_eq!(&plain[a..b], "\"white_top_hat\"");
+        // On the value: the same card.
+        let on_value = hover_at(&src.replace("o|p=\"white", "op=\"wh|ite")).unwrap();
+        assert_eq!(on_value.choices, h.choices);
+        // A label written the old way is still recognised.
+        let old = hover_at(&src.replace("white_top_hat", "White Top Hat")).unwrap();
+        assert_eq!(old.current, Some(set));
+    }
+
+    #[test]
+    fn hover_knows_dependent_settings_and_toggles() {
+        // `size_radius` only exists once `size="radius"`.
+        let h = hover_at(
+            "import evanalyzer as eva\neva.morphological_command(size=\"radius\", size_rad|ius=4)\n",
+        )
+        .expect("a card");
+        assert!(h.head.starts_with("size_radius="), "{}", h.head);
+        assert!(h.choices.is_empty());
+        let t =
+            hover_at("import evanalyzer as eva\neva.image_math(swap_op|erands=True)\n").unwrap();
+        assert_eq!(t.choices, vec!["True", "False"]);
+        assert_eq!(t.current, Some(0));
+    }
+
+    #[test]
+    fn hover_shows_nothing_on_blanks_comments_and_plain_names() {
+        assert!(hover_at("import evanalyzer as eva\n# eva.bl|ur\n").is_none());
+        assert!(hover_at("x = 1\ny = |x\n").is_none());
+        assert!(hover_at("x = 1 |  \n").is_none());
+        let len = hover_at("n = le|n([1])\n").expect("a built-in");
+        assert!(len.head.starts_with("len("), "{}", len.head);
     }
 
     fn complete_at(text: &str, explicit: bool) -> Vec<Item> {

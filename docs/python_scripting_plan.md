@@ -157,7 +157,7 @@ The same comfort as with step settings: change the code, the preview follows.
 - **R35 Real viewport**: a pipeline script's preview goes to the normal viewport (zoom,
   channels, overlays, object card), never to a second image inside the editor (F4
   rejected).
-- **R36 Making room**: the sheet has a compact width (~560 px) with the command table
+- **R36 Making room** (*superseded 2026-12-11 by R54*): the sheet has a compact width (~560 px) with the command table
   folded into a rail (Ctrl+Shift+C slides it over the code); its edge can be dragged, the
   width is remembered in the user settings; "Wide" gives the 900 px sheet (F1).
   **Peek**: holding Alt alone, or holding the "Peek" button, fades the sheet to an
@@ -183,7 +183,7 @@ The same comfort as with step settings: change the code, the preview follows.
   failed (run error at a line, Go to line), auto preview off (Turn on, Ctrl+Enter).
 - **R42 Export scripts**: no viewport; the test run (R14, R33) is the preview. It reruns
   by itself only if the last run took under 1 s, else on Ctrl+Enter.
-- **R43 Steps panel folds**: while the editor is open, the steps panel (left) folds to a
+- **R43 Steps panel folds** (*superseded 2026-12-11 by R54*): while the editor is open, the steps panel (left) folds to a
   48 px rail: the step numbers with their category stripe, the edited step lifted, the
   pipeline name upright; its caret or Ctrl+B slides the steps over the editor (floating,
   blur) until the next click into the code; closing the editor unfolds them. The sheet's
@@ -191,6 +191,25 @@ The same comfort as with step settings: change the code, the preview follows.
   stays - it shows what the preview found. On the image: a "Script shows" bar for the
   `show()` images, the preview pill adds "draft · not applied", the stack bar moves
   next to the sheet (board K).
+- **R54 Docked editor** (2026-12-11, editor redesign canvas boards A, B3, C, D, F, G):
+  the editor is the left panel of its tab - a Script step's in Pipelines (in the place
+  of the steps panel, which stays hidden), an export's in Exports (the view moves right).
+  Fixed at the left, full height, its right edge dragged (480-1400 px, user setting
+  `editor.width`); no rail, no Peek, no Wide. Another tab shows its own panels; coming
+  back shows the editor as it was left (draft, cursor, undo). Open until Apply, Cancel or
+  ✕; opening another script while one is open shows the open one ("Apply or cancel this
+  script first"). Head: the script's name, the run scope (R51), ⋯ (Templates…, Format,
+  Find, Save as .py…, Auto preview, All keys) and ✕ = Cancel. No function table: Ctrl+Space
+  completes, F1 shows the documentation in a card at the cursor. Hovering a word shows
+  a card: a function's signature, name and summary; a setting's meaning and its choices
+  (the one set marked, a click writes another). Zed-like scrollbars: thin over the code,
+  wider under the mouse, the vertical one marks problems, find matches, the cursor's
+  and the paused line (a click jumps there). One status row: check / run state,
+  `Ln, Col`, quick fix hint, Stop / Go to line / Preview, Cancel, Apply; the debugger's
+  buttons sit in the Variables panel's head. Run in the top bar with changes not
+  applied asks: Apply and run (off while the script fails its check) / Run without them. Quitting or opening another project
+  with changes not applied shows the editor with "Apply or cancel the script first";
+  without changes the editor just closes. No tab chip.
 
 ### Pipeline scripts
 

@@ -33,7 +33,7 @@ mod templates;
 use crate::file_browser::FileRequest;
 use crate::{
     AppWindow, CodeAction, CodeCompletion, CodeDoc, CodeEdit, CodeEditorState, CodeEditorUse,
-    CodeRange, CodeReplaced, CodeSignature, UiState,
+    CodeHover, CodeRange, CodeReplaced, CodeSignature, UiState,
 };
 use editing::Edit;
 use evanalyzer_app::modules::ScriptFunctionDoc;
@@ -160,11 +160,24 @@ impl CodeEditorController {
         let api: Rc<RefCell<Option<Api>>> = Rc::default();
         let a = api.clone();
         let w = self.ui.clone();
-        state.on_filter_commands(move |query| {
-            let rows = with_api(&a, current_use(&w), |api| {
-                commands::table(&api.entries, &query)
-            });
-            ModelRc::new(VecModel::from(rows))
+        state.on_hover(move |text, line, col| {
+            let Some(offset) = offset_at(&text, line, col) else {
+                return CodeHover::default();
+            };
+            with_api(&a, current_use(&w), |api| {
+                assist::hover(&text, offset, &api.functions)
+            })
+            .map(|h| hover_card(&text, h))
+            .unwrap_or_default()
+        });
+        state.on_put_text(|text, start, end, insert| {
+            let start = to_offset(&text, start);
+            let end = to_offset(&text, end.max(0)).max(start);
+            let mut out = String::with_capacity(text.len() + insert.len());
+            out.push_str(&text[..start]);
+            out.push_str(&insert);
+            out.push_str(&text[end..]);
+            changed(Edit::at(out, start + insert.len()))
         });
         let a = api.clone();
         let w = self.ui.clone();
@@ -235,14 +248,6 @@ impl CodeEditorController {
             out.push_str(&text[end..]);
             let cursor = to_offset(&out, (start + item.cursor.max(0) as usize) as i32);
             changed(Edit::at(out, cursor))
-        });
-        state.on_insert_command(|text, cursor, key| {
-            let cursor = to_offset(&text, cursor);
-            let line = &text[editing::line_start(&text, cursor)..cursor];
-            match commands::snippet(&key, line) {
-                Some((snippet, at)) => changed(editing::insert(&text, cursor, &snippet, at)),
-                None => unchanged(&text, cursor, cursor),
-            }
         });
         state.on_error_line(|message| error_line(&message) as i32);
         state.on_templates(|use_| ModelRc::new(VecModel::from(templates::templates(use_))));
@@ -497,6 +502,48 @@ fn select(text: &str, start: usize, end: usize) -> CodeEdit {
 }
 
 /// Clamps a cursor coming from Slint to a valid char boundary of `text`.
+/// The byte offset of character `col` in 0-based `line`; `None` past the
+/// line's end (the mouse right of the code).
+fn offset_at(text: &str, line: i32, col: i32) -> Option<usize> {
+    let (line, col) = (usize::try_from(line).ok()?, usize::try_from(col).ok()?);
+    let mut start = 0;
+    for _ in 0..line {
+        start += text[start..].find('\n')? + 1;
+    }
+    let row = &text[start..text[start..].find('\n').map_or(text.len(), |n| start + n)];
+    row.char_indices().nth(col).map(|(i, _)| start + i)
+}
+
+/// A hover card for Slint: the token's place as line and character columns.
+fn hover_card(text: &str, h: assist::Hover) -> CodeHover {
+    let line_start = text[..h.start].rfind('\n').map_or(0, |n| n + 1);
+    let col_start = text[line_start..h.start].chars().count();
+    let col_end = col_start + text[h.start..h.end].chars().count();
+    let (value_start, value_end) = h.value.map_or((-1, -1), |(a, b)| (a as i32, b as i32));
+    CodeHover {
+        kind: if h.value.is_some() || !h.choices.is_empty() {
+            2
+        } else {
+            1
+        },
+        line: text[..line_start].matches('\n').count() as i32,
+        col_start: col_start as i32,
+        col_end: col_end as i32,
+        head: h.head.into(),
+        title: h.title.into(),
+        doc: h.doc.into(),
+        choices: ModelRc::new(VecModel::from(
+            h.choices
+                .into_iter()
+                .map(SharedString::from)
+                .collect::<Vec<_>>(),
+        )),
+        current: h.current.map_or(-1, |c| c as i32),
+        value_start,
+        value_end,
+    }
+}
+
 fn to_offset(text: &str, cursor: i32) -> usize {
     let mut offset = (cursor.max(0) as usize).min(text.len());
     while !text.is_char_boundary(offset) {
@@ -740,30 +787,30 @@ mod tests {
     }
 
     #[test]
-    fn the_command_table_is_filtered_and_inserts_a_snippet_at_the_cursor() {
+    fn a_hover_card_is_placed_by_line_and_column_and_a_choice_replaces_the_value() {
         let ui = attached_state();
         let state = ui.global::<CodeEditorState>();
+        let text = "import evanalyzer as eva\nimg = eva.morphological_command(op=\"erode\")\n";
 
-        let all = state.invoke_filter_commands("".into());
-        assert_eq!(
-            all.iter().filter(|r| !r.header).count(),
-            commands::entries(&evanalyzer_app::modules::script_functions()).len()
-        );
-        let found = state.invoke_filter_commands("gauss".into());
-        let blur = found.iter().find(|d| d.key == "cmd:gaussian_blur").unwrap();
-        assert!(!blur.name.is_empty() && blur.call == "eva.gaussian_blur");
-        assert!(blur.doc.contains("kernel_size"));
+        // On `morphological_command` (line 1, column 12): the function.
+        let card = state.invoke_hover(text.into(), 1, 12);
+        assert_eq!(card.kind, 1);
+        assert_eq!((card.line, card.col_start, card.col_end), (1, 10, 31));
+        assert!(card.head.starts_with("eva.morphological_command("));
 
-        let edit = state.invoke_insert_command("  ".into(), 2, "cmd:gaussian_blur".into());
-        let (snippet, at) = commands::snippet("cmd:gaussian_blur", "  ").unwrap();
-        assert_eq!(edit.text, format!("  {snippet}").as_str());
-        assert_eq!(edit.cursor as usize, 2 + at);
+        // On the value: the choices, the set one, the bytes it replaces.
+        let card = state.invoke_hover(text.into(), 1, 37);
+        assert_eq!(card.kind, 2);
+        let choices: Vec<_> = card.choices.iter().collect();
+        assert_eq!(choices[card.current as usize], "\"erode\"");
+        let pick = choices.iter().find(|c| c.as_str() == "\"dilate\"").unwrap();
+        let edit =
+            state.invoke_put_text(text.into(), card.value_start, card.value_end, pick.clone());
+        assert!(edit.text.contains("op=\"dilate\")"));
 
-        let edit = state.invoke_insert_command("abc".into(), 1, "cmd:no_such_command".into());
-        assert_eq!(
-            (edit.text.as_str(), edit.cursor, edit.changed),
-            ("abc", 1, false)
-        );
+        // Past the end of a line, a blank line: nothing.
+        assert_eq!(state.invoke_hover(text.into(), 0, 40).kind, 0);
+        assert_eq!(state.invoke_hover(text.into(), 2, 0).kind, 0);
     }
 
     #[test]

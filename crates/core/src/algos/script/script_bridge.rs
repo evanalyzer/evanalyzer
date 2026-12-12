@@ -140,6 +140,17 @@ pub(crate) fn command_settings(command: &PipelineCommand) -> Vec<Setting> {
     out
 }
 
+/// Setting `keyword` of command function `key` (`function_placement_channel`
+/// of `transform_objects`), at any depth of its choices - what the editor's
+/// hover shows. `None`: no such command or keyword.
+pub fn script_setting(key: &str, keyword: &str) -> Option<ParameterDef> {
+    let command = PipelineCommand::default_for_key(key)?;
+    command_settings(&command)
+        .into_iter()
+        .find(|s| s.keyword == keyword)
+        .map(|s| s.def)
+}
+
 /// A setting's value from a script, before it is checked.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SettingValue {

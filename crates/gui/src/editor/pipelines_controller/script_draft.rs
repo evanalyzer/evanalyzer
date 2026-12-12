@@ -244,6 +244,18 @@ impl PipelinesController {
         Some(session)
     }
 
+    /// Ends the last preview's debugger: a run paused in the script holds
+    /// the preview's worker, so a new preview would wait behind it (the
+    /// old image stays, e.g. after a breakpoint moved). It stops and its
+    /// preview is cancelled, as an edit of the code does.
+    pub(super) fn end_debug_session(&self) {
+        let old = self.debug_session.lock().unwrap().take();
+        if let Some(old) = old {
+            old.answer(evanalyzer_app::jobs::DebugStep::Stop);
+            self.cancel_running_preview();
+        }
+    }
+
     /// Run to cursor (R47): while paused the script steps on by itself to
     /// `line`; else the next preview (Ctrl+F10 sends the draft) pauses
     /// there once.
@@ -738,6 +750,21 @@ mod tests {
             controller.script_draft_breakpoint(None).unwrap().lines,
             vec![1]
         );
+    }
+
+    #[test]
+    fn a_new_preview_ends_the_paused_session() {
+        let (_ui, controller) = with_script_step("x = 1\ny = 2\n");
+        controller.set_script_draft_target(1, 0, "source", "x = 1\ny = 2\n");
+        controller.toggle_script_line_break(1);
+        let own = controller.script_draft_breakpoint(None).unwrap();
+        assert!(controller.script_debugger_for(Some(&own)).is_some());
+        // The breakpoint moves: the old session goes before the next run.
+        controller.end_debug_session();
+        assert!(controller.debug_session.lock().unwrap().is_none());
+        // Nothing to end: no panic, still none.
+        controller.end_debug_session();
+        assert!(controller.debug_session.lock().unwrap().is_none());
     }
 
     #[test]

@@ -20,7 +20,7 @@ import { PipelineRunningState, PreviewRunState } from "api/pipeline_running.slin
 import { TemplateMetaSlint, TemplateMetaState } from "api/template_meta.slint";
 import { ProjectAuthor, ProjectTemplateDef, ProjectTemplateState } from "api/project_template.slint";
 import { ModuleClassesState, PipelinesPanelState } from "api/pipelines.slint";
-import { CodeAction, CodeCheck, CodeCommandDoc, CodeEdit, CodeEditorState, CodeEditorUse, CodeGuide, CodeHighlight, CodeMarker, CodeProblem, CodeRange, CodeShown, CodeStructure, CodeTemplate, CodeVariable } from "api/code_editor.slint";
+import { CodeAction, CodeCheck, CodeEdit, CodeHover, CodeEditorState, CodeEditorUse, CodeGuide, CodeHighlight, CodeMarker, CodeProblem, CodeRange, CodeShown, CodeStructure, CodeTemplate, CodeVariable } from "api/code_editor.slint";
 import { PipelineFocusState } from "api/pipeline_focus.slint";
 import { AiLearningState, AiTrainingSettingsSlint, BrightnessRowSlint, ClassSelectionRowSlint, FeatureGridRowSlint, ToggleRowSlint, TrainingObjectRowSlint } from "api/ai_learning.slint";
 import { RunAnalysisState } from "api/run_analysis.slint";
@@ -78,7 +78,6 @@ import { SectionEditState } from "api/pipeline_sections.slint";
 import { TemplateMetaDialog } from "dialogs/template_meta_dialog.slint";
 import { ProjectTemplateDialog } from "dialogs/project_template_dialog.slint";
 import { StepSettingsDialog } from "editor/pipelines_panel.slint";
-import { CodeEditorPanel } from "editor/code_editor_panel.slint";
 
 import { WarningDialog } from "dialogs/warning_dialog.slint";
 
@@ -146,7 +145,7 @@ export {
     CodeMarker,
     CodeStructure,
     CodeRange,
-    CodeCommandDoc,
+    CodeHover,
     CodeShown,
     CodeVariable,
     CodeTemplate,
@@ -410,10 +409,6 @@ export component AppWindow inherits Window {
                     cancel => {
                         CommandPickerState.cancel();
                     }
-                }
-                if (GlobalAppState.active_dialog == DialogType.code-editor): CodeEditorPanel {
-                    width: 100%;
-                    height: 100%;
                 }
                 if (GlobalAppState.active_dialog == DialogType.pipeline-edit): PipelineEditDialog {
                     width: 100%;

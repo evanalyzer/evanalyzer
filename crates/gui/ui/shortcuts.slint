@@ -491,10 +491,6 @@ export global DialogEscape {
             // The training panel stays open: it is worked in beside the
             // image (annotating, training), Esc there is for the image.
             return false;
-        } else if (GlobalAppState.active_dialog == DialogType.code-editor) {
-            // Esc may not throw away an edited script: there it closes the
-            // completion list, the signature or the find bar; ✕ is Cancel.
-            return false;
         } else if (GlobalAppState.active_dialog == DialogType.module_settings) {
             // Like its Cancel: the module as it was when it opened.
             ModuleSettingsState.parameter-edit-cancelled();

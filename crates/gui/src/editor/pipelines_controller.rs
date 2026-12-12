@@ -3089,6 +3089,8 @@ impl PipelinesController {
         // its result and its `show()` images can be compared (R40).
         let user_breakpoint = self.breakpoint.lock().unwrap().clone();
         let breakpoint = self.script_draft_breakpoint(user_breakpoint);
+        // A run paused in the script holds the preview's worker (R49).
+        self.end_debug_session();
         // Stop lines of the edited script: the run pauses there (R49).
         let script_debugger = self.script_debugger_for(breakpoint.as_ref());
         if let Some(ui) = self.ui.upgrade() {

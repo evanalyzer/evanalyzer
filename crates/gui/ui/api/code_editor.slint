@@ -4,8 +4,7 @@
 // api/code_editor.slint — the Rust interface of editor/code_editor_panel.slint: the state Rust
 // sets, the callbacks it answers (src/editor/code_editor_controller.rs).
 
-import { DialogType, GlobalAppState } from "state.slint";
-import { Places } from "layout.slint";
+import { LayoutState, WorkspaceMode } from "layout.slint";
 import { ViewportObjectState } from "viewport.slint";
 
 // What a script is for: decides the check and the command table.
@@ -116,6 +115,8 @@ export struct CodeStructure {
     guides: [CodeGuide],
     markers: [CodeMarker],
     cursor-line: int,
+    // 0-based column of the cursor (characters).
+    cursor-col: int,
     // Number of lines of the text.
     lines: int,
     // Only blanks: the templates are offered.
@@ -130,18 +131,24 @@ export struct CodeReplaced {
     count: int,
 }
 
-// A row of the command table: a section header (`header`, its title in
-// `name`) or a function to insert (`key`: what Insert inserts).
-export struct CodeCommandDoc {
-    key: string,
-    name: string,
-    // As the code writes it: `eva.gaussian_blur`, `len`.
-    call: string,
-    // A command's own category ("Preprocess").
-    tag: string,
-    // Signature, summary, one line per parameter.
+// The hover card (canvas C) for the token at 0-based `line`, characters
+// `col-start..col-end`: a function (`kind` 1: its signature `head`, `title`
+// and `doc`) or a setting (`kind` 2: `head` its parameter with the default,
+// `doc` its meaning, `choices` as Python literals, `current` the one the
+// code sets or -1; a picked choice replaces bytes `value-start..value-end`,
+// -1 none). `kind` 0: nothing to show.
+export struct CodeHover {
+    kind: int,
+    line: int,
+    col-start: int,
+    col-end: int,
+    head: string,
+    title: string,
     doc: string,
-    header: bool,
+    choices: [string],
+    current: int,
+    value-start: int,
+    value-end: int,
 }
 
 // A script to start from (R34).
@@ -230,27 +237,33 @@ export global CodeEditorState {
     in-out property <int> font-size: 0;
     // The user changed it - for Rust to remember.
     callback font-size-changed(int);
-    // The editor's width in pixels (its edge dragged, Wide; a user setting,
-    // R36); 0: compact.
+    // The editor's width in pixels (its edge dragged; a user setting); 0:
+    // the left panel's width.
     in-out property <int> width-px: 0;
     callback width-changed(int);
     out property <length> sheet-width: self.width-px > 0 ? self.width-px * 1px : 560px;
-    // Narrower than this the command table is a rail beside the code.
-    out property <length> table-inline-from: 800px;
 
-    out property <bool> is-open: GlobalAppState.active_dialog == DialogType.code-editor;
-    // R43: while a Script step's script is edited the steps panel folds to
-    // a rail; its caret or Ctrl+B shows the steps until the next move in
-    // the code.
-    in-out property <bool> steps-out: false;
-    out property <bool> steps-rail: self.is-open && self.use == CodeEditorUse.pipeline-script && !self.steps-out;
+    // Open: docked at the left of its tab (Pipelines for a Script step,
+    // Exports for an export's script) in the place of that tab's panel,
+    // until Apply, Cancel or ✕. Another tab shows its own panel; coming
+    // back shows the editor as it was left.
+    in-out property <bool> is-open: false;
+    out property <WorkspaceMode> tab: self.use == CodeEditorUse.export-script ? WorkspaceMode.exports : WorkspaceMode.pipelines;
+    out property <bool> here: self.is-open && LayoutState.mode == self.tab;
+    // The text differs from the one it opened with (not applied yet), and
+    // the text as it is now.
+    in-out property <bool> dirty: false;
+    in-out property <string> text;
+    // Run asked while a Script step's script had changes: applied, then the
+    // analysis runs (once the step took the script).
+    in-out property <bool> run-after-apply: false;
+    // The text passes the check (its problems would stop a run).
+    in-out property <bool> text-ok: true;
     // How the edited Script step runs on the shown image (R51): "Runs on
     // the whole image (…)" or "Runs per tile (…)"; empty without one.
     in-out property <string> scope-note;
-    // The edited step's `step-id` - lifted in the rail.
+    // The edited step's `step-id` (its preview snapshot).
     in-out property <string> edited-step;
-    // Where the sheet starts: next to the rail, or next to the steps.
-    out property <length> sheet-x: self.steps-rail ? 2 * Places.gap + 48px : Places.beside-left;
 
     pure callback highlight(string) -> CodeHighlight;
     pure callback check(string, CodeEditorUse) -> CodeCheck;
@@ -280,10 +293,6 @@ export global CodeEditorState {
     callback undo() -> CodeEdit;
     callback redo() -> CodeEdit;
     callback reset-history(string);
-    // Commands matching the search text (name or key).
-    pure callback filter-commands(string) -> [CodeCommandDoc];
-    // Inserts the snippet of table row `key` at the cursor.
-    pure callback insert-command(string, int, string) -> CodeEdit;
     // Completions at the cursor (text, cursor, Ctrl+Space: also without a
     // word typed).
     pure callback complete(string, int, bool) -> [CodeCompletion];
@@ -291,6 +300,11 @@ export global CodeEditorState {
     pure callback signature(string, int) -> CodeSignature;
     // F1: the documentation of the name at the cursor.
     pure callback doc-at(string, int) -> CodeDoc;
+    // The hover card for 0-based `line` and character `col` of the text.
+    pure callback hover(string, int, int) -> CodeHover;
+    // The text with bytes `start..end` replaced (a hover choice picked);
+    // the cursor after it.
+    pure callback put-text(string, int, int, string) -> CodeEdit;
     // Ctrl+.: quick fixes for the problems on the cursor's line.
     pure callback fixes(string, CodeEditorUse, int) -> [CodeCompletion];
     // The text with a completion or quick fix applied.
@@ -367,14 +381,22 @@ export global CodeEditorState {
     callback test-ended();
 
     public function open(title: string, text: string, token: int, use: CodeEditorUse) {
+        // One script at a time: the open one is shown, its draft kept.
+        if self.is-open {
+            LayoutState.mode = self.tab;
+            if token != self.request-token || use != self.use {
+                self.notice = "Apply or cancel this script first";
+            }
+            return;
+        }
         self.title = title;
         self.use = use;
         self.source = text;
         self.request-token = token;
         self.notice = "";
-        self.steps-out = false;
+        self.dirty = false;
         self.reset-history(text);
-        GlobalAppState.active_dialog = DialogType.code-editor;
+        self.is-open = true;
     }
 
     public function apply(text: string) {
@@ -395,6 +417,7 @@ export global CodeEditorState {
         } else {
             self.draft-ended();
         }
-        GlobalAppState.active_dialog = DialogType.none;
+        self.dirty = false;
+        self.is-open = false;
     }
 }

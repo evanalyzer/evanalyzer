@@ -788,6 +788,11 @@ component ScalarControls inherits Rectangle {
                 if (self.result-token == root.script-token && root.script-token >= 0) {
                     root.script-token = -1;
                     root.changed(CodeEditorState.result-text);
+                    // "Apply and run" from the top bar's Run.
+                    if CodeEditorState.run-after-apply {
+                        CodeEditorState.run-after-apply = false;
+                        PipelinesPanelState.run-all();
+                    }
                 }
             }
 

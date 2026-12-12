@@ -487,7 +487,9 @@ impl ProjectController {
             // the server, or cancel it), then unsaved changes.
             let manager = Arc::clone(self);
             ui.window().on_close_requested(move || {
-                if manager
+                if manager.script_editor_holds() {
+                    slint::CloseRequestResponse::KeepWindowShown
+                } else if manager
                     .pipelines_controller
                     .analysis_running
                     .load(Ordering::SeqCst)
@@ -860,7 +862,30 @@ impl ProjectController {
     /// otherwise stashes it and shows the unsaved-changes confirmation
     /// dialog, whose Save/Discard/Cancel buttons resolve it (wired in
     /// [`Self::attach_callbacks`]).
+    /// An open script editor (canvas F): with changes not applied it is
+    /// shown with a notice and `true` (the caller does nothing - its draft
+    /// isn't lost); without, it closes. Off the UI thread: `false`.
+    fn script_editor_holds(&self) -> bool {
+        let Some(ui) = self.ui.upgrade() else {
+            return false;
+        };
+        let editor = ui.global::<crate::CodeEditorState>();
+        if !editor.get_is_open() {
+            return false;
+        }
+        if editor.get_dirty() {
+            ui.global::<crate::LayoutState>().set_mode(editor.get_tab());
+            editor.set_notice("Apply or cancel the script first".into());
+            return true;
+        }
+        editor.invoke_cancel();
+        false
+    }
+
     fn guard_discard(self: &Arc<Self>, action: PendingAction) {
+        if self.script_editor_holds() {
+            return;
+        }
         // Another project while an analysis runs: asked about it first.
         let switches_project = matches!(
             action,

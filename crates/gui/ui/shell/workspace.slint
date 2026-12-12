@@ -12,8 +12,9 @@ import { ChannelState, GlobalAppState, DialogType } from "../api/state.slint";
 import { Viewport } from "../editor/viewport.slint";
 import { PreviewRendering } from "../dialogs/preview_rendering_dialog.slint";
 import { PipelinesPanel, TuningPanel } from "../editor/pipelines_panel.slint";
-import { Cat, PipelinesPanelState } from "../api/pipelines.slint";
-import { CodeEditorState } from "../api/code_editor.slint";
+import { PipelinesPanelState } from "../api/pipelines.slint";
+import { CodeEditorState, CodeEditorUse } from "../api/code_editor.slint";
+import { CodeEditorPanel } from "../editor/code_editor_panel.slint";
 import { AiLearningState } from "../api/ai_learning.slint";
 import { ImagesListPanel } from "../editor/images_list_panel.slint";
 import { ImageMetaPanel } from "../editor/image_meta_panel.slint";
@@ -60,7 +61,14 @@ export component Workspace inherits Rectangle {
     property <bool> on-image: LayoutState.mode == WorkspaceMode.images || LayoutState.mode == WorkspaceMode.pipelines;
     // The panels over the image: the left one (Steps, Images), the right
     // column - away with Tab (`panels-hidden`).
-    property <bool> left-shown: root.on-image && LayoutState.steps-open && !LayoutState.panels-hidden;
+    property <bool> left-shown: root.on-image && ((LayoutState.steps-open && !LayoutState.panels-hidden) || root.editor-left);
+    // The code editor, docked at the left of its tab in the place of that
+    // tab's panel (canvas F): the Steps in Pipelines, the left of Exports.
+    property <length> editor-w: min(CodeEditorState.sheet-width, max(320px, root.width - 360px));
+    property <bool> editor-left: CodeEditorState.here && LayoutState.mode == WorkspaceMode.pipelines;
+    property <bool> script-open: CodeEditorState.is-open && CodeEditorState.use == CodeEditorUse.pipeline-script;
+    property <bool> export-script-open: CodeEditorState.is-open && CodeEditorState.use == CodeEditorUse.export-script;
+    property <bool> editor-exports: CodeEditorState.here && LayoutState.mode == WorkspaceMode.exports;
     property <bool> right-shown: root.on-image && !LayoutState.panels-hidden
         && (LayoutState.classes-open || LayoutState.image-open || LayoutState.objects-open
             || root.measurements-shown);
@@ -71,19 +79,11 @@ export component Workspace inherits Rectangle {
     // the full width with them hidden.
     property <bool> tuning-shown: LayoutState.mode == WorkspaceMode.pipelines && PipelinesPanelState.tuned-settings.length > 0 && !LayoutState.tuning-hidden;
     property <length> dock-h: 236px;
-    // R43: while a Script step's script is edited the steps fold to a
-    // rail; the panel stays (hidden) - its Script field takes the result.
-    property <bool> steps-rail: root.left-shown && LayoutState.mode == WorkspaceMode.pipelines && CodeEditorState.steps-rail;
-    property <length> rail-w: 48px;
-    property <length> steps-w: root.steps-rail ? root.rail-w : Float.left-w;
-    // The code editor's right edge: the pill and the stack bar beside it.
-    // Only with room left there (a wide sheet covers most of the image).
-    property <length> editor-edge: CodeEditorState.sheet-x + CodeEditorState.sheet-width + Float.gap;
-    property <length> editor-right: CodeEditorState.is-open && root.width - root.editor-edge - (root.right-shown ? Float.right-w + 2 * Float.gap : Float.gap) >= 320px ? root.editor-edge : 0px;
+    property <length> steps-w: root.editor-left ? root.editor-w : Float.left-w;
     property <length> dock-x: root.left-shown ? root.steps-w + 2 * Float.gap : Float.gap;
     // The editor's compare divider goes into the middle of the image beside
     // the sheet (R40).
-    property <float> editor-free-middle: root.width > 0px ? (max(root.dock-x, root.editor-right) + root.bar-right) / 2 / root.width : 0.5;
+    property <float> editor-free-middle: root.width > 0px ? (root.dock-x + root.bar-right) / 2 / root.width : 0.5;
     changed editor-free-middle => {
         CodeEditorState.free-middle = self.editor-free-middle;
     }
@@ -141,7 +141,7 @@ export component Workspace inherits Rectangle {
         border-top-right-radius: root.split ? 10px : 0px;
         border-bottom-left-radius: root.split && root.strip-h == 0 ? 10px : 0px;
         border-bottom-right-radius: root.split && root.strip-h == 0 ? 10px : 0px;
-        inset-left: max(root.editor-right, root.left-shown ? root.steps-w + (LayoutState.mode == WorkspaceMode.images ? 20px : 0px) + 2 * Float.gap : 0px);
+        inset-left: root.left-shown ? root.steps-w + (LayoutState.mode == WorkspaceMode.images ? 20px : 0px) + 2 * Float.gap : 0px;
         inset-right: root.right-shown ? Float.right-w + 2 * Float.gap : 0px;
         // The right column down to the bottom: only Objects (open) takes
         // the column's rest - else the bottom right is free.
@@ -173,15 +173,15 @@ export component Workspace inherits Rectangle {
     if PreviewRunState.shown || (ViewportState.opening_shown && root.on-image): PreviewRendering {
         width: 100%;
         height: 100%;
-        free-x: max(root.dock-x, root.editor-right);
-        free-w: root.dock-w - max(0px, root.editor-right - root.dock-x);
+        free-x: root.dock-x;
+        free-w: root.dock-w;
     }
 
     // R40: what the edited Script step's `show()` calls handed to the
     // preview - a chip picks the image the compare shows next to the
     // original (Result: the step's own).
     if CodeEditorState.is-open && CodeEditorState.shown.length > 0 && root.on-image: InkPopupSurface {
-        property <length> free-left: max(root.dock-x, root.editor-right);
+        property <length> free-left: root.dock-x;
         x: self.free-left + max(0px, (root.bar-right - self.free-left - self.width) / 2);
         y: Float.gap;
         width: min(chips.preferred-width, max(160px, root.bar-right - self.free-left));
@@ -223,110 +223,16 @@ export component Workspace inherits Rectangle {
     }
 
     // -- Left --
-    if root.left-shown && LayoutState.mode == WorkspaceMode.pipelines: InkPanel {
+    // Kept (hidden) while a Script step's script is edited, also on other
+    // tabs: its Script field takes the editor's result.
+    if (root.left-shown && LayoutState.mode == WorkspaceMode.pipelines) || root.script-open: InkPanel {
         x: Float.gap;
         y: Float.gap;
         width: Float.left-w;
         height: parent.height - 2 * Float.gap;
-        visible: !root.steps-rail;
+        visible: root.left-shown && LayoutState.mode == WorkspaceMode.pipelines && !root.editor-left;
         PipelinesPanel {
             vertical-stretch: 1;
-        }
-    }
-
-    // The steps as a rail (R43): the numbers with their category, the
-    // edited step lifted, the pipeline's name upright.
-    if root.steps-rail: InkPanel {
-        x: Float.gap;
-        y: Float.gap;
-        width: root.rail-w;
-        height: parent.height - 2 * Float.gap;
-        VerticalLayout {
-            padding-top: 8px;
-            padding-bottom: 8px;
-            spacing: 6px;
-            HorizontalLayout {
-                alignment: center;
-                InkIconButton {
-                    icon: InkIcons.caret-right;
-                    label: "Show the steps";
-                    keys: ["Ctrl", "B"];
-                    tip-side: InkTipSide.right;
-                    clicked => {
-                        CodeEditorState.steps-out = true;
-                    }
-                }
-            }
-
-            InkDivider { }
-
-            Flickable {
-                vertical-stretch: 1;
-                VerticalLayout {
-                    alignment: start;
-                    for step in PipelinesPanelState.active-commands: row := Rectangle {
-                        property <bool> edited: step.step-id == CodeEditorState.edited-step;
-                        height: 26px;
-                        Rectangle {
-                            x: 5px;
-                            width: parent.width - 10px;
-                            border-radius: 6px;
-                            background: row.edited ? Ink.focus.with-alpha(0.18) : step-ta.has-hover ? Ink.raised : transparent;
-                        }
-                        Rectangle {
-                            x: 9px;
-                            y: 5px;
-                            width: 3px;
-                            height: parent.height - 10px;
-                            border-radius: 1.5px;
-                            background: Cat.color(step.category);
-                            opacity: step.enabled ? 1 : 0.4;
-                        }
-                        Text {
-                            x: 14px;
-                            width: parent.width - 19px;
-                            text: step.step-id;
-                            font-size: Ink.fs-secondary;
-                            font-family: Ink.font-mono;
-                            font-weight: row.edited ? 600 : 400;
-                            color: row.edited ? Ink.text : step.enabled ? Ink.text-dim : Ink.text-faint;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                        step-ta := TouchArea {
-                            mouse-cursor: pointer;
-                            accessible-role: button;
-                            accessible-label: "Step \{step.step-id}: \{step.name}";
-                            clicked => {
-                                CodeEditorState.steps-out = true;
-                            }
-                        }
-                    }
-                }
-            }
-
-            Rectangle {
-                height: min(200px, pipeline-name.preferred-width + 8px);
-                // Square: the rotated text is drawn only within the
-                // element's unrotated box.
-                Rectangle {
-                    width: min(pipeline-name.preferred-width, 192px);
-                    height: self.width;
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    transform-rotation: -90deg;
-                    pipeline-name := Text {
-                        width: parent.width;
-                        height: parent.height;
-                        vertical-alignment: center;
-                        text: PipelinesPanelState.active-pipeline-name;
-                        font-size: Ink.fs-caption;
-                        color: Ink.text-mute;
-                        overflow: elide;
-                    }
-                }
-            }
         }
     }
 
@@ -352,9 +258,24 @@ export component Workspace inherits Rectangle {
     }
 
     // The project's exports.
-    if LayoutState.mode == WorkspaceMode.exports: ExportsView {
-        width: root.width;
+    // Kept (hidden) while an export's script is edited: it takes the
+    // editor's result.
+    if LayoutState.mode == WorkspaceMode.exports || root.export-script-open: ExportsView {
+        visible: LayoutState.mode == WorkspaceMode.exports;
+        x: root.editor-exports ? root.editor-w + Float.gap : 0px;
+        width: root.width - self.x;
         height: root.height;
+    }
+
+    // The code editor: open until Apply, Cancel or ✕; another tab hides it
+    // and coming back shows it as it was left.
+    if CodeEditorState.is-open: CodeEditorPanel {
+        x: Float.gap;
+        y: Float.gap;
+        width: root.editor-w;
+        height: parent.height - 2 * Float.gap;
+        visible: CodeEditorState.here;
+        shown: CodeEditorState.here;
     }
 
     // -- Split with the image: around the viewer --
@@ -755,7 +676,7 @@ export component Workspace inherits Rectangle {
     // object details beside the right column count too), never over
     // them: centred there, compact or a column when it is narrow.
     property <bool> details-shown: root.right-shown && root.side-objects && !root.split-image-panel && ObjectListState.details-open && ObjectListState.selected_object.id != 0;
-    property <length> bar-left: root.editor-right > 0px ? root.editor-right : root.left-shown ? root.steps-w + (LayoutState.mode == WorkspaceMode.images ? 20px : 0px) + 2 * Float.gap : Float.gap;
+    property <length> bar-left: root.left-shown ? root.steps-w + (LayoutState.mode == WorkspaceMode.images ? 20px : 0px) + 2 * Float.gap : Float.gap;
     property <length> bar-right: root.width - (root.right-shown ? Float.right-w + 2 * Float.gap : Float.gap) - (root.details-shown ? Float.right-w + Float.gap : 0px);
     if LayoutState.annotate && root.on-image: AnnotateBar {
         room: root.bar-right - root.bar-left;

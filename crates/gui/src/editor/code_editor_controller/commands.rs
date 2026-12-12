@@ -1,9 +1,8 @@
 //! # commands
 //!
-//! The code editor's command table for a pipeline script (R11), generated
-//! from what the `evanalyzer` module registers plus Python's built-ins, and
-//! the snippet *Insert* puts at the cursor (`eva.<key>(...)` with every
-//! setting at its default for a command).
+//! The code editor's function reference for a pipeline script (R11), generated
+//! from what the `evanalyzer` module registers plus Python's built-ins: the
+//! documentation F1 shows.
 //!
 //! **Author:** Joachim Danmayr
 //! **Date:** 2026-12-11
@@ -12,7 +11,6 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
-use crate::CodeCommandDoc;
 use evanalyzer_app::modules::ScriptFunctionDoc;
 use evanalyzer_cfg::settings::parameter_def::{ParamType, ParameterDef};
 use evanalyzer_cfg::settings::pipeline_command::PipelineCommand;
@@ -73,16 +71,6 @@ pub(super) struct Entry {
     pub tag: String,
     /// Signature, summary and the parameters.
     pub doc: String,
-}
-
-impl Entry {
-    /// Case-insensitive match on title or call.
-    pub fn matches(&self, query: &str) -> bool {
-        let query = query.trim().to_lowercase();
-        query.is_empty()
-            || self.title.to_lowercase().contains(&query)
-            || self.call.to_lowercase().contains(&query.replace(' ', "_"))
-    }
 }
 
 /// The command table of a pipeline script: the `evanalyzer` functions by
@@ -160,63 +148,6 @@ pub(super) fn entries(functions: &[ScriptFunctionDoc]) -> Vec<Entry> {
     out
 }
 
-/// The rows matching `query`, each section after a header row.
-pub(super) fn table(entries: &[Entry], query: &str) -> Vec<CodeCommandDoc> {
-    let mut out = Vec::new();
-    let mut section = "";
-    for e in entries.iter().filter(|e| e.matches(query)) {
-        if e.category != section {
-            section = &e.category;
-            out.push(CodeCommandDoc {
-                header: true,
-                name: section.into(),
-                ..Default::default()
-            });
-        }
-        out.push(CodeCommandDoc {
-            key: e.id.as_str().into(),
-            name: e.title.as_str().into(),
-            call: e.call.as_str().into(),
-            tag: e.tag.as_str().into(),
-            doc: e.doc.as_str().into(),
-            header: false,
-        });
-    }
-    out
-}
-
-/// What *Insert* puts at the cursor for entry `id`, indented for a cursor
-/// after `line_prefix`, and where the cursor goes in it. `None` for an
-/// unknown entry.
-pub(super) fn snippet(id: &str, line_prefix: &str) -> Option<(String, usize)> {
-    if let Some(key) = id.strip_prefix("cmd:") {
-        let s = run_snippet(key, line_prefix)?;
-        let len = s.len();
-        return Some((s, len));
-    }
-    if id.starts_with("fn:") {
-        // Either use's functions: an id names its module.
-        let f = evanalyzer_app::modules::script_functions()
-            .into_iter()
-            .chain(evanalyzer_app::exports::internal_script::functions())
-            .find(|f| f.command_key.is_none() && entry_id(f) == id)?;
-        // With arguments to give the cursor goes between the brackets
-        // (names as placeholders would be undefined names).
-        let needs_args = f
-            .params
-            .iter()
-            .any(|(p, _)| !p.contains('=') && !p.starts_with('*'));
-        let s = format!("{}.{}()", module_prefix(&f), f.name);
-        let cursor = if needs_args { s.len() - 1 } else { s.len() };
-        return Some((s, cursor));
-    }
-    let name = id.strip_prefix("py:")?;
-    evanalyzer_app::modules::BUILTIN_DOCS
-        .iter()
-        .find(|d| d.name == name)?;
-    Some((format!("{name}()"), name.len() + 1))
-}
-
 /// The settable parameters of `cmd` by full name, as a script writes them.
 /// An empty list parameter gets one default entry so its fields show up.
 fn snippet_params(cmd: &PipelineCommand) -> Vec<(String, ParameterDef)> {
@@ -274,30 +205,30 @@ fn param_type_doc(def: &ParameterDef) -> String {
     }
 }
 
-/// `eva.key(...)` with every setting at its default, one per line,
-/// indented for a cursor after `line_prefix`; a list setting gets one
-/// entry. `None` for an unknown key.
-fn run_snippet(key: &str, line_prefix: &str) -> Option<String> {
-    let mut cmd = PipelineCommand::default_for_key(key)?;
-    for p in cmd.to_parameters() {
-        if p.param_type == ParamType::Group && p.groups.is_empty() {
-            cmd.add_group_item(&p.name);
-        }
-    }
-    let base: String = line_prefix
-        .chars()
-        .take_while(|c| *c == ' ' || *c == '\t')
-        .collect();
-    Some(evanalyzer_app::project::script_steps::command_call(
-        &cmd, &base,
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::CodeEditorUse;
     use crate::editor::code_editor_controller::check::problems;
+
+    /// `eva.key(...)` with every setting at its default, one per line,
+    /// indented for a cursor after `line_prefix`; a list setting gets one
+    /// entry. `None` for an unknown key.
+    fn run_snippet(key: &str, line_prefix: &str) -> Option<String> {
+        let mut cmd = PipelineCommand::default_for_key(key)?;
+        for p in cmd.to_parameters() {
+            if p.param_type == ParamType::Group && p.groups.is_empty() {
+                cmd.add_group_item(&p.name);
+            }
+        }
+        let base: String = line_prefix
+            .chars()
+            .take_while(|c| *c == ' ' || *c == '\t')
+            .collect();
+        Some(evanalyzer_app::project::script_steps::command_call(
+            &cmd, &base,
+        ))
+    }
 
     #[test]
     fn the_table_has_the_module_by_category_then_python() {
@@ -331,47 +262,20 @@ mod tests {
         assert!(len.doc.starts_with("len(obj)\n\n"), "{}", len.doc);
     }
 
+    /// Every command's call with its defaults (as steps → script writes
+    /// it) passes the check the step makes before it runs: the names and
+    /// every value it writes.
     #[test]
-    fn the_search_matches_title_and_call_and_keeps_headers() {
-        let all = entries(&evanalyzer_app::modules::script_functions());
-        let blur = all.iter().find(|e| e.id == "cmd:gaussian_blur").unwrap();
-        assert!(blur.matches("gauss") && blur.matches("GAUSSIAN BLUR") && blur.matches(""));
-        assert!(blur.matches("eva.gaussian"));
-        assert!(!blur.matches("watershed"));
-        let rows = table(&all, "len");
-        assert!(rows[0].header, "{:?}", rows[0]);
-        assert!(rows.iter().any(|r| r.key == "py:len"));
-        // A header only for sections with a match.
-        assert!(rows.iter().filter(|r| r.header).all(|h| {
-            rows.iter()
-                .skip_while(|r| r.name != h.name || !r.header)
-                .nth(1)
-                .is_some_and(|r| !r.header)
-        }));
-        assert!(table(&all, "no such thing at all").is_empty());
-    }
-
-    /// Every snippet passes the check the step makes before it runs: the
-    /// names and every value it writes.
-    #[test]
-    fn every_snippet_is_a_valid_call() {
+    fn every_command_call_is_valid() {
         for e in entries(&evanalyzer_app::modules::script_functions()) {
-            let (snippet, cursor) = snippet(&e.id, "    ").unwrap();
-            assert!(cursor <= snippet.len());
-            if e.id.starts_with("cmd:") {
-                let src = format!("import evanalyzer as eva\nif True:\n    {snippet}\n");
-                let found = problems(&src, CodeEditorUse::PipelineScript);
-                assert!(found.is_empty(), "{}: {found:?}\n{src}", e.id);
-            }
+            let Some(key) = e.id.strip_prefix("cmd:") else {
+                continue;
+            };
+            let call = run_snippet(key, "    ").unwrap();
+            let src = format!("import evanalyzer as eva\nif True:\n    {call}\n");
+            let found = problems(&src, CodeEditorUse::PipelineScript);
+            assert!(found.is_empty(), "{}: {found:?}\n{src}", e.id);
         }
-        assert_eq!(
-            snippet("fn:channel", ""),
-            Some(("eva.channel()".into(), 12))
-        );
-        assert_eq!(snippet("fn:image", ""), Some(("eva.image()".into(), 11)));
-        assert_eq!(snippet("py:len", ""), Some(("len()".into(), 4)));
-        assert_eq!(snippet("py:nope", ""), None);
-        assert_eq!(snippet("cmd:nope", ""), None);
     }
 
     #[test]
@@ -426,16 +330,5 @@ mod tests {
         let sqrt = all.iter().find(|e| e.id == "fn:math.sqrt").unwrap();
         assert_eq!(sqrt.call, "math.sqrt");
         assert!(sqrt.doc.starts_with("math.sqrt("), "{}", sqrt.doc);
-        assert!(sqrt.matches("math.sq"));
-        assert_eq!(
-            snippet("fn:math.sqrt", ""),
-            Some(("math.sqrt()".into(), 10))
-        );
-        assert_eq!(
-            snippet("fn:statistics.median", ""),
-            Some(("statistics.median()".into(), 18))
-        );
-        // evanalyzer's own ids stay as they were.
-        assert_eq!(snippet("fn:image", ""), Some(("eva.image()".into(), 11)));
     }
 }

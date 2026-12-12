@@ -44,6 +44,7 @@ import { ResultsBarNav, ResultsBarActions } from "../results/results_bar.slint";
 import { StartState } from "../api/start.slint";
 import { PipelineRunningState } from "../api/pipeline_running.slint";
 import { ExportsState } from "../api/exports.slint";
+import { CodeEditorState, CodeEditorUse } from "../api/code_editor.slint";
 
 // The EVA menu's open submenu: 0 none, 1 Open recent, 2 View, 3 Help.
 global EvaMenu {
@@ -888,6 +889,35 @@ component RunPills inherits HorizontalLayout {
 }
 
 export component TopBar inherits Rectangle {
+    // Run with the script editor's changes not applied: how to run.
+    property <length> run-ask-x;
+    run-ask := PopupWindow {
+        x: root.run-ask-x;
+        y: root.height - 4px;
+        InkMenuFrame {
+            menu-width: 260px;
+            open-y: root.absolute-position.y + root.height - 4px;
+            InkMenuCaption {
+                text: CodeEditorState.text-ok ? "The script has changes not applied" : "The script has a problem - not applied";
+            }
+            InkMenuItem {
+                icon: InkIcons.run;
+                text: "Apply and run";
+                enabled: CodeEditorState.text-ok;
+                clicked => {
+                    CodeEditorState.run-after-apply = true;
+                    CodeEditorState.apply(CodeEditorState.text);
+                }
+            }
+            InkMenuItem {
+                text: "Run without them";
+                clicked => {
+                    PipelinesPanelState.run-all();
+                }
+            }
+        }
+    }
+
     /// The project's name (and an unsaved-changes mark).
     in property <string> title;
     // Results: the view and the analysis here, Export on the right (boards
@@ -1066,7 +1096,14 @@ export component TopBar inherits Rectangle {
                     kind: InkButtonKind.primary;
                     icon: InkIcons.run;
                     clicked => {
-                        PipelinesPanelState.run-all();
+                        // A Script step's script with changes not applied:
+                        // asked first (canvas F).
+                        if CodeEditorState.is-open && CodeEditorState.dirty && CodeEditorState.use == CodeEditorUse.pipeline-script {
+                            root.run-ask-x = self.absolute-position.x - root.absolute-position.x + self.width - 260px;
+                            run-ask.show();
+                        } else {
+                            PipelinesPanelState.run-all();
+                        }
                     }
                 }
                 RunPills { }

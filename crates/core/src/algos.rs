@@ -128,6 +128,7 @@ pub use self::object::transform_objects::{
 };
 pub use self::object::voronoi::Voronoi;
 pub use self::script::script_bridge::keyword_name as script_keyword_name;
+pub use self::script::script_bridge::script_setting;
 pub use self::script::script_executor::{
     Script, ScriptFunctionDoc, ScriptProblem, apply_command_param, command_parameters,
     declared_script_params, module_functions, script_functions, script_problems,
