@@ -18,6 +18,8 @@ import {
 } from "../api/classification.slint";
 import { PipelineFocusState } from "../api/pipeline_focus.slint";
 import { CodeEditorState, CodeEditorUse, CodeFont } from "../api/code_editor.slint";
+import { BreakMenu, BreakMark, DebugButtons } from "debugger.slint";
+import { DebugState } from "../api/debugger.slint";
 import {
     CardTable,
     Cat,
@@ -768,6 +770,8 @@ export component MultiClassDropdown inherits Rectangle {
 // - every type but a list. Locked while a module is only viewed.
 component ScalarControls inherits Rectangle {
     in property <CommandParameter> p;
+    // The step it belongs to (its id): a pause in its script opens it.
+    in property <string> step-id;
         // A narrow field (a table cell): the controls that have it get their
         // compact form.
         in property <bool> compact: false;
@@ -783,6 +787,26 @@ component ScalarControls inherits Rectangle {
 
         // Script: read-only preview, click opens the script editor.
             if p.param-type == ParamType.script: Rectangle {
+            // A pause at a line of this step's script opens it (the run
+            // waits there with the code editor closed).
+            property <int> open-ask: DebugState.open-script-count;
+            changed open-ask => {
+                self.open-if-asked();
+            }
+            init => {
+                self.open-if-asked();
+            }
+            function open-if-asked() {
+                if root.step-id != "" && DebugState.open-script-step == root.step-id {
+                    DebugState.open-script-step = "";
+                    if !CodeEditorState.is-open {
+                        CodeEditorState.token-counter += 1;
+                        root.script-token = CodeEditorState.token-counter;
+                        root.changed("draft-target:" + p.value);
+                        CodeEditorState.open(p.display-name, p.value, root.script-token, CodeEditorUse.pipeline-script);
+                    }
+                }
+            }
             property <int> result-token: CodeEditorState.result-token;
             changed result-token => {
                 if (self.result-token == root.script-token && root.script-token >= 0) {
@@ -1358,6 +1382,8 @@ component ParamLabel inherits HorizontalLayout {
 // settings as rows) with "Add item".
 component ParamControls inherits Rectangle {
     in property <CommandParameter> p;
+    // The step it belongs to (its id): a pause in its script opens it.
+    in property <string> step-id;
         // A narrow field (a table cell): the controls that have it get their
         // compact form.
         in property <bool> compact: false;
@@ -1374,6 +1400,7 @@ component ParamControls inherits Rectangle {
     VerticalLayout {
         if p.param-type != ParamType.group: ScalarControls {
             p: root.p;
+            step-id: root.step-id;
             compact: root.compact;
             changed(v) => {
                 root.changed(v);
@@ -1649,6 +1676,8 @@ component ProblemRow inherits HorizontalLayout {
 
 component ParamRow inherits VerticalLayout {
     in property <CommandParameter> p;
+    // The step it belongs to (its id): a pause in its script opens it.
+    in property <string> step-id;
         // Show `p.section-header` (the settings dialog has its own).
         in property <bool> show-section: true;
     callback changed(string);
@@ -1681,6 +1710,7 @@ component ParamRow inherits VerticalLayout {
 
     ParamControls {
         p: root.p;
+        step-id: root.step-id;
         changed(v) => {
             root.changed(v);
         }
@@ -1716,6 +1746,8 @@ component ParamRow inherits VerticalLayout {
 // scripts and file paths need the width, so they're stacked (`ParamRow`).
 component InlineParamRow inherits VerticalLayout {
     in property <CommandParameter> p;
+    // The step it belongs to (its id): a pause in its script opens it.
+    in property <string> step-id;
     // The names' column (the settings dialog has more room).
     in property <length> label-width: 150px;
     callback changed(string);
@@ -1738,6 +1770,7 @@ component InlineParamRow inherits VerticalLayout {
 
     if root.stacked: ParamRow {
         p: root.p;
+        step-id: root.step-id;
         show-section: false;
         changed(v) => {
             root.changed(v);
@@ -1809,6 +1842,7 @@ component InlineParamRow inherits VerticalLayout {
                 ParamControls {
                     horizontal-stretch: 1;
                     p: root.p;
+                    step-id: root.step-id;
                     changed(v) => {
                         root.changed(v);
                     }
@@ -2290,7 +2324,8 @@ component StepRow inherits Rectangle {
     callback save-to-library;
     callback update-module;
     callback param-changed(string, string);
-    callback toggle-breakpoint;
+    // A breakpoint on this step: 0 removes it, 1 Stop, 2 Show.
+    callback set-break(int);
     callback open-settings;
 
     // Opens the card and its note field (⋯ › Add note, N).
@@ -2318,17 +2353,21 @@ component StepRow inherits Rectangle {
     property <bool> note-mark: !LayoutState.step-notes && step.note != "" && !step.expanded;
     property <int> lines: 1 + (root.values-below ? 1 : 0) + (root.has-note ? 1 : 0);
     property <bool> editable: !PipelinesPanelState.steps-read-only;
-        // 0 = off, 1 = stop, 2 = snapshot - for this step.
-        property <int> bp-state: (PipelinesPanelState.breakpoint-pipeline-id == root.pipeline-id && PipelinesPanelState.breakpoint-step-id == PipelinesPanelState.breakpoint-prefix + root.step.step-id) ? PipelinesPanelState.breakpoint-mode : 0;
-        // A module whose breakpoint is on one of its own steps: a red ring.
-        property <bool> bp-inside: root.bp-state == 0 && PipelinesPanelState.breakpoint-pipeline-id == root.pipeline-id && PipelinesPanelState.breakpoint-inside-step != "" && PipelinesPanelState.breakpoint-inside-step == root.step.step-id;
+        // 0 none, 1 Stop, 2 Show - for this step; 3: breakpoints inside it
+        // (a module's steps, a Script step's lines) - a hollow red dot.
+        property <int> bp-mark: PipelinesPanelState.step-marks[root.idx];
+        property <int> bp-state: root.bp-mark == 3 ? 0 : root.bp-mark;
+        property <bool> bp-inside: root.bp-mark == 3;
+        // The run waits after this step (amber), the next one ringed.
+        property <bool> paused-here: PipelinesPanelState.paused-row == root.idx;
+        property <bool> paused-next: PipelinesPanelState.paused-row >= 0 && PipelinesPanelState.paused-row + 1 == root.idx;
 
     // Selected (what the step shortcuts act on): every list's lifted row
     // with a ring and a semibold name; hovered `row-hover`.
     property <bool> selected: PipelinesPanelState.selected-step-id == root.idx;
-    background: step.expanded ? Ink.panel : root.selected ? Ink.row-lift : head-ta.has-hover ? Ink.row-hover : transparent;
-    border-width: step.expanded || root.selected ? 1px : 0px;
-    border-color: step.expanded ? (root.selected ? Ink.text-faint : Ink.border) : Ink.row-lift-ring;
+    background: root.paused-here ? Ink.warn.with-alpha(0.18) : step.expanded ? Ink.panel : root.selected ? Ink.row-lift : head-ta.has-hover ? Ink.row-hover : transparent;
+    border-width: step.expanded || root.selected || root.paused-next ? 1px : 0px;
+    border-color: root.paused-next ? Ink.warn : step.expanded ? (root.selected ? Ink.text-faint : Ink.border) : Ink.row-lift-ring;
     border-radius: Ink.radius-md;
     clip: true;
 
@@ -2373,31 +2412,40 @@ component StepRow inherits Rectangle {
                 HorizontalLayout {
 
                     // The gutter: the step's id (what "#2 EV Detection"
-                    // elsewhere refers to) - a click sets its breakpoint, like
-                    // a source editor's line numbers: red stop, orange
-                    // snapshot, off. In a module only when it's viewed from a
-                    // pipeline step; a closed module with one inside: a ring.
+                    // elsewhere refers to). A click on an empty number sets a
+                    // Stop, Alt+click a Show, right-click opens the menu; on a
+                    // number with a breakpoint a click removes it. The mark sits beside the
+                    // number: a red dot (Stop), an amber eye (Show), a hollow
+                    // red dot on a module or Script step with breakpoints
+                    // inside.
+                    // In a module only when it's viewed from a pipeline step.
                     gutter := Rectangle {
                         property <bool> can-break: PipelinesPanelState.can-break;
-                        width: 28px;
+                        width: 34px;
                         opacity: root.dim;
                         accessible-role: button;
                         accessible-label: "Breakpoint at step \{root.step.step-id}";
-                        // A circle (a pill for longer ids), the number inside it,
-                        // right-aligned in the gutter: 9 and 10 line up.
+                        // Hover on an empty number: a faint dot where the
+                        // mark would be (like other editors).
+                        // 1 px lower: the mono digits sit low in their box.
+                        BreakMark {
+                            x: 2px;
+                            y: round((parent.height - self.height) / 2 / 1px) * 1px + 1px;
+                            kind: root.bp-mark != 0 ? root.bp-mark : gutter-ta.has-hover && gutter.can-break ? 1 : 0;
+                            faint: root.bp-mark == 0;
+                        }
+                        // The number (a pill for longer ids), right-aligned
+                        // in the gutter: 9 and 10 line up.
                         Rectangle {
                             x: parent.width - self.width - 4px;
                             width: max(18px, step-number.preferred-width + 8px);
                             height: 18px;
                             border-radius: 9px;
-                            background: root.bp-state == 1 ? Ink.err : root.bp-state == 2 ? Ink.warn : transparent;
-                            border-width: root.bp-inside ? 2px : root.bp-state == 0 && gutter-ta.has-hover ? 1px : 0px;
-                            border-color: root.bp-inside ? Ink.err : Ink.err.with-alpha(0.7);
                             step-number := Text {
                                 width: 100%;
                                 height: 100%;
                                 text: root.step.step-id;
-                                color: root.bp-state != 0 ? #FFFFFF : root.bp-inside || gutter-ta.has-hover ? Ink.err : Ink.text-faint;
+                                color: root.bp-state == 1 || root.bp-inside ? Ink.err : root.bp-state == 2 ? Ink.warn : Ink.text-faint;
                                 font-size: Ink.fs-secondary;
                                 font-family: Ink.font-mono;
                                 font-weight: root.bp-state != 0 || root.bp-inside ? 600 : 400;
@@ -2406,11 +2454,37 @@ component StepRow inherits Rectangle {
                             }
                         }
 
+                        break-menu := BreakMenu {
+                            x: 0px;
+                            y: parent.height;
+                            show-from: PipelinesPanelState.show-from;
+                            current: root.bp-state;
+                            chose(kind) => {
+                                root.set-break(kind);
+                            }
+                        }
+
+                        // Click: a Stop (on a mark: remove it), Alt+click: a
+                        // Show, right-click: the menu (like other editors).
                         gutter-ta := TouchArea {
+                            property <bool> alt;
                             enabled: gutter.can-break;
                             mouse-cursor: pointer;
+                            pointer-event(e) => {
+                                if e.kind == PointerEventKind.down {
+                                    if e.button == PointerEventButton.left {
+                                        self.alt = e.modifiers.alt;
+                                    } else if e.button == PointerEventButton.right {
+                                        break-menu.open();
+                                    }
+                                }
+                            }
                             clicked => {
-                                root.toggle-breakpoint();
+                                if root.bp-state != 0 {
+                                    root.set-break(0);
+                                } else {
+                                    root.set-break(self.alt ? 2 : 1);
+                                }
                             }
                         }
 
@@ -2418,7 +2492,10 @@ component StepRow inherits Rectangle {
                             width: 100%;
                             height: 100%;
                             wanted: gutter-ta.has-hover && !gutter-ta.pressed;
-                            text: root.bp-inside ? PipelinesPanelState.breakpoint-inside-tip : "Breakpoint at step \{root.step.step-id}";
+                            text: PipelinesPanelState.step-mark-tips[root.idx] != "" ? PipelinesPanelState.step-mark-tips[root.idx]
+                                : root.bp-state == 1 ? "Stops after step \{root.step.step-id} - click to remove, right-click for more"
+                                : root.bp-state == 2 ? "Shows the image after step \{root.step.step-id} - click to remove, right-click for more"
+                                : "Step \{root.step.step-id} - click: stop here, Alt+click: show the image here, right-click: menu";
                         }
                     }
 
@@ -2732,6 +2809,7 @@ component StepRow inherits Rectangle {
                             padding-left: section.kind == 0 ? 12px : 0px;
                             spacing: 8px;
                             for p in section.params: InlineParamRow {
+                        step-id: root.step.step-id;
                                 p: p;
                                 changed(v) => {
                                     root.param-changed(p.name, v);
@@ -2776,6 +2854,7 @@ component StepRow inherits Rectangle {
                 if step.section-views.length == 0: VerticalLayout {
                     spacing: 6px;
                     for p in step.parameters: InlineParamRow {
+                        step-id: root.step.step-id;
                         toggle-pin => {
                             PipelinesPanelState.toggle-pin(step.id, p.name);
                         }
@@ -2834,6 +2913,7 @@ component StepRow inherits Rectangle {
                 }
 
                 for p in step.advanced-parameters: InlineParamRow {
+                        step-id: root.step.step-id;
                     toggle-pin => {
                         PipelinesPanelState.toggle-pin(step.id, p.name);
                     }
@@ -2982,12 +3062,27 @@ component StepRow inherits Rectangle {
                 }
             }
 
-            InkMenuItem {
+            if PipelinesPanelState.can-break && root.bp-state != 1: InkMenuItem {
                 icon: InkIcons.breakpoint;
-                text: root.bp-state == 0 ? "Breakpoint" : root.bp-state == 1 ? "Breakpoint: snapshot" : "No breakpoint";
+                text: "Stop here";
+                shortcut: root.bp-state == 0 ? "F9" : "";
+                clicked => {
+                    root.set-break(1);
+                }
+            }
+            if PipelinesPanelState.can-break && root.bp-state != 2: InkMenuItem {
+                icon: InkIcons.visible;
+                text: PipelinesPanelState.show-from == "" ? "Show the image here" : "Show here (from \{PipelinesPanelState.show-from})";
+                clicked => {
+                    root.set-break(2);
+                }
+            }
+            if PipelinesPanelState.can-break && root.bp-state != 0: InkMenuItem {
+                icon: InkIcons.breakpoint;
+                text: root.bp-state == 1 ? "Remove the stop" : "Remove the show";
                 shortcut: "F9";
                 clicked => {
-                    root.toggle-breakpoint();
+                    root.set-break(0);
                 }
             }
 
@@ -3606,7 +3701,7 @@ export component PipelinesPanel inherits Rectangle {
         }
 
         // -- The steps --
-        ScrollView {
+        steps-scroll := ScrollView {
             vertical-stretch: 1;
             VerticalLayout {
                 // Steps at their own height - with a short pipeline the
@@ -3685,7 +3780,7 @@ export component PipelinesPanel inherits Rectangle {
                 if PipelinesPanelState.active-commands.length > 0 && !PipelinesPanelState.steps-read-only: InsertBar {
                     height: 8px;
                     reach: 0px;
-                    dot-x: 14px;
+                    dot-x: 20px;
                     tag: "Insert step · 1";
                     insert => {
                         PipelinesPanelState.insert-step(PipelinesPanelState.active-pipeline-id, -1);
@@ -3697,6 +3792,19 @@ export component PipelinesPanel inherits Rectangle {
                 // top with the header above its first step, the rounded
                 // bottom under its last one (folded: under the header).
                 for cmd[i] in PipelinesPanelState.active-commands: piece := Rectangle {
+                    // Debugging scrolls along: the row the run waits at
+                    // (and the next one) is kept in view, also when a step
+                    // moves the pause out of it.
+                    property <bool> paused-here: PipelinesPanelState.paused-row == i;
+                    changed paused-here => {
+                        if self.paused-here {
+                            let top = self.absolute-position.y - steps-scroll.absolute-position.y - steps-scroll.content-y;
+                            let h = min(2 * self.height, steps-scroll.visible-height);
+                            if top + steps-scroll.content-y < 0px || top + h + steps-scroll.content-y > steps-scroll.visible-height {
+                                steps-scroll.content-y = Ink.center-row(top, h, steps-scroll.visible-height, steps-scroll.content-height);
+                            }
+                        }
+                    }
                     property <bool> in-section: cmd.section >= 0;
                     property <bool> card-top: self.in-section && cmd.section-first;
                     property <bool> card-bottom: self.in-section && (cmd.section-folded ? cmd.section-first : cmd.section-last);
@@ -3773,8 +3881,8 @@ export component PipelinesPanel inherits Rectangle {
                         open-settings => {
                             PipelinesPanelState.open-step-settings(cmd.step-id);
                         }
-                        toggle-breakpoint => {
-                            PipelinesPanelState.toggle-breakpoint-at(cmd.step-id);
+                        set-break(kind) => {
+                            PipelinesPanelState.set-step-break(cmd.step-id, kind);
                         }
                     }
 
@@ -3783,7 +3891,7 @@ export component PipelinesPanel inherits Rectangle {
                         // The step number (the breakpoint's circle) starts
                         // 8 px into the 34 px line: 5 px stay off it.
                         reach: 5px;
-                        dot-x: 14px;
+                        dot-x: 20px;
                         tag: "Insert step · \{i + 2}";
                         insert => {
                             PipelinesPanelState.insert-step(PipelinesPanelState.active-pipeline-id, i);
@@ -3806,6 +3914,19 @@ export component PipelinesPanel inherits Rectangle {
             padding-top: 6px;
             padding-bottom: 8px;
             spacing: 6px;
+
+            // A breakpoint set: the debugger's toolbar (▶ starts the
+            // preview; the marked row says where the run waits).
+            if DebugState.paused || DebugState.marks.length > 0: DebugButtons {
+                paused: DebugState.paused;
+                code-button: DebugState.paused && DebugState.paused-at-line;
+                debug(action) => {
+                    DebugState.debug(action);
+                }
+                restart => {
+                    DebugState.debug(5);
+                }
+            }
 
             // The breakpoint image (compared with the original - top bar):
             // what of it.

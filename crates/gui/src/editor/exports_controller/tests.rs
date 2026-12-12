@@ -1548,7 +1548,7 @@ fn a_test_run_runs_the_script_on_the_entries_before_it() {
     let state = ui.global::<ExportsState>();
     state.invoke_new_export();
     state.invoke_add_entry("SCRIPT".into());
-    let editor = ui.global::<crate::CodeEditorState>();
+    let editor = ui.global::<crate::ExportEditorState>();
     let code = "import argparse\nfrom pathlib import Path\nimport pandas as pd\n\
         p = argparse.ArgumentParser()\np.add_argument('--input')\np.add_argument('--output')\n\
         args = p.parse_args()\nimages = pd.read_csv(Path(args.input) / 'images.csv')\n\

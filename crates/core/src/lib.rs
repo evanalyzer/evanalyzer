@@ -36,9 +36,7 @@ pub use crate::ai_devices::gpus;
 pub use crate::algos::ai_segmentation::model_file;
 pub use crate::algos::libs::linear_filters::resize_nearest;
 pub use crate::algos::script::script_convert;
-pub use crate::algos::script::script_debug::{
-    DebugSession, DebugStep, PausedVariable, ScriptPaused,
-};
+pub use crate::algos::script::script_debug::{DebugSession, DebugStep, Paused, PausedVariable};
 pub use crate::job::job_generator::{check_image_paths, random_job_name};
 pub use crate::memory::analysis::{MAX_TILE_SIZE, estimate_ram_budget, recommended_parallelism};
 pub use crate::memory::cpu_ram_diagnostics;
@@ -129,7 +127,8 @@ pub use crate::job::job_generator::generate_dataset_job_from_project_settings;
 pub use crate::job::job_generator::pipeline_channels;
 pub use crate::job::job_generator::pipeline_classes;
 pub use crate::job::job_generator::{
-    PreviewOutput, generate_preview_job_from_project_settings, generate_preview_job_with_breakpoint,
+    PreviewOutput, generate_preview_job_from_project_settings,
+    generate_preview_job_with_breakpoints,
 };
 pub use crate::job::measurement_names::{
     MeasurementNamer, UseMeasurement, measurement_names, use_reference,

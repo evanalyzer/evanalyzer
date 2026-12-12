@@ -1,0 +1,41 @@
+// Copyright 2026 Joachim Danmayr.
+// Licensed under the PolyForm Noncommercial License 1.0.0.
+
+// api/debugger.slint — the preview's debugger (docs/breakpoints_plan.md):
+// its breakpoints on pipeline steps and script lines, one store, and a
+// pause at a step or a line. The floating bar over the image shows them.
+
+// A breakpoint, for the bar's overview menu.
+export struct DebugMark {
+    // Who it is for Rust (pipeline, path, line).
+    key: string,
+    // Where: "after 3 · Threshold", "Script (step 5) · line 9".
+    text: string,
+    // Stop (else Show).
+    stop: bool,
+}
+
+export global DebugState {
+    // Every breakpoint, in run order.
+    in property <[DebugMark]> marks;
+    in property <int> stops;
+    in property <int> shows;
+    // The run waits (at a step or a line) - the marked row or line says
+    // where.
+    in property <bool> paused;
+    // Paused at a line with the code editor closed: the buttons offer it.
+    in property <bool> paused-at-line;
+    // The answer: 0 continue (F5), 1 step over (F10), 2 step into (F11),
+    // 4 step out (Shift+F11), 3 stop (Shift+F5), 5 restart (Ctrl+Shift+F5).
+    callback debug(int);
+    callback remove-mark(string);
+    callback go-to-mark(string);
+    callback remove-all-stops();
+    callback remove-show();
+    callback open-in-editor();
+    // Asks the Script step (its id, of the shown steps) to open its script
+    // in the code editor: its card's script field does (the count tells a
+    // new ask).
+    in-out property <string> open-script-step;
+    in-out property <int> open-script-count;
+}

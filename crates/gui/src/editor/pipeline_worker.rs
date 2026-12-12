@@ -172,7 +172,7 @@ impl PipelineWorker {
                         zoom: vp.zoom,
                     }
                 };
-                let breakpoint = task.breakpoint.clone();
+                let breakpoints = task.breakpoints.clone();
                 // Tiles: the preview's limit (auto: the running computer's),
                 // the breakpoint's this computer's - its images are kept here.
                 let memory = self.viewport_controller.memory_settings();
@@ -180,7 +180,7 @@ impl PipelineWorker {
                     settings: task.project_settings,
                     project_path: task.project_path,
                     viewport,
-                    breakpoint,
+                    breakpoints,
                     max_visible_tiles: memory.requested_preview_tiles(),
                     breakpoint_tiles: memory.effective_breakpoint_tiles(
                         crate::editor::viewport_cache::this_computer_ram_bytes(),
@@ -904,7 +904,7 @@ mod tests {
                 project_path: self.dir.path().to_path_buf(),
                 preview,
                 whole_image: false,
-                breakpoint: None,
+                breakpoints: Vec::new(),
                 job_name: Some("worker_test".into()),
                 attach: None,
                 base_results: None,

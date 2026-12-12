@@ -25,6 +25,8 @@ struct TestHost {
     polls: u32,
     pauses: Vec<(u32, PauseReason, String, Vec<String>)>,
     actions: Vec<DebugAction>,
+    /// Stop lines set while paused (handed over after the next pause).
+    new_stops: Option<Vec<u32>>,
 }
 
 impl Host for TestHost {
@@ -51,6 +53,10 @@ impl Host for TestHost {
         } else {
             self.actions.remove(0)
         }
+    }
+
+    fn stop_lines(&mut self) -> Option<Vec<u32>> {
+        self.new_stops.take()
     }
 
     fn as_any_mut(&mut self) -> &mut dyn Any {
@@ -616,6 +622,22 @@ fn stop_ends_the_run() {
     let e = run_with(DEBUGGEE, &mut h, &o).unwrap_err();
     assert_eq!(e.kind, ScriptErrorKind::Fatal(FatalKind::Stopped));
     assert_eq!(h.out, "");
+}
+
+#[test]
+fn stops_set_while_paused_are_hit_after_continue() {
+    let src = "a = 1\nb = 2\nc = 3\nd = 4\n";
+    let mut h = TestHost {
+        new_stops: Some(vec![4]),
+        ..TestHost::default()
+    };
+    let o = RunOptions {
+        breakpoints: vec![1],
+        ..RunOptions::default()
+    };
+    run_with(src, &mut h, &o).unwrap();
+    let lines: Vec<u32> = h.pauses.iter().map(|p| p.0).collect();
+    assert_eq!(lines, [1, 4], "line 1 no longer stops, line 4 does");
 }
 
 // ------------------------------------------------------------ conformance

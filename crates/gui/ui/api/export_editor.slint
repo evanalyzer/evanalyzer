@@ -1,0 +1,72 @@
+// Copyright 2026 Joachim Danmayr.
+// Licensed under the PolyForm Noncommercial License 1.0.0.
+
+// api/export_editor.slint — the export script's own code editor, a modal
+// dialog (canvas "Export script editor"): its own script, history and test
+// run, apart from the Pipelines tab's editor for a Script step - both can be
+// open. The pure helpers (highlight, check, complete, ...) stay on
+// `CodeEditorState`.
+
+import { CodeEdit, CodeTestVariable } from "code_editor.slint";
+
+export global ExportEditorState {
+    in-out property <bool> is-open: false;
+    in-out property <string> title;
+    // The text it opened with, the text now, and whether they differ.
+    in-out property <string> source;
+    in-out property <string> text;
+    in-out property <bool> dirty: false;
+    in-out property <bool> text-ok: true;
+    in-out property <string> notice;
+    // Apply hands the text back to the request with this token.
+    in-out property <int> request-token: -1;
+    in-out property <int> result-token: -1;
+    in-out property <string> result-text;
+    // Its undo history (Rust keeps it).
+    callback track(string, int, bool);
+    callback undo() -> CodeEdit;
+    callback redo() -> CodeEdit;
+    callback reset-history(string);
+    // The test run (R33): 0 not run, 1 running, 2 done, 3 failed.
+    in-out property <int> test-state;
+    in-out property <string> test-message;
+    in-out property <bool> test-slow;
+    in-out property <string> test-output;
+    in-out property <[string]> test-files;
+    in-out property <[CodeTestVariable]> test-variables;
+    callback test-run(string, bool);
+    callback test-stop();
+    callback test-open-folder();
+    // The editor closed: the temporary folder goes.
+    callback test-ended();
+
+    public function open(title: string, text: string, token: int) {
+        if self.is-open {
+            return;
+        }
+        self.title = title;
+        self.source = text;
+        self.request-token = token;
+        self.notice = "";
+        self.dirty = false;
+        self.reset-history(text);
+        self.is-open = true;
+    }
+
+    public function apply(text: string) {
+        self.result-text = text;
+        self.result-token = self.request-token;
+        self.close();
+    }
+
+    public function cancel() {
+        self.close();
+    }
+
+    function close() {
+        self.reset-history("");
+        self.test-ended();
+        self.dirty = false;
+        self.is-open = false;
+    }
+}

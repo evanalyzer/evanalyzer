@@ -19,7 +19,7 @@
 
 use super::{ExportsController, analysis_name, model, open_in_system};
 use crate::helper::ui_thread;
-use crate::{CodeEditorState, CodeTestVariable};
+use crate::{CodeTestVariable, ExportEditorState};
 use evanalyzer_app::exports::internal_script::{self, Executed, Outcome};
 use evanalyzer_app::exports::{naming, results_database};
 use evanalyzer_cfg::settings::export_settings::ExportSettings;
@@ -34,7 +34,7 @@ const DEBOUNCE: Duration = Duration::from_millis(600);
 /// A run this long or longer reruns only on Ctrl+Enter.
 const SLOW: Duration = Duration::from_secs(1);
 
-/// `CodeEditorState.test-state`.
+/// `ExportEditorState.test-state`.
 const NOT_RUN: i32 = 0;
 const RUNNING: i32 = 1;
 const DONE: i32 = 2;
@@ -81,7 +81,7 @@ struct Ran {
 }
 
 impl ExportsController {
-    pub(super) fn attach_test_run(self: &Arc<Self>, state: &CodeEditorState) {
+    pub(super) fn attach_test_run(self: &Arc<Self>, state: &ExportEditorState) {
         let this = self.clone();
         state.on_test_run(move |text, now| this.test_run(text.to_string(), now));
         let this = self.clone();
@@ -126,7 +126,7 @@ impl ExportsController {
         let Some(ui) = self.ui.upgrade() else {
             return;
         };
-        let state = ui.global::<CodeEditorState>();
+        let state = ui.global::<ExportEditorState>();
         let cannot = |why: &str| {
             state.set_test_state(NOT_RUN);
             state.set_test_message(why.into());
@@ -264,7 +264,7 @@ impl ExportsController {
         let Some(ui) = self.ui.upgrade() else {
             return;
         };
-        let state = ui.global::<CodeEditorState>();
+        let state = ui.global::<ExportEditorState>();
         let (code, message) = match result {
             Err(NotRun::Stopped) => (STOPPED, String::new()),
             Err(NotRun::Cannot(why)) => (NOT_RUN, why),
@@ -317,7 +317,7 @@ impl ExportsController {
         let Some(ui) = self.ui.upgrade() else {
             return;
         };
-        let state = ui.global::<CodeEditorState>();
+        let state = ui.global::<ExportEditorState>();
         state.set_test_state(NOT_RUN);
         state.set_test_message(SharedString::new());
         state.set_test_slow(false);

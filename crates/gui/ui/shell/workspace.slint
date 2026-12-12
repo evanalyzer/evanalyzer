@@ -27,6 +27,7 @@ import { ImageControlPanel } from "../editor/image_control_panel.slint";
 import { MeasurementsPanel } from "../editor/measurements_panel.slint";
 import { MeasurementsState } from "../api/measurements.slint";
 import { AnnotateBar } from "annotate_bar.slint";
+import { ExportEditorState } from "../api/export_editor.slint";
 import { ResultsView } from "../results/results_view.slint";
 import { ExportsView } from "../exports/exports_view.slint";
 import { ExportsState } from "../api/exports.slint";
@@ -66,9 +67,7 @@ export component Workspace inherits Rectangle {
     // tab's panel (canvas F): the Steps in Pipelines, the left of Exports.
     property <length> editor-w: min(CodeEditorState.sheet-width, max(320px, root.width - 360px));
     property <bool> editor-left: CodeEditorState.here && LayoutState.mode == WorkspaceMode.pipelines;
-    property <bool> script-open: CodeEditorState.is-open && CodeEditorState.use == CodeEditorUse.pipeline-script;
-    property <bool> export-script-open: CodeEditorState.is-open && CodeEditorState.use == CodeEditorUse.export-script;
-    property <bool> editor-exports: CodeEditorState.here && LayoutState.mode == WorkspaceMode.exports;
+    property <bool> script-open: CodeEditorState.is-open;
     property <bool> right-shown: root.on-image && !LayoutState.panels-hidden
         && (LayoutState.classes-open || LayoutState.image-open || LayoutState.objects-open
             || root.measurements-shown);
@@ -257,25 +256,101 @@ export component Workspace inherits Rectangle {
         width: root.split ? root.split-left + 4px : root.width;
     }
 
-    // The project's exports.
-    // Kept (hidden) while an export's script is edited: it takes the
-    // editor's result.
-    if LayoutState.mode == WorkspaceMode.exports || root.export-script-open: ExportsView {
+    // The project's exports. Kept (hidden) while an export's script is
+    // edited: it takes the editor's result.
+    if LayoutState.mode == WorkspaceMode.exports || ExportEditorState.is-open: ExportsView {
         visible: LayoutState.mode == WorkspaceMode.exports;
-        x: root.editor-exports ? root.editor-w + Float.gap : 0px;
-        width: root.width - self.x;
+        x: 0px;
+        width: root.width;
         height: root.height;
     }
 
-    // The code editor: open until Apply, Cancel or ✕; another tab hides it
-    // and coming back shows it as it was left.
+    // The code editor of a Script step: open until Apply, Cancel or ✕;
+    // another tab hides it and coming back shows it as it was left.
     if CodeEditorState.is-open: CodeEditorPanel {
         x: Float.gap;
         y: Float.gap;
         width: root.editor-w;
         height: parent.height - 2 * Float.gap;
         visible: CodeEditorState.here;
-        shown: CodeEditorState.here;
+        shown: CodeEditorState.here && !ExportEditorState.is-open;
+        use: CodeEditorUse.pipeline-script;
+        title: CodeEditorState.title;
+        source: CodeEditorState.source;
+        text <=> CodeEditorState.text;
+        dirty <=> CodeEditorState.dirty;
+        text-ok <=> CodeEditorState.text-ok;
+        notice <=> CodeEditorState.notice;
+        track(t, c, typing) => {
+            CodeEditorState.track(t, c, typing);
+        }
+        undo => {
+            return CodeEditorState.undo();
+        }
+        redo => {
+            return CodeEditorState.redo();
+        }
+        apply(t) => {
+            CodeEditorState.apply(t);
+        }
+        cancel => {
+            CodeEditorState.cancel();
+        }
+    }
+
+    // The export script's own editor (canvas "Export script editor"): a
+    // modal dialog over the Exports tab - its own script, apart from a
+    // Script step's editor (both can be open).
+    if ExportEditorState.is-open && LayoutState.mode == WorkspaceMode.exports: Rectangle {
+        background: #00000059;
+        TouchArea { }
+        CodeEditorPanel {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: min(parent.width - 2 * Float.gap, 1040px);
+            height: parent.height - 4 * Float.gap;
+            background: Ink.panel-blur ? Ink.glass : Ink.panel;
+            drop-shadow-blur: 30px;
+            drop-shadow-offset-y: 10px;
+            shown: true;
+            use: CodeEditorUse.export-script;
+            title: ExportEditorState.title;
+            source: ExportEditorState.source;
+            text <=> ExportEditorState.text;
+            dirty <=> ExportEditorState.dirty;
+            text-ok <=> ExportEditorState.text-ok;
+            notice <=> ExportEditorState.notice;
+            test-state: ExportEditorState.test-state;
+            test-message: ExportEditorState.test-message;
+            test-slow: ExportEditorState.test-slow;
+            test-output: ExportEditorState.test-output;
+            test-files: ExportEditorState.test-files;
+            test-variables: ExportEditorState.test-variables;
+            track(t, c, typing) => {
+                ExportEditorState.track(t, c, typing);
+            }
+            undo => {
+                return ExportEditorState.undo();
+            }
+            redo => {
+                return ExportEditorState.redo();
+            }
+            apply(t) => {
+                ExportEditorState.apply(t);
+            }
+            cancel => {
+                ExportEditorState.cancel();
+            }
+            test-run(t, now) => {
+                ExportEditorState.test-run(t, now);
+            }
+            test-stop => {
+                ExportEditorState.test-stop();
+            }
+            test-open-folder => {
+                ExportEditorState.test-open-folder();
+            }
+        }
     }
 
     // -- Split with the image: around the viewer --

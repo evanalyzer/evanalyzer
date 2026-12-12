@@ -636,6 +636,12 @@ pub trait Host {
         DebugAction::Continue
     }
 
+    /// After a pause: the lines to pause before from now on, when they
+    /// changed meanwhile (`None`: the same).
+    fn stop_lines(&mut self) -> Option<Vec<u32>> {
+        None
+    }
+
     /// `warnings.warn(text)` on `line` (CPython: to stderr).
     fn warn(&mut self, _text: &str, _line: u32) {}
 
@@ -745,6 +751,8 @@ pub struct RunOptions {
     pub limits: Limits,
     /// Lines to pause before (empty: no debugging, no cost).
     pub breakpoints: Vec<u32>,
+    /// Pause before the first line (a debugger stepping into the script).
+    pub step_first: bool,
     /// What `__name__` is (`"__main__"` only when the script is the
     /// program, never inside the app).
     pub dunder_name: Option<String>,

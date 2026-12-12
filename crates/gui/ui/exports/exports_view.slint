@@ -9,6 +9,7 @@
 import { Ink, InkIcons, InkCheckList, InkButton, InkButtonKind, InkIconButton, InkCheckbox, InkSwitch, InkSegmented, InkSelect, InkTextField, InkListRow, InkLabel, InkCaption, InkHint, InkBanner, InkTone, InkMenuFrame, InkMenuItem, InkMenuCaption, InkMenuSeparator, InkProgressBar } from "../ink/ink.slint";
 import { ExportsState, ExportRow, ExportEntryRow, RunPart } from "../api/exports.slint";
 import { CodeEditorState } from "../api/code_editor.slint";
+import { ExportEditorState } from "../api/export_editor.slint";
 import { PipelineRunningState } from "../api/pipeline_running.slint";
 import { ColumnPicker, ValuesClassesPart, RelatedPart } from "../results/results_panel.slint";
 import { ViewPanel } from "../results/results_view_bar.slint";
@@ -898,11 +899,11 @@ export component ExportsView inherits Rectangle {
     background: Ink.ground;
 
     // The code editor applied the internal script opened here.
-    property <int> code-result: CodeEditorState.result-token;
+    property <int> code-result: ExportEditorState.result-token;
     changed code-result => {
         if (self.code-result == ExportsState.script-token && ExportsState.script-token >= 0) {
             ExportsState.script-token = -1;
-            ExportsState.set-entry-field("script-code", CodeEditorState.result-text);
+            ExportsState.set-entry-field("script-code", ExportEditorState.result-text);
         }
     }
 

@@ -307,7 +307,7 @@ fn check_usable(
             viewport_height: 256.0,
             zoom: 1.0,
         },
-        breakpoint: None,
+        breakpoints: Vec::new(),
         max_visible_tiles: None,
         breakpoint_tiles: 1,
         whole_image: false,

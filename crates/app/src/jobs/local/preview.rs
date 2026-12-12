@@ -17,10 +17,13 @@ use log::{debug, error};
 /// final merged objects are returned by [`RunningJob::wait`] in
 /// [`JobOutput::preview_objects`](super::JobOutput::preview_objects).
 pub(crate) fn start_preview(request: PreviewRequest) -> Result<RunningJob, StartPreviewError> {
-    let (mut job, output) = evanalyzer_core::generate_preview_job_with_breakpoint(
+    let breakpoints = request.breakpoints_to_run();
+    // The debugger only where breakpoints act (not for the whole image).
+    let debugger = request.script_debugger.filter(|_| !breakpoints.is_empty());
+    let (mut job, output) = evanalyzer_core::generate_preview_job_with_breakpoints(
         request.settings,
         request.project_path,
-        request.breakpoint.as_ref(),
+        &breakpoints,
     )?;
 
     let vp = request.viewport;
@@ -56,9 +59,8 @@ pub(crate) fn start_preview(request: PreviewRequest) -> Result<RunningJob, Start
         }
     }
 
-    job.breakpoint = request.breakpoint;
     job.breakpoint_tiles = request.breakpoint_tiles.max(1) as usize;
-    job.script_debugger = request.script_debugger;
+    job.script_debugger = debugger;
 
     let parallelism = job.recommended_parallelism();
     Ok(spawn_job(job, parallelism, Some(output)))

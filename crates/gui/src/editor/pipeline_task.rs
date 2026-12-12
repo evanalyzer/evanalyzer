@@ -9,7 +9,7 @@
 
 use std::path::PathBuf;
 
-use evanalyzer_cfg::{core_types::BreakpointSettings, settings::project_settings::ProjectSettings};
+use evanalyzer_cfg::{core_types::Breakpoint, settings::project_settings::ProjectSettings};
 
 #[derive(Debug, Default)]
 pub struct PipelineTask {
@@ -18,8 +18,8 @@ pub struct PipelineTask {
     pub preview: bool,
     /// A preview of the whole image, not just the part in view.
     pub whole_image: bool,
-    /// Optional breakpoint (a step inside a module: its path in `inner`).
-    pub breakpoint: Option<BreakpointSettings>,
+    /// The breakpoints of a preview (docs/breakpoints_plan.md).
+    pub breakpoints: Vec<Breakpoint>,
     /// Optional user-chosen name for a full (non-preview) run, forwarded to
     /// `generate_analyze_job_from_project_settings`. Ignored for preview runs.
     pub job_name: Option<String>,
@@ -30,7 +30,7 @@ pub struct PipelineTask {
     /// Run only the dataset steps, on a copy of this earlier analysis's
     /// results database - see `AnalysisRequest::base_results`.
     pub base_results: Option<PathBuf>,
-    /// The code editor's debugger for a preview (R49, Stop lines).
+    /// The preview's debugger, when a Stop is set (or run to cursor asks).
     pub script_debugger: Option<std::sync::Arc<evanalyzer_app::jobs::DebugSession>>,
 }
 

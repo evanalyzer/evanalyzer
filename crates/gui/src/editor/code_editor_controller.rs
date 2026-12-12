@@ -154,6 +154,27 @@ impl CodeEditorController {
             Some((text, cursor)) => changed(Edit::at(text, cursor)),
             None => CodeEdit::default(),
         });
+        // The export script dialog's editor: its own history.
+        {
+            let export = ui.global::<crate::ExportEditorState>();
+            let history = Rc::new(RefCell::new(history::History::default()));
+            let h = history.clone();
+            export.on_reset_history(move |text| h.borrow_mut().reset(&text));
+            let h = history.clone();
+            export.on_track(move |text, cursor, typing| {
+                h.borrow_mut()
+                    .track(&text, to_offset(&text, cursor), typing);
+            });
+            let h = history.clone();
+            export.on_undo(move || match h.borrow_mut().undo() {
+                Some((text, cursor)) => changed(Edit::at(text, cursor)),
+                None => CodeEdit::default(),
+            });
+            export.on_redo(move || match history.borrow_mut().redo() {
+                Some((text, cursor)) => changed(Edit::at(text, cursor)),
+                None => CodeEdit::default(),
+            });
+        }
 
         // Built on first use, so an app that never opens the editor keeps
         // neither the module's functions nor the table.
@@ -366,10 +387,15 @@ fn with_api<R>(
     f(api)
 }
 
-/// The use the editor is open for.
+/// The use the editor being typed in is open for: the export script
+/// dialog's while it is open (modal), else the Script step's.
 fn current_use(ui: &slint::Weak<AppWindow>) -> CodeEditorUse {
     ui.upgrade().map_or(CodeEditorUse::PipelineScript, |ui| {
-        ui.global::<CodeEditorState>().get_use()
+        if ui.global::<crate::ExportEditorState>().get_is_open() {
+            CodeEditorUse::ExportScript
+        } else {
+            ui.global::<CodeEditorState>().get_use()
+        }
     })
 }
 

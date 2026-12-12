@@ -55,6 +55,7 @@ export struct CodeHighlight {
     numbers: string,
     comments: string,
     line-numbers: string,
+    line-count: int,
 }
 
 // Text plus the selection (UTF-8 byte offsets) after an edit; `changed`
@@ -248,7 +249,7 @@ export global CodeEditorState {
     // until Apply, Cancel or ✕. Another tab shows its own panel; coming
     // back shows the editor as it was left.
     in-out property <bool> is-open: false;
-    out property <WorkspaceMode> tab: self.use == CodeEditorUse.export-script ? WorkspaceMode.exports : WorkspaceMode.pipelines;
+    out property <WorkspaceMode> tab: WorkspaceMode.pipelines;
     out property <bool> here: self.is-open && LayoutState.mode == self.tab;
     // The text differs from the one it opened with (not applied yet), and
     // the text as it is now.
@@ -320,12 +321,17 @@ export global CodeEditorState {
     // R40: the last preview's `show()` images - chips on the image and a
     // ◉ in the gutter; `shown-choice` the one compared (-1: the step's
     // result). `pick-shown` tells Rust (line 0: the result).
-    // R49: the script's line breakpoints (Snapshot: the image variables
-    // there become chips); a click on a line number toggles one.
-    in-out property <[int]> line-breaks;
-    // Those of them that stop (red; the others snapshot, amber).
+    // The script's line breakpoints (docs/breakpoints_plan.md, B2): the
+    // Stop lines (a red dot) and the Show line (an amber eye: its image
+    // variables become chips); per line (index line - 1) 0 none, 1 Stop,
+    // 2 Show. A click on an empty number sets a Stop, Alt+click a Show,
+    // right-click opens the menu, a click on a set one removes it: `set-line-break(line, kind)` (0 removes).
     in-out property <[int]> line-stops;
-    callback toggle-line-break(int);
+    in-out property <[int]> line-shows;
+    in-out property <[int]> line-marks;
+    // Where the Show is now ("step 3", "line 6"), "" for none.
+    in-out property <string> show-from;
+    callback set-line-break(int, int);
     // The preview paused before `paused-line` (R49, Stop); `paused-where`
     // " in f()" inside a function. `debug(action)` answers: 0 continue
     // (F5), 1 step over (F10), 2 step into (F11), 4 step out (Shift+F11),
@@ -413,11 +419,7 @@ export global CodeEditorState {
     function close() {
         // Nothing kept while the editor is closed.
         self.reset-history("");
-        if self.use == CodeEditorUse.export-script {
-            self.test-ended();
-        } else {
-            self.draft-ended();
-        }
+        self.draft-ended();
         self.dirty = false;
         self.is-open = false;
     }

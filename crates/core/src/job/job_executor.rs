@@ -27,9 +27,7 @@ use crate::{
     storage::{ImageSummary, PipelineResultExporter},
 };
 use evanalyzer_cfg::{
-    core_types::{
-        BreakpointMode, BreakpointSettings, ImageAddress, InternalErrors, ObjectClass, PipelineId,
-    },
+    core_types::{Breakpoint, ImageAddress, InternalErrors, ObjectClass, PipelineId},
     settings::{
         images_settings::{
             GlobalImageSettings, ImageEntry, TStackHandling, ZStackHandling, ZStackSettings,
@@ -218,13 +216,14 @@ pub struct JobExecutor {
     /// viewport position.  `None` means process all tiles (normal full run).
     pub preview_tile_settings: Option<PreviewTileSettings>,
 
-    /// Debugging settings, if set the pipeline stops at this point and returns the actual image
-    pub breakpoint: Option<BreakpointSettings>,
+    /// A preview's breakpoints (docs/breakpoints_plan.md) - the commands
+    /// know theirs (`Pipeline::debug`); empty in an analysis.
+    pub breakpoints: Vec<Breakpoint>,
     /// How many tiles send their breakpoint image: the visible ones nearest
     /// the viewport centre (at least 1).
     pub breakpoint_tiles: usize,
-    /// A preview's script debugger (R49, Stop): the first breakpoint tile's
-    /// script pauses at its Stop lines. `None`: no pause anywhere.
+    /// A preview's debugger: the first breakpoint tile pauses at the Stops
+    /// and where the debugger steps to. `None`: no pause anywhere.
     pub script_debugger: Option<Arc<crate::algos::script::script_debug::DebugSession>>,
 
     /// The project's class colors (`0xRRGGBB`), handed to every image's pipeline cache
@@ -255,7 +254,7 @@ impl JobExecutor {
             result_storage,
             override_pixel_sizes,
             preview_tile_settings: None,
-            breakpoint: None,
+            breakpoints: Vec::new(),
             breakpoint_tiles: 1,
             script_debugger: None,
             class_colors,
@@ -755,13 +754,13 @@ impl JobExecutor {
         // Pre-select the breakpoint target tile before building work items so
         // we can mark exactly one tile as the event sender deterministically.
         // Only meaningful when `progress.is_some()` (interactive run); in a
-        // batch run `self.breakpoint` is never set, so this is always `None`
+        // batch run `self.breakpoints` is empty, so this is always empty
         // there.
         //
         // Strategy: among visible tiles, pick the one whose centre is closest
         // to the viewport centre (in image-pixel space).  When no viewport
         // settings are available, fall back to the geometrically middle tile.
-        let breakpoint_targets: Vec<(usize, usize)> = if self.breakpoint.is_some() {
+        let breakpoint_targets: Vec<(usize, usize)> = if !self.breakpoints.is_empty() {
             Self::breakpoint_target_tiles(
                 &tiles,
                 self.preview_tile_settings.as_ref(),
@@ -937,41 +936,21 @@ impl JobExecutor {
                         cache.script_debugger.clone_from(&self.script_debugger);
                     }
 
-                    let mut stop_capture: Option<crate::pipeline::pipeline::BreakpointCapture> =
-                        None;
                     let mut snapshot_capture: Option<crate::pipeline::pipeline::BreakpointCapture> =
                         None;
-                    // The channel the breakpointed pipeline actually started from, so
+                    // The channel the Show's pipeline actually started from, so
                     // the UI can look up that channel's histogram/LUT settings
-                    // instead of guessing (previously hardcoded to channel 0 on the
-                    // GUI side, which showed the wrong - often black, since it read
-                    // an unrelated channel's histogram range - image whenever the
-                    // pipeline didn't start from channel 0).
+                    // instead of guessing.
                     let mut breakpoint_channel_idx: Option<i32> = None;
                     for pipe_id in order {
-                        if stop_capture.is_some() {
-                            break;
-                        }
                         if let Some(p) = self.pipelines_pre_process.get(pipe_id) {
-                            let (bp_step, snapshot_mode) = self
-                                .breakpoint
-                                .as_ref()
-                                .filter(|b| b.pipeline_id == *pipe_id)
-                                .map(|b| (Some(b.run_step()), b.mode == BreakpointMode::Snapshot))
-                                .unwrap_or((None, false));
                             let result = p.run_commands(
                                 self.output_path.clone(),
                                 Some(tile),
                                 cache,
-                                bp_step,
-                                snapshot_mode,
+                                is_bp_target,
                             )?;
-                            if result.breakpoint_hit {
-                                stop_capture = result.breakpoint_capture;
-                                if let ImageAddress::Channel(idx) = p.settings.start_image {
-                                    breakpoint_channel_idx = Some(idx);
-                                }
-                            } else if let Some(capture) = result.breakpoint_capture {
+                            if let Some(capture) = result.breakpoint_capture {
                                 snapshot_capture = Some(capture);
                                 if let ImageAddress::Channel(idx) = p.settings.start_image {
                                     breakpoint_channel_idx = Some(idx);
@@ -982,6 +961,7 @@ impl JobExecutor {
                     }
                     // Every pipeline ran on this tile: its shared slots are done.
                     cache.clear_shared_slots();
+                    cache.script_debugger = None;
                     debug!(
                         "tile ({}, {}) {}x{}: read {read_s:.2} s, all {:.2} s",
                         tile.offset_x,
@@ -991,9 +971,8 @@ impl JobExecutor {
                         tile_start.elapsed().as_secs_f64()
                     );
 
-                    // Snapshot: send the captured buffers but continue merging normally.
+                    // The Show: send the captured buffers; the run goes on.
                     if let Some(capture) = snapshot_capture
-                        && is_bp_target
                         && let Some(sender) = &sender
                     {
                         sender
@@ -1010,30 +989,6 @@ impl JobExecutor {
                                 shown: capture.shown,
                             })
                             .ok();
-                    }
-                    // fall through — the full pipeline ran, merge results normally.
-
-                    // Stop: send the buffers, discard this tile's (partial) output
-                    // instead of merging it in - an empty copy of `global_cache`
-                    // contributes nothing when folded together below.
-                    if let Some(capture) = stop_capture {
-                        if is_bp_target && let Some(sender) = &sender {
-                            sender
-                                .send(ProgressEvent::BreakpointReached {
-                                    image: (*capture.image).clone(),
-                                    segmentation: capture.segmentation.map(|s| (*s).clone()),
-                                    instances: capture.instances.map(|i| (*i).clone()),
-                                    tile_offset_x: tile.offset_x,
-                                    tile_offset_y: tile.offset_y,
-                                    tile_width: tile.width,
-                                    tile_height: tile.height,
-                                    nr_bits,
-                                    channel_idx: breakpoint_channel_idx,
-                                    shown: capture.shown,
-                                })
-                                .ok();
-                        }
-                        return Ok(global_cache.clone());
                     }
 
                     // Only interactive runs consume per-tile objects (for the
@@ -1198,19 +1153,13 @@ impl JobExecutor {
                         if p.commands.is_empty() {
                             continue;
                         }
-                        let (bp_step, snapshot_mode) = self
-                            .breakpoint
-                            .as_ref()
-                            .filter(|b| b.pipeline_id == *pipe_id)
-                            .map(|b| (Some(b.run_step()), b.mode == BreakpointMode::Snapshot))
-                            .unwrap_or((None, false));
                         let pipeline_start = Instant::now();
+                        // Breakpoints act in the tile pass only.
                         let result = p.run_commands(
                             self.output_path.clone(),
                             None,
                             merged_cache,
-                            bp_step,
-                            snapshot_mode,
+                            false,
                         )?;
                         merged_cache = result.cache;
                         debug!(
@@ -1231,15 +1180,6 @@ impl JobExecutor {
                                     total_tiles,
                                 })
                                 .ok();
-                        }
-
-                        if result.breakpoint_hit {
-
-                            info!(
-                                "Whole-image breakpoint hit for pipeline {} on image {:?} (t={}, z={})",
-                                pipe_id, image_rel_path, t, z
-                            );
-                            break;
                         }
                     }
 
@@ -3716,6 +3656,7 @@ mod full_run_integration_tests {
                     scope,
                     role: None,
                     kept: None,
+                    debug: None,
                 },
                 Box::new(ClassifyObjects {
                     // The extracted objects have no class, only this.
@@ -4655,22 +4596,44 @@ mod full_run_integration_tests {
         job.pipelines_pre_process[&PipelineId(1)].commands[0].0
     }
 
-    fn breakpoint_events(mode: BreakpointMode) -> (Vec<ProgressEvent>, usize) {
-        let out_objects = Arc::new(Mutex::new(Vec::new()));
-        let mut job = make_single_image_job(out_objects.clone());
-        job.breakpoint = Some(BreakpointSettings {
-            pipeline_id: PipelineId(1),
-            step_id: threshold_step(&job), // right after Threshold
-            inner: vec![],
-            mode,
-            lines: vec![],
+    /// A breakpoint of `kind` after pipeline 1's Threshold, as the job
+    /// generator marks it (see `Pipeline::debug`).
+    fn break_after_threshold(job: &mut JobExecutor, kind: evanalyzer_cfg::core_types::BreakKind) {
+        use crate::pipeline::pipeline::CommandDebug;
+        use evanalyzer_cfg::core_types::{BreakKind, BreakPlace};
+        let step = threshold_step(job);
+        let pipeline = job.pipelines_pre_process.get_mut(&PipelineId(1)).unwrap();
+        pipeline.debug = vec![CommandDebug {
+            ends: vec![(vec![step], kind == BreakKind::Show)],
+            script: None,
+        }];
+        pipeline.commands[0].1.debug = Some(0);
+        job.breakpoints = vec![Breakpoint {
+            place: BreakPlace::step(PipelineId(1), vec![step]),
+            kind,
+        }];
+    }
+
+    /// A debugger stopping after pipeline 1's Threshold that answers each
+    /// pause with `answer`; the pauses it saw.
+    fn stopping_debugger(
+        job: &mut JobExecutor,
+        answer: crate::DebugStep,
+    ) -> Arc<Mutex<Vec<crate::Paused>>> {
+        use evanalyzer_cfg::core_types::BreakKind;
+        break_after_threshold(job, BreakKind::Stop);
+        let seen: Arc<Mutex<Vec<crate::Paused>>> = Arc::default();
+        let stops = job.breakpoints.iter().map(|b| b.place.clone()).collect();
+        let record = seen.clone();
+        let session = Arc::new_cyclic(|me: &std::sync::Weak<crate::DebugSession>| {
+            let me = me.clone();
+            crate::DebugSession::new(stops, move |p| {
+                record.lock().unwrap().push(p);
+                me.upgrade().unwrap().answer(answer);
+            })
         });
-        let (tx, rx) = std::sync::mpsc::channel();
-        job.run(1, tx, Arc::new(AtomicBool::new(false)))
-            .expect("a breakpoint is not an error");
-        let events = rx.into_iter().collect();
-        let written = out_objects.lock().unwrap().len();
-        (events, written)
+        job.script_debugger = Some(session);
+        seen
     }
 
     fn reached(events: &[ProgressEvent]) -> Vec<&ProgressEvent> {
@@ -4681,93 +4644,103 @@ mod full_run_integration_tests {
     }
 
     #[test]
-    fn a_stop_breakpoint_reports_the_captured_tile_and_writes_nothing() {
-        let (events, written) = breakpoint_events(BreakpointMode::Stop);
+    fn a_stop_pauses_with_the_tile_and_continue_finishes_the_run() {
+        let out_objects = Arc::new(Mutex::new(Vec::new()));
+        let mut job = make_single_image_job(out_objects.clone());
+        let seen = stopping_debugger(&mut job, crate::DebugStep::Continue);
+        let (tx, rx) = std::sync::mpsc::channel();
+        job.run(1, tx, Arc::new(AtomicBool::new(false)))
+            .expect("a pause is not an error");
+        let events: Vec<ProgressEvent> = rx.into_iter().collect();
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1, "exactly one tile pauses");
+        let paused = &seen[0];
+        assert!(paused.at_breakpoint && paused.place.line.is_none());
+        assert!(paused.segmentation.is_some(), "paused after Threshold");
+        assert_eq!((paused.tile_offset_x, paused.tile_offset_y), (0, 0));
+        assert_eq!((paused.tile_width, paused.tile_height), (439, 167));
+        assert!(reached(&events).is_empty(), "a Stop is no Show");
+        assert!(
+            !out_objects.lock().unwrap().is_empty(),
+            "continued: the whole pipeline ran"
+        );
+    }
+
+    #[test]
+    fn stop_in_the_debugger_ends_the_preview_as_cancelled() {
+        let out_objects = Arc::new(Mutex::new(Vec::new()));
+        let mut job = make_single_image_job(out_objects.clone());
+        let seen = stopping_debugger(&mut job, crate::DebugStep::Stop);
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let result = job.run(1, tx, Arc::new(AtomicBool::new(false)));
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        assert!(
+            matches!(result, Err(InternalErrors::Cancelled)),
+            "{:?}",
+            result.err()
+        );
+        assert!(out_objects.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn step_over_pauses_after_the_next_step() {
+        use crate::pipeline::pipeline::CommandDebug;
+        let out_objects = Arc::new(Mutex::new(Vec::new()));
+        let mut job = make_single_image_job(out_objects.clone());
+        let seen = stopping_debugger(&mut job, crate::DebugStep::StepOver);
+        // The step after Threshold ends a place too.
+        let pipeline = job.pipelines_pre_process.get_mut(&PipelineId(1)).unwrap();
+        let next = evanalyzer_cfg::core_types::StepId(77);
+        pipeline.debug.push(CommandDebug {
+            ends: vec![(vec![next], false)],
+            script: None,
+        });
+        pipeline.commands[1].1.debug = Some(1);
+        let (tx, _rx) = std::sync::mpsc::channel();
+        job.run(1, tx, Arc::new(AtomicBool::new(false))).unwrap();
+        let places: Vec<_> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|p| (p.place.path.clone(), p.at_breakpoint))
+            .collect();
+        assert_eq!(
+            places,
+            [(vec![threshold_step(&job)], true), (vec![next], false)]
+        );
+    }
+
+    #[test]
+    fn a_show_reports_the_capture_and_still_writes_the_objects() {
+        let out_objects = Arc::new(Mutex::new(Vec::new()));
+        let mut job = make_single_image_job(out_objects.clone());
+        break_after_threshold(&mut job, evanalyzer_cfg::core_types::BreakKind::Show);
+        let (tx, rx) = std::sync::mpsc::channel();
+        job.run(1, tx, Arc::new(AtomicBool::new(false))).unwrap();
+        let events: Vec<ProgressEvent> = rx.into_iter().collect();
         let reached = reached(&events);
         assert_eq!(reached.len(), 1, "exactly one tile sends the capture");
-        let ProgressEvent::BreakpointReached {
-            segmentation,
-            tile_offset_x,
-            tile_offset_y,
-            tile_width,
-            tile_height,
-            ..
-        } = reached[0]
-        else {
+        let ProgressEvent::BreakpointReached { segmentation, .. } = reached[0] else {
             unreachable!()
         };
         assert!(segmentation.is_some(), "captured after Threshold");
-        assert_eq!((*tile_offset_x, *tile_offset_y), (0, 0));
-        assert_eq!((*tile_width, *tile_height), (439, 167));
-        assert_eq!(written, 0, "the pipeline stopped before Extract Objects");
+        assert!(!out_objects.lock().unwrap().is_empty(), "the run goes on");
     }
 
     #[test]
-    fn a_snapshot_breakpoint_reports_the_capture_and_still_writes_the_objects() {
-        let (events, written) = breakpoint_events(BreakpointMode::Snapshot);
-        assert_eq!(reached(&events).len(), 1);
-        assert!(written > 0, "a snapshot lets the pipeline run to the end");
-    }
-
-    #[test]
-    fn breakpoint_stop_during_a_batch_run_skips_the_write_but_the_image_still_completes() {
-        let out_objects = Arc::new(Mutex::new(Vec::new()));
-        let a = PathBuf::from("multi-channel-4D-series.ome.tif");
-        let b = PathBuf::from("slice_Z0_C0_T0.tif");
-        let mut job = make_multi_image_job(out_objects.clone(), vec![a.clone(), b.clone()]);
-        job.breakpoint = Some(BreakpointSettings {
-            pipeline_id: PipelineId(1),
-            step_id: threshold_step(&job), // right after Threshold, before ConnectedComponents/ExtractObjects
-            inner: vec![],
-            mode: BreakpointMode::Stop,
-            lines: vec![],
-        });
-
-        let (tx, rx) = std::sync::mpsc::channel();
-        // 2 images -> total > 1 -> the batch path, not the single-image
-        // interactive path that already had this behavior.
-        let result = job.run(2, tx, Arc::new(AtomicBool::new(false)));
-        let events: Vec<ProgressEvent> = rx.into_iter().collect();
-
-        result.expect("a breakpoint hit must not surface as a batch run error");
-        assert!(
-            out_objects.lock().unwrap().is_empty(),
-            "the pipeline stopped before ExtractObjects ever ran, so nothing should have been written"
-        );
-        for path in [&a, &b] {
-            assert!(
-                events.iter().any(
-                    |e| matches!(e, ProgressEvent::ImageCompleted { path: p, .. } if p == path)
-                ),
-                "{path:?} should still report as completed, not failed, when it only hit a Stop breakpoint"
-            );
-        }
-    }
-
-    #[test]
-    fn breakpoint_snapshot_during_a_batch_run_does_not_skip_the_write() {
+    fn a_show_during_a_batch_run_does_not_skip_the_write() {
         let out_objects = Arc::new(Mutex::new(Vec::new()));
         let a = PathBuf::from("multi-channel-4D-series.ome.tif");
         let b = PathBuf::from("slice_Z0_C0_T0.tif");
         let mut job = make_multi_image_job(out_objects.clone(), vec![a, b]);
-        job.breakpoint = Some(BreakpointSettings {
-            pipeline_id: PipelineId(1),
-            step_id: threshold_step(&job),
-            inner: vec![],
-            mode: BreakpointMode::Snapshot,
-            lines: vec![],
-        });
+        break_after_threshold(&mut job, evanalyzer_cfg::core_types::BreakKind::Show);
 
         let (tx, rx) = std::sync::mpsc::channel();
         let result = job.run(2, tx, Arc::new(AtomicBool::new(false)));
         let _events: Vec<ProgressEvent> = rx.into_iter().collect();
 
-        result.expect("snapshot breakpoints must not fail the run");
-        assert!(
-            !out_objects.lock().unwrap().is_empty(),
-            "snapshot mode must still run the pipeline to completion and write results, \
-             unlike stop mode"
-        );
+        result.expect("a Show must not fail the run");
+        assert!(!out_objects.lock().unwrap().is_empty());
     }
 
     #[test]
@@ -5134,37 +5107,27 @@ mod full_run_integration_tests {
         (job, out_objects, counters)
     }
 
-    /// A stop breakpoint in a whole-image pipeline ends the whole-image
-    /// phase there: the pipelines after it don't run, the objects found so
-    /// far are still written.
+    /// Breakpoints act in the tile pass only: a Stop on a whole-image step
+    /// neither pauses nor ends the whole-image phase.
     #[test]
-    fn a_whole_image_breakpoint_stops_the_pipelines_after_it() {
+    fn a_whole_image_step_ignores_breakpoints() {
+        use evanalyzer_cfg::core_types::{BreakKind, BreakPlace, StepId};
         let (mut job, out_objects, [second, third]) = job_with_two_whole_image_pipelines();
-        job.breakpoint = Some(BreakpointSettings {
-            pipeline_id: PipelineId(2),
-            step_id: evanalyzer_cfg::core_types::StepId(20),
-            inner: vec![],
-            mode: BreakpointMode::Stop,
-            lines: vec![],
-        });
+        job.breakpoints = vec![Breakpoint {
+            place: BreakPlace::step(PipelineId(2), vec![StepId(20)]),
+            kind: BreakKind::Stop,
+        }];
         let (tx, _rx) = std::sync::mpsc::channel();
         job.run(1, tx, Arc::new(AtomicBool::new(false))).unwrap();
         // The default stack settings analyse one plane.
-        assert_eq!(second.load(Ordering::Relaxed), 1);
-        assert_eq!(third.load(Ordering::Relaxed), 0, "after the breakpoint");
-        assert!(!out_objects.lock().unwrap().is_empty());
-
-        let (job, _out_objects, [second, third]) = job_with_two_whole_image_pipelines();
-        let (tx, _rx) = std::sync::mpsc::channel();
-        job.run(1, tx, Arc::new(AtomicBool::new(false))).unwrap();
         assert_eq!(
             (
                 second.load(Ordering::Relaxed),
                 third.load(Ordering::Relaxed)
             ),
-            (1, 1),
-            "without a breakpoint both run"
+            (1, 1)
         );
+        assert!(!out_objects.lock().unwrap().is_empty());
     }
 
     /// A channel variant of a channel the image doesn't have (or a negative
@@ -5334,7 +5297,7 @@ mod tile_merge_end_to_end_tests {
     /// sub-tile like `tile_a`/`tile_b` below.
     fn run_pipeline(cache: GlobalPipelineCache, tile: ImageTile) -> GlobalPipelineCache {
         threshold_connected_components_extract_pipeline()
-            .run_commands(PathBuf::new(), Some(tile), cache, None, false)
+            .run_commands(PathBuf::new(), Some(tile), cache, false)
             .expect("pipeline must run successfully")
             .cache
     }
@@ -5491,7 +5454,7 @@ mod tile_merge_end_to_end_tests {
             max_fragments_per_group: 100,
         }));
         whole_image_cache = tile_merge_pipeline
-            .run_commands(PathBuf::new(), None, whole_image_cache, None, false)
+            .run_commands(PathBuf::new(), None, whole_image_cache, false)
             .unwrap()
             .cache;
 
@@ -5555,7 +5518,7 @@ mod tile_merge_end_to_end_tests {
         }));
         whole_image_pipeline.add_command(Box::new(voronoi));
         whole_image_pipeline
-            .run_commands(PathBuf::new(), None, cache, None, false)
+            .run_commands(PathBuf::new(), None, cache, false)
             .unwrap()
             .cache
     }

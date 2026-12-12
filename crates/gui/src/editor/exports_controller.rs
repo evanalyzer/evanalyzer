@@ -504,7 +504,7 @@ impl ExportsController {
             return;
         };
         let state = ui.global::<ExportsState>();
-        self.attach_test_run(&ui.global::<crate::CodeEditorState>());
+        self.attach_test_run(&ui.global::<crate::ExportEditorState>());
 
         let this = self.clone();
         state.on_refresh(move || {

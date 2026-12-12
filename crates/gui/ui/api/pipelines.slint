@@ -399,25 +399,24 @@ export global PipelinesPanelState {
         in-out property <int> selected-step-id: -1;
         in-out property <int> filter-category: -1;
 
-        // -- Breakpoint state (-1 / 0 = none) --
-    in-out property <int> breakpoint-pipeline-id: -1;
-        in-out property <string> breakpoint-step-id: "";
-    // 0 = off, 1 = Stop (pipeline halts at step), 2 = Snapshot (capture and continue)
-    in-out property <int> breakpoint-mode: 0;
+        // -- Breakpoints (docs/breakpoints_plan.md) --
     // True once a breakpoint image has been captured (enables the toggle).
     in-out property <bool> has-breakpoint-image: false;
-    // A breakpoint's step is a path: "4" a step of the pipeline, "4/2" step
-    // 2 of the module that step 4 is (nested: "4/2/1"). The shown module's
-    // path with a "/" ("4/"), "" for the pipeline itself.
-    in property <string> breakpoint-prefix: "";
     // Breakpoints can be set on the shown steps: always in a pipeline; in a
     // module only "View"ed from a pipeline step (one use, its values).
     in property <bool> module-can-break: false;
-    // The shown step (its id) a breakpoint is inside of - a module whose
-    // own step has it - and what its tip says ("Breakpoint inside: #3 › 2
-    // Threshold · stop"); "" for none.
-    in property <string> breakpoint-inside-step: "";
-    in property <string> breakpoint-inside-tip: "";
+    // Per shown step (by its index in `active-commands`): 0 none, 1 Stop
+    // (a red dot), 2 Show (an amber eye), 3 a ring - breakpoints inside (a
+    // module's steps, a Script step's lines); its tip.
+    in property <[int]> step-marks;
+    in property <[string]> step-mark-tips;
+    // Where the Show is now ("step 3", "line 6 of step 5"), "" for none -
+    // the menu says a new one moves it.
+    in property <string> show-from;
+    // The run waits after this shown step (its index; -1 none).
+    in property <int> paused-row: -1;
+    // A breakpoint on shown step `step-id`: 0 removes it, 1 Stop, 2 Show.
+    callback set-step-break(string, int);
     // Which buffer the breakpoint preview renders: 0 = processed image,
     // 1 = segmentation map, 2 = instance map.
     in-out property <int> breakpoint-view-mode: 0;
@@ -425,9 +424,6 @@ export global PipelinesPanelState {
     in-out property <bool> auto-preview-enabled: false;
 
         // -- Outbound callbacks --
-    // mode: 1 = Stop (pipeline halts at step), 2 = Snapshot (capture and continue)
-    callback set-breakpoint(int, string, int);   // pipeline-id, step-id, mode
-    callback clear-breakpoint();
     // Fired whenever the breakpoint view-mode dropdown changes (see
     // breakpoint-view-mode above for the value meaning).
     callback breakpoint-view-mode-changed(int);
@@ -614,34 +610,12 @@ export global PipelinesPanelState {
     // Whether breakpoints can be set on the shown steps.
     out property <bool> can-break: self.open-module-name == "" || self.module-can-break;
 
-    // The breakpoint of step `step-id` (of the shown steps - in a module,
-    // the path to it): off → stop → snapshot → off. The step's ● and F9.
-    public function toggle-breakpoint-at(id: string) {
+    // F9 on shown step `idx` (`id` its step id): a Stop, again none.
+    public function toggle-stop-at(idx: int, id: string) {
         if !self.can-break {
             return;
         }
-        // (No local for the path: Slint's generated code moves it.)
-        if self.breakpoint-pipeline-id == self.active-pipeline-id && self.breakpoint-step-id == self.breakpoint-prefix + id {
-            if self.breakpoint-mode == 1 {
-                // Stop → Snapshot (capture image, pipeline continues)
-                self.breakpoint-mode = 2;
-                self.has-breakpoint-image = false;
-                self.set-breakpoint(self.active-pipeline-id, self.breakpoint-prefix + id, 2);
-            } else {
-                // Snapshot → Off; captured image remains available.
-                self.breakpoint-pipeline-id = -1;
-                self.breakpoint-step-id = "";
-                self.breakpoint-mode = 0;
-                self.clear-breakpoint();
-            }
-        } else {
-            // Off → Stop (pipeline halts at step)
-            self.breakpoint-pipeline-id = self.active-pipeline-id;
-            self.breakpoint-step-id = self.breakpoint-prefix + id;
-            self.breakpoint-mode = 1;
-            self.has-breakpoint-image = false;
-            self.set-breakpoint(self.active-pipeline-id, self.breakpoint-prefix + id, 1);
-        }
+        self.set-step-break(id, self.step-marks[idx] == 1 || self.step-marks[idx] == 2 ? 0 : 1);
     }
 
     // Shows no pipeline (`active-pipeline-id` -1): the pipelines area is

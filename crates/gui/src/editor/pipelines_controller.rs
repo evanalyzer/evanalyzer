@@ -74,7 +74,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::{Condvar, Mutex};
 
+mod breakpoints;
 mod script_draft;
+use breakpoints::set_breakpoint_marks;
 
 /// Quiet period (in ms) the user must pause editing before an auto preview
 /// runs. Resets on every parameter change. See `pipeline_settings_changed`.
@@ -103,9 +105,13 @@ pub struct PipelinesController {
     /// An analysis (not a preview) is running - closing the window asks
     /// what to do with it.
     pub(crate) analysis_running: Arc<std::sync::atomic::AtomicBool>,
-    /// Currently active breakpoint (a step inside a module: its path in
-    /// `inner`).  `None` = no breakpoint.
-    pub(crate) breakpoint: Arc<Mutex<Option<evanalyzer_cfg::core_types::BreakpointSettings>>>,
+    /// The preview's breakpoints - steps and script lines, one store per
+    /// project, while the app runs (see `breakpoints`).
+    break_store: Mutex<breakpoints::BreakStore>,
+    /// Where the preview's run waits now (`None` not paused).
+    paused_place: Mutex<Option<evanalyzer_cfg::core_types::BreakPlace>>,
+    /// This controller, for what runs later (a pause on a worker thread).
+    me: std::sync::OnceLock<std::sync::Weak<PipelinesController>>,
 
     /// If true the trigger_pipeline_preview_execution is called on parameter change
     auto_preview_enabled: Mutex<bool>,
@@ -168,11 +174,7 @@ pub struct PipelinesController {
     /// The Script step setting the code editor edits and its draft, which
     /// the preview runs instead of the applied script (R37).
     script_draft: Mutex<Option<script_draft::ScriptDraft>>,
-    /// The code editor's line breakpoints (R49) per script, while the app
-    /// runs - never in the project file.
-    script_line_breaks:
-        Mutex<std::collections::HashMap<script_draft::ScriptKey, script_draft::LineBreaks>>,
-    /// The running preview's script debugger (R49), to answer its pause.
+    /// The running preview's debugger, to answer its pause.
     debug_session: Mutex<Option<Arc<evanalyzer_app::jobs::DebugSession>>>,
 }
 
@@ -203,7 +205,9 @@ impl PipelinesController {
             pipeline_cancel_flag: Arc::new(Mutex::new(None)),
             preview_cancel_flag: Arc::new(Mutex::new(None)),
             analysis_running: Arc::default(),
-            breakpoint: Arc::new(Mutex::new(None)),
+            break_store: Mutex::default(),
+            paused_place: Mutex::new(None),
+            me: std::sync::OnceLock::new(),
             auto_preview_enabled: Mutex::new(false),
             focus_controller,
             open_module: Mutex::new(None),
@@ -218,12 +222,12 @@ impl PipelinesController {
             open_sections: Mutex::new(std::collections::HashSet::new()),
             folded_sections: Mutex::new(std::collections::HashSet::new()),
             script_draft: Mutex::new(None),
-            script_line_breaks: Mutex::new(std::collections::HashMap::new()),
             debug_session: Mutex::new(None),
         }
     }
 
     pub fn attach_callbacks(self: &Arc<Self>) {
+        let _ = self.me.set(Arc::downgrade(self));
         // Another image or series shown: the auto preview runs for it. Weak:
         // `UiState` keeps the listener, and this controller keeps `UiState`.
         let weak = Arc::downgrade(self);
@@ -330,43 +334,36 @@ impl PipelinesController {
                     manager.schedule_auto_preview_of_shown_image();
                 });
 
-            // Set breakpoint (mode: 1=Stop, 2=Snapshot)
-            let manager = self.clone();
-            ui.global::<PipelinesPanelState>().on_set_breakpoint(
-                move |pipeline_id, step_id, mode| {
-                    let bp_mode = if mode == 2 {
-                        evanalyzer_cfg::core_types::BreakpointMode::Snapshot
-                    } else {
-                        evanalyzer_cfg::core_types::BreakpointMode::Stop
-                    };
-                    *manager.breakpoint.lock().unwrap() =
-                        parse_breakpoint_path(&step_id).map(|(step_id, inner)| {
-                            evanalyzer_cfg::core_types::BreakpointSettings {
-                                pipeline_id: PipelineId(pipeline_id as u32),
-                                step_id,
-                                inner,
-                                mode: bp_mode,
-                                lines: vec![],
-                            }
-                        });
-                    manager.show_breakpoint_marks();
-                    // Another step's image: its histogram window anew.
-                    manager.viewport_controller.set_breakpoint_histogram(None);
-                    // ...and, with auto preview on, the image itself, so a
-                    // compare shows again without a manual refresh.
-                    manager.schedule_auto_preview_of_shown_image();
-                },
-            );
-
-            // Clear breakpoint
+            // A step's breakpoint (B2): 0 removes it, 1 Stop, 2 Show.
             let manager = self.clone();
             ui.global::<PipelinesPanelState>()
-                .on_clear_breakpoint(move || {
-                    *manager.breakpoint.lock().unwrap() = None;
-                    manager.show_breakpoint_marks();
-                    // Its images go too (up to ~190 MB a tile).
-                    manager.viewport_controller.clear_breakpoint();
+                .on_set_step_break(move |step_id, kind| {
+                    manager.set_step_break(&step_id, kind);
                 });
+
+            // The floating bar: the debugger's answers and the overview.
+            let manager = self.clone();
+            ui.global::<crate::DebugState>()
+                .on_debug(move |action| manager.answer_pause(action));
+            let manager = self.clone();
+            ui.global::<crate::DebugState>()
+                .on_go_to_mark(move |key| manager.go_to_break(&key));
+            let manager = self.clone();
+            ui.global::<crate::DebugState>()
+                .on_remove_all_stops(move || {
+                    manager.remove_breaks(evanalyzer_cfg::core_types::BreakKind::Stop)
+                });
+            let manager = self.clone();
+            ui.global::<crate::DebugState>().on_remove_show(move || {
+                manager.remove_breaks(evanalyzer_cfg::core_types::BreakKind::Show)
+            });
+            let manager = self.clone();
+            ui.global::<crate::DebugState>().on_open_in_editor(move || {
+                let place = manager.paused_place.lock().unwrap().clone();
+                if let Some(place) = place {
+                    manager.open_editor_at(&place);
+                }
+            });
 
             // Compare the breakpoint image with the original (shown or not).
             let manager = self.clone();
@@ -383,12 +380,13 @@ impl PipelinesController {
                     manager.viewport_controller.set_breakpoint_view_mode(mode);
                 });
 
-            // A line breakpoint set or cleared in the code editor (R49).
+            // A line's breakpoint in the code editor (B2): 0 removes it,
+            // 1 Stop, 2 Show.
             let manager = self.clone();
             ui.global::<crate::CodeEditorState>()
-                .on_toggle_line_break(move |line| {
+                .on_set_line_break(move |line, kind| {
                     if line > 0 {
-                        manager.toggle_script_line_break(line as u32);
+                        manager.set_line_break(line as u32, kind);
                     }
                 });
 
@@ -1060,6 +1058,7 @@ impl PipelinesController {
                         );
                         return;
                     }
+                    let mut removed_step = None;
                     if let Some(key) = manager.open_module_key(pipeline_id) {
                         // A step of the opened module: its bindings go with it.
                         let mut project = manager.app_state.get_project_write();
@@ -1082,22 +1081,14 @@ impl PipelinesController {
                                 // section along).
                                 evanalyzer_app::project::sections::tidy(pipeline);
                                 // Its number may be given to the next new step
-                                // (the highest + 1) - the breakpoint must not move
-                                // there.
-                                let mut breakpoint = manager.breakpoint.lock().unwrap();
-                                if breakpoint.as_ref().is_some_and(|b| {
-                                    b.pipeline_id.0 == pipeline_id && b.step_id == removed.id
-                                }) {
-                                    *breakpoint = None;
-                                    drop(breakpoint);
-                                    ui.global::<PipelinesPanelState>()
-                                        .set_breakpoint_pipeline_id(-1);
-                                    ui.global::<PipelinesPanelState>()
-                                        .set_breakpoint_step_id("".into());
-                                    ui.global::<PipelinesPanelState>().set_breakpoint_mode(0);
-                                }
+                                // (the highest + 1) - its breakpoints must not
+                                // move there.
+                                removed_step = Some(removed.id);
                             }
                         }
+                    }
+                    if let Some(id) = removed_step {
+                        manager.drop_breakpoints_of(pipeline_id, id);
                     }
                     manager.pipeline_settings_changed();
                     // The other cards keep their state: it's keyed by step id.
@@ -3085,17 +3076,14 @@ impl PipelinesController {
         // The code editor's script, not yet applied.
         let draft = self.apply_script_draft(&mut project_tmp);
 
-        // Without a breakpoint the code editor's step gets one (a snapshot):
-        // its result and its `show()` images can be compared (R40).
-        let user_breakpoint = self.breakpoint.lock().unwrap().clone();
-        let breakpoint = self.script_draft_breakpoint(user_breakpoint);
-        // A run paused in the script holds the preview's worker (R49).
+        // The user's breakpoints; without a Show the code editor's step
+        // shows (R40: its result and its `show()` images to compare).
+        let breakpoints = self.preview_breakpoints();
+        // A paused run holds the preview's worker.
         self.end_debug_session();
-        // Stop lines of the edited script: the run pauses there (R49).
-        let script_debugger = self.script_debugger_for(breakpoint.as_ref());
-        if let Some(ui) = self.ui.upgrade() {
-            ui.global::<crate::CodeEditorState>().set_paused(false);
-        }
+        // A Stop: the run pauses there.
+        let script_debugger = self.debugger_for(&breakpoints);
+        self.pause_ended();
 
         let task: PipelineTask = PipelineTask {
             project_settings: project_tmp,
@@ -3105,7 +3093,7 @@ impl PipelinesController {
                 .to_path_buf(),
             preview: true,
             whole_image,
-            breakpoint,
+            breakpoints,
             job_name: None,
             attach: None,
             base_results: None,
@@ -3496,7 +3484,7 @@ impl PipelinesController {
                 .to_path_buf(),
             preview: false,
             whole_image: false,
-            breakpoint: None,
+            breakpoints: Vec::new(),
             job_name,
             attach: None,
             base_results,
@@ -4305,32 +4293,6 @@ impl PipelinesController {
             steps = &project.modules.iter().find(|d| d.key == level.key)?.steps;
         }
         Some(ids)
-    }
-
-    /// [`breakpoint_marks`] of the shown pipeline's steps.
-    fn current_breakpoint_marks(&self, pipeline_id: u32) -> BreakpointMarks {
-        let project = self.app_state.get_project();
-        let Some(pipeline) = project.pipelines.iter().find(|p| p.id.0 == pipeline_id) else {
-            return BreakpointMarks::default();
-        };
-        let shown = self.shown_step_path(&project, pipeline_id);
-        breakpoint_marks(
-            &project,
-            pipeline,
-            shown.as_deref(),
-            self.breakpoint.lock().unwrap().as_ref(),
-        )
-    }
-
-    /// Puts the breakpoint's marks on the shown steps (after it changed;
-    /// the step list sets them with each update).
-    fn show_breakpoint_marks(&self) {
-        let Some(ui) = self.ui.upgrade() else {
-            return;
-        };
-        let state = ui.global::<PipelinesPanelState>();
-        let marks = self.current_breakpoint_marks(state.get_active_pipeline_id() as u32);
-        set_breakpoint_marks(&state, marks);
     }
 
     /// Whether pipeline `pipeline_id`'s panel shows a module only to look at.
@@ -8028,111 +7990,6 @@ fn step_id_text(id: evanalyzer_cfg::core_types::StepId) -> SharedString {
     id.0.to_string().into()
 }
 
-/// The step id `text` (see [`step_id_text`]) names - `None` for none.
-fn parse_step_id(text: &str) -> Option<evanalyzer_cfg::core_types::StepId> {
-    text.parse().ok().map(evanalyzer_cfg::core_types::StepId)
-}
-
-/// A breakpoint's step as the panel keeps it ("4", "4/2", "4/2/1" - see
-/// `PipelinesPanelState.breakpoint-prefix`): the pipeline step and the path
-/// inside its module.
-fn set_breakpoint_marks(state: &PipelinesPanelState<'_>, marks: BreakpointMarks) {
-    state.set_breakpoint_prefix(marks.prefix.into());
-    state.set_module_can_break(marks.can_break);
-    state.set_breakpoint_inside_step(marks.inside_step.into());
-    state.set_breakpoint_inside_tip(marks.inside_tip.into());
-}
-
-fn parse_breakpoint_path(
-    text: &str,
-) -> Option<(
-    evanalyzer_cfg::core_types::StepId,
-    Vec<evanalyzer_cfg::core_types::StepId>,
-)> {
-    let mut ids = text.split('/').map(parse_step_id);
-    let first = ids.next()??;
-    let inner = ids.collect::<Option<Vec<_>>>()?;
-    Some((first, inner))
-}
-
-/// The marks a breakpoint puts on the shown steps (see
-/// [`PipelinesController::breakpoint_marks`]).
-#[derive(Debug, Default, PartialEq)]
-struct BreakpointMarks {
-    /// The shown module's path with a "/" ("4/"), "" for the pipeline.
-    prefix: String,
-    /// Breakpoints can be set on the shown steps.
-    can_break: bool,
-    /// The shown step the breakpoint is inside of (a module), "" for none.
-    inside_step: String,
-    /// Its tip: "Breakpoint inside: #4 › 2 Threshold · stop".
-    inside_tip: String,
-}
-
-/// [`BreakpointMarks`] for the steps shown at `shown` (the ids of the
-/// module steps opened from the pipeline down to them; `None`: a module
-/// not viewed from a pipeline step, where no breakpoint can be set), with
-/// `breakpoint` in that pipeline.
-fn breakpoint_marks(
-    project: &ProjectSettings,
-    pipeline: &PipelineSettings,
-    shown: Option<&[evanalyzer_cfg::core_types::StepId]>,
-    breakpoint: Option<&evanalyzer_cfg::core_types::BreakpointSettings>,
-) -> BreakpointMarks {
-    let Some(shown) = shown else {
-        return BreakpointMarks::default();
-    };
-    let prefix: String = shown.iter().map(|id| format!("{id}/")).collect();
-    let mut marks = BreakpointMarks {
-        prefix,
-        can_break: true,
-        ..Default::default()
-    };
-    let Some(breakpoint) = breakpoint.filter(|b| b.pipeline_id == pipeline.id) else {
-        return marks;
-    };
-    let full: Vec<_> = std::iter::once(breakpoint.step_id)
-        .chain(breakpoint.inner.iter().copied())
-        .collect();
-    if full.len() <= shown.len() + 1 || !full.starts_with(shown) {
-        return marks;
-    }
-    marks.inside_step = full[shown.len()].to_string();
-    // The name of the step it's at, down through the modules.
-    let mut steps = &pipeline.steps;
-    let mut name = None;
-    for (i, id) in full.iter().enumerate() {
-        let Some(step) = steps.iter().find(|s| s.id == *id) else {
-            break;
-        };
-        if i + 1 == full.len() {
-            name = Some(step_label(project, step));
-            break;
-        }
-        let StepContent::Module(instance) = &step.content else {
-            break;
-        };
-        let Some(definition) = project.modules.iter().find(|d| d.key == instance.key) else {
-            break;
-        };
-        steps = &definition.steps;
-    }
-    let path = full
-        .iter()
-        .map(|id| id.to_string())
-        .collect::<Vec<_>>()
-        .join(" › ");
-    let mode = match breakpoint.mode {
-        evanalyzer_cfg::core_types::BreakpointMode::Stop => "stop",
-        evanalyzer_cfg::core_types::BreakpointMode::Snapshot => "snapshot",
-    };
-    marks.inside_tip = match name {
-        Some(name) => format!("Breakpoint inside: #{path} {name} · {mode}"),
-        None => format!("Breakpoint inside: #{path} · {mode}"),
-    };
-    marks
-}
-
 fn filter_for_display(params: Vec<ParameterDef>, show_advanced: bool) -> Vec<ParameterDef> {
     params
         .into_iter()
@@ -9408,43 +9265,36 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn attach_callbacks_set_and_clear_breakpoint() {
-        let ui = test_ui_window();
-        let (_ui_state, controller) = make_controller(ui.as_weak());
-        controller.attach_callbacks();
-
-        let step = evanalyzer_cfg::core_types::StepId(0x2a);
-        ui.global::<PipelinesPanelState>()
-            .invoke_set_breakpoint(7, step_id_text(step), 1);
-        let at = |mode| evanalyzer_cfg::core_types::BreakpointSettings {
-            pipeline_id: PipelineId(7),
-            step_id: step,
-            inner: vec![],
-            mode,
-            lines: vec![],
+    fn a_step_number_sets_a_stop_or_a_show_and_again_removes_it() {
+        use evanalyzer_cfg::core_types::{BreakKind, BreakPlace, Breakpoint};
+        let (ui, ui_state, controller) =
+            selected(vec![step("Threshold"), step("Colocalize Objects")]);
+        let panel = ui.global::<PipelinesPanelState>();
+        let [first, last] = [0, 1].map(|i| ui_state.get_project().pipelines[0].steps[i].id);
+        panel.invoke_set_step_break(step_id_text(first), 1);
+        panel.invoke_set_step_break(step_id_text(last), 2);
+        let at = |id, kind| Breakpoint {
+            place: BreakPlace::step(PipelineId(1), vec![id]),
+            kind,
         };
         assert_eq!(
-            *controller.breakpoint.lock().unwrap(),
-            Some(at(evanalyzer_cfg::core_types::BreakpointMode::Stop))
+            controller.breakpoints(),
+            [at(first, BreakKind::Stop), at(last, BreakKind::Show)]
         );
+        let marks: Vec<i32> = panel.get_step_marks().iter().collect();
+        assert_eq!(marks, [1, 2]);
+        assert_eq!(panel.get_show_from(), format!("step {last}"));
+        let debug = ui.global::<crate::DebugState>();
+        assert_eq!((debug.get_stops(), debug.get_shows()), (1, 1));
+        assert_eq!(debug.get_marks().row_count(), 2);
 
-        ui.global::<PipelinesPanelState>()
-            .invoke_set_breakpoint(7, step_id_text(step), 2);
-        assert_eq!(
-            *controller.breakpoint.lock().unwrap(),
-            Some(at(evanalyzer_cfg::core_types::BreakpointMode::Snapshot)),
-            "mode 2 must map to Snapshot"
-        );
-
-        // A step inside a module: its path.
-        ui.global::<PipelinesPanelState>()
-            .invoke_set_breakpoint(7, "42/3".into(), 1);
-        let inside = controller.breakpoint.lock().unwrap().clone().unwrap();
-        assert_eq!(inside.step_id, step);
-        assert_eq!(inside.inner, [evanalyzer_cfg::core_types::StepId(3)]);
-
-        ui.global::<PipelinesPanelState>().invoke_clear_breakpoint();
-        assert!(controller.breakpoint.lock().unwrap().is_none());
+        // A Show elsewhere moves it; Stop and Show on one step: the last.
+        panel.invoke_set_step_break(step_id_text(first), 2);
+        assert_eq!(controller.breakpoints(), [at(first, BreakKind::Show)]);
+        // 0 removes it.
+        panel.invoke_set_step_break(step_id_text(first), 0);
+        assert!(controller.breakpoints().is_empty());
+        assert_eq!(panel.get_step_marks().iter().collect::<Vec<i32>>(), [0, 0]);
     }
 
     #[test]
@@ -10250,7 +10100,7 @@ pub(crate) mod tests {
         assert_eq!(cmd.step_id, step_id_text(second));
         cmd.expanded = true;
         commands.set_row_data(1, cmd);
-        panel.set_breakpoint_step_id(step_id_text(second));
+        panel.invoke_set_step_break(step_id_text(second), 1);
 
         panel.invoke_remove_step(0);
         drain_ui_queue();
@@ -10258,7 +10108,7 @@ pub(crate) mod tests {
         let first = panel.get_active_commands().row_data(0).unwrap();
         assert_eq!(first.step_id, step_id_text(second), "it moved up");
         assert!(first.expanded, "and is still expanded");
-        assert_eq!(panel.get_breakpoint_step_id(), first.step_id);
+        assert_eq!(panel.get_step_marks().iter().collect::<Vec<i32>>(), [1]);
     }
 
     /// "Group into section" makes a section over the chosen steps: its
@@ -10377,27 +10227,20 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn removing_the_breakpoints_step_clears_the_breakpoint() {
+    fn removing_a_step_drops_its_breakpoints() {
         let (ui, ui_state, controller) =
             selected(vec![step("Threshold"), step("Colocalize Objects")]);
         let panel = ui.global::<PipelinesPanelState>();
         let last = ui_state.get_project().pipelines[0].steps[1].id;
-        panel.invoke_set_breakpoint(1, step_id_text(last), 1);
-        panel.set_breakpoint_step_id(step_id_text(last));
+        panel.invoke_set_step_break(step_id_text(last), 1);
+        assert_eq!(controller.breakpoints().len(), 1);
 
         // The highest number is free again - a new step may get it.
         panel.invoke_remove_step(1);
         drain_ui_queue();
 
-        assert!(controller.breakpoint.lock().unwrap().is_none());
-        assert_eq!(panel.get_breakpoint_step_id(), "");
-    }
-
-    #[test]
-    fn step_ids_go_to_slint_and_back_unchanged() {
-        let id = evanalyzer_cfg::core_types::StepId::UNASSIGNED;
-        assert_eq!(parse_step_id(&step_id_text(id)), Some(id));
-        assert_eq!(parse_step_id(""), None);
+        assert!(controller.breakpoints().is_empty());
+        assert_eq!(panel.get_step_marks().iter().collect::<Vec<i32>>(), [0]);
     }
 
     #[test]
@@ -13820,14 +13663,13 @@ pub(crate) mod tests {
             with_image.settings.pipelines = project.settings.pipelines.clone();
             *project = with_image;
         }
-        *controller.breakpoint.lock().unwrap() =
-            Some(evanalyzer_cfg::core_types::BreakpointSettings {
-                pipeline_id: PipelineId(1),
-                step_id: evanalyzer_cfg::core_types::StepId(0),
-                inner: vec![],
-                mode: evanalyzer_cfg::core_types::BreakpointMode::Stop,
-                lines: vec![],
-            });
+        controller.set_break(
+            evanalyzer_cfg::core_types::BreakPlace::step(
+                PipelineId(1),
+                vec![evanalyzer_cfg::core_types::StepId(0)],
+            ),
+            Some(evanalyzer_cfg::core_types::BreakKind::Stop),
+        );
         dry_run();
         let task = controller
             .task_request
@@ -13838,7 +13680,8 @@ pub(crate) mod tests {
             .expect("preview dispatched");
         assert!(task.preview);
         assert_eq!(task.project_settings.images.list.len(), 1);
-        assert!(task.breakpoint.is_some());
+        assert_eq!(task.breakpoints.len(), 1);
+        assert!(task.script_debugger.is_some(), "a Stop: a debugger");
     }
 
     /// Stop cancels the run; closing the finished run's note lets go of
@@ -14022,26 +13865,60 @@ pub(crate) mod tests {
         assert_ne!(active_dialog(&ui), DialogType::Warning, "no warning");
     }
 
-    /// A breakpoint set on another step: with auto preview on, the preview
-    /// runs with it (the compare shows again by itself); off, nothing runs.
+    /// A breakpoint set or moved with auto preview off: nothing runs until
+    /// the toolbar's ▶ (F5) starts the preview - with the breakpoints.
     #[test]
-    fn a_moved_breakpoint_previews_with_auto_preview_on() {
+    fn with_auto_preview_off_start_runs_the_preview_with_the_breakpoints() {
+        let (ui, ui_state, controller) = selected(vec![step("Threshold"), step("Blur")]);
+        with_shown_image(&ui_state);
+        let dispatched = || controller.task_request.0.lock().unwrap().take();
+        let panel = ui.global::<PipelinesPanelState>();
+        let debug = ui.global::<crate::DebugState>();
+        let step_id = |i: usize| panel.get_active_commands().row_data(i).unwrap().step_id;
+
+        panel.invoke_set_step_break(step_id(0), 2);
+        wait_for_debounce();
+        assert!(dispatched().is_none(), "waits for Start");
+        debug.invoke_debug(0);
+        wait_for_debounce();
+        let task = dispatched().expect("Start previews");
+        assert_eq!(task.breakpoints.len(), 1);
+        assert!(task.script_debugger.is_none(), "a Show: no debugger");
+
+        panel.invoke_set_step_break(step_id(1), 2);
+        debug.invoke_debug(0);
+        wait_for_debounce();
+        let task = dispatched().expect("previewed");
+        assert!(task.preview);
+        assert_eq!(task.breakpoints[0].place.path.len(), 1, "the moved Show");
+    }
+
+    /// A Stop set while the run waits joins the running session: no new
+    /// run (the user keeps their place); Continue then pauses there.
+    #[test]
+    fn a_stop_set_while_paused_keeps_the_run() {
         let (ui, ui_state, controller) = selected(vec![step("Threshold"), step("Blur")]);
         with_shown_image(&ui_state);
         let dispatched = || controller.task_request.0.lock().unwrap().take();
         let panel = ui.global::<PipelinesPanelState>();
         let step_id = |i: usize| panel.get_active_commands().row_data(i).unwrap().step_id;
 
-        panel.invoke_set_breakpoint(1, step_id(0), 1);
-        wait_for_debounce();
-        assert!(dispatched().is_none(), "auto preview off: none");
-
-        *controller.auto_preview_enabled.lock().unwrap() = true;
-        panel.invoke_set_breakpoint(1, step_id(1), 1);
+        panel.invoke_set_step_break(step_id(0), 1);
+        ui.global::<crate::DebugState>().invoke_debug(0);
         wait_for_debounce();
         let task = dispatched().expect("previewed");
-        assert!(task.preview);
-        assert!(task.breakpoint.is_some(), "with the new breakpoint");
+        assert!(task.script_debugger.is_some(), "a Stop: a debugger");
+        let session = controller.debug_session.lock().unwrap().clone().unwrap();
+        let first = task.breakpoints[0].place.clone();
+        *controller.paused_place.lock().unwrap() = Some(first.clone());
+
+        panel.invoke_set_step_break(step_id(1), 1);
+        wait_for_debounce();
+        assert!(dispatched().is_none(), "no new run");
+        let mut second = first.clone();
+        *second.path.last_mut().unwrap() = step_id(1).parse::<u32>().map(StepId).unwrap();
+        assert!(session.stops_at(second.pipeline_id, &second.path, None));
+        assert!(session.stops_at(first.pipeline_id, &first.path, None));
     }
 
     /// Another image (or frame, z-slice) shown: the last one's breakpoint
@@ -15401,126 +15278,5 @@ mod color_filter_range_tests {
         );
         assert!(color_filter_range("Threshold", &defs).is_empty());
         assert!(color_filter_range(COLOR_FILTER_COMMAND_NAME, &defs[..5]).is_empty());
-    }
-}
-
-#[cfg(test)]
-mod breakpoint_path_tests {
-    use super::*;
-    use evanalyzer_cfg::core_types::{BreakpointMode, BreakpointSettings, StepId};
-    use evanalyzer_cfg::settings::modules::{ModuleDefinition, ModuleInstance};
-    use evanalyzer_cfg::settings::pipeline_command_settings::BlurSettings;
-
-    fn blur(id: u32) -> PipelineStepSettings {
-        PipelineStepSettings {
-            id: StepId(id),
-            enabled: true,
-            content: StepContent::Command(PipelineCommand::Blur(BlurSettings::default())),
-            note: String::new(),
-        }
-    }
-
-    fn module(id: u32, key: &str) -> PipelineStepSettings {
-        PipelineStepSettings {
-            id: StepId(id),
-            enabled: true,
-            content: StepContent::Module(ModuleInstance {
-                key: key.into(),
-                values: Default::default(),
-            }),
-            note: String::new(),
-        }
-    }
-
-    /// Pipeline 1: step 3 a module "SMOOTH" (named "Smooth") of two blurs.
-    fn project() -> ProjectSettings {
-        let mut project = ProjectSettings::default();
-        project.pipelines.push(PipelineSettings {
-            id: PipelineId(1),
-            name: "Detect".into(),
-            description: None,
-            image_source: evanalyzer_cfg::core_types::ImageAddress::Channel(0),
-            enabled: true,
-            steps: vec![blur(1), module(3, "SMOOTH")],
-            sections: Vec::new(),
-        });
-        let mut definition = ModuleDefinition {
-            key: "SMOOTH".into(),
-            meta: Default::default(),
-            classes: vec![],
-            steps: vec![blur(1), blur(2)],
-            parameters: vec![],
-            origin: None,
-        };
-        definition.meta.name = "Smooth".into();
-        project.modules.push(definition);
-        project
-    }
-
-    fn at(step: u32, inner: &[u32]) -> BreakpointSettings {
-        BreakpointSettings {
-            pipeline_id: PipelineId(1),
-            step_id: StepId(step),
-            inner: inner.iter().map(|id| StepId(*id)).collect(),
-            mode: BreakpointMode::Stop,
-            lines: vec![],
-        }
-    }
-
-    #[test]
-    fn a_breakpoint_path_is_the_step_and_the_ids_inside_its_module() {
-        assert_eq!(parse_breakpoint_path("4"), Some((StepId(4), vec![])));
-        assert_eq!(
-            parse_breakpoint_path("4/2/1"),
-            Some((StepId(4), vec![StepId(2), StepId(1)]))
-        );
-        assert_eq!(parse_breakpoint_path(""), None);
-        assert_eq!(parse_breakpoint_path("4/x"), None);
-    }
-
-    #[test]
-    fn a_closed_module_with_a_breakpoint_inside_gets_the_ring_and_its_tip() {
-        let project = project();
-        let pipeline = &project.pipelines[0];
-        let marks = breakpoint_marks(&project, pipeline, Some(&[]), Some(&at(3, &[2])));
-        assert_eq!(
-            marks,
-            BreakpointMarks {
-                prefix: String::new(),
-                can_break: true,
-                inside_step: "3".into(),
-                inside_tip: "Breakpoint inside: #3 › 2 Blur · stop".into(),
-            }
-        );
-    }
-
-    #[test]
-    fn inside_the_viewed_module_its_steps_are_addressed_by_the_path() {
-        let project = project();
-        let pipeline = &project.pipelines[0];
-        let marks = breakpoint_marks(&project, pipeline, Some(&[StepId(3)]), Some(&at(3, &[2])));
-        assert_eq!(marks.prefix, "3/");
-        assert!(marks.can_break);
-        assert_eq!(marks.inside_step, "", "the step itself shows the dot");
-    }
-
-    #[test]
-    fn a_module_opened_to_edit_takes_no_breakpoints() {
-        let project = project();
-        let marks = breakpoint_marks(&project, &project.pipelines[0], None, None);
-        assert_eq!(marks, BreakpointMarks::default());
-        assert!(!marks.can_break);
-    }
-
-    #[test]
-    fn a_plain_or_other_pipelines_breakpoint_puts_no_ring() {
-        let project = project();
-        let pipeline = &project.pipelines[0];
-        let on_module = breakpoint_marks(&project, pipeline, Some(&[]), Some(&at(3, &[])));
-        assert_eq!(on_module.inside_step, "", "on the module: its own dot");
-        let mut other = at(3, &[2]);
-        other.pipeline_id = PipelineId(2);
-        let elsewhere = breakpoint_marks(&project, pipeline, Some(&[]), Some(&other));
-        assert_eq!(elsewhere.inside_step, "");
     }
 }

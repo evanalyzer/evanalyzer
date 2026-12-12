@@ -12,11 +12,11 @@
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
 use evanalyzer_cfg::{
-    core_types::{BreakpointSettings, InternalErrors},
+    core_types::{BreakKind, Breakpoint, InternalErrors},
     settings::{object_settings::ObjectMetricSettings, project_settings::ProjectSettings},
 };
 pub use evanalyzer_core::{
-    DebugSession, DebugStep, PausedVariable, ProgressEvent, ScriptPaused, ShownImage,
+    DebugSession, DebugStep, Paused, PausedVariable, ProgressEvent, ShownImage,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -45,9 +45,10 @@ pub struct PreviewRequest {
     pub settings: ProjectSettings,
     pub project_path: PathBuf,
     pub viewport: PreviewViewport,
-    /// Stop at (or snapshot) a pipeline step and stream its image back via
-    /// `ProgressEvent::BreakpointReached`.
-    pub breakpoint: Option<BreakpointSettings>,
+    /// The breakpoints (docs/breakpoints_plan.md): the Show streams its
+    /// image back via `ProgressEvent::BreakpointReached`, a Stop pauses
+    /// (with `script_debugger`). Ignored for the whole image.
+    pub breakpoints: Vec<Breakpoint>,
     /// Previews covering more tiles are rejected (at low zoom a whole slide
     /// spans hundreds). `None`: what the computer running it can take
     /// ([`ViewportMemorySettings::auto_preview_tiles`]); a server also caps
@@ -64,11 +65,30 @@ pub struct PreviewRequest {
     /// image means all of it, also a whole slide (`max_visible_tiles` is
     /// for the viewport only).
     pub whole_image: bool,
-    /// The Script step's debugger (R49, Stop): the script pauses at its
-    /// Stop lines and waits for the answer. Only in this process - a
-    /// server's preview doesn't pause (its line breakpoints snapshot).
+    /// The debugger: the run pauses at the Stops and waits for the
+    /// answer. Only in this process - a server's preview doesn't pause
+    /// (see [`PreviewRequest::breakpoints_to_run`]).
     #[serde(skip)]
     pub script_debugger: Option<Arc<evanalyzer_core::DebugSession>>,
+}
+
+impl PreviewRequest {
+    /// The breakpoints the run acts on: none for the whole image; without
+    /// a debugger (a server) a Stop can't wait, so the first one shows
+    /// instead, if no Show is set.
+    pub fn breakpoints_to_run(&self) -> Vec<Breakpoint> {
+        if self.whole_image {
+            return Vec::new();
+        }
+        let mut breakpoints = self.breakpoints.clone();
+        if self.script_debugger.is_none()
+            && !breakpoints.iter().any(|b| b.kind == BreakKind::Show)
+            && let Some(first) = breakpoints.iter_mut().find(|b| b.kind == BreakKind::Stop)
+        {
+            first.kind = BreakKind::Show;
+        }
+        breakpoints
+    }
 }
 
 #[derive(Debug)]
@@ -286,6 +306,46 @@ pub struct AnalysisRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn preview(breakpoints: Vec<Breakpoint>, debugger: bool, whole_image: bool) -> PreviewRequest {
+        PreviewRequest {
+            settings: ProjectSettings::default(),
+            project_path: PathBuf::new(),
+            viewport: PreviewViewport::default(),
+            breakpoints,
+            max_visible_tiles: None,
+            breakpoint_tiles: 1,
+            whole_image,
+            script_debugger: debugger.then(|| Arc::new(DebugSession::new(vec![], |_| {}))),
+        }
+    }
+
+    #[test]
+    fn without_a_debugger_the_first_stop_shows_and_the_whole_image_has_none() {
+        use evanalyzer_cfg::core_types::{BreakPlace, PipelineId, StepId};
+        let at = |step, kind| Breakpoint {
+            place: BreakPlace::step(PipelineId(1), vec![StepId(step)]),
+            kind,
+        };
+        let stops = vec![at(1, BreakKind::Stop), at(2, BreakKind::Stop)];
+        assert_eq!(
+            preview(stops.clone(), true, false).breakpoints_to_run(),
+            stops,
+            "a debugger waits at them"
+        );
+        assert_eq!(
+            preview(stops.clone(), false, false).breakpoints_to_run(),
+            [at(1, BreakKind::Show), at(2, BreakKind::Stop)],
+            "a server's preview can't wait"
+        );
+        let with_show = vec![at(1, BreakKind::Stop), at(3, BreakKind::Show)];
+        assert_eq!(
+            preview(with_show.clone(), false, false).breakpoints_to_run(),
+            with_show,
+            "one Show at a time"
+        );
+        assert!(preview(stops, true, true).breakpoints_to_run().is_empty());
+    }
 
     #[test]
     fn cancel_handle_clones_share_one_flag() {

@@ -20,6 +20,8 @@ import { PipelineRunningState, PreviewRunState } from "api/pipeline_running.slin
 import { TemplateMetaSlint, TemplateMetaState } from "api/template_meta.slint";
 import { ProjectAuthor, ProjectTemplateDef, ProjectTemplateState } from "api/project_template.slint";
 import { ModuleClassesState, PipelinesPanelState } from "api/pipelines.slint";
+import { DebugMark, DebugState } from "api/debugger.slint";
+import { ExportEditorState } from "api/export_editor.slint";
 import { CodeAction, CodeCheck, CodeEdit, CodeHover, CodeEditorState, CodeEditorUse, CodeGuide, CodeHighlight, CodeMarker, CodeProblem, CodeRange, CodeShown, CodeStructure, CodeTemplate, CodeVariable } from "api/code_editor.slint";
 import { PipelineFocusState } from "api/pipeline_focus.slint";
 import { AiLearningState, AiTrainingSettingsSlint, BrightnessRowSlint, ClassSelectionRowSlint, FeatureGridRowSlint, ToggleRowSlint, TrainingObjectRowSlint } from "api/ai_learning.slint";
@@ -133,6 +135,9 @@ export {
     ToolState,
     ViewportObjectState,
     PipelinesPanelState,
+    DebugMark,
+    DebugState,
+    ExportEditorState,
     ModuleClassesState,
     CodeEditorState,
     CodeEditorUse,

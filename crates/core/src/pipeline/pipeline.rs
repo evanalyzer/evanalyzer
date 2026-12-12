@@ -7,6 +7,7 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
+use crate::algos::script::script_debug::{DebugStep, Paused};
 use crate::image::ImageSize;
 use crate::pipeline::pipeline_cache::KeptImage;
 use crate::pipeline::scope::Scope;
@@ -16,9 +17,10 @@ use crate::{
     image::{ImageContainer, PixelSizes},
     pipeline::{
         pipeline_cache::{CacheAddress, GlobalPipelineCache},
-        pipeline_context::{PipelineContext, ShownImage},
+        pipeline_context::{PipelineContext, ScriptDebug, ShownImage},
     },
 };
+use evanalyzer_cfg::core_types::BreakPlace;
 use evanalyzer_cfg::core_types::{ImageAddress, InternalErrors, MemoryId, PipelineId, StepId};
 use evanalyzer_cfg::settings::pipeline_command::CommandCategory;
 use log::info;
@@ -44,11 +46,28 @@ pub struct BreakpointCapture {
 pub struct PipelineResult {
     pub image: Arc<ImageContainer>,
     pub cache: GlobalPipelineCache,
-    /// True when the pipeline stopped early due to a Stop breakpoint.
-    pub breakpoint_hit: bool,
-    /// Populated when a Stop or Snapshot breakpoint was reached: the image
-    /// plus segmentation/instance maps captured at that step.
+    /// Populated when the preview's Show was reached: the image plus
+    /// segmentation/instance maps captured at that step.
     pub breakpoint_capture: Option<BreakpointCapture>,
+}
+
+/// What a command of a preview with breakpoints does about them
+/// (docs/breakpoints_plan.md) - see `Pipeline::debug`.
+#[derive(Clone, Debug, Default)]
+pub struct CommandDebug {
+    /// The step places that end after this command (see
+    /// `BreakPlace::path`), deepest first - a module's last inner step
+    /// before the module - each with whether the Show is there.
+    pub ends: Vec<(Vec<StepId>, bool)>,
+    /// A Script step: its Show line.
+    pub script: Option<ScriptBreaks>,
+}
+
+/// A Script step's line breakpoints (its Stop lines come from the
+/// debugger, which only one tile has).
+#[derive(Clone, Debug, Default)]
+pub struct ScriptBreaks {
+    pub show_line: Option<u32>,
 }
 
 pub struct CorePipelineSettings {
@@ -78,10 +97,10 @@ pub struct Pipeline {
     /// correctly although `Tile` and `WholeImage` commands are split into
     /// two separately-run lists - and with where it runs (see [`StepPlace`]).
     pub commands: Vec<(StepId, StepPlace, Box<dyn ImageAlgorithm>)>,
-    /// The lines of the breakpoint step's script to capture at (R49) -
-    /// empty unless a preview's breakpoint is on a Script step with line
-    /// breakpoints.
-    pub script_lines: Vec<u32>,
+    /// A preview's breakpoints, per command that ends a place
+    /// (`StepPlace::debug` indexes it) - empty in an analysis and in a
+    /// preview without breakpoints.
+    pub debug: Vec<CommandDebug>,
 }
 
 /// Where a command of a pipeline runs: in which scope and in which role.
@@ -96,6 +115,8 @@ pub struct StepPlace {
     /// The image the tile pass kept for this whole-image command
     /// (`ImageAlgorithm::kept_image`) - `None` for every other command.
     pub kept: Option<KeptImage>,
+    /// Its entry in `Pipeline::debug` - `None` without breakpoints.
+    pub debug: Option<u32>,
 }
 
 impl StepPlace {
@@ -104,6 +125,7 @@ impl StepPlace {
         scope: Scope::Global,
         role: None,
         kept: None,
+        debug: None,
     };
 }
 
@@ -127,7 +149,7 @@ impl Pipeline {
             dependencies: Vec::new(),
             settings,
             commands: Vec::new(),
-            script_lines: Vec::new(),
+            debug: Vec::new(),
         }
     }
 
@@ -182,19 +204,17 @@ impl Pipeline {
     /// full object set - `ExecutionScope::WholeImage` commands never run
     /// here, see `run_whole_image`.
     ///
-    /// `breakpoint_step` is the id of the step (see `add_step`) at which to
-    /// act; the id of a `WholeImage` command never matches here. `snapshot_mode`:
-    ///   - `false` (Stop) — stop execution at that step and return early.
-    ///   - `true`  (Snapshot) — capture the buffers at that step, then
-    ///     continue to completion; the capture is returned in
-    ///     `breakpoint_capture`.
+    /// `breakpoints`: this tile acts on the preview's breakpoints (see
+    /// `debug`): it captures the Show (returned in `breakpoint_capture`)
+    /// and, with the cache's debugger (one tile), pauses at the Stops and
+    /// where the debugger steps to. A Stop answered with Stop ends the run
+    /// as cancelled.
     pub fn run_commands(
         &self,
         output_path: PathBuf,
         tile: Option<ImageTile>,
         mut cache: GlobalPipelineCache,
-        breakpoint_step: Option<StepId>,
-        snapshot_mode: bool,
+        breakpoints: bool,
     ) -> Result<PipelineResult, InternalErrors> {
         let tile = match tile {
             Some(data) => data,
@@ -250,11 +270,13 @@ impl Pipeline {
             ctx.role = place.role;
             ctx.kept_image = place.kept;
             let step_start = Instant::now();
-            // The breakpoint's step keeps what its script shows (R40).
-            let at_breakpoint = step_id != StepId::UNASSIGNED && breakpoint_step == Some(step_id);
-            if at_breakpoint {
-                ctx.shown = Some(Vec::new());
-                ctx.script_lines.clone_from(&self.script_lines);
+            // One check of an `Option` per command without breakpoints.
+            let debug = place
+                .debug
+                .filter(|_| breakpoints)
+                .and_then(|i| self.debug.get(i as usize));
+            if let Some(debug) = debug {
+                self.before_command(debug, &mut ctx, &cache);
             }
             // Which step failed: front ends point at it.
             command
@@ -262,54 +284,9 @@ impl Pipeline {
                 .map_err(|e| e.in_step(self.id, step_id))?;
             let duration = step_start.elapsed();
             log::debug!("Executed {} in {:?}", command.name(), duration);
-
-            // Only capture at the exact breakpoint step - `breakpoint_step`
-            // is `None` whenever no breakpoint is set, so this never runs
-            // (and never clones segmentation/instance buffers) for a normal
-            // run. Comparing against the command's step id (not its
-            // position in `commands`) is what lets a breakpoint resolve
-            // correctly regardless of which scope's list it's run through.
-            if at_breakpoint {
-                ctx.script_lines.clear();
-                let capture = BreakpointCapture {
-                    shown: ctx.shown.take().unwrap_or_default(),
-                    image: ctx.image.clone(),
-                    segmentation: ctx.segmentation_map.as_ref().map(|s| {
-                        Arc::new(ImageContainer::U32(ManagedImage {
-                            data: s.clone(),
-                            tile_offset: ctx.image.tile_offset(),
-                            plane: ctx.image.plane(),
-                            dimensionality: ctx.image.dimensionality(),
-                        }))
-                    }),
-                    instances: ctx.instance_map.as_ref().map(|i| {
-                        Arc::new(ImageContainer::U32(ManagedImage {
-                            data: i.clone(),
-                            tile_offset: ctx.image.tile_offset(),
-                            plane: ctx.image.plane(),
-                            dimensionality: ctx.image.dimensionality(),
-                        }))
-                    }),
-                };
-                if snapshot_mode {
-                    // Snapshot: capture but continue running.
-                    breakpoint_capture = Some(capture);
-                } else {
-                    // Stop: return immediately with the intermediate image.
-                    cache.clear_pipeline_context();
-                    info!(
-                        "Breakpoint (stop) at step {} of pipeline {} in {:?}",
-                        step_id,
-                        self.id,
-                        start.elapsed()
-                    );
-                    return Ok(PipelineResult {
-                        image: ctx.image,
-                        cache,
-                        breakpoint_hit: true,
-                        breakpoint_capture: Some(capture),
-                    });
-                }
+            if let Some(debug) = debug {
+                ctx.script_debug = None;
+                self.after_command(debug, &mut ctx, &cache, &mut breakpoint_capture)?;
             }
         }
 
@@ -322,9 +299,112 @@ impl Pipeline {
         Ok(PipelineResult {
             image: ctx.image,
             cache,
-            breakpoint_hit: false,
             breakpoint_capture,
         })
+    }
+
+    /// Readies a preview's breakpoints of the command about to run: the
+    /// Show's `show()` images and a Script step's lines.
+    fn before_command(
+        &self,
+        debug: &CommandDebug,
+        ctx: &mut PipelineContext,
+        cache: &GlobalPipelineCache,
+    ) {
+        if debug.ends.iter().any(|(_, show)| *show) {
+            ctx.shown = Some(Vec::new());
+        }
+        let (Some(script), Some((path, _))) = (&debug.script, debug.ends.first()) else {
+            return;
+        };
+        let session = cache.script_debugger.as_deref();
+        let mut lines: Vec<u32> = script.show_line.into_iter().collect();
+        if let Some(session) = session {
+            lines.extend(session.stop_lines(self.id, path));
+        }
+        let step_first = session.is_some_and(|s| s.steps_into(path.len() + 1));
+        if lines.is_empty() && !step_first {
+            return;
+        }
+        ctx.script_debug = Some(Box::new(ScriptDebug {
+            pipeline_id: self.id,
+            path: path.clone(),
+            lines,
+            show_line: script.show_line,
+            step_first,
+        }));
+    }
+
+    /// A preview's breakpoints after a command, at each place that ends
+    /// there (deepest first): the Show is captured, a Stop or a step of the
+    /// debugger waits for the front end.
+    fn after_command(
+        &self,
+        debug: &CommandDebug,
+        ctx: &mut PipelineContext,
+        cache: &GlobalPipelineCache,
+        capture: &mut Option<BreakpointCapture>,
+    ) -> Result<(), InternalErrors> {
+        for (path, show) in &debug.ends {
+            if *show {
+                let shown = ctx.shown.take().unwrap_or_default();
+                *capture = Some(Self::capture(ctx, shown));
+            }
+            let Some(session) = cache
+                .script_debugger
+                .as_deref()
+                .filter(|s| s.pauses_after(self.id, path))
+            else {
+                continue;
+            };
+            let now = Self::capture(ctx, Vec::new());
+            let tile = ctx.image_meta.image_tile_info;
+            let paused = Paused {
+                at_breakpoint: session.stops_at(self.id, path, None),
+                place: BreakPlace::step(self.id, path.clone()),
+                function: String::new(),
+                variables: Vec::new(),
+                images: Vec::new(),
+                image: now.image,
+                segmentation: now.segmentation,
+                instances: now.instances,
+                channel_idx: match self.settings.start_image {
+                    ImageAddress::Channel(idx) => Some(idx),
+                    _ => None,
+                },
+                tile_offset_x: tile.offset_x,
+                tile_offset_y: tile.offset_y,
+                tile_width: tile.width,
+                tile_height: tile.height,
+                nr_bits: ctx.image_meta.nr_of_bits,
+            };
+            if session.wait(paused, path.len(), cache.cancel.as_deref()) == DebugStep::Stop {
+                info!(
+                    "Stopped in the debugger after step {path:?} of pipeline {}",
+                    self.id
+                );
+                return Err(InternalErrors::Cancelled);
+            }
+        }
+        Ok(())
+    }
+
+    /// The image and label maps as they are now, with `shown`.
+    fn capture(ctx: &PipelineContext, shown: Vec<ShownImage>) -> BreakpointCapture {
+        let label_map = |data: &crate::image::Image<u32, 1>| {
+            Arc::new(ImageContainer::U32(ManagedImage {
+                data: data.clone(),
+                tile_offset: ctx.image.tile_offset(),
+                plane: ctx.image.plane(),
+                dimensionality: ctx.image.dimensionality(),
+            }))
+        };
+        BreakpointCapture {
+            shown,
+            image: ctx.image.clone(),
+            segmentation: ctx.segmentation_map.as_ref().map(label_map),
+            instances: ctx.instance_map.as_ref().map(label_map),
+        }
     }
 }
 
@@ -482,7 +562,6 @@ mod tests {
                         height: tile_size.1,
                     }),
                     cache,
-                    None,
                     false,
                 )
                 .expect("tile stage must not fail");
@@ -519,7 +598,7 @@ mod tests {
             exclude_areas_with_no_center: false,
         }));
         let result = stage2
-            .run_commands(PathBuf::default(), None, whole_image_cache, None, false)
+            .run_commands(PathBuf::default(), None, whole_image_cache, false)
             .expect("whole-image stage must not fail");
 
         result.cache
@@ -669,7 +748,6 @@ mod tests {
                     height: size.height,
                 }),
                 cache,
-                None,
                 false,
             )
             .expect("run must not fail");
@@ -726,7 +804,6 @@ mod tests {
                     height: size.height,
                 }),
                 cache,
-                None,
                 false,
             )
             .expect("run must not fail");
@@ -820,7 +897,6 @@ mod tests {
                     height: size.height,
                 }),
                 cache,
-                None,
                 false,
             )
             .expect("color_filter followed by sobel must not FormatMismatch on the scratch pad");

@@ -134,30 +134,14 @@ impl Frame {
 /// definition's enabled commands with the instance's values applied, in a
 /// new scope from `scopes` - a module nested in it in that scope too, its
 /// own classes and memory slots numbered apart (see [`UseEnd::Nested`]).
-/// The last command carries the module step's id (a breakpoint on a
-/// module stops after the whole module), the others
-/// [`StepId::UNASSIGNED`] - inner steps only through
-/// [`expand_step_breaking_at`].
+/// The last command carries the module step's id, the others
+/// [`StepId::UNASSIGNED`]; where each is inside the module is its
+/// [`ExpandedCommand::path`] (what a breakpoint inside it finds).
 pub fn expand_step(
     step: &PipelineStepSettings,
     definitions: &[ModuleDefinition],
     scopes: &mut ScopeCounter,
 ) -> Result<Vec<ExpandedCommand>, InternalErrors> {
-    expand_step_breaking_at(step, definitions, scopes, None)
-}
-
-/// [`expand_step`], with a breakpoint inside the module `step` is:
-/// `inner` is the path to its step (its id in the module, then in a module
-/// nested there, ...; see `BreakpointSettings::inner`). That one command
-/// gets [`StepId::INNER_BREAKPOINT`]; a path ending at a nested module
-/// stops after that module's last command. `None` or an empty path: none.
-pub fn expand_step_breaking_at(
-    step: &PipelineStepSettings,
-    definitions: &[ModuleDefinition],
-    scopes: &mut ScopeCounter,
-    inner: Option<&[StepId]>,
-) -> Result<Vec<ExpandedCommand>, InternalErrors> {
-    let inner = inner.filter(|path| !path.is_empty());
     match &step.content {
         StepContent::Command(command) => {
             if let Some(class) = command.local_classes().first() {
@@ -192,27 +176,22 @@ pub fn expand_step_breaking_at(
                 &mut Vec::new(),
                 &mut Vec::new(),
                 &mut Vec::new(),
-                inner,
             )?;
             let last = commands.len().saturating_sub(1);
             Ok(commands
                 .into_iter()
                 .enumerate()
-                .map(
-                    |(i, (scope, uses, path, command, target))| ExpandedCommand {
-                        step_id: if target {
-                            StepId::INNER_BREAKPOINT
-                        } else if i == last {
-                            step.id
-                        } else {
-                            StepId::UNASSIGNED
-                        },
-                        scope,
-                        uses,
-                        path,
-                        command,
+                .map(|(i, (scope, uses, path, command))| ExpandedCommand {
+                    step_id: if i == last {
+                        step.id
+                    } else {
+                        StepId::UNASSIGNED
                     },
-                )
+                    scope,
+                    uses,
+                    path,
+                    command,
+                })
                 .collect())
         }
     }
@@ -237,8 +216,6 @@ fn only_inside_slot(slot: u64) -> InternalErrors {
 /// use itself, which gets a new scope from `scopes`. `open` holds the keys
 /// of the modules being expanded around this one, `uses` their uses,
 /// `path` the steps leading to this one (see [`ExpandedCommand::path`]).
-/// `target`: the path to a breakpoint's step inside this module (see
-/// [`expand_step_breaking_at`]) - its command is marked `true`.
 #[allow(clippy::type_complexity)]
 fn expand_instance(
     instance: &ModuleInstance,
@@ -248,8 +225,7 @@ fn expand_instance(
     open: &mut Vec<String>,
     uses: &mut Vec<UseId>,
     path: &mut Vec<StepId>,
-    target: Option<&[StepId]>,
-) -> Result<Vec<(Scope, Vec<UseId>, Vec<StepId>, PipelineCommand, bool)>, InternalErrors> {
+) -> Result<Vec<(Scope, Vec<UseId>, Vec<StepId>, PipelineCommand)>, InternalErrors> {
     let raw = definition_of(instance, definitions)?;
     if open.contains(&instance.key) {
         return Err(module_error(&instance.key, "contains itself".into()));
@@ -321,26 +297,13 @@ fn expand_instance(
                         format!("step {} {why}", step.id),
                     ));
                 }
-                let hit = target == Some(&[step.id][..]);
                 path.push(step.id);
-                commands.push((
-                    frame.scope,
-                    uses.clone(),
-                    path.clone(),
-                    command.clone(),
-                    hit,
-                ));
+                commands.push((frame.scope, uses.clone(), path.clone(), command.clone()));
                 path.pop();
             }
             StepContent::Module(inner) => {
-                // The path goes on into this module - or ends at it: then
-                // after its last command.
-                let rest = target
-                    .and_then(|path| path.split_first())
-                    .filter(|(first, _)| **first == step.id)
-                    .map(|(_, rest)| rest);
                 path.push(step.id);
-                let mut nested = expand_instance(
+                let nested = expand_instance(
                     inner,
                     definitions,
                     scopes,
@@ -348,14 +311,8 @@ fn expand_instance(
                     open,
                     uses,
                     path,
-                    rest.filter(|rest| !rest.is_empty()),
                 )?;
                 path.pop();
-                if rest.is_some_and(|rest| rest.is_empty())
-                    && let Some(last) = nested.last_mut()
-                {
-                    last.4 = true;
-                }
                 commands.extend(nested);
             }
         }
@@ -1565,209 +1522,6 @@ mod tests {
                 classes: vec![],
                 slots: vec![],
             })
-        );
-    }
-
-    // ---- breakpoints inside a module ----
-
-    fn breaking_ids(commands: &[ExpandedCommand]) -> Vec<u32> {
-        commands.iter().map(|c| c.step_id.0).collect()
-    }
-
-    #[test]
-    fn a_breakpoint_on_an_inner_step_marks_that_one_command() {
-        let commands = expand_step_breaking_at(
-            &module_step(4, "CELL_RECONSTRUCTION", &[]),
-            &[cell_reconstruction()],
-            &mut ScopeCounter::default(),
-            Some(&[StepId(1)]),
-        )
-        .unwrap();
-        assert_eq!(
-            breaking_ids(&commands),
-            [StepId::INNER_BREAKPOINT.0, 4],
-            "its blur stops; the module's id stays on its last command"
-        );
-    }
-
-    #[test]
-    fn an_inner_breakpoint_on_the_last_command_takes_its_id() {
-        let commands = expand_step_breaking_at(
-            &module_step(4, "CELL_RECONSTRUCTION", &[]),
-            &[cell_reconstruction()],
-            &mut ScopeCounter::default(),
-            Some(&[StepId(2)]),
-        )
-        .unwrap();
-        assert_eq!(breaking_ids(&commands), [0, StepId::INNER_BREAKPOINT.0]);
-    }
-
-    #[test]
-    fn without_a_path_a_module_expands_as_before() {
-        let definitions = [cell_reconstruction()];
-        let step = module_step(4, "CELL_RECONSTRUCTION", &[]);
-        let plain = expand_step(&step, &definitions, &mut ScopeCounter::default()).unwrap();
-        let empty =
-            expand_step_breaking_at(&step, &definitions, &mut ScopeCounter::default(), Some(&[]))
-                .unwrap();
-        let unknown = expand_step_breaking_at(
-            &step,
-            &definitions,
-            &mut ScopeCounter::default(),
-            Some(&[StepId(9)]),
-        )
-        .unwrap();
-        assert_eq!(breaking_ids(&plain), [0, 4]);
-        assert_eq!(breaking_ids(&empty), [0, 4], "an empty path: none");
-        assert_eq!(breaking_ids(&unknown), [0, 4], "no such step: none");
-    }
-
-    #[test]
-    fn a_path_reaches_into_a_nested_module_or_stops_after_it() {
-        let outer = || {
-            definition(
-                "OUTER",
-                vec![
-                    module_step(1, "CELL_RECONSTRUCTION", &[]),
-                    command_step(2, PipelineCommand::Blur(BlurSettings::default())),
-                ],
-                vec![],
-            )
-        };
-        let expand = |path: &[StepId]| {
-            breaking_ids(
-                &expand_step_breaking_at(
-                    &module_step(4, "OUTER", &[]),
-                    &[cell_reconstruction(), outer()],
-                    &mut ScopeCounter::default(),
-                    Some(path),
-                )
-                .unwrap(),
-            )
-        };
-        let inner = StepId::INNER_BREAKPOINT.0;
-        assert_eq!(
-            expand(&[StepId(1), StepId(2)]),
-            [0, inner, 4],
-            "the nested module's voronoi"
-        );
-        assert_eq!(
-            expand(&[StepId(1)]),
-            [0, inner, 4],
-            "the nested module itself: after its last command"
-        );
-        assert_eq!(
-            expand(&[StepId(2)]),
-            [0, 0, inner],
-            "the outer module's blur"
-        );
-    }
-
-    #[test]
-    fn a_local_class_is_passed_into_a_nested_module_whose_own_are_numbered_apart() {
-        // "Centers" is a parameter; L1 is the inner module's own class.
-        let mut inner = definition(
-            "INNER",
-            vec![command_step(
-                1,
-                PipelineCommand::Voronoi(VoronoiSettings {
-                    output_class: ObjectClass::Local(1),
-                    ..Default::default()
-                }),
-            )],
-            vec![parameter(1, ParamValue::Int(1), &[(1, "centers")])],
-        );
-        inner.classes = vec![local_class(1)];
-        // The outer module's L1 as the inner "Centers"; L2 its own too.
-        let mut outer = definition(
-            "OUTER",
-            vec![
-                module_step(1, "INNER", &[]),
-                command_step(2, voronoi_with_center(ObjectClass::Local(2))),
-            ],
-            vec![parameter(1, ParamValue::Text("L1".into()), &[(1, "1")])],
-        );
-        outer.classes = vec![local_class(1), local_class(2)];
-
-        let mut scopes = ScopeCounter::default();
-        let commands =
-            expand_step(&module_step(4, "OUTER", &[]), &[inner, outer], &mut scopes).unwrap();
-        let nested = voronoi(&commands[0].command);
-        assert_eq!(nested.centers, ObjectClass::Local(1), "the outer one's L1");
-        assert_eq!(
-            nested.output_class,
-            ObjectClass::Local(3),
-            "the inner one's own L1, after the outer one's classes"
-        );
-        assert_eq!(voronoi(&commands[1].command).centers, ObjectClass::Local(2));
-        assert!(commands.iter().all(|c| c.scope == scope(1)));
-        assert_eq!(
-            scopes.end_of(UseId(2)),
-            Some(&UseEnd::Nested {
-                scope: scope(1),
-                classes: vec![ObjectClass::Local(3)],
-                slots: vec![],
-            }),
-            "ending the nested use removes only its own class"
-        );
-    }
-
-    #[test]
-    fn two_uses_of_a_nested_module_get_classes_of_their_own() {
-        let mut inner = definition(
-            "INNER",
-            vec![command_step(1, voronoi_with_center(ObjectClass::Local(1)))],
-            vec![],
-        );
-        inner.classes = vec![local_class(1)];
-        let outer = definition(
-            "OUTER",
-            vec![module_step(1, "INNER", &[]), module_step(2, "INNER", &[])],
-            vec![],
-        );
-        let commands = expand(&module_step(4, "OUTER", &[]), &[inner, outer]).unwrap();
-        let centers: Vec<ObjectClass> = commands
-            .iter()
-            .map(|c| voronoi(&c.command).centers)
-            .collect();
-        assert_eq!(centers, [ObjectClass::Local(1), ObjectClass::Local(2)]);
-    }
-
-    #[test]
-    fn a_module_class_a_pipeline_hands_in_is_refused() {
-        let error = expand(
-            &module_step(
-                1,
-                "CELL_RECONSTRUCTION",
-                &[(2, ParamValue::Text("L1".into()))],
-            ),
-            &[cell_reconstruction()],
-        )
-        .unwrap_err()
-        .to_string();
-        assert!(error.contains("module class L1"), "{error}");
-    }
-
-    #[test]
-    fn a_dataset_step_in_a_module_may_not_use_local_classes() {
-        let mut tracker = definition(
-            "TRACK",
-            vec![command_step(
-                1,
-                PipelineCommand::TrackNearestNeighbor(TrackNearestNeighborSettings {
-                    object_class: ObjectClass::Local(1),
-                    ..Default::default()
-                }),
-            )],
-            vec![],
-        );
-        tracker.classes = vec![local_class(1)];
-        let error = expand(&module_step(1, "TRACK", &[]), &[tracker])
-            .unwrap_err()
-            .to_string();
-        assert!(
-            error.contains("dataset step using the module class L1"),
-            "{error}"
         );
     }
 

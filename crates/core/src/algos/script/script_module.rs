@@ -32,7 +32,7 @@ use crate::algos::script::script_bridge::{
     Setting, check_tile_scope, command_from_settings, command_settings, entry_paths, function_name,
     setting_value,
 };
-use crate::algos::script::script_debug::{DebugStep, PausedVariable, ScriptPaused, short_value};
+use crate::algos::script::script_debug::{DebugStep, Paused, PausedVariable, short_value};
 use crate::algos::script::script_params::{
     ParamDecl, ParamKind, ScriptValue, from_param_value, to_value,
 };
@@ -40,6 +40,7 @@ use crate::image::ImageContainer;
 use crate::job::algos_from_config::into_algorithm;
 use crate::pipeline::pipeline_cache::{CacheAddress, GlobalPipelineCache};
 use crate::pipeline::pipeline_context::{PipelineContext, ShownImage};
+use evanalyzer_cfg::core_types::BreakPlace;
 use evanalyzer_cfg::core_types::ObjectClass;
 use evanalyzer_cfg::settings::modules::ParamValue;
 use evanalyzer_cfg::settings::parameter_def::{ParamType, ParameterDef};
@@ -233,23 +234,21 @@ impl Host for StepHost {
         self.is_cancelled()
     }
 
-    /// A line breakpoint (R49, Snapshot): the image variables there go to
-    /// the preview, named, and the run goes on.
+    /// A line breakpoint: at the Show line the image variables there go
+    /// to the preview, named; at a Stop line, or a step of the debugger,
+    /// the run waits for the front end (docs/breakpoints_plan.md).
     fn pause(&mut self, pause: &Pause) -> DebugAction {
-        // A Stop line, or a step after one: wait for the front end (R49).
-        if let Some(debugger) = self.cache.script_debugger.clone()
-            && (pause.reason == PauseReason::Step || debugger.stops_at(pause.line))
-        {
-            let paused = self.paused(pause);
-            return match debugger.wait(paused, self.cache.cancel.as_deref()) {
-                DebugStep::Continue => DebugAction::Continue,
-                DebugStep::StepOver => DebugAction::StepOver,
-                DebugStep::StepInto => DebugAction::StepInto,
-                DebugStep::StepOut => DebugAction::StepOut,
-                DebugStep::Stop => DebugAction::Stop,
-            };
-        }
-        if let Some(list) = self.ctx.shown.as_mut() {
+        let Some(debug) = self.ctx.script_debug.as_deref() else {
+            return DebugAction::Continue;
+        };
+        let at_show = debug.show_line == Some(pause.line);
+        let wait = self.cache.script_debugger.clone().filter(|session| {
+            pause.reason == PauseReason::Step
+                || session.stops_at(debug.pipeline_id, &debug.path, Some(pause.line))
+        });
+        // Lines are one deeper than their step, one more per call.
+        let depth = debug.path.len() + 1 + pause.depth;
+        if at_show && let Some(list) = self.ctx.shown.as_mut() {
             for (name, value) in &pause.variables {
                 if let Value::Object(o) = value
                     && let Some(image) = o.as_any().downcast_ref::<ScriptImage>()
@@ -258,7 +257,26 @@ impl Host for StepHost {
                 }
             }
         }
-        DebugAction::Continue
+        let Some(session) = wait else {
+            return DebugAction::Continue;
+        };
+        let paused = self.paused(pause);
+        match session.wait(paused, depth, self.cache.cancel.as_deref()) {
+            DebugStep::Continue => DebugAction::Continue,
+            DebugStep::StepOver => DebugAction::StepOver,
+            DebugStep::StepInto => DebugAction::StepInto,
+            DebugStep::StepOut => DebugAction::StepOut,
+            DebugStep::Stop => DebugAction::Stop,
+        }
+    }
+
+    /// The Stops can change while the run waits.
+    fn stop_lines(&mut self) -> Option<Vec<u32>> {
+        let debug = self.ctx.script_debug.as_deref()?;
+        let session = self.cache.script_debugger.as_ref()?;
+        let mut lines = session.stop_lines(debug.pipeline_id, &debug.path);
+        lines.extend(debug.show_line);
+        Some(lines)
     }
 
     fn as_any_mut(&mut self) -> &mut dyn Any {
@@ -269,7 +287,7 @@ impl Host for StepHost {
 impl StepHost {
     /// What a pause shows: the variables (their repr), the image ones as
     /// images, and the step's image with its tile.
-    fn paused(&self, pause: &Pause) -> ScriptPaused {
+    fn paused(&self, pause: &Pause) -> Paused {
         let mut images = Vec::new();
         let variables = pause
             .variables
@@ -288,13 +306,22 @@ impl StepHost {
             })
             .collect();
         let tile = self.ctx.image_meta.image_tile_info;
-        ScriptPaused {
-            line: pause.line,
+        let (pipeline_id, path) = self
+            .ctx
+            .script_debug
+            .as_deref()
+            .map(|d| (d.pipeline_id, d.path.clone()))
+            .unwrap_or_default();
+        Paused {
+            place: BreakPlace::line(pipeline_id, path, pause.line),
             function: pause.function.to_string(),
             at_breakpoint: pause.reason == PauseReason::Breakpoint,
             variables,
             images,
             image: self.ctx.image.clone(),
+            segmentation: None,
+            instances: None,
+            channel_idx: None,
             tile_offset_x: tile.offset_x,
             tile_offset_y: tile.offset_y,
             tile_width: tile.width,

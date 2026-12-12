@@ -36,6 +36,7 @@ import { ImageReviewState } from "api/image_review.slint";
 import { ObjectListState } from "api/object_list.slint";
 import { PipelineCommand, PipelinesPanelState } from "api/pipelines.slint";
 import { PipelineFocusState } from "api/pipeline_focus.slint";
+import { DebugState } from "api/debugger.slint";
 import { StackSteps } from "editor/viewport_stack_bar.slint";
 import { PipelineDeleteConfirmState, PipelineEditState } from "api/pipeline_edit.slint";
 import { TemplateMetaState } from "api/template_meta.slint";
@@ -192,7 +193,7 @@ export component GlobalShortcuts inherits FocusScope {
                 return accept;
             }
             if (e.text == Key.F9) {
-                PipelinesPanelState.toggle-breakpoint-at(root.step.step-id);
+                PipelinesPanelState.toggle-stop-at(PipelinesPanelState.selected-step-id, root.step.step-id);
                 return accept;
             }
             // Ctrl+Shift+G: its steps a module; Ctrl+G: a section (only
@@ -245,6 +246,28 @@ export component GlobalShortcuts inherits FocusScope {
             if (ObjectListState.selected_object.editable) {
                 GlobalAppState.active_dialog = DialogType.object_confirm_delete;
             }
+            return accept;
+        }
+
+        // The preview's debugger while it waits (board C): the code
+        // editor's keys, here for a pause at a step too.
+        if (DebugState.paused) {
+            if (e.text == Key.F5) {
+                DebugState.debug(e.modifiers.control && e.modifiers.shift ? 5 : e.modifiers.shift ? 3 : 0);
+                return accept;
+            }
+            if (e.text == Key.F10) {
+                DebugState.debug(1);
+                return accept;
+            }
+            if (e.text == Key.F11) {
+                DebugState.debug(e.modifiers.shift ? 4 : 2);
+                return accept;
+            }
+        }
+        // A breakpoint set, nothing waits: F5 starts the preview.
+        if (DebugState.marks.length > 0 && e.text == Key.F5 && !e.modifiers.control && !e.modifiers.shift) {
+            DebugState.debug(0);
             return accept;
         }
 

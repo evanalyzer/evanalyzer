@@ -24,6 +24,7 @@ pub(super) struct Highlight {
     pub numbers: String,
     pub comments: String,
     pub line_numbers: String,
+    pub line_count: usize,
 }
 
 impl From<Highlight> for CodeHighlight {
@@ -35,6 +36,7 @@ impl From<Highlight> for CodeHighlight {
             numbers: h.numbers.into(),
             comments: h.comments.into(),
             line_numbers: h.line_numbers.into(),
+            line_count: h.line_count as i32,
         }
     }
 }
@@ -76,6 +78,7 @@ pub(super) fn highlight(src: &str) -> Highlight {
         numbers,
         comments,
         line_numbers,
+        line_count,
     }
 }
 

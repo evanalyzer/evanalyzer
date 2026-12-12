@@ -55,8 +55,9 @@ pub const CURRENT_MODULE_TEMPLATE_SCHEMA_VERSION: u32 = 4;
 
 // Shared types
 pub mod core_types {
-    pub use crate::types::breakpoint::BreakpointMode;
-    pub use crate::types::breakpoint::BreakpointSettings;
+    pub use crate::types::breakpoint::BreakKind;
+    pub use crate::types::breakpoint::BreakPlace;
+    pub use crate::types::breakpoint::Breakpoint;
     pub use crate::types::cite::CitationMetadata;
     pub use crate::types::classes::MAX_CLASS_ID;
     pub use crate::types::classes::ModelClass;

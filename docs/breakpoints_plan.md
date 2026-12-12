@@ -1,6 +1,6 @@
 # Plan: one breakpoint mechanism for pipeline steps and script lines
 
-Status: planned 2026-12-12, not built. Canvas "Debugging: buttons, breakpoints, pipeline steps"
+Status: built 2026-12-12 (steps 1-6, protocol 84, uncommitted). Canvas "Debugging: buttons, breakpoints, pipeline steps"
 (boards A, B, B-try, C).
 
 ## Why
@@ -27,14 +27,33 @@ and runs on. The old early-return Stop goes.
 - **A1, built:** debugger buttons with the usual icons: continue, step over, step into, step out
   (new, Shift+F11), restart (Ctrl+Shift+F5) and stop. A click on a line number ends a pause and runs
   the preview again after 350 ms, also with auto preview off.
-- **B2:** a click on an empty number (script line or pipeline step) opens a small menu:
-  - "Stop here - pause; step on with F10";
-  - "Show the image here - keep it to compare, run on".
-
+- **B2:** one click per breakpoint, like VS Code and Zed (canvas
+  https://claude.ai/artifact/3j9urjS9p5ktPnzyrQjfT5, option A, 2026-12-12): a click on an empty
+  number (script line or pipeline step) sets a Stop, Alt+click a Show, a right-click opens a small
+  menu (Stop here · Click / Show the image here · Alt+click / Remove); the hover tip names the three.
   A click on a number that has a breakpoint removes it. The kind is a mark beside the number, not a
   coloured number: a red dot for Stop, an amber eye for Show. No click cycle.
 - **C:** steps and lines share one model, one store and one pause mechanism (below). The old step
   breakpoint (one per app, Stop ends the preview) is removed.
+
+## Decisions taken (2026-12-12, second round)
+
+- **Several Stops, one Show.** Any number of Stop breakpoints; Continue (F5) runs on to the next one.
+  Only one Show at a time - the compare shows one image beside the original, and each Show copies a
+  tile. "Show here" elsewhere moves it; the menu says from where ("Show here - moves it from step
+  3"). `eva.show()` calls in the code stay apart (part of the script, kept while the editor is open).
+- **Steps and lines mix.** One run order: the pipelines in their order, the steps in theirs, a Script
+  step's lines inside its step. Continue goes to the next Stop in that order, a step or a line.
+- **Hidden breakpoints are marked from outside.** A closed module with breakpoints inside keeps its
+  ring; a Script step with line breakpoints gets the same ring and a tip ("Stops at lines 4, 9 · Show
+  at line 6").
+- **Line breakpoints work with the editor closed.** A pause at a line opens the editor on that line.
+- **Overview in the floating bar.** The bar shows the count ("2 stops · 1 show"); its menu lists each
+  by place ("after 3 · Threshold", "Script (step 5) · line 9") to jump to or remove, plus "Remove
+  all stops" and "Remove the show". No breakpoints panel.
+- **Debugging scrolls along.** While paused the editor keeps the paused line in view.
+- **Export scripts get their own editor.** The export script editor is its own instance, a modal
+  dialog (canvas "Export script editor"), not the docked pipeline editor.
 
 ## Model
 
@@ -156,7 +175,18 @@ with blur on, and a commit after the user's yes.
 - **gui:**
   - The B2 menu sets Stop or Show; a click on a set number removes it.
   - Steps and lines live in one store; removing a step drops its breakpoints.
-  - A change while paused ends the pause and runs again.
+  - A Stop added or removed while paused joins the running session (no new run, a running script
+    re-reads its Stop lines after each pause); a Show change ends the pause and runs again.
+  - A pause at a line (or Into a Script step) opens the code editor on that step; the editor scrolls
+    along with the paused line.
+  - The debugger toolbar sits at the foot of the steps panel or the code editor (whichever is shown)
+    as soon as a breakpoint is set (no floating bar). Nothing waiting, ▶ (F5) starts the preview and the
+    step buttons are off; with auto preview off a breakpoint change no longer runs the preview itself.
+  - Marks sit left of the numbers; hovering an empty number shows a faint dot; a module or Script step
+    with breakpoints inside gets a hollow red dot. The editor's Variables are hidden until the toolbar's
+    ▦ shows them.
+  - The export script editor is its own instance (`ExportEditorState`), a modal dialog over the
+    Exports tab.
 - **app / remote:** the breakpoint list round-trips on the wire; on a server a Stop shows.
 
 ## Answered (2026-12-12)

@@ -15,16 +15,32 @@ use crate::algos::script::script_executor::Script;
 use crate::image::{Image, ImageSize};
 use crate::pipeline::pipeline_cache::GlobalPipelineCache;
 use crate::pipeline::pipeline_context::PipelineContext;
-use evanalyzer_cfg::core_types::InternalErrors;
+use crate::pipeline::pipeline_context::ScriptDebug;
+use evanalyzer_cfg::core_types::{BreakPlace, InternalErrors, PipelineId, StepId};
+
+/// The Script step's place in the tests: pipeline 1, step 5.
+fn at_line(line: u32) -> BreakPlace {
+    BreakPlace::line(PipelineId(1), vec![StepId(5)], line)
+}
+
+fn script_debug(lines: Vec<u32>, show_line: Option<u32>) -> Option<Box<ScriptDebug>> {
+    Some(Box::new(ScriptDebug {
+        pipeline_id: PipelineId(1),
+        path: vec![StepId(5)],
+        lines,
+        show_line,
+        step_first: false,
+    }))
+}
 
 fn run(source: &str, collect: bool) -> (PipelineContext, Result<(), InternalErrors>) {
-    run_at(source, collect, vec![])
+    run_at(source, collect, None)
 }
 
 fn run_at(
     source: &str,
     collect: bool,
-    lines: Vec<u32>,
+    show_line: Option<u32>,
 ) -> (PipelineContext, Result<(), InternalErrors>) {
     let image = Image::<f32, 1>::new(
         ImageSize {
@@ -38,7 +54,9 @@ fn run_at(
     if collect {
         ctx.shown = Some(Vec::new());
     }
-    ctx.script_lines = lines;
+    if let Some(line) = show_line {
+        ctx.script_debug = script_debug(vec![line], Some(line));
+    }
     let mut cache = GlobalPipelineCache::default();
     let result = Script {
         classes: vec![],
@@ -95,24 +113,22 @@ n = 3
 bright = img + 1
 total = 0
 ";
-    let (ctx, result) = run_at(source, true, vec![4, 5]);
-    result.unwrap();
-    let sites: Vec<(u32, &str)> = ctx
-        .shown
-        .as_ref()
-        .unwrap()
-        .iter()
-        .map(|s| (s.line, s.label.as_str()))
-        .collect();
+    let sites = |show_line| {
+        let (ctx, result) = run_at(source, true, Some(show_line));
+        result.unwrap();
+        ctx.shown
+            .unwrap()
+            .iter()
+            .map(|s| (s.line, s.label.clone()))
+            .collect::<Vec<_>>()
+    };
     // Before line 4 only `img` is an image; before line 5 `bright` too
     // (`n` is no image).
-    assert!(sites.contains(&(4, "img")), "{sites:?}");
-    assert!(!sites.contains(&(4, "bright")), "{sites:?}");
-    assert!(
-        sites.contains(&(5, "img")) && sites.contains(&(5, "bright")),
-        "{sites:?}"
+    assert_eq!(sites(4), [(4, "img".to_string())]);
+    assert_eq!(
+        sites(5),
+        [(5, "img".to_string()), (5, "bright".to_string())]
     );
-    assert!(sites.iter().all(|(_, name)| *name != "n"));
 }
 
 /// Runs `source` with a debugger stopping at `stop`; `answer` decides on
@@ -138,10 +154,11 @@ fn debug_run_to(
     let session = Arc::new_cyclic(|me: &std::sync::Weak<crate::DebugSession>| {
         let me = me.clone();
         let seen = seen.clone();
-        crate::DebugSession::new(stop.clone(), move |p: crate::ScriptPaused| {
+        let stops = stop.iter().map(|l| at_line(*l)).collect();
+        crate::DebugSession::new(stops, move |p: crate::Paused| {
             let mut seen = seen.lock().unwrap();
             let names = p.images.iter().map(|i| i.label.clone()).collect();
-            seen.push((p.line, names));
+            seen.push((p.place.line.unwrap(), names));
             // Answered at once: the wait finds it.
             let me = me.upgrade().unwrap();
             me.answer(answer(&me, seen.len()));
@@ -149,7 +166,7 @@ fn debug_run_to(
     });
     let mut lines = stop;
     if first != 0 {
-        session.run_to(first);
+        session.run_to(at_line(first));
         lines.push(first);
     }
     let image = Image::<f32, 1>::new(
@@ -162,7 +179,7 @@ fn debug_run_to(
     .unwrap();
     let mut ctx = PipelineContext::new_from_image_test(image).unwrap();
     ctx.shown = Some(Vec::new());
-    ctx.script_lines = lines;
+    ctx.script_debug = script_debug(lines, None);
     let mut cache = GlobalPipelineCache {
         script_debugger: Some(session),
         ..Default::default()
@@ -175,6 +192,50 @@ fn debug_run_to(
     .execute(&mut ctx, &mut cache);
     let seen = seen.lock().unwrap().clone();
     (seen, result)
+}
+
+/// Stepping into a Script step (from a pause after the step before):
+/// it pauses before its first line.
+#[test]
+fn stepping_into_a_script_pauses_before_its_first_line() {
+    use std::sync::{Arc, Mutex};
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let record = seen.clone();
+    let session = Arc::new_cyclic(|me: &std::sync::Weak<crate::DebugSession>| {
+        let me = me.clone();
+        crate::DebugSession::new(vec![], move |p: crate::Paused| {
+            record.lock().unwrap().push(p.place.line.unwrap());
+            me.upgrade().unwrap().answer(crate::DebugStep::Continue);
+        })
+    });
+    let image = Image::<f32, 1>::new(
+        ImageSize {
+            width: 4,
+            height: 3,
+        },
+        vec![1.0; 12],
+    )
+    .unwrap();
+    let mut ctx = PipelineContext::new_from_image_test(image).unwrap();
+    let mut debug = script_debug(vec![], None).unwrap();
+    debug.step_first = true;
+    ctx.script_debug = Some(debug);
+    let mut cache = GlobalPipelineCache {
+        script_debugger: Some(session),
+        ..Default::default()
+    };
+    Script {
+        classes: vec![],
+        source: DEBUGGED.into(),
+        values: Default::default(),
+    }
+    .execute(&mut ctx, &mut cache)
+    .unwrap();
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [1],
+        "line 1, then Continue to the end"
+    );
 }
 
 const DEBUGGED: &str = "import evanalyzer as eva
@@ -219,7 +280,7 @@ fn run_to_cursor_pauses_there_and_steps_on_from_a_pause() {
     // From a pause: on by itself to the line, past the lines between.
     let (seen, result) = debug_run_to(DEBUGGED, vec![2], 0, |session, n| {
         if n == 1 {
-            session.run_to(4);
+            session.run_to(at_line(4));
             crate::DebugStep::StepInto
         } else {
             crate::DebugStep::Continue
@@ -236,7 +297,7 @@ fn run_to_cursor_pauses_there_and_steps_on_from_a_pause() {
 fn run_to_cursor_halts_at_a_stop_line_on_the_way() {
     let (seen, result) = debug_run_to(DEBUGGED, vec![2, 3], 0, |session, n| {
         if n == 1 {
-            session.run_to(4);
+            session.run_to(at_line(4));
             crate::DebugStep::StepInto
         } else {
             crate::DebugStep::Continue

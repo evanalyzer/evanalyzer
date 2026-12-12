@@ -81,10 +81,14 @@ impl ImageAlgorithm for Script {
         cache: &mut GlobalPipelineCache,
     ) -> Result<(), InternalErrors> {
         let compiled = compiled(&self.source)?;
-        // Line breakpoints only where a preview captures them (R49).
-        let options = RunOptions {
-            breakpoints: ctx.script_lines.clone(),
-            ..RunOptions::default()
+        // Line breakpoints only in a preview (docs/breakpoints_plan.md).
+        let options = match ctx.script_debug.as_deref() {
+            Some(debug) => RunOptions {
+                breakpoints: debug.lines.clone(),
+                step_first: debug.step_first,
+                ..RunOptions::default()
+            },
+            None => RunOptions::default(),
         };
         let mut lent = LentHost::lend(
             ctx,

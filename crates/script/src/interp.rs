@@ -259,10 +259,14 @@ pub(crate) fn run(
 ) -> Result<(), ScriptError> {
     let mut globals = vec![Value::Unbound; code.globals.len()];
     globals[0] = Value::str(options.dunder_name.as_deref().unwrap_or("__script__"));
-    let debug = (!options.breakpoints.is_empty()).then(|| {
+    let debug = (!options.breakpoints.is_empty() || options.step_first).then(|| {
         Box::new(Debugger {
             breakpoints: options.breakpoints.clone(),
-            step: Step::None,
+            step: if options.step_first {
+                Step::Into
+            } else {
+                Step::None
+            },
             last: (usize::MAX, 0, 0),
         })
     });
@@ -488,7 +492,11 @@ impl Interp<'_> {
             variables: self.variables(f),
         };
         let action = self.host.pause(&pause);
+        let lines = self.host.stop_lines();
         let dbg = self.debug.as_mut().expect("only called with a debugger");
+        if let Some(lines) = lines {
+            dbg.breakpoints = lines;
+        }
         dbg.step = match action {
             DebugAction::Continue => Step::None,
             DebugAction::StepOver => Step::Over(depth),

@@ -1407,7 +1407,7 @@ mod session_tests {
                 settings: ProjectSettings::default(),
                 project_path: PathBuf::from("/data/project"),
                 viewport: Default::default(),
-                breakpoint: None,
+                breakpoints: Vec::new(),
                 max_visible_tiles: None,
                 breakpoint_tiles: 1,
                 whole_image: false,

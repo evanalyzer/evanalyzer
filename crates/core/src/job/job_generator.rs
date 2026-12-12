@@ -17,15 +17,15 @@ use crate::{
         algos_from_config::into_pipeline_step,
         job_executor::{JobExecutor, TILE_MERGE_PIPELINE_ID},
         measurement_names::MeasurementNamer,
-        modules::{ExpandedCommand, ScopeCounter, UseId, expand_step, expand_step_breaking_at},
+        modules::{ExpandedCommand, ScopeCounter, UseId, expand_step},
         pipeline_step::PipelineStep,
     },
-    pipeline::pipeline::{CorePipelineSettings, Pipeline, StepPlace},
+    pipeline::pipeline::{CommandDebug, CorePipelineSettings, Pipeline, ScriptBreaks, StepPlace},
     pipeline::pipeline_cache::{KeptImage, KeptSource},
     storage::PipelineResultExporter,
 };
 use chrono::Utc;
-use evanalyzer_cfg::core_types::BreakpointSettings;
+use evanalyzer_cfg::core_types::{BreakKind, Breakpoint, PipelineId};
 use evanalyzer_cfg::{
     PROJECT_FILE_EXTENSIONS, RESULTS_FILE_EXTENSION,
     core_types::{ImageAddress, is_contained_rel_path, is_valid_measurement_id},
@@ -67,18 +67,18 @@ pub fn generate_preview_job_from_project_settings(
     config: ProjectSettings,
     project_path: PathBuf,
 ) -> Result<(JobExecutor, PreviewOutput), InternalErrors> {
-    generate_preview_job_with_breakpoint(config, project_path, None)
+    generate_preview_job_with_breakpoints(config, project_path, &[])
 }
 
-/// [`generate_preview_job_from_project_settings`] stopping at `breakpoint`:
-/// a breakpoint on a step inside a module (`BreakpointSettings::inner`)
-/// needs that command marked while the module is expanded - one on a plain
-/// step or a whole module works without it. The job's own `breakpoint`
-/// stays for the caller to set.
-pub fn generate_preview_job_with_breakpoint(
+/// [`generate_preview_job_from_project_settings`] with `breakpoints`
+/// (docs/breakpoints_plan.md): each command knows the step places that end
+/// after it, a Script step its Show line, so the run can show and pause
+/// there and step from step to step. Without breakpoints the commands carry
+/// nothing, as in an analysis.
+pub fn generate_preview_job_with_breakpoints(
     mut config: ProjectSettings,
     project_path: PathBuf,
-    breakpoint: Option<&BreakpointSettings>,
+    breakpoints: &[Breakpoint],
 ) -> Result<(JobExecutor, PreviewOutput), InternalErrors> {
     // A skipped folder's images stay out of an analysis, not a preview.
     config.images.skipped_folders.clear();
@@ -104,8 +104,9 @@ pub fn generate_preview_job_with_breakpoint(
         project_path,
         output_path,
         memory_storage,
-        breakpoint,
+        breakpoints,
     )?;
+    job.breakpoints = breakpoints.to_vec();
     // A preview analyses one frame of the visible tiles - too little for a
     // step over all images and frames, which would only show a misleading
     // result (e.g. a tracker with nothing to link).
@@ -185,7 +186,7 @@ pub fn generate_analyze_job_from_project_settings(
         project_path,
         output_path,
         database_storage,
-        None,
+        &[],
     )
 }
 
@@ -229,7 +230,7 @@ pub fn generate_dataset_job_from_project_settings(
             project_path,
             output_path.clone(),
             storage,
-            None,
+            &[],
         )?;
         job.skip_image_phase = true;
         Ok(job)
@@ -598,7 +599,7 @@ fn generate_job_from_project_settings_intenal(
     project_path: PathBuf,
     output_path: PathBuf,
     result_storage: Arc<dyn PipelineResultExporter>,
-    breakpoint: Option<&BreakpointSettings>,
+    breakpoints: &[Breakpoint],
 ) -> Result<JobExecutor, InternalErrors> {
     check_image_paths(&config)?;
     let Some(image_base_path) = config.images.root else {
@@ -684,11 +685,6 @@ fn generate_job_from_project_settings_intenal(
             },
         );
 
-        // A Script step's line breakpoints (R49), used at the breakpoint.
-        if let Some(b) = breakpoint.filter(|b| b.pipeline_id == pipeline_setting.id) {
-            pipeline_pre_process.script_lines.clone_from(&b.lines);
-        }
-
         let mut pipeline_post_process = Pipeline::new(
             pipeline_setting.id,
             CorePipelineSettings {
@@ -706,16 +702,15 @@ fn generate_job_from_project_settings_intenal(
         let mut roles = RoleTracker::new();
         for step in pipeline_setting.steps.iter().filter(|s| s.enabled) {
             // A module runs as its commands.
-            let mut expanded = step_commands(
-                &pipeline_setting.name,
-                step,
-                &config.modules,
-                &mut scopes,
-                breakpoint
-                    .filter(|b| b.pipeline_id == pipeline_setting.id && b.step_id == step.id)
-                    .map(|b| b.inner.as_slice()),
-            )?;
+            let mut expanded =
+                step_commands(&pipeline_setting.name, step, &config.modules, &mut scopes)?;
             name_measurements(&mut namer, pipeline_setting, step, &mut expanded, &scopes)?;
+            let mut debug = if breakpoints.is_empty() {
+                Vec::new()
+            } else {
+                commands_debug(pipeline_setting.id, step.id, &expanded, breakpoints)
+            }
+            .into_iter();
             for ExpandedCommand {
                 step_id,
                 scope,
@@ -724,6 +719,7 @@ fn generate_job_from_project_settings_intenal(
                 ..
             } in expanded
             {
+                let debug = debug.next().flatten();
                 // A Threshold without an ID measures nothing (one a script or
                 // another command runs) - no name to check.
                 let unmeasured =
@@ -736,6 +732,7 @@ fn generate_job_from_project_settings_intenal(
                     scope,
                     role: Some(roles.run(&command)),
                     kept: None,
+                    debug: None,
                 };
                 match into_pipeline_step(command)? {
                     // Kept with its id: what a breakpoint targets.
@@ -750,6 +747,11 @@ fn generate_job_from_project_settings_intenal(
                                 )));
                             }
                             needs_image = false;
+                            // Breakpoints act in the tile pass only.
+                            if let Some(debug) = debug {
+                                place.debug = Some(pipeline_pre_process.debug.len() as u32);
+                                pipeline_pre_process.debug.push(debug);
+                            }
                             pipeline_pre_process.add_step(step_id, place, algo);
                             let index = pipeline_pre_process.commands.len() - 1;
                             last_tile.extend(uses.iter().map(|id| (*id, index)));
@@ -874,16 +876,59 @@ fn end_uses(
     }
 }
 
-/// The commands `step` runs, with their breakpoint ids and scopes (see
-/// [`expand_step`]) - a module's error says which pipeline and step it is.
+/// What each of `expanded` (the commands of pipeline step `step_id`) does
+/// about `breakpoints`: the step places that end after it, deepest first,
+/// with whether the Show is there, and a Script step's Show line. `None`
+/// for a command that ends no place.
+fn commands_debug(
+    pipeline_id: PipelineId,
+    step_id: StepId,
+    expanded: &[ExpandedCommand],
+    breakpoints: &[Breakpoint],
+) -> Vec<Option<CommandDebug>> {
+    let full = |c: &ExpandedCommand| {
+        let mut path = vec![step_id];
+        path.extend_from_slice(&c.path);
+        path
+    };
+    let paths: Vec<Vec<StepId>> = expanded.iter().map(full).collect();
+    let show = breakpoints
+        .iter()
+        .find(|b| b.kind == BreakKind::Show && b.place.pipeline_id == pipeline_id);
+    paths
+        .iter()
+        .enumerate()
+        .map(|(i, path)| {
+            // A place ends here when no later command is inside it.
+            let ends: Vec<(Vec<StepId>, bool)> = (1..=path.len())
+                .rev()
+                .map(|len| &path[..len])
+                .filter(|prefix| !paths[i + 1..].iter().any(|p| p.starts_with(prefix)))
+                .map(|prefix| {
+                    let shown = show.is_some_and(|b| b.place.path == prefix);
+                    (prefix.to_vec(), shown)
+                })
+                .collect();
+            let script =
+                matches!(expanded[i].command, PipelineCommand::Script(_)).then(|| ScriptBreaks {
+                    show_line: show
+                        .filter(|b| b.place.path == *path)
+                        .and_then(|b| b.place.line),
+                });
+            (!ends.is_empty() || script.is_some()).then_some(CommandDebug { ends, script })
+        })
+        .collect()
+}
+
+/// The commands `step` runs, with their scopes (see [`expand_step`]) - a
+/// module's error says which pipeline and step it is.
 fn step_commands(
     pipeline_name: &str,
     step: &PipelineStepSettings,
     definitions: &[ModuleDefinition],
     scopes: &mut ScopeCounter,
-    inner_breakpoint: Option<&[StepId]>,
 ) -> Result<Vec<ExpandedCommand>, InternalErrors> {
-    expand_step_breaking_at(step, definitions, scopes, inner_breakpoint).map_err(|e| {
+    expand_step(step, definitions, scopes).map_err(|e| {
         InternalErrors::InvalidArgument(format!(
             "Pipeline \"{pipeline_name}\", step {}: {e}",
             step.id
@@ -921,8 +966,7 @@ pub(crate) fn dataset_steps_from_project_settings(
     let mut namer = MeasurementNamer::new(config.classification.classes());
     for pipeline in config.pipelines.iter().filter(|p| p.enabled) {
         for step in pipeline.steps.iter().filter(|s| s.enabled) {
-            let mut expanded =
-                step_commands(&pipeline.name, step, &config.modules, &mut scopes, None)?;
+            let mut expanded = step_commands(&pipeline.name, step, &config.modules, &mut scopes)?;
             name_measurements(&mut namer, pipeline, step, &mut expanded, &scopes)?;
             for ExpandedCommand { command, .. } in expanded {
                 if !matches!(command.category(), CommandCategory::Dataset) {
@@ -1757,7 +1801,8 @@ mod tests {
     }
 
     #[test]
-    fn a_preview_with_a_breakpoint_inside_a_module_marks_that_command() {
+    fn a_preview_with_breakpoints_knows_where_each_step_ends() {
+        use evanalyzer_cfg::core_types::{BreakPlace, StepId};
         let project_dir = tempfile::tempdir().unwrap();
         let image_root = tempfile::tempdir().unwrap();
         let mut project = project_with(
@@ -1765,7 +1810,7 @@ mod tests {
             vec![pipeline(1, true, vec![module_step("TWO_BLURS")])],
         );
         let blur = |id| PipelineStepSettings {
-            id: evanalyzer_cfg::core_types::StepId(id),
+            id: StepId(id),
             ..blur_step(true)
         };
         project
@@ -1778,40 +1823,49 @@ mod tests {
                 parameters: vec![],
                 origin: None,
             });
-        let module_id = evanalyzer_cfg::core_types::StepId(4);
-        let breakpoint = BreakpointSettings {
-            pipeline_id: PipelineId(1),
-            step_id: module_id,
-            inner: vec![evanalyzer_cfg::core_types::StepId(1)],
-            mode: evanalyzer_cfg::core_types::BreakpointMode::Stop,
-            lines: vec![],
+        let module_id = StepId(4);
+        let show = Breakpoint {
+            place: BreakPlace::step(PipelineId(1), vec![module_id, StepId(1)]),
+            kind: BreakKind::Show,
         };
 
-        let (job, _) = generate_preview_job_with_breakpoint(
-            project,
+        let (job, _) = generate_preview_job_with_breakpoints(
+            project.clone(),
             project_dir.path().into(),
-            Some(&breakpoint),
+            std::slice::from_ref(&show),
         )
         .unwrap();
-
-        let ids: Vec<_> = job.pipelines_pre_process[&PipelineId(1)]
+        assert_eq!(job.breakpoints, [show]);
+        let pipeline = &job.pipelines_pre_process[&PipelineId(1)];
+        let ends: Vec<Vec<(Vec<StepId>, bool)>> = pipeline
             .commands
             .iter()
-            .map(|(id, _, _)| *id)
-            .take(2)
+            .map(|(_, place, _)| {
+                place
+                    .debug
+                    .map(|i| pipeline.debug[i as usize].ends.clone())
+                    .unwrap_or_default()
+            })
             .collect();
         assert_eq!(
-            ids,
+            ends,
             [
-                evanalyzer_cfg::core_types::StepId::INNER_BREAKPOINT,
-                module_id
+                vec![(vec![module_id, StepId(1)], true)],
+                vec![
+                    (vec![module_id, StepId(2)], false),
+                    (vec![module_id], false)
+                ],
+                vec![],
             ],
-            "the first blur is where it stops; the module keeps its id"
+            "the inner steps, then the module after its last one; End Scope ends nothing"
         );
-        assert_eq!(
-            breakpoint.run_step(),
-            evanalyzer_cfg::core_types::StepId::INNER_BREAKPOINT
-        );
+
+        // Without breakpoints the commands carry nothing, as in an analysis.
+        let (job, _) =
+            generate_preview_job_from_project_settings(project, project_dir.path().into()).unwrap();
+        let pipeline = &job.pipelines_pre_process[&PipelineId(1)];
+        assert!(pipeline.debug.is_empty());
+        assert!(pipeline.commands.iter().all(|(_, p, _)| p.debug.is_none()));
     }
 
     fn command_names(pipeline: &Pipeline) -> Vec<&'static str> {
@@ -2105,7 +2159,7 @@ mod tests {
             dir.path().to_path_buf(),
             dir.path().to_path_buf(),
             Arc::new(MemoryExporter::default()),
-            None,
+            &[],
         )
         .unwrap();
         let analysed: Vec<_> = job
@@ -2138,7 +2192,7 @@ mod tests {
                 out_objects: Arc::new(Mutex::new(Vec::new())),
                 ..Default::default()
             }),
-            None,
+            &[],
         )
         .unwrap();
 

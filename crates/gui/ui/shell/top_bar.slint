@@ -5,6 +5,7 @@
 // actions, the image shown, the project's name, preview and Run.
 
 import { ViewportObjectState } from "../api/viewport.slint";
+import { DebugState } from "../api/debugger.slint";
 import {
     Ink,
     InkScheme,
@@ -1072,7 +1073,7 @@ export component TopBar inherits Rectangle {
                 // Compare the breakpoint image with the original (hold
                 // Space: the original) - with a breakpoint image, or while
                 // on: a moved breakpoint's image is still to come.
-                if PipelinesPanelState.has-breakpoint-image || (ViewportObjectState.compare && PipelinesPanelState.breakpoint-mode != 0): InkIconButton {
+                if PipelinesPanelState.has-breakpoint-image || (ViewportObjectState.compare && (DebugState.shows > 0 || DebugState.paused)): InkIconButton {
                     size: 28px;
                     icon: InkIcons.compare;
                     label: "Compare with the original (hold Space: original)";

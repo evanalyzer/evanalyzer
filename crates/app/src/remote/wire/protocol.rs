@@ -122,7 +122,9 @@ use std::sync::Arc;
 // (after `Extent`: the later variants' indices move).
 // 82: `BreakpointReached::shown` (the Script step's `show()` images, R40).
 // 83: `BreakpointSettings::lines` (a Script step's line breakpoints, R49).
-pub const PROTOCOL_VERSION: u32 = 83;
+// 84: `PreviewRequest::breakpoints` (`Breakpoint` place + Stop | Show)
+// replaces `breakpoint: Option<BreakpointSettings>`.
+pub const PROTOCOL_VERSION: u32 = 84;
 
 pub(crate) const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 

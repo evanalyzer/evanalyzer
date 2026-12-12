@@ -1,0 +1,290 @@
+// Copyright 2026 Joachim Danmayr.
+// Licensed under the PolyForm Noncommercial License 1.0.0.
+
+// editor/debugger.slint — the debugger's parts that steps and script lines
+// share (docs/breakpoints_plan.md, B2 + board C): the menu a right-click on a
+// number opens, the marks, and the debugger's toolbar at the foot of
+// the steps panel and of the code editor.
+
+import { Ink, InkIcons, InkIconButton, InkMenuFrame, InkMenuItem, InkMenuSeparator, InkPanelSurface } from "../ink/ink.slint";
+import { DebugState } from "../api/debugger.slint";
+
+// What a breakpoint on this number does: the menu a right-click opens
+// (a click sets a Stop, Alt+click a Show, like other editors). `open()`
+// shows it where the element is.
+export component BreakMenu inherits Rectangle {
+    // Where the Show is now ("step 3", "line 6 of step 5"), "" for none.
+    in property <string> show-from;
+    // The mark on this number: 0 none, 1 Stop, 2 Show.
+    in property <int> current;
+    // 0 remove, 1 Stop, 2 Show.
+    callback chose(int);
+    width: 0px;
+    height: 0px;
+
+    public function open() {
+        popup.show();
+    }
+
+    popup := PopupWindow {
+        x: 0px;
+        y: 0px;
+        InkMenuFrame {
+            open-y: root.absolute-position.y;
+            menu-width: 300px;
+            InkMenuItem {
+                icon: InkIcons.breakpoint;
+                text: "Stop here";
+                checked: root.current == 1;
+                shortcut: "Click";
+                clicked => {
+                    root.chose(1);
+                }
+            }
+
+            InkMenuItem {
+                icon: InkIcons.visible;
+                text: root.show-from == "" || root.current == 2 ? "Show the image here" : "Show here (from \{root.show-from})";
+                checked: root.current == 2;
+                shortcut: "Alt+click";
+                clicked => {
+                    root.chose(2);
+                }
+            }
+
+            if root.current != 0: InkMenuSeparator { }
+            if root.current != 0: InkMenuItem {
+                icon: InkIcons.delete;
+                text: "Remove";
+                danger: true;
+                clicked => {
+                    root.chose(0);
+                }
+            }
+        }
+    }
+}
+
+// The mark beside a number: a red dot (Stop), an amber eye (Show), a red
+// ring (a module or Script step with breakpoints inside); faint: where a
+// click would set one (hover, like other editors).
+export component BreakMark inherits Rectangle {
+    // 1 Stop, 2 Show, 3 inside.
+    in property <int> kind;
+    in property <bool> faint;
+    width: 10px;
+    height: 10px;
+    opacity: root.faint ? 0.4 : 1;
+    if root.kind == 1: Rectangle {
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: Ink.err;
+    }
+    if root.kind == 3: Rectangle {
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        border-width: 1.5px;
+        border-color: Ink.err;
+    }
+    if root.kind == 2: Image {
+        width: 10px;
+        height: 10px;
+        source: InkIcons.visible;
+        colorize: Ink.warn;
+    }
+}
+
+// The breakpoints overview: ⋯ opens the list (a click goes there) and
+// removes all Stops or the Show.
+export component BreakOverview inherits Rectangle {
+    width: more.width;
+    height: more.height;
+    more := InkIconButton {
+        icon: InkIcons.more;
+        label: "Breakpoints";
+        on-row: true;
+        size: 28px;
+        clicked => {
+            menu.show();
+        }
+    }
+
+    menu := PopupWindow {
+        x: root.width - 300px;
+        y: root.height + 4px;
+        InkMenuFrame {
+            open-y: root.absolute-position.y + root.height + 4px;
+            menu-width: 300px;
+            for m in DebugState.marks: InkMenuItem {
+                icon: m.stop ? InkIcons.breakpoint : InkIcons.visible;
+                text: (m.stop ? "Stop " : "Show ") + m.text;
+                clicked => {
+                    DebugState.go-to-mark(m.key);
+                }
+            }
+            if DebugState.marks.length > 0: InkMenuSeparator { }
+            if DebugState.stops > 0: InkMenuItem {
+                icon: InkIcons.breakpoint;
+                text: DebugState.stops == 1 ? "Remove the stop" : "Remove all \{DebugState.stops} stops";
+                danger: true;
+                clicked => {
+                    DebugState.remove-all-stops();
+                }
+            }
+            if DebugState.shows > 0: InkMenuItem {
+                icon: InkIcons.visible;
+                text: "Remove the show";
+                danger: true;
+                clicked => {
+                    DebugState.remove-show();
+                }
+            }
+        }
+    }
+}
+
+// The debugger's toolbar - one row at the foot of the steps panel or of
+// the code editor (whichever is shown), there as soon as a breakpoint is
+// set. Nothing waits: ▶ starts the preview (to the first Stop), the rest
+// is off. The marked row or line says where the run waits.
+export component DebugButtons inherits HorizontalLayout {
+    // The run waits.
+    in property <bool> paused;
+    // The code button: the run waits at a line with the editor closed.
+    in property <bool> code-button;
+    // The code editor's Variables (hidden until asked for).
+    in property <bool> variables-button;
+    in-out property <bool> variables-open;
+    // 0 Continue (or Start), 1 Over, 2 Into, 3 Stop, 4 Out.
+    callback debug(int);
+    callback restart();
+    spacing: 2px;
+
+    InkIconButton {
+        icon: InkIcons.debug-continue;
+        tint: Ink.focus;
+        on-row: true;
+        label: root.paused ? "Continue - on to the next stop" : "Start the preview - runs to the first stop";
+        keys: ["F5"];
+        size: 28px;
+        clicked => {
+            root.debug(0);
+        }
+    }
+
+    InkIconButton {
+        icon: InkIcons.debug-step-over;
+        on-row: true;
+        enabled: root.paused;
+        disabled-reason: "While the run waits";
+        label: "Step over - the next step or line (a call whole)";
+        keys: ["F10"];
+        size: 28px;
+        clicked => {
+            root.debug(1);
+        }
+    }
+
+    InkIconButton {
+        icon: InkIcons.debug-step-into;
+        on-row: true;
+        enabled: root.paused;
+        disabled-reason: "While the run waits";
+        label: "Step into - a module's steps, a script's lines, a called function";
+        keys: ["F11"];
+        size: 28px;
+        clicked => {
+            root.debug(2);
+        }
+    }
+
+    InkIconButton {
+        icon: InkIcons.debug-step-out;
+        on-row: true;
+        enabled: root.paused;
+        disabled-reason: "While the run waits";
+        label: "Step out - after the function, module or Script step";
+        keys: ["Shift", "F11"];
+        size: 28px;
+        clicked => {
+            root.debug(4);
+        }
+    }
+
+    Rectangle {
+        width: 9px;
+        Rectangle {
+            x: 4px;
+            y: (parent.height - self.height) / 2;
+            width: 1px;
+            height: 16px;
+            background: Ink.border;
+        }
+    }
+
+    InkIconButton {
+        icon: InkIcons.debug-restart;
+        on-row: true;
+        enabled: root.paused;
+        disabled-reason: "While the run waits";
+        label: "Restart - runs the preview again from the top";
+        keys: ["Ctrl", "Shift", "F5"];
+        size: 28px;
+        clicked => {
+            root.restart();
+        }
+    }
+
+    InkIconButton {
+        icon: InkIcons.debug-stop;
+        tint: root.paused ? Ink.err : transparent;
+        on-row: true;
+        enabled: root.paused;
+        disabled-reason: "While the run waits";
+        label: "Stop - ends the preview";
+        keys: ["Shift", "F5"];
+        size: 28px;
+        clicked => {
+            root.debug(3);
+        }
+    }
+
+    if root.code-button: InkIconButton {
+        icon: InkIcons.code;
+        on-row: true;
+        label: "Open in the code editor";
+        size: 28px;
+        clicked => {
+            DebugState.open-in-editor();
+        }
+    }
+
+    if root.variables-button: InkIconButton {
+        icon: InkIcons.table;
+        on-row: true;
+        active: root.variables-open;
+        label: root.variables-open ? "Hide the variables" : "Show the variables";
+        size: 28px;
+        clicked => {
+            root.variables-open = !root.variables-open;
+        }
+    }
+
+    Rectangle {
+        horizontal-stretch: 1;
+    }
+
+    // How many breakpoints, their list (⋯).
+    Text {
+        text: (DebugState.stops > 0 ? "\{DebugState.stops} " + (DebugState.stops == 1 ? "stop" : "stops") : "")
+            + (DebugState.stops > 0 && DebugState.shows > 0 ? " · " : "")
+            + (DebugState.shows > 0 ? "\{DebugState.shows} show" : "");
+        font-size: Ink.fs-secondary;
+        color: Ink.text-mute;
+        vertical-alignment: center;
+    }
+
+    BreakOverview { }
+}

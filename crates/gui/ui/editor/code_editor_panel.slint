@@ -2,7 +2,7 @@
 // Licensed under the PolyForm Noncommercial License 1.0.0.
 
 // The code editor (R7): one editor for every kind of script, configured by
-// its use (`CodeEditorState.use`) - a Script step's or an export's Python.
+// its use (`root.use`) - a Script step's or an export's Python.
 // Docked at the left of its tab in the place of that tab's panel (canvas F),
 // a head with ⋯, the code with its scrollbars and hover cards (C, D), one
 // status row with Cancel and Apply (A, B3).
@@ -17,11 +17,13 @@
 // line × line height, both measured from one character of the font. All of
 // it, the check and the editing keys come from Rust
 // (src/editor/code_editor_controller.rs).
-import { InkButton, InkButtonKind, InkIconButton, InkIcons, InkMenuFrame, InkMenuItem, InkMenuSeparator, InkPanelHead, InkPanelSurface, InkPopupSurface, InkSearchField, InkTextField } from "../ink/ink.slint";
+import { InkButton, InkButtonKind, InkIconButton, InkIcons, InkTipSide, InkTipZone, InkMenuFrame, InkMenuItem, InkMenuSeparator, InkPanelHead, InkPanelSurface, InkPopupSurface, InkSearchField, InkTextField } from "../ink/ink.slint";
 
 import { CodeAction, CodeCheck, CodeCompletion, CodeHover, CodeEdit, CodeEditorState, CodeEditorUse, CodeFont, CodeHighlight, CodeRange, CodeSignature, CodeStructure, CodeTemplate, CodeTestVariable } from "../api/code_editor.slint";
 
 import { PipelinesPanelState } from "../api/pipelines.slint";
+import { BreakMenu, BreakMark, DebugButtons } from "debugger.slint";
+import { DebugState } from "../api/debugger.slint";
 import { PreviewRunState } from "../api/pipeline_running.slint";
 import { ListView } from "std-widgets.slint";
 import { Ink } from "../ink/palette.slint";
@@ -40,10 +42,35 @@ component HighlightLayer inherits Text {
 export component CodeEditorPanel inherits InkPanelSurface {
     // On its tab: the code takes the keys again; away, it gives them up.
     in property <bool> shown: true;
+    // Its own state: each place that hosts an editor (the Pipelines tab's
+    // docked one for a Script step, the export script dialog) binds these to
+    // its state - two editors, each with its own script.
+    in property <CodeEditorUse> use;
+    in property <string> title;
+    in property <string> source;
+    in-out property <string> text;
+    in-out property <bool> dirty;
+    in-out property <bool> text-ok: true;
+    in-out property <string> notice;
+    // An export script's test run (R33).
+    in property <int> test-state;
+    in property <string> test-message;
+    in property <bool> test-slow;
+    in property <string> test-output;
+    in property <[string]> test-files;
+    in property <[CodeTestVariable]> test-variables;
+    callback track(string, int, bool);
+    callback undo() -> CodeEdit;
+    callback redo() -> CodeEdit;
+    callback apply(string);
+    callback cancel();
+    callback test-run(string, bool);
+    callback test-stop();
+    callback test-open-folder();
     clip: true;
     init => {
-        CodeEditorState.text = CodeEditorState.source;
-        CodeEditorState.text-ok = root.check-ok;
+        root.text = root.source;
+        root.text-ok = root.check-ok;
     }
     changed shown => {
         if self.shown {
@@ -63,7 +90,23 @@ export component CodeEditorPanel inherits InkPanelSurface {
     // Ctrl+wheel changes it (a user setting); Ctrl+0 back to the body size.
     property <length> code-font-size: CodeEditorState.font-size > 0 ? CodeEditorState.font-size * 1px : Ink.fs-body;
     property <length> pad: 6px;
-    property <length> gutter-width: 52px;
+    property <length> gutter-width: 62px;
+    // The line a click on its number asks a breakpoint for (B2).
+    property <int> break-line;
+    // Debugging scrolls along: the paused line is kept in view (also when
+    // the run steps on to a line out of it).
+    property <int> paused-at: root.paused ? CodeEditorState.paused-line : 0;
+    changed paused-at => {
+        if self.paused-at > 0 {
+            root.reveal-line(self.paused-at);
+        }
+    }
+    function reveal-line(line: int) {
+        let top = root.pad + (line - 1) * root.lh;
+        if top + flick.content-y < root.margin || top + root.lh + flick.content-y > flick.height - root.margin {
+            flick.content-y = -clamp(top - (flick.height - root.lh) / 2, 0px, max(0px, flick.content-height - flick.height));
+        }
+    }
     // Distance the cursor keeps from the visible edge while scrolling.
     property <length> margin: 2 * root.code-font-size;
     // One character cell of the code font: the width measured over ten
@@ -73,7 +116,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
     property <length> lh: root.shape.lines > 0 ? editor.preferred-height / root.shape.lines : metric.preferred-height;
 
     property <CodeHighlight> hl: CodeEditorState.highlight(editor.text);
-    property <CodeCheck> diag: CodeEditorState.check(editor.text, CodeEditorState.use);
+    property <CodeCheck> diag: CodeEditorState.check(editor.text, root.use);
     property <CodeStructure> shape: CodeEditorState.structure(editor.text, editor.cursor-position-byte-offset);
     // F1: the name's documentation in a card at the cursor.
     property <string> doc-card;
@@ -84,7 +127,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
     // shows it by itself.
     property <bool> templates-open;
     property <bool> show-templates: root.templates-open || root.shape.empty;
-    property <[CodeTemplate]> templates: CodeEditorState.templates(CodeEditorState.use);
+    property <[CodeTemplate]> templates: CodeEditorState.templates(root.use);
 
     // The completion list (R28) or the quick fixes (Ctrl+., R31) under the
     // cursor; it stays open while the cursor is within `items-from..items-to`.
@@ -108,7 +151,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
     property <CodeSignature> sig: editor.has-focus ? CodeEditorState.signature(editor.text, root.cursor) : root.no-signature;
     property <string> sig-dismissed;
     // A quick fix exists for a problem on the cursor's line.
-    property <bool> fixable: !root.diag.ok && CodeEditorState.fixes(editor.text, CodeEditorState.use, root.cursor).length > 0;
+    property <bool> fixable: !root.diag.ok && CodeEditorState.fixes(editor.text, root.use, root.cursor).length > 0;
     // A short answer to a key ("No quick fix on this line"), in the status
     // line until the next edit or cursor move.
     property <string> note;
@@ -119,20 +162,30 @@ export component CodeEditorPanel inherits InkPanelSurface {
     property <bool> check-ok: root.diag.ok;
     // An export's script: a test run on the newest analysis instead of the
     // image preview; no breakpoints, no debugger (R14).
-    property <bool> export: CodeEditorState.use == CodeEditorUse.export-script;
-    property <bool> run-busy: root.export ? CodeEditorState.test-state == 1
+    property <bool> export: root.use == CodeEditorUse.export-script;
+    // The pipeline's debugger (pause, line marks) is only the Script
+    // step editor's - never the export script's.
+    property <bool> paused: !root.export && CodeEditorState.paused;
+    property <[int]> stop-lines: root.export ? [] : CodeEditorState.line-stops;
+    property <[int]> show-lines: root.export ? [] : CodeEditorState.line-shows;
+    // The debugger's toolbar: there as soon as a breakpoint is set.
+    property <bool> debug-bar: root.paused || (!root.export && DebugState.marks.length > 0);
+    // The Variables where the run waits: hidden until asked for.
+    property <bool> vars-open: false;
+    property <bool> vars-shown: root.paused && root.vars-open;
+    property <bool> run-busy: root.export ? root.test-state == 1
         : PreviewRunState.shown && !PreviewRunState.done && PreviewRunState.draft;
-    property <bool> run-failed: root.export ? CodeEditorState.test-state == 3
+    property <bool> run-failed: root.export ? root.test-state == 3
         : PreviewRunState.shown && PreviewRunState.done && PreviewRunState.has-error && PreviewRunState.draft;
-    property <int> run-error-line: root.run-failed ? CodeEditorState.error-line(root.export ? CodeEditorState.test-message : PreviewRunState.status-message) : 0;
+    property <int> run-error-line: root.run-failed ? CodeEditorState.error-line(root.export ? root.test-message : PreviewRunState.status-message) : 0;
     // The footer's preview state when the check passes.
     property <string> run-status: root.export ? root.test-status : root.preview-status;
     property <string> test-status: root.run-busy ? "Test run… (Esc stops)"
-        : root.run-failed ? "Test run failed: " + CodeEditorState.test-message
-        : CodeEditorState.test-state == 4 ? "No problems · test run stopped - Ctrl+Enter runs it"
-        : CodeEditorState.test-state == 2 && CodeEditorState.test-slow ? "No problems · ran in " + CodeEditorState.test-message + " - Ctrl+Enter runs it again"
-        : CodeEditorState.test-state == 2 ? "No problems · ran in " + CodeEditorState.test-message
-        : CodeEditorState.test-message != "" ? CodeEditorState.test-message
+        : root.run-failed ? "Test run failed: " + root.test-message
+        : root.test-state == 4 ? "No problems · test run stopped - Ctrl+Enter runs it"
+        : root.test-state == 2 && root.test-slow ? "No problems · ran in " + root.test-message + " - Ctrl+Enter runs it again"
+        : root.test-state == 2 ? "No problems · ran in " + root.test-message
+        : root.test-message != "" ? root.test-message
         : "No problems · Ctrl+Enter test-runs it on the newest analysis";
     property <string> preview-status: root.run-busy ? "Previewing the draft… (Esc stops)"
         : root.run-failed ? "Preview failed: " + PreviewRunState.status-message
@@ -193,7 +246,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
         }
         if (edit.text != editor.text) {
             editor.text = edit.text;
-            CodeEditorState.track(edit.text, edit.cursor, false);
+            root.track(edit.text, edit.cursor, false);
         }
         editor.set-selection-offsets(edit.anchor, edit.cursor);
     }
@@ -205,7 +258,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
         edit.changed
     }
 
-    // Undo / redo from the editor's own history (see `CodeEditorState.track`).
+    // Undo / redo from the editor's own history (see `root.track`).
     function restore(edit: CodeEdit) {
         if (edit.changed) {
             root.close-items();
@@ -250,7 +303,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
     }
 
     function quick-fix() {
-        let fixes = CodeEditorState.fixes(editor.text, CodeEditorState.use, root.cursor);
+        let fixes = CodeEditorState.fixes(editor.text, root.use, root.cursor);
         if (fixes.length == 0) {
             root.close-items();
             root.note = "No quick fix on this line";
@@ -280,7 +333,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
             return;
         }
         if (root.export) {
-            CodeEditorState.test-run(editor.text, now);
+            root.test-run(editor.text, now);
             return;
         }
         PreviewRunState.draft-broken = false;
@@ -288,21 +341,21 @@ export component CodeEditorPanel inherits InkPanelSurface {
     }
     function stop-run() {
         if (root.export) {
-            CodeEditorState.test-stop();
+            root.test-stop();
         } else {
             PreviewRunState.cancel();
         }
     }
 
     changed draft-text => {
-        CodeEditorState.dirty = editor.text != CodeEditorState.source;
-        CodeEditorState.text = editor.text;
-        CodeEditorState.text-ok = root.check-ok;
+        root.dirty = editor.text != root.source;
+        root.text = editor.text;
+        root.text-ok = root.check-ok;
         root.send-draft(false);
     }
     // A finished preview's pill comes back to say it is outdated.
     changed check-ok => {
-        CodeEditorState.text-ok = root.check-ok;
+        root.text-ok = root.check-ok;
         if (root.export) {
             return;
         }
@@ -314,7 +367,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
 
     changed cursor => {
         root.note = "";
-        CodeEditorState.notice = "";
+        root.notice = "";
         root.doc-card = "";
         root.keys-open = false;
         root.hide-hover();
@@ -416,7 +469,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
     }
 
     function next-problem() {
-        root.set-edit(CodeEditorState.next-problem(editor.text, CodeEditorState.use, editor.cursor-position-byte-offset));
+        root.set-edit(CodeEditorState.next-problem(editor.text, root.use, editor.cursor-position-byte-offset));
         editor.focus();
     }
 
@@ -489,8 +542,8 @@ export component CodeEditorPanel inherits InkPanelSurface {
     VerticalLayout {
     // -- Head: the script's name, how it runs (R51), ⋯ and ✕ (= Cancel) --
     InkPanelHead {
-        title: CodeEditorState.title;
-        subtitle: CodeEditorState.use == CodeEditorUse.pipeline-script ? CodeEditorState.scope-note : "";
+        title: root.title;
+        subtitle: root.use == CodeEditorUse.pipeline-script ? CodeEditorState.scope-note : "";
         has-more: true;
         more(x, y) => {
             // x is the button's place in the head's own row: the menu goes
@@ -500,7 +553,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
             menu.show();
         }
         close => {
-            CodeEditorState.cancel();
+            root.cancel();
         }
     }
 
@@ -683,56 +736,95 @@ export component CodeEditorPanel inherits InkPanelSurface {
                         wrap: no-wrap;
                     }
 
-                    // R49: a click on a line number sets a line breakpoint
-                    // (Snapshot: the image variables there become chips),
-                    // a second one clears it.
-                    TouchArea {
-                        x: 28px;
-                        width: parent.width - 28px;
+                    // A click on a line number sets a Stop (on a mark:
+                    // removes it), Alt+click a Show, right-click opens the
+                    // menu (like other editors).
+                    gutter-ta := TouchArea {
+                        x: 14px;
+                        width: parent.width - 14px;
                         enabled: !root.export;
                         mouse-cursor: pointer;
+                        property <int> hover-line: Math.floor((self.mouse-y - flick.content-y - root.pad) / root.lh) + 1;
+                        property <bool> alt;
+                        pointer-event(e) => {
+                            if e.kind == PointerEventKind.down {
+                                if e.button == PointerEventButton.left {
+                                    self.alt = e.modifiers.alt;
+                                } else if e.button == PointerEventButton.right {
+                                    root.break-line = self.hover-line;
+                                    if root.break-line >= 1 && root.break-line <= root.hl.line-count {
+                                        break-menu.y = flick.content-y + root.pad + root.break-line * root.lh;
+                                        break-menu.open();
+                                    }
+                                }
+                            }
+                        }
                         clicked => {
-                            CodeEditorState.toggle-line-break(Math.floor((self.mouse-y - flick.content-y - root.pad) / root.lh) + 1);
+                            root.break-line = self.hover-line;
+                            if root.break-line >= 1 && root.break-line <= root.hl.line-count {
+                                if CodeEditorState.line-marks[root.break-line - 1] != 0 {
+                                    CodeEditorState.set-line-break(root.break-line, 0);
+                                } else {
+                                    CodeEditorState.set-line-break(root.break-line, self.alt ? 2 : 1);
+                                }
+                            }
                         }
                     }
 
-                    for l in CodeEditorState.line-breaks: Rectangle {
-                        x: parent.width - 8px - self.width + 4px;
-                        y: flick.content-y + root.pad + (l - 1) * root.lh;
-                        width: max(root.lh, (l >= 100 ? 3 : l >= 10 ? 2 : 1) * root.cw + 8px);
+                    // The hover tip names the three gestures, at the hovered
+                    // line (off a moment on each new line, so it follows).
+                    property <bool> tip-ready;
+                    property <int> tip-line: gutter-ta.hover-line;
+                    changed tip-line => {
+                        self.tip-ready = false;
+                    }
+                    Timer {
+                        interval: 400ms;
+                        running: gutter-ta.has-hover && !parent.tip-ready;
+                        triggered => {
+                            parent.tip-ready = true;
+                        }
+                    }
+                    if gutter-ta.hover-line >= 1 && gutter-ta.hover-line <= root.hl.line-count: InkTipZone {
+                        x: 14px;
+                        y: flick.content-y + root.pad + (gutter-ta.hover-line - 1) * root.lh;
+                        width: parent.width - 14px;
                         height: root.lh;
-                        border-radius: root.lh / 2;
-                        background: Ink.warn;
-                        Text {
-                            x: 4px;
-                            width: parent.width - 8px;
-                            text: l;
-                            font-family: CodeFont.family;
-                            font-size: root.code-font-size;
-                            color: #FFFFFF;
-                            horizontal-alignment: right;
-                            vertical-alignment: center;
+                        side: InkTipSide.right;
+                        wanted: gutter-ta.has-hover && parent.tip-ready && !gutter-ta.pressed;
+                        text: CodeEditorState.line-marks[gutter-ta.hover-line - 1] == 1 ? "Stops at line \{gutter-ta.hover-line} - click to remove, right-click for more"
+                            : CodeEditorState.line-marks[gutter-ta.hover-line - 1] == 2 ? "Shows the image at line \{gutter-ta.hover-line} - click to remove, right-click for more"
+                            : "Line \{gutter-ta.hover-line} - click: stop here, Alt+click: show the image here, right-click: menu";
+                    }
+
+                    break-menu := BreakMenu {
+                        x: 14px;
+                        show-from: CodeEditorState.show-from;
+                        current: root.break-line >= 1 && root.break-line <= root.hl.line-count ? CodeEditorState.line-marks[root.break-line - 1] : 0;
+                        chose(kind) => {
+                            CodeEditorState.set-line-break(root.break-line, kind);
                         }
                     }
 
-                    // R49: the Stop ones in red, drawn over their amber pill.
-                    for l in CodeEditorState.line-stops: Rectangle {
-                        x: parent.width - 8px - self.width + 4px;
-                        y: flick.content-y + root.pad + (l - 1) * root.lh;
-                        width: max(root.lh, (l >= 100 ? 3 : l >= 10 ? 2 : 1) * root.cw + 8px);
-                        height: root.lh;
-                        border-radius: root.lh / 2;
-                        background: Ink.err;
-                        Text {
-                            x: 4px;
-                            width: parent.width - 8px;
-                            text: l;
-                            font-family: CodeFont.family;
-                            font-size: root.code-font-size;
-                            color: #FFFFFF;
-                            horizontal-alignment: right;
-                            vertical-alignment: center;
-                        }
+                    // The marks left of the numbers (like other editors): a
+                    // red dot (Stop), an amber eye (Show); hovering an empty
+                    // number a faint dot where a click sets one.
+                    if gutter-ta.has-hover && gutter-ta.hover-line >= 1 && gutter-ta.hover-line <= root.hl.line-count
+                        && CodeEditorState.line-marks[gutter-ta.hover-line - 1] == 0: BreakMark {
+                        x: 16px;
+                        y: flick.content-y + root.pad + (gutter-ta.hover-line - 1) * root.lh + (root.lh - self.height) / 2;
+                        kind: 1;
+                        faint: true;
+                    }
+                    for l in root.stop-lines: BreakMark {
+                        x: 16px;
+                        y: flick.content-y + root.pad + (l - 1) * root.lh + (root.lh - self.height) / 2;
+                        kind: 1;
+                    }
+                    for l in root.show-lines: BreakMark {
+                        x: 16px;
+                        y: flick.content-y + root.pad + (l - 1) * root.lh + (root.lh - self.height) / 2;
+                        kind: 2;
                     }
 
                     for p in root.diag.problems: Rectangle {
@@ -761,39 +853,44 @@ export component CodeEditorPanel inherits InkPanelSurface {
                     }
 
                     // R40: a `show()` line of the last preview - a click
-                    // compares its image (again: the step's result).
-                    for shown[i] in CodeEditorState.shown: Rectangle {
-                        x: 16px;
-                        y: flick.content-y + root.pad + (shown.line - 1) * root.lh;
-                        width: 12px;
-                        height: root.lh;
-                        Rectangle {
-                            width: 9px;
-                            height: 9px;
-                            border-radius: 4.5px;
-                            border-width: 1.5px;
-                            border-color: Ink.focus;
-                            background: CodeEditorState.shown-choice == i ? Ink.focus : shown-ta.has-hover ? Ink.focus.with-alpha(0.3) : transparent;
-                        }
-
-                        shown-ta := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => {
-                                CodeEditorState.pick(CodeEditorState.shown-choice == i ? -1 : i);
+                    // compares its image (again: the step's result). Left
+                    // of the breakpoint marks; only the Script step's.
+                    if !root.export: Rectangle {
+                        width: parent.width;
+                        height: parent.height;
+                        for shown[i] in CodeEditorState.shown: Rectangle {
+                            x: 2px;
+                            y: flick.content-y + root.pad + (shown.line - 1) * root.lh;
+                            width: 12px;
+                            height: root.lh;
+                            Rectangle {
+                                width: 9px;
+                                height: 9px;
+                                border-radius: 4.5px;
+                                border-width: 1.5px;
+                                border-color: Ink.focus;
+                                background: CodeEditorState.shown-choice == i ? Ink.focus : shown-ta.has-hover ? Ink.focus.with-alpha(0.3) : transparent;
                             }
-                        }
 
-                        changed has-hover => {
-                            root.hovered-problem = self.has-hover ? "Line \{shown.line}: show() - click to compare its image" : "";
+                            shown-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    CodeEditorState.pick(CodeEditorState.shown-choice == i ? -1 : i);
+                                }
+                            }
+
+                            changed has-hover => {
+                                root.hovered-problem = self.has-hover ? "Line \{shown.line}: show() - click to compare its image" : "";
+                            }
+                            property <bool> has-hover: shown-ta.has-hover;
                         }
-                        property <bool> has-hover: shown-ta.has-hover;
                     }
                 }
 
                 // Not a click target itself: the mouse over the code (its
                 // children take the clicks).
                 hover-ta := TouchArea {
-                mouse-cursor: text;
+                mouse-cursor: MouseCursor.text;
                 flick := Flickable {
                     width: 100%;
                     height: 100%;
@@ -806,7 +903,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
                     // Clicking below the last line still focuses the editor;
                     // Ctrl+wheel over the code changes its size.
                     TouchArea {
-                        mouse-cursor: text;
+                        mouse-cursor: MouseCursor.text;
                         clicked => {
                             editor.focus();
                         }
@@ -823,7 +920,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
 
                     // R49: the line the run is paused before.
                     Rectangle {
-                        visible: CodeEditorState.paused;
+                        visible: root.paused;
                         x: 0px;
                         y: root.pad + (CodeEditorState.paused-line - 1) * root.lh;
                         width: flick.content-width;
@@ -875,7 +972,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
                         y: root.pad;
                         width: flick.content-width - 2 * root.pad;
                         height: flick.content-height - 2 * root.pad;
-                        text: CodeEditorState.source;
+                        text: root.source;
                         single-line: false;
                         wrap: no-wrap;
                         font-family: CodeFont.family;
@@ -907,7 +1004,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
                         // blanks, then the change is an undo step.
                         edited => {
                             if (!root.key(CodeAction.detab)) {
-                                CodeEditorState.track(self.text, self.cursor-position-byte-offset, true);
+                                root.track(self.text, self.cursor-position-byte-offset, true);
                             }
                             root.complete(false);
                         }
@@ -918,7 +1015,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
                             if (e.text == Key.F10 && e.modifiers.control) {
                                 if (root.export) {
                                     root.send-draft(true);
-                                } else if (CodeEditorState.paused) {
+                                } else if (root.paused) {
                                     CodeEditorState.run-to(root.shape.cursor-line + 1);
                                 } else {
                                     if (root.diag.ok) {
@@ -929,7 +1026,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
                                 return accept;
                             }
                             // The debugger's keys while paused (R49).
-                            if (CodeEditorState.paused) {
+                            if (root.paused) {
                                 if (e.text == Key.F5 && e.modifiers.control && e.modifiers.shift) {
                                     root.send-draft(true);
                                     return accept;
@@ -1039,11 +1136,11 @@ export component CodeEditorPanel inherits InkPanelSurface {
                                     return accept;
                                 }
                                 if (e.text == "z" || e.text == "Z") {
-                                    root.restore(e.modifiers.shift ? CodeEditorState.redo() : CodeEditorState.undo());
+                                    root.restore(e.modifiers.shift ? root.redo() : root.undo());
                                     return accept;
                                 }
                                 if (e.text == "y" || e.text == "Y") {
-                                    root.restore(CodeEditorState.redo());
+                                    root.restore(root.redo());
                                     return accept;
                                 }
                                 if (e.text == "/") {
@@ -1232,7 +1329,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
                     height: 2px;
                     background: #E2B93B;
                 }
-                if CodeEditorState.paused: Rectangle {
+                if root.paused: Rectangle {
                     y: min(vbar.height - 3px, vbar.height * (root.pad + (CodeEditorState.paused-line - 1) * root.lh) / flick.content-height);
                     height: 3px;
                     background: Ink.warn;
@@ -1684,18 +1781,18 @@ export component CodeEditorPanel inherits InkPanelSurface {
     // goes there. --
     // -- Variables where the run paused (R49); an image one compares --
     Rectangle {
-        height: CodeEditorState.paused ? 6px : 0px;
+        height: root.vars-shown ? 6px : 0px;
     }
 
     Rectangle {
-        visible: CodeEditorState.paused;
-        height: CodeEditorState.paused ? 156px : 0px;
+        visible: root.vars-shown;
+        height: root.vars-shown ? 156px : 0px;
         border-radius: 6px;
         border-width: 1px;
         border-color: Ink.border;
         clip: true;
         VerticalLayout {
-            // Its head: where it paused, the debugger's buttons (B3).
+            // Its head: × hides it (the toolbar's ▦ shows it again).
             Rectangle {
                 height: 30px;
                 background: Ink.raised;
@@ -1704,7 +1801,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
                     padding-right: 4px;
                     spacing: 4px;
                     Text {
-                        text: "Variables · paused before line \{CodeEditorState.paused-line}\{CodeEditorState.paused-where}";
+                        text: "Variables" + CodeEditorState.paused-where;
                         font-size: Ink.fs-caption;
                         font-weight: 600;
                         color: Ink.text-dim;
@@ -1713,78 +1810,16 @@ export component CodeEditorPanel inherits InkPanelSurface {
                         overflow: elide;
                     }
 
-                    // A1: the usual debugger icons; the tip names the
-                    // action, its keys and what it does.
-                    InkIconButton {
-                        icon: InkIcons.debug-continue;
-                        tint: Ink.focus;
-                        label: "Continue - on to the next Stop line or the end";
-                        keys: ["F5"];
-                        size: 26px;
-                        clicked => {
-                            CodeEditorState.debug(0);
-                        }
-                    }
-
-                    InkIconButton {
-                        icon: InkIcons.debug-step-over;
-                        label: "Step over - runs this line (a call whole), stops at the next";
-                        keys: ["F10"];
-                        size: 26px;
-                        clicked => {
-                            CodeEditorState.debug(1);
-                        }
-                    }
-
-                    InkIconButton {
-                        icon: InkIcons.debug-step-into;
-                        label: "Step into - stops at the first line of a called function";
-                        keys: ["F11"];
-                        size: 26px;
-                        clicked => {
-                            CodeEditorState.debug(2);
-                        }
-                    }
-
-                    InkIconButton {
-                        icon: InkIcons.debug-step-out;
-                        label: "Step out - runs to the end of this function, stops in its caller";
-                        keys: ["Shift", "F11"];
-                        size: 26px;
-                        clicked => {
-                            CodeEditorState.debug(4);
-                        }
-                    }
-
-                    Rectangle {
-                        width: 9px;
-                        Rectangle {
-                            x: 4px;
-                            width: 1px;
-                            height: 16px;
-                            y: (parent.height - self.height) / 2;
-                            background: Ink.border;
-                        }
-                    }
-
-                    InkIconButton {
-                        icon: InkIcons.debug-restart;
-                        label: "Restart - runs the preview again from the top";
-                        keys: ["Ctrl", "Shift", "F5"];
-                        size: 26px;
-                        clicked => {
-                            root.send-draft(true);
-                        }
-                    }
-
-                    InkIconButton {
-                        icon: InkIcons.debug-stop;
-                        tint: Ink.err;
-                        label: "Stop - ends the run";
-                        keys: ["Shift", "F5"];
-                        size: 26px;
-                        clicked => {
-                            CodeEditorState.debug(3);
+                    VerticalLayout {
+                        alignment: center;
+                        InkIconButton {
+                            icon: InkIcons.close;
+                            on-row: true;
+                            label: "Hide the variables";
+                            size: 22px;
+                            clicked => {
+                                root.vars-open = false;
+                            }
                         }
                     }
                 }
@@ -1842,11 +1877,11 @@ export component CodeEditorPanel inherits InkPanelSurface {
 
     // -- An export script's test run: what it printed, wrote and kept --
     Rectangle {
-        height: root.export && CodeEditorState.test-state >= 2 ? 6px : 0px;
+        height: root.export && root.test-state >= 2 ? 6px : 0px;
     }
 
     Rectangle {
-        visible: root.export && CodeEditorState.test-state >= 2;
+        visible: root.export && root.test-state >= 2;
         height: self.visible ? 170px : 0px;
         border-radius: 6px;
         border-width: 1px;
@@ -1862,8 +1897,8 @@ export component CodeEditorPanel inherits InkPanelSurface {
                     spacing: 2px;
                     for tab[i] in [
                         "Output",
-                        "Files (\{CodeEditorState.test-files.length})",
-                        "Variables (\{CodeEditorState.test-variables.length})",
+                        "Files (\{root.test-files.length})",
+                        "Variables (\{root.test-variables.length})",
                     ]: Rectangle {
                         width: tab-text.preferred-width + 16px;
                         border-radius: 4px;
@@ -1886,7 +1921,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
                     Rectangle {
                         horizontal-stretch: 1;
                     }
-                    if root.test-tab == 1 && CodeEditorState.test-files.length > 0: Text {
+                    if root.test-tab == 1 && root.test-files.length > 0: Text {
                         text: "Open folder";
                         font-size: Ink.fs-caption;
                         color: open-ta.has-hover ? Ink.text : Ink.focus;
@@ -1894,7 +1929,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
                         open-ta := TouchArea {
                             mouse-cursor: pointer;
                             clicked => {
-                                CodeEditorState.test-open-folder();
+                                root.test-open-folder();
                             }
                         }
                     }
@@ -1908,16 +1943,16 @@ export component CodeEditorPanel inherits InkPanelSurface {
                 out-text := Text {
                     x: 8px;
                     y: 6px;
-                    text: CodeEditorState.test-output == "" ? "Nothing printed." : CodeEditorState.test-output;
+                    text: root.test-output == "" ? "Nothing printed." : root.test-output;
                     font-family: CodeFont.family;
                     font-size: Ink.fs-secondary;
-                    color: CodeEditorState.test-output == "" ? Ink.text-mute : Ink.text;
+                    color: root.test-output == "" ? Ink.text-mute : Ink.text;
                     wrap: no-wrap;
                 }
             }
 
             if root.test-tab == 1: ListView {
-                for f in CodeEditorState.test-files: Text {
+                for f in root.test-files: Text {
                     x: 8px;
                     height: 22px;
                     text: f;
@@ -1931,7 +1966,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
 
             // Variables: a click shows more of one (a table's rows).
             if root.test-tab == 2 && root.test-detail == "": ListView {
-                for v in CodeEditorState.test-variables: Rectangle {
+                for v in root.test-variables: Rectangle {
                     height: 22px;
                     background: v.detail != "" && var-ta.has-hover ? Ink.raised : transparent;
                     HorizontalLayout {
@@ -2000,6 +2035,28 @@ export component CodeEditorPanel inherits InkPanelSurface {
         }
     }
 
+    // A breakpoint set: the debugger's toolbar (the marked line says where
+    // the run waits) - at the foot like in the steps panel. ▶ without a
+    // pause runs the edited script's preview.
+    if root.debug-bar: Rectangle {
+        height: 6px;
+    }
+    if root.debug-bar: DebugButtons {
+        paused: root.paused;
+        variables-button: root.paused;
+        variables-open <=> root.vars-open;
+        debug(action) => {
+            if action == 0 && !root.paused {
+                root.send-draft(true);
+            } else {
+                CodeEditorState.debug(action);
+            }
+        }
+        restart => {
+            root.send-draft(true);
+        }
+    }
+
     // -- Status row (B3): the check or the run, where the cursor is, the
     // run's buttons, Cancel and Apply. --
     Rectangle {
@@ -2016,7 +2073,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
                 max-width: 12px;
                 // Paused (R49): a drawn pause sign.
                 for x in [2px, 7px]: Rectangle {
-                    visible: CodeEditorState.paused;
+                    visible: root.paused;
                     x: x;
                     width: 3px;
                     height: 10px;
@@ -2025,7 +2082,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
                 }
 
                 Image {
-                    visible: !CodeEditorState.paused;
+                    visible: !root.paused;
                     width: 12px;
                     height: 12px;
                     source: root.diag.ok && !root.run-failed ? InkIcons.check : InkIcons.close;
@@ -2035,11 +2092,11 @@ export component CodeEditorPanel inherits InkPanelSurface {
 
             Text {
                 text: root.hovered-problem != "" ? root.hovered-problem : root.note != "" ? root.note
-                    : CodeEditorState.notice != "" ? CodeEditorState.notice
-                    : CodeEditorState.paused ? "Paused before line \{CodeEditorState.paused-line}\{CodeEditorState.paused-where}"
+                    : root.notice != "" ? root.notice
+                    : root.paused ? "Paused before line \{CodeEditorState.paused-line}\{CodeEditorState.paused-where}"
                     : root.diag.ok ? root.run-status : root.diag.status + " · not run";
                 font-size: Ink.fs-secondary;
-                color: (root.note != "" || CodeEditorState.notice != "") && root.hovered-problem == "" ? Ink.text-dim : root.diag.ok && !root.run-failed ? Ink.text-dim : Ink.err;
+                color: (root.note != "" || root.notice != "") && root.hovered-problem == "" ? Ink.text-dim : root.diag.ok && !root.run-failed ? Ink.text-dim : Ink.err;
                 vertical-alignment: center;
                 horizontal-stretch: 1;
                 overflow: elide;
@@ -2068,7 +2125,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
                 vertical-alignment: center;
             }
 
-            if root.diag.ok && root.run-busy && !CodeEditorState.paused: InkButton {
+            if root.diag.ok && root.run-busy && !root.paused: InkButton {
                 text: "Stop";
                 small: true;
                 keys: ["Esc"];
@@ -2107,7 +2164,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
                 small: true;
                 tip: "Closes the editor - the script stays as it was";
                 clicked => {
-                    CodeEditorState.cancel();
+                    root.cancel();
                 }
             }
 
@@ -2116,7 +2173,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
                 text: "Apply";
                 small: true;
                 clicked => {
-                    CodeEditorState.apply(editor.text);
+                    root.apply(editor.text);
                 }
             }
         }
