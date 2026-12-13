@@ -8,10 +8,10 @@
 //! This test reads the sources and fails on an inherent method or a free
 //! function that is not on the list below. Trait impls (`Default`,
 //! `Display`, serde, ...) are allowed, and so are whole files that belong to
-//! the format: loading, migrations, load problems and the generated
-//! commands. Something new for the list must be a conversion or accessor of
-//! a value, a constructor, or what serde needs - not a decision or a
-//! calculation.
+//! the format: loading, migrations, load problems, the generated commands
+//! and the names scripts use for them. Something new for the list must be a
+//! conversion or accessor of a value, a constructor, or what serde needs -
+//! not a decision or a calculation.
 //!
 //! **Author:** Joachim Danmayr
 //! **Date:** 2026-11-22
@@ -28,6 +28,9 @@ const FORMAT_FILES: &[&str] = &[
     "src/load_problems.rs",
     "src/settings/pipeline_command.rs",
     "src/settings/pipeline_command_settings.rs",
+    // The names users' scripts are written with: build.rs includes it too,
+    // for the script reference.
+    "src/settings/script_names.rs",
 ];
 /// Folders that are the format as a whole.
 const FORMAT_FOLDERS: &[&str] = &["src/migration/"];
