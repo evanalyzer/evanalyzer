@@ -45,11 +45,12 @@ rustflags = ["-C", "link-arg=-fuse-ld=mold", "-C", "link-arg=-Wl,-rpath,$ORIGIN"
 [target.aarch64-apple-darwin]
 rustflags = ["-C", "link-arg=-Wl,-rpath,@loader_path"]
 
-[build]
-# Share build artifacts across projects to save space
-incremental = false 
-
 [profile.dev]
+# After a small change only the changed parts of our own crates are compiled
+# again (dependencies never use it). Costs a few GB in target/debug/incremental.
+# Set here and not under [build]: that would also switch it on for release,
+# where it does not work together with LTO.
+incremental = true
 # Reduce debug info size (0 = no debug info, 1 = line tables only, 2 = full)
 debug = 1
 
@@ -59,4 +60,10 @@ debug = 1
 # our own code; stepping into dependency internals needs a temporary
 # override.
 [profile.dev.package."*"]
-debug = false 
+debug = false
+
+# The same for the code generated from the .slint files: it is ours, so the
+# "*" above does not cover it, but its debug info alone made the library 1.5 GB
+# and every GUI test binary 2 GB.
+[profile.dev.package.evanalyzer_gui_slint]
+debug = false
