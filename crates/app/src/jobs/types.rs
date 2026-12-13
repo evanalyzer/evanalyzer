@@ -45,7 +45,7 @@ pub struct PreviewRequest {
     pub settings: ProjectSettings,
     pub project_path: PathBuf,
     pub viewport: PreviewViewport,
-    /// The breakpoints (docs/breakpoints_plan.md): the Show streams its
+    /// The breakpoints: the Show streams its
     /// image back via `ProgressEvent::BreakpointReached`, a Stop pauses
     /// (with `script_debugger`). Ignored for the whole image.
     pub breakpoints: Vec<Breakpoint>,

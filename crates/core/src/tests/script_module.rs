@@ -1,6 +1,6 @@
 //! # Script step: the `evanalyzer` module: tests
 //!
-//! What a script records (R55): its commands with the images they work on,
+//! What a script records: its commands with the images they work on,
 //! module uses, where each call was, and everything that needs an image's
 //! pixels or a command's result refused with its line.
 //!
@@ -192,7 +192,7 @@ eva.threshold()";
 }
 
 /// One test per use that needs the image: never silently true or false
-/// (the three rules of R55 that leave room for measured values).
+/// (the three rules that leave room for measured values).
 #[test]
 fn what_needs_the_image_is_refused_with_its_line() {
     for (use_, says) in [

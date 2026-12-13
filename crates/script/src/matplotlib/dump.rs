@@ -1,6 +1,6 @@
 //! # dump
 //!
-//! The recorded figure as text for the conformance suite (R23: plots are
+//! The recorded figure as text for the conformance suite (plots are
 //! compared by their figure model, not by pixels): per axes the title,
 //! labels, limits, scales, visible ticks with their labels, the lines,
 //! patches and collections in matplotlib's order and the legend. The

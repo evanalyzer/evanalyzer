@@ -1,6 +1,6 @@
 //! # script_steps
 //!
-//! Steps ↔ script on a pipeline (R20, canvas B): "Copy as Python" of a
+//! Steps ↔ script on a pipeline: "Copy as Python" of a
 //! whole pipeline, "Convert pipeline to script", "Convert to Script step" of a section and
 //! "Convert to steps" of a Script step - each one change of the project
 //! (one undo step). The text rules are `evanalyzer_core::script_convert`'s.

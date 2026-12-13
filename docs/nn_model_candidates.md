@@ -1,7 +1,7 @@
-# Pretrained model candidates (burn migration, D2)
+# Pretrained model candidates (2026-11-25)
 
 Researched 2026-11-25 for the decision which models EVAnalyzer converts and ships in its own
-safetensors format (`docs/nn_burn_migration_plan.md`, D2 refined). Only models of the
+safetensors format. Only models of the
 architectures nn implements: torch-em `UNet2d`, StarDist 2D, Cellpose-SAM. Not decided yet.
 
 Licence of the weights decides whether a converted file may be redistributed (CC-BY, MIT,

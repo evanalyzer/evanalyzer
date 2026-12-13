@@ -407,7 +407,7 @@ export global PipelinesPanelState {
         in-out property <int> selected-step-id: -1;
         in-out property <int> filter-category: -1;
 
-        // -- Breakpoints (docs/breakpoints_plan.md) --
+        // -- Breakpoints --
     // True once a breakpoint image has been captured (enables the toggle).
     in-out property <bool> has-breakpoint-image: false;
     // Breakpoints can be set on the shown steps: always in a pipeline; in a
@@ -481,7 +481,7 @@ export global PipelinesPanelState {
         callback section-create-module(int);
         // Opens "Group into section" starting at this step (its index).
         callback group-into-section(int);
-        // Steps ↔ script (R20): a whole pipeline (its id) as one Script
+        // Steps ↔ script: a whole pipeline (its id) as one Script
         // step, and whether there is something to convert; a section's steps
         // (its index) as one; a Script step's code as steps. Refused with a
         // warning that says why.

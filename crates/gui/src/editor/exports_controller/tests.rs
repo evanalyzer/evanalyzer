@@ -1537,7 +1537,7 @@ fn an_entry_of_a_newer_version_is_shown_and_kept() {
     assert_eq!(export.entries[1], ExportEntry::Unknown(raw));
 }
 
-/// The code editor's test run of an internal script (R14, R33): the
+/// The code editor's test run of an internal script: the
 /// entries before it once into a temporary folder, then the script as
 /// typed; output, files and variables shown; nothing in the analysis'
 /// folder; closing the editor deletes it all.

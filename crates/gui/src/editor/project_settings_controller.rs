@@ -128,7 +128,7 @@ impl ProjectSettingsController {
             project.grouping = grouping_settings_from_slint(project_settings);
             project.plate = plate_settings_from_slint(project_settings, &project.plate);
 
-            // Tile merging (docs/tile_merge_plan.md)
+            // Tile merging
             {
                 let tile_merge = &mut project.tile_merge;
                 tile_merge.enabled = project_settings.tile_merge_enabled;

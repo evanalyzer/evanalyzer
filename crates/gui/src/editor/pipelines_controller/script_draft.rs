@@ -1,6 +1,6 @@
 //! # script_draft
 //!
-//! The draft preview of the code editor (R37-R39): while a Script step's
+//! The draft preview of the code editor: while a Script step's
 //! script is edited, the preview runs the editor's text, not yet applied.
 //! The draft goes only into the preview's own copy of the settings - never
 //! into the project (file) before Apply; Cancel drops it and the next
@@ -25,7 +25,7 @@ use evanalyzer_cfg::settings::project_settings::ProjectSettings;
 use slint::ComponentHandle;
 use std::sync::Arc;
 
-/// The pause in typing before a draft runs (R38).
+/// The pause in typing before a draft runs.
 const DRAFT_DEBOUNCE_MS: u64 = 600;
 
 /// The step setting the code editor edits, and its draft.
@@ -43,9 +43,9 @@ pub(super) struct ScriptDraft {
     signature: String,
     /// The step's place in the run (pipeline, path - see `BreakPlace`):
     /// where its line breakpoints are and where it shows without a Show
-    /// of the user's (R40); `None` in a module opened to edit (no one use).
+    /// of the user's; `None` in a module opened to edit (no one use).
     pub(super) place: Option<(PipelineId, Vec<StepId>)>,
-    /// Run to cursor (R47): the next preview pauses after this line once.
+    /// Run to cursor: the next preview pauses after this line once.
     pub(super) run_to: Option<u32>,
 }
 
@@ -74,7 +74,7 @@ impl PipelinesController {
         // The editor checks the script with them.
         self.app_state.set_edited_script_values(values);
         if let Some(ui) = self.ui.upgrade() {
-            // The rail of the folded steps panel lifts it (R43).
+            // The rail of the folded steps panel lifts it.
             ui.global::<crate::CodeEditorState>()
                 .set_edited_step(step_id.map_or(String::new(), |id| id.0.to_string()).into());
         }
@@ -110,7 +110,7 @@ impl PipelinesController {
         }
     }
 
-    /// Run to cursor (R47): while paused the script steps on by itself to
+    /// Run to cursor: while paused the script steps on by itself to
     /// `line`; else the next preview (Ctrl+F10 sends the draft) pauses
     /// there once.
     pub(super) fn run_script_to(self: &Arc<Self>, line: u32) {

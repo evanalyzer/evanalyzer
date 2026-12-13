@@ -77,8 +77,8 @@ pub fn generate_preview_job_from_project_settings(
     generate_preview_job_with_breakpoints(config, project_path, &[])
 }
 
-/// [`generate_preview_job_from_project_settings`] with `breakpoints`
-/// (docs/breakpoints_plan.md): each command knows the step places that end
+/// [`generate_preview_job_from_project_settings`] with `breakpoints`:
+/// each command knows the step places that end
 /// after it - the lines of a Script step too -, so the run can show and
 /// pause there and step from place to place. Without breakpoints the commands carry
 /// nothing, as in an analysis.

@@ -5,7 +5,7 @@
 //! `sys` and `warnings`. Each behaves like CPython 3.13 for what it offers
 //! and refuses the rest (an unknown name or keyword fails the static
 //! check). Files are reached only through the [`Host`](crate::Host)
-//! (the sandbox, R4).
+//! (the sandbox).
 //!
 //! **Author:** Joachim Danmayr
 //! **Date:** 2026-12-11

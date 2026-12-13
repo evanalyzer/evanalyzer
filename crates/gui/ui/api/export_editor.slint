@@ -18,6 +18,9 @@ export global ExportEditorState {
     in-out property <bool> dirty: false;
     in-out property <bool> text-ok: true;
     in-out property <string> notice;
+    // The 1-based line it opens at (a click on the script's card); 0: the
+    // start. The editor sets it back.
+    in-out property <int> start-line: 0;
     // Apply hands the text back to the request with this token.
     in-out property <int> request-token: -1;
     in-out property <int> result-token: -1;
@@ -27,7 +30,7 @@ export global ExportEditorState {
     callback undo() -> CodeEdit;
     callback redo() -> CodeEdit;
     callback reset-history(string);
-    // The test run (R33): 0 not run, 1 running, 2 done, 3 failed.
+    // The test run: 0 not run, 1 running, 2 done, 3 failed.
     in-out property <int> test-state;
     in-out property <string> test-message;
     in-out property <bool> test-slow;
@@ -40,12 +43,13 @@ export global ExportEditorState {
     // The editor closed: the temporary folder goes.
     callback test-ended();
 
-    public function open(title: string, text: string, token: int) {
+    public function open-at(title: string, text: string, token: int, line: int) {
         if self.is-open {
             return;
         }
         self.title = title;
         self.source = text;
+        self.start-line = line;
         self.request-token = token;
         self.notice = "";
         self.dirty = false;

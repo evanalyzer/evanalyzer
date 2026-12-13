@@ -2492,7 +2492,6 @@ impl ExportsController {
                 state.set_script_file(script.file.as_str().into());
                 state.set_runner(runner_index(script.runner));
                 state.set_script_code(script.code.as_str().into());
-                state.set_script_code_preview(code_preview(&script.code).into());
                 state.set_script_output(script.output.as_str().into());
                 drop(shown);
                 let files = self.project_dir().map(|dir| self.script_files(&dir));
@@ -2977,16 +2976,6 @@ fn runner_index(runner: ScriptRunner) -> i32 {
 /// What a new internal script starts with: the call every export script
 /// gets, and the objects table read - it runs as it is, also in Python.
 const SCRIPT_TEMPLATE: &str = include_str!("code_editor_controller/templates/export_read.py");
-
-/// The first lines of a script's code, for its card.
-fn code_preview(code: &str) -> String {
-    const LINES: usize = 12;
-    let mut lines: Vec<&str> = code.lines().take(LINES).collect();
-    if code.lines().count() > LINES {
-        lines.push("…");
-    }
-    lines.join("\n")
-}
 
 fn new_export(id: u32, name: String) -> ExportSettings {
     let mut export: ExportSettings =

@@ -7,7 +7,7 @@
 //! <output folder>/<output>]` and `__name__` is `"__main__"` - so the
 //! code runs unchanged in real Python.
 //!
-//! Sandboxed (R4), which is why it runs without the user's OK: it reads
+//! Sandboxed, which is why it runs without the user's OK: it reads
 //! only below `--input` (the export's output folder, with what the entries
 //! before it wrote) and writes only below `--output`; no network, no
 //! processes, no environment. Relative paths are relative to the project
@@ -83,7 +83,7 @@ pub struct Executed {
     pub variables: Vec<TestVariable>,
 }
 
-/// A top-level name after a test run (R33).
+/// A top-level name after a test run.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TestVariable {
     pub name: String,

@@ -1,7 +1,7 @@
 // Copyright 2026 Joachim Danmayr.
 // Licensed under the PolyForm Noncommercial License 1.0.0.
 
-// The code editor (R7): one editor for every kind of script, configured by
+// The code editor: one editor for every kind of script, configured by
 // its use (`root.use`) - a Script step's or an export's Python.
 // Docked at the left of its tab in the place of that tab's panel (canvas F),
 // a head with ⋯, the code with its scrollbars and hover cards (C, D), one
@@ -61,7 +61,9 @@ export component CodeEditorPanel inherits InkPanelSurface {
     in-out property <bool> dirty;
     in-out property <bool> text-ok: true;
     in-out property <string> notice;
-    // An export script's test run (R33).
+    // The 1-based line to open at, 0 the start; set back once there.
+    in-out property <int> start-line;
+    // An export script's test run.
     in property <int> test-state;
     in property <string> test-message;
     in property <bool> test-slow;
@@ -139,7 +141,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
     property <bool> show-templates: root.templates-open || root.shape.empty;
     property <[CodeTemplate]> templates: CodeEditorState.templates(root.use);
 
-    // The completion list (R28) or the quick fixes (Ctrl+., R31) under the
+    // The completion list or the quick fixes (Ctrl+.) under the
     // cursor; it stays open while the cursor is within `items-from..items-to`.
     property <[CodeCompletion]> items;
     property <bool> items-are-fixes;
@@ -155,7 +157,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
     property <length> caret-x;
     property <length> caret-y;
 
-    // The signature of the call the cursor is in (R29); Esc hides it for
+    // The signature of the call the cursor is in; Esc hides it for
     // that call, Ctrl+Shift+Space shows it again.
     property <CodeSignature> no-signature;
     property <CodeSignature> sig: editor.has-focus ? CodeEditorState.signature(editor.text, root.cursor) : root.no-signature;
@@ -166,12 +168,12 @@ export component CodeEditorPanel inherits InkPanelSurface {
     // line until the next edit or cursor move.
     property <string> note;
 
-    // The draft preview (R37-R41): every change that passes the check goes
+    // The draft preview: every change that passes the check goes
     // to the preview, which runs it after a pause; Ctrl+Enter at once.
     property <string> draft-text: editor.text;
     property <bool> check-ok: root.diag.ok;
     // An export's script: a test run on the newest analysis instead of the
-    // image preview; no breakpoints, no debugger (R14).
+    // image preview; no breakpoints, no debugger.
     property <bool> export: root.use == CodeEditorUse.export-script;
     // The pipeline's debugger (pause, line marks) is only the Script
     // step editor's - never the export script's.
@@ -501,16 +503,16 @@ export component CodeEditorPanel inherits InkPanelSurface {
     property <int> mouse-line: Math.floor((hover-ta.mouse-y - flick.content-y - root.pad) / root.lh);
     property <int> mouse-col: Math.floor((hover-ta.mouse-x - flick.content-x - root.pad) / root.cw);
     property <bool> on-word: root.hover-shown && hover-ta.has-hover && root.mouse-line == root.hov.line && root.mouse-col >= root.hov.col-start && root.mouse-col < root.hov.col-end;
-    // Opened from a line of the step's card: the cursor goes there, once the
+    // Opened from a line of the script's card: the cursor goes there, once the
     // text is laid out.
     Timer {
         interval: 30ms;
-        running: !root.export && CodeEditorState.start-line > 0;
+        running: root.start-line > 0;
         triggered => {
-            let at = CodeEditorState.go-to-line(editor.text, CodeEditorState.start-line);
-            root.reveal-line(CodeEditorState.start-line);
+            let at = CodeEditorState.go-to-line(editor.text, root.start-line);
+            root.reveal-line(root.start-line);
             root.select-range(at, at);
-            CodeEditorState.start-line = 0;
+            root.start-line = 0;
         }
     }
 
@@ -573,7 +575,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
     property <length> menu-y;
 
     VerticalLayout {
-    // -- Head: the script's name, what it records (R55c), ⋯ and ✕ (= Cancel) --
+    // -- Head: the script's name, what it records, ⋯ and ✕ (= Cancel) --
     InkPanelHead {
         title: root.title;
         subtitle: root.diag.summary;
@@ -922,7 +924,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
                         property <bool> has-hover: mark-ta.has-hover;
                     }
 
-                    // R40: a `show()` line of the last preview - a click
+                    // A `show()` line of the last preview - a click
                     // compares its image (again: the step's result). Left
                     // of the breakpoint marks; only the Script step's.
                     if !root.export: Rectangle {
@@ -988,7 +990,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
                         }
                     }
 
-                    // R49: the line the run is paused after.
+                    // The line the run is paused after.
                     Rectangle {
                         visible: root.paused;
                         x: 0px;
@@ -1080,7 +1082,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
                         }
 
                         key-pressed(e) => {
-                            // Run to cursor (R47): paused, the run steps on
+                            // Run to cursor: paused, the run steps on
                             // to the line; else a preview that pauses there.
                             if (e.text == Key.F10 && e.modifiers.control) {
                                 if (root.export) {
@@ -1095,7 +1097,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
                                 }
                                 return accept;
                             }
-                            // The debugger's keys while paused (R49).
+                            // The debugger's keys while paused.
                             if (root.paused) {
                                 if (e.text == Key.F5 && e.modifiers.control && e.modifiers.shift) {
                                     root.send-draft(true);
@@ -1979,7 +1981,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
 
     // -- Check: the first problem (or the one under the mouse); a click
     // goes there. --
-    // -- Variables where the run paused (R49); an image one compares --
+    // -- Variables where the run paused; an image one compares --
     Rectangle {
         height: root.vars-shown ? 6px : 0px;
     }
@@ -2271,7 +2273,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
             Rectangle {
                 min-width: 12px;
                 max-width: 12px;
-                // Paused (R49): a drawn pause sign.
+                // Paused: a drawn pause sign.
                 for x in [2px, 7px]: Rectangle {
                     visible: root.paused;
                     x: x;

@@ -22,7 +22,7 @@ export struct ProjectSettingsSlint {
     well_auto: bool,
     // For a fixed well size: the image number at each position, row by row.
     well_values: [int],
-    // Cross-tile object merging (docs/tile_merge_plan.md). On by default -
+    // Cross-tile object merging. On by default -
     // a user has no reason to know or care about tiles, they just expect
     // objects to be detected correctly. `enabled: false` fully restores the
     // old per-tile-only export path (a complete no-op). When enabled, every

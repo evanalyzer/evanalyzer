@@ -29,15 +29,50 @@
   C. own bar everywhere - most consistent, most risk (Wayland: no shadow/rounded corners, Windows 11 Snap Layouts on the maximise button lost).
   Needs Slint's unstable winit API (`with_winit_window` → `drag_window` / `drag_resize_window`); can't be tested here (no display). Decide by the users' OS mix.
 
-- [ ] Later (2026-12-11, docs/python_scripting_plan.md R52): Python scripts - script libraries: own functions shared between scripts (`from lib.spots import find_spots`), stored in the project file (T11: one file to send). Managed like modules: insert from the two templates folders (bundled `templates/` next to the app, the user's templates folder) as a copy that remembers its origin (file, version, fingerprint) - a newer file shows as an update that knows whether the project changed the copy; "Save to templates" writes a `.py` to the user's folder. Libraries obey the pipeline-script rules (T10, only commands) and join the static check (commands, citations, planning, tile check) of every script importing them; "Export to .py" writes them next to the script.
+## Python scripts
+How scripts run today: `docs/script_engine.md`. A script records its pipeline before an image is opened; everything below is refused with its line and the reason until it is built, so adding it changes no script that works.
 
-- [ ] Later, only with a real use case (2026-12-12, documented as a restriction of scripts): Python scripts - per-pixel and per-object Python. Scripts build pipelines, they are no image processing language: a script can do exactly what commands can do (plus loops, branches, arithmetic on settings). Pixel logic belongs in a Rust command; per-object logic (loop over objects, read/write own measurement columns) likewise. If ever needed: a per-image block that gets the image's objects/measurements as a table and declares its new columns up front.
+- [ ] Later (after recording): **stage 2 - measured values for whole-image commands**, decided and calculated per image by the engine: no extra pass over the tiles, no image kept, no Python at run time.
+  ```python
+  size = 100 if eva.count("nuclei") > 50 else 200
+  eva.classify_objects(min_size=size)
+  eva.classify_objects(min_size=eva.median("nuclei/area") * 0.5)
+  ```
+  - Conditions: a plain `if`. While recording, a measured value is a *known later* marker; the interpreter walks both branches and records each command with its condition (`elif`, `else`, `and`/`or`/`not`, comparisons, nesting). The engine decides in the whole-image phase, in order.
+  - Formulas: arithmetic with such a value, or a variable set differently in both branches, becomes a formula. A number setting of a whole-image command takes it, calculated just before the command starts.
+  - Still refused, with line and reason: a tile command in such a branch or with such a setting (stage 3); classes, channels and measurement IDs from a measured value (the job needs them beforehand); dataset commands (they run once after all images); `while`, `range()` and other loops over one; `break`, `continue`, `return` and changes to outside lists or dicts in such a branch.
+  - A result outside the setting's range, or a measurement without a value: an error of that image that names the line.
+  - The values used (conditions taken, calculated settings) are saved per image; a measurement in a branch not taken is empty for that image.
+  - Editor: such lines are marked "decided per image".
+  - Pipeline editor: the same for steps - a condition on a step, a formula in a number field. Needs its own design.
+  - Acceptance: projects without measured values as fast and small as before, small images and whole slide.
+  - Reserved already: `eva.count`, `value`, `mean`, `median`, `min`, `max`, `sum`, `std`, `percentile`.
 
-- [ ] Later (2026-12-13, docs/python_scripting_plan.md R56, after recording scripts R55): Python scripts stage 2 - measured values in `if` and as number settings (`min_size=eva.median("nuclei/area") * 0.5`), decided and calculated per image by the engine, for whole-image commands only (no extra pass, no extra RAM); the same condition / formula for steps in the pipeline editor. Until then refused ("line N uses a measured value").
+- [ ] Later, only with a real use case: **stage 3 - tile commands after a measured value** (`if eva.count("nuclei") > 50: eva.watershed(…)`) and `while` loops over one. Allowed for every image size or not at all, so a script doesn't work on one image and fail on the next; the editor warns about the cost.
+  - Small image (one tile): no second pass, but the image is held past the tile phase - 16 MB for a gray 2048² image, per thread; to be measured.
+  - Whole slide: another pass over the tiles per value (chosen 2026-12-13; not every tile kept in RAM). Only such scripts pay.
+  - Brightness values (mean, percentiles, automatic threshold) from a small pyramid level are known before the first tile, so no extra pass. Approximate, so asked for explicitly, with a fixed level rule that doesn't depend on the computer; a small image uses its full resolution. Not for object counts or areas.
+  - Loops: the script waits for the value (run the list so far, continue with the real number), recorded per image.
 
-- [ ] Later, only with a real use case (2026-12-13, docs/python_scripting_plan.md R57): Python scripts stage 3 - tile commands and `while` loops after a measured value. Small image: the image held longer; whole slide: another pass over the tiles per value. Brightness values (mean, automatic threshold) from a small pyramid level instead: known before the first tile, no extra pass.
+- [ ] Later, own project: **Python bindings** - a pip package `evanalyzer` built from the Rust crates (pyo3/maturin, permissive) with the same functions and signatures, plus a `.pyi` stub generated from the command list for VS Code / PyCharm. Until then a pipeline script runs only in the app.
+  - CPython runs the loops and branches and calls the same recorder (it knows no interpreter types for this reason): same list, results and speed as in the app; what needs pixels is refused there too. Picture: `docs/images/script_engine/python_bindings.svg`.
+  - `eva.run_script_main()` (the exported `.py` already ends with it) runs the list on the image of the command line: `python find_nuclei.py --image A01.tif [--series 0] [--out result.tif]`.
+  - Not guaranteed: the same list every time - a script may use `random`, the clock or files there.
+  - Stage 2 needs the script rewritten before it runs, as CPython's `if` takes one branch only (like TensorFlow's AutoGraph); until then such an `if` is an error with that reason.
+  - Later option, immediate mode for notebooks: every call runs at once and returns real pixels (`img.mean()`, NumPy). Switched on explicitly, as such a script doesn't run in the app.
+  - Done when: an exported pipeline script gives the same objects in CPython as in the app.
 
-- [ ] Nice to have (2026-12-11, not needed, docs/python_scripting_plan.md R50): Python scripts - time per line: a faint column beside the line numbers with how long each line took in the last preview run (only while the editor is open, nothing measured in an analysis).
+- [ ] Later: **script libraries** - own functions shared between scripts (`from lib.spots import find_spots`), stored in the project file (one file to send). Managed like modules: insert from the two templates folders (bundled `templates/` next to the app, the user's templates folder) as a copy that remembers its origin (file, version, fingerprint) - a newer file shows as an update that knows whether the project changed the copy; "Save to templates" writes a `.py` to the user's folder. Libraries obey the pipeline-script rules (only commands) and join the check (commands, citations, planning) of every script importing them; "Export to .py" writes them next to the script.
+
+- [ ] Possible later, no use case yet (2026-12-13): **`random` and the clock in pipeline scripts** - a new value on every run, taken while recording. Conditions: the recorded command list is saved with the results (the project only holds `randint(1, 5)`, not the 3 drawn); one recording per analysis, the same list for all images; classes and measurement IDs must not depend on it (the job check reports one that differs).
+
+- [ ] Later, only with a real use case (2026-12-12, documented as a restriction of scripts): **per-pixel and per-object Python**. Scripts build pipelines, they are no image processing language: pixel logic belongs in a Rust command, per-object logic (loop over objects, read/write own measurement columns) likewise. If ever needed: a per-image block that gets the image's objects/measurements as a table and declares its new columns up front.
+
+- [ ] Maybe later: Tukey HSD (`statsmodels`) for export scripts.
+
+- [ ] Nice to have, not needed: time per line - a faint column beside the line numbers with each line's time in the last preview (only while the editor is open, nothing measured in an analysis).
+
+- [ ] To measure (no numbers in BENCHMARK.md): typing latency in the code editor on a 2,000-line script; CPU while typing on a whole slide with Auto preview on.
 
 ## Next (decided 2026-10-18)
 
@@ -85,7 +120,7 @@
 - [x] Add fill holes command
 - [x] Add AI Object classifier command
 - [x] Support for sam-vit
-- [x] Merge tiled objects (See docs(tile_merge_plan-md))
+- [x] Merge tiled objects
 - [ ] **Tile halo for neighbourhood commands** (found 2026-11-11 checking Morphological after Threshold). Tile-scoped commands that look at neighbouring pixels see a tile edge as the image border: outside is padded (background, reflected, ...), so every tile seam gets the same edge effect as the image border. Affected (all `ExecutionScope::Tile`, no overlap between tiles anywhere): Morphological Transform (Erode/Open/Close cut objects along the seam, a cut object is no longer merged as one), Gaussian blur, Blur, Rank filter, Rolling ball, Median subtract, Laplacian, Sobel, Canny, Hessian, Vesselness, Structure tensor, Weighted deviation, Illumination correction, Distance transform (EDM), Fill (object) holes; Find Maxima and Watershed already listed below. Only images bigger than one analysis tile (`MAX_TILE_SIZE` 4096², i.e. whole slides) are affected in a batch run - seams every 4096 px, the tile size is fixed, so not hardware-dependent. The interactive preview at zoom ≥ 2 uses smaller tiles (512-2048, `preview_tile_size`), so there the preview can show seams the final run doesn't have. Plan: each command declares the halo it needs (`ImageAlgorithm::halo_px`, e.g. Morphological: kernel radius, per Open/Close twice; Gaussian: ~3σ; a pipeline's halo = sum over its steps); tiles are read with that margin, the margin dropped before objects are extracted / results exported; a single-tile image gets no margin (no cost for small images); RAM plan per tile grows by the margin. Measure small images and a slide before/after. The *image* border is decided for Morphological Transform (2026-11-29): pixels outside the image are ignored.
 - [ ] Later (2026-12-10, prepared only): Morphological Transform **3D kernels** - Ball (radius), Ellipsoid (w x h x d), Cube (radius), Box (w x h x d), Octahedron (radius). The 2D kernel (`kernel.rs`) is built from half extents, a 3D kernel adds a half depth (union of centred boxes, fold along z like along y). Needs a 3D image path first (the pipeline works plane by plane, see "3D filters / morphology" below), then shapes + a Depth in KernelSize mode.
 - [ ] Later (2026-11-29, after the own Morphological Transform): **morphological reconstruction** - grow a marker inside the original image (dilate by 3x3, clip to the original, until nothing changes; queue-based or repeated sweeps - Vincent 1993). On it:
@@ -353,7 +388,7 @@ Project scan 2026-10-29 (code read, not exploited; ✔ = checked in the code onc
 
 ## Modules – smaller gaps
 
-- [ ] **Breakpoints inside modules.** Disabled inside an opened module; a breakpoint on the module card stops after the whole module. Needs a step path ("step 3, inside it step 2") instead of one `StepId` (`PipelineTask::breakpoint`, `expand_step`).
+- [x] **Breakpoints inside modules.** Done (2026-11-16; stepping into and out of modules 2026-12-12). Was: Disabled inside an opened module; a breakpoint on the module card stops after the whole module. Needs a step path ("step 3, inside it step 2") instead of one `StepId` (`PipelineTask::breakpoint`, `expand_step`).
 - [x] **Nested modules (modules inside modules).** Done: open/edit/create/expand nested modules in the editor, hand classes and memory slots inward, library fingerprint and insert/update with inner modules.
   - [x] 1. Open a nested module from an opened module: `open_module` is a stack of `OpenModule` levels, the bar shows "Pipeline › ◆ Outer › ◆ Inner", "‹ Back" goes one level up ([`pipelines_controller.rs`](crates/gui/src/editor/pipelines_controller.rs)). Inside a viewed module nested ones are only viewed ("View" stays on their cards); "Edit" in the bar opens the first viewed level to edit. "Only this step" works inside a module (`clone_module_for_step` takes a `StepList`). "Expand" is hidden inside a module until 5. is done.
   - [x] 2. Indirect cycles: `would_contain_itself` checks at any depth; inside an opened module the picker leaves out the modules containing it, and inserting one anyway (e.g. through a library module's inner modules) is refused with a message.
@@ -459,7 +494,7 @@ Done (generated code 39.55 -> 40.48 MB). Open:
 
 ## AI plugin (removed 2026-11-25)
 
-Replaced by `evanalyzer_nn` (burn, built in; docs/nn_burn_migration_plan.md): `crates/ai`, the plugin, libtorch, CUDA packages, `--ai-plugin` and `workers.ai_plugin` are gone. History below.
+Replaced by `evanalyzer_nn` (burn, built in): `crates/ai`, the plugin, libtorch, CUDA packages, `--ai-plugin` and `workers.ai_plugin` are gone. History below.
 
 Done 2026-10-19: libtorch is loaded only on the first AI step, from a plugin library next to the program (`ai/cpu`, `ai/cuda`). The app no longer links libtorch.
 
@@ -843,7 +878,7 @@ Lets the user act as the AI's eyes without sending pixels.
 - [ ] Explain an existing pipeline in plain language ("what does this pipeline do?").
 
 ## Feature gaps vs. ilastik / CellProfiler / QuPath (2026-10-26)
-Comparison in `docs/feature_comparison.md`. Clean room: ilastik, QuPath and TrackMate are GPL - papers and user docs only, never their code. CellProfiler, Cellpose and StarDist are BSD - porting allowed, CellProfiler as numeric reference. Order for our target users (detection, relations, coloc on WSI): H-DAB → annotation ROI/tools → live pixel classifier → LAP tracker → Zernike/radial distribution. Effort numbers are rough estimates.
+Clean room: ilastik, QuPath and TrackMate are GPL - papers and user docs only, never their code. CellProfiler, Cellpose and StarDist are BSD - porting allowed, CellProfiler as numeric reference. Order for our target users (detection, relations, coloc on WSI): H-DAB → annotation ROI/tools → live pixel classifier → LAP tracker → Zernike/radial distribution. Effort numbers are rough estimates.
 
 ### Brightfield stain separation
 - [x] Image command "Color Deconvolution" (`filters/color_deconvolution.rs`, 2026-10-26, Ruifrok & Johnston 2001, from the paper): RGB → OD = -log10(I / white) → OD · M⁻¹; presets H-DAB, H&E, H-E-DAB (the paper's vectors) and Custom (9 values, stain 3 all 0 = residual = cross product of 1 and 2); keeps one stain as gray ("Keep": Stain 1 Hematoxylin / Stain 2 DAB or Eosin / Stain 3 DAB in H-E-DAB or residual); Background (white) 0-255, advanced. Output 0-1 = OD 0-2.55 (`MAX_OPTICAL_DENSITY`): on the 8-bit scale value / 100 = OD, so QuPath-style DAB thresholds (OD 0.2) are typed as 20. Pixels darker than 1/255 of white count as 1/255 (OD 2.41). Not yet checked in the real app on a slide.
@@ -908,6 +943,14 @@ Three separate measurements, not one:
 - [ ] Zernike moments: rotation-invariant shape descriptors up to order n - extend `MeasureObjectShape`. ~1-2 days.
 - [ ] Radial distribution: intensity in concentric rings from object centre to edge (e.g. near nucleus vs. membrane) - new `MeasureObjectIntensityDistribution`, rings per parent via Relate. ~2-3 days.
 - [ ] Granularity: texture size spectrum (signal lost by repeated morphological openings of growing size) - new `MeasureImageGranularity` (+ per object). ~2 days, CPU-heavy.
+
+### AI models: open after the move to burn (2026-11-26)
+- [ ] Decide which models we convert and ship, and where they are hosted (GitHub or Hugging Face). Candidates with licences and training-data flags: `docs/nn_model_candidates.md`. Open question there: models trained on non-commercial data (Cellpose-SAM, StarDist H&E, U-Net phase contrast).
+- [ ] U-Nets with BatchNorm or GroupNorm can't be loaded (only InstanceNorm or no norm); refused with a message.
+- [ ] Map the model file into memory (mmap) instead of reading it - Cellpose-SAM is 1.2 GB.
+- [ ] CPU speed of burn-flex: its convolution reorders input and weights on one thread before the parallel part (57 % of the time is useful work at 2048², U-Net). Upstream fix or own convolution; then bilinear resize and InstanceNorm.
+- [ ] Final measurement (P8) not done as one run: every model on small images and a whole slide (wall, CPU, peak RAM), startup and idle RAM, package sizes, build time. Single models are in BENCHMARK.md.
+- Known difference: StarDist on a side that isn't a multiple of the grid gives `floor(side / grid)` cells, the original keeps a last partial one (101 px: 50 vs 51).
 
 ### Deep-learning training (fine-tuning)
 burn can train (`evanalyzer_nn` already trains the MLP classifier with `optim`); the networks only do inference so far.

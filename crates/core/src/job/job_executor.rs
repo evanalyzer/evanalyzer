@@ -123,7 +123,7 @@ pub enum ProgressEvent {
         /// when the pipeline starts from something other than a plain
         /// channel address (e.g. scratchpad or a memory slot).
         channel_idx: Option<i32>,
-        /// What the step's script handed to `show()` (R40), this tile's
+        /// What the step's script handed to `show()`, this tile's
         /// part of each; empty for every other step.
         shown: Vec<crate::pipeline::pipeline_context::ShownImage>,
     },
@@ -221,7 +221,7 @@ pub struct JobExecutor {
     /// viewport position.  `None` means process all tiles (normal full run).
     pub preview_tile_settings: Option<PreviewTileSettings>,
 
-    /// A preview's breakpoints (docs/breakpoints_plan.md) - the commands
+    /// A preview's breakpoints - the commands
     /// know theirs (`Pipeline::debug`); empty in an analysis.
     pub breakpoints: Vec<Breakpoint>,
     /// How many tiles send their breakpoint image: the visible ones nearest
@@ -5195,7 +5195,7 @@ mod full_run_integration_tests {
     }
 }
 
-/// The plan's strongest correctness check for `docs/tile_merge_plan.md`:
+/// The strongest correctness check of tile merging:
 /// a synthetic object deliberately split across a tile boundary must produce,
 /// after buffering + merging, the exact same area/bbox/intensity as running
 /// the identical pipeline on the same object *without* tiling at all.

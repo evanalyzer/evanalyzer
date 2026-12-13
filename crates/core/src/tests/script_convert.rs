@@ -1,6 +1,6 @@
 //! # Steps ↔ script: tests
 //!
-//! Steps written as Python and read back (R20): every setting, sections,
+//! Steps written as Python and read back: every setting, sections,
 //! notes, steps that are off, Script steps copied in, and what is refused.
 //!
 //! **Author:** Joachim Danmayr

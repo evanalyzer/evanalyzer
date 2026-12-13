@@ -1,8 +1,8 @@
 //! # script_module
 //!
-//! The `evanalyzer` module a Script step's Python imports (R17):
+//! The `evanalyzer` module a Script step's Python imports:
 //!
-//! - one function per command (R17a, see `script_bridge`):
+//! - one function per command (see `script_bridge`):
 //!   `eva.gaussian_blur(img=None, *, kernel_size=3, ...)` adds the command
 //!   to the pipeline, on `img` (default: the current image), which makes its
 //!   result the current image, and returns that
@@ -12,7 +12,7 @@
 //! - `image()`, `set_image(img)`, `show(img, label)`
 //! - images: `+ - * /` with another image (Image Math)
 //!
-//! The script runs before any image is opened (R55): its calls are recorded
+//! The script runs before any image is opened: its calls are recorded
 //! ([`Recorder`]), nothing is computed. So an image is a reference without
 //! pixels, and everything that would need them is refused with the reason -
 //! never silently true or false.

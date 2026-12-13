@@ -1,9 +1,9 @@
 //! # assist
 //!
 //! The code editor's help while typing, all from reading the text - nothing
-//! runs: completion (R28), the signature of the call the cursor is in
-//! (R29), the documentation of the name at the cursor (F1, R30) and quick
-//! fixes for the check's problems (Ctrl+., R31). Built on the forgiving
+//! runs: completion, the signature of the call the cursor is in,
+//! the documentation of the name at the cursor (F1) and quick
+//! fixes for the check's problems (Ctrl+.). Built on the forgiving
 //! lexer, so half-typed code gets help too.
 //!
 //! **Author:** Joachim Danmayr

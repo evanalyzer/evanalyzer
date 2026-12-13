@@ -7,7 +7,7 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 //!
-//! P0 of the burn migration: the U-Net (torch-em `UNet2d`, InstanceNorm,
+//! The U-Net (torch-em `UNet2d`, InstanceNorm,
 //! depth 4, gain 2 - romantic-shark's layout) in burn with random weights,
 //! one inference on a `side`² image - the same image and measurement as
 //! the removed libtorch engine's `bench_ai_ram` (`unet-file=` romantic-shark's

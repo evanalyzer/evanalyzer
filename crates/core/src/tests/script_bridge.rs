@@ -293,7 +293,7 @@ fn every_default_value_passes_the_checks() {
 }
 
 /// Every command function and every keyword argument is a valid Python
-/// name, not a keyword, and unique within its command (R17a, R18); a
+/// name, not a keyword, and unique within its command; a
 /// command key that is a Python built-in would need a rename.
 #[test]
 fn command_functions_and_settings_are_valid_python_names() {

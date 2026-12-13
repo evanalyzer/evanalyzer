@@ -219,8 +219,7 @@ CPU.
 Models are safetensors files (`.safetensors`) with EVAnalyzer's
 architecture and settings in `__metadata__`, converted once by hand with the dev tools in `docs/`
 (`convert_cellpose_sam.py`, `convert_stardist.py`,
-`export_unet_weights.py` + the `convert_unet` example) - see
-[docs/nn_burn_migration_plan.md](docs/nn_burn_migration_plan.md).
+`export_unet_weights.py` + the `convert_unet` example).
 
 **Shipping.** The release pipeline (`.github/workflows/release.yml`)
 builds and packages every platform; a tag (`v0.2.0` or `0.2.0`) publishes

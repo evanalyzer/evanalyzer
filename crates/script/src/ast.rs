@@ -34,7 +34,7 @@ pub struct Name {
     pub res: Res,
     /// The value's last use (`img = eva.blur(img)`): the evaluator moves it
     /// out of its slot instead of copying it, so an image held by nobody
-    /// else can be changed in place (R19). Set by the resolver.
+    /// else can be changed in place. Set by the resolver.
     pub take: bool,
 }
 

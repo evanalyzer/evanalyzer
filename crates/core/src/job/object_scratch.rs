@@ -8,8 +8,7 @@
 //! per-tile in-memory cache. This is what lets the later whole-image phase
 //! (tile-merge, then any `ExecutionScope::WholeImage` command) see every
 //! tile's objects without requiring the whole image's object population to
-//! stay resident in RAM for the entire tile loop - see the discussion in
-//! `docs/tile_merge_plan.md`.
+//! stay resident in RAM for the entire tile loop.
 //!
 //! The on-disk format has no stability requirements: files are written and
 //! read back within the same run and deleted once that image's whole-image

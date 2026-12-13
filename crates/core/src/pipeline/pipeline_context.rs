@@ -55,12 +55,12 @@ pub struct PipelineContext {
     /// (`ImageAlgorithm::kept_image`) - set by the pipeline before each
     /// command; `None` for every other command.
     pub kept_image: Option<KeptImage>,
-    /// The images a script's `show()` calls handed over (R40) - `Some` only
+    /// The images a script's `show()` calls handed over - `Some` only
     /// in a preview of a pipeline with a Show.
     pub shown: Option<Vec<ShownImage>>,
 }
 
-/// An image a script's `show(img, "label")` handed to the preview (R40).
+/// An image a script's `show(img, "label")` handed to the preview.
 #[derive(Clone)]
 pub struct ShownImage {
     /// The line of the `show()` call.

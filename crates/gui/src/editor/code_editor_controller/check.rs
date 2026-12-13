@@ -1,6 +1,6 @@
 //! # check
 //!
-//! The code editor's live check (R10): every problem the use's check finds,
+//! The code editor's live check: every problem the use's check finds,
 //! placed for drawing - a bar at the line's left edge, a line under the
 //! token, its message after the line, a mark on the scrollbar - and the
 //! status line naming the first one. A pipeline script is recorded for it,

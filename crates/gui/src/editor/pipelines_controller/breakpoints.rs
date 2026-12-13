@@ -1,6 +1,6 @@
 //! # breakpoints
 //!
-//! The preview's breakpoints (docs/breakpoints_plan.md): one store for
+//! The preview's breakpoints: one store for
 //! pipeline steps, steps inside modules and lines of Script steps, kept in
 //! RAM per project while the app runs (never in the project file). A click
 //! on an empty number sets a Stop, Alt+click a Show, a right-click opens
@@ -526,7 +526,7 @@ impl PipelinesController {
 
     /// The breakpoints a preview runs with: the user's; while the code
     /// editor is open and the user has no Show, a Show at the edited step
-    /// (R40: its result and its `show()` images to compare).
+    /// (its result and its `show()` images to compare).
     pub(super) fn preview_breakpoints(&self) -> Vec<Breakpoint> {
         let mut list = self.breakpoints();
         if !list.iter().any(|b| b.kind == BreakKind::Show)

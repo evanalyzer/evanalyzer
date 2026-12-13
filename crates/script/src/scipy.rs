@@ -1,6 +1,6 @@
 //! # scipy
 //!
-//! The `scipy.stats` subset of internal scripts (R24): `ttest_ind`,
+//! The `scipy.stats` subset of internal scripts: `ttest_ind`,
 //! `ttest_rel`, `mannwhitneyu`, `wilcoxon`, `f_oneway`, `kruskal`,
 //! `pearsonr`, `spearmanr` and `linregress`, behaving like SciPy 1.18 on
 //! one-dimensional samples (lists, tuples, pandas Series). Each returns a

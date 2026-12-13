@@ -23,7 +23,7 @@ use crate::settings::parameter_def::{ParamType, ParameterDef};
 use crate::settings::pipeline_command::PipelineCommand;
 
 /// Command keys that are a Python keyword or built-in, with the function
-/// name they get instead (R17a) - none so far; a test checks every key.
+/// name they get instead - none so far; a test checks every key.
 const RENAMED_KEYS: &[(&str, &str)] = &[];
 
 /// The Python function of command `key`.
@@ -52,7 +52,7 @@ pub const PYTHON_KEYWORDS: [&str; 35] = [
 ];
 
 /// The keyword argument of setting `path`: dots become `_`, `class` is
-/// `object_class` (R18), another Python keyword gets a `_` appended.
+/// `object_class`, another Python keyword gets a `_` appended.
 pub fn keyword_name(path: &str) -> String {
     let name = path.replace('.', "_");
     match name.as_str() {

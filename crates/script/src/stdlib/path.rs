@@ -5,7 +5,7 @@
 //! `pathlib.Path` (`/`, `name`, `stem`, `suffix`, `parent`, `exists`,
 //! `read_text`, `write_text`, `glob`, `iterdir`, `mkdir`, ...). Paths
 //! use `/` like on Linux (`PosixPath`); every file access goes through
-//! the host, which decides what the script may see (R4).
+//! the host, which decides what the script may see.
 //!
 //! **Author:** Joachim Danmayr
 //! **Date:** 2026-12-11

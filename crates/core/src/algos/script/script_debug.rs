@@ -1,13 +1,13 @@
 //! # script_debug
 //!
-//! A preview's debugger (docs/breakpoints_plan.md): the run pauses after a
+//! A preview's debugger: the run pauses after a
 //! pipeline step or a line of a Script step, the front end gets what
 //! is there (the place, the image, a line's variables) and answers how to
 //! go on - continue, step over, step into, step out or stop. The paused
 //! tile's thread waits for the answer; cancelling the preview ends the
 //! wait. Steps and lines are one run order: a step is one level deeper per
 //! module around it, a line one deeper than its step and one more per call.
-//! Run to cursor (R47) is a one-off Stop: the run steps on by itself until
+//! Run to cursor is a one-off Stop: the run steps on by itself until
 //! it gets there (or to a Stop on the way).
 //!
 //! **Author:** Joachim Danmayr
@@ -115,7 +115,7 @@ impl Request {
 pub struct DebugSession {
     /// Changed while paused by [`DebugSession::set_stops`].
     stops: Mutex<Vec<BreakPlace>>,
-    /// Run to cursor (R47): the place to pause at next.
+    /// Run to cursor: the place to pause at next.
     run_to: Mutex<Option<BreakPlace>>,
     request: Mutex<Request>,
     answer: Mutex<Option<DebugStep>>,
@@ -206,7 +206,7 @@ impl DebugSession {
         *self.stops.lock().expect("Poisoned") = stops;
     }
 
-    /// Run to cursor (R47): the next pause is at `place` (or at a Stop on
+    /// Run to cursor: the next pause is at `place` (or at a Stop on
     /// the way). From a pause, answer [`DebugStep::StepInto`]: the run
     /// steps on by itself until then.
     pub fn run_to(&self, place: BreakPlace) {

@@ -405,7 +405,7 @@ fn compiled_scripts_are_reused() {
 }
 
 /// `print` writes a log entry, never to stdout; a script runs as
-/// `__script__`, so an exported file's run block is skipped (R45).
+/// `__script__`, so an exported file's run block is skipped.
 #[test]
 fn print_goes_to_the_log_and_the_run_block_is_skipped() {
     run("print('to the log')\nif __name__ == '__main__':\n    raise ValueError('ran the run block')\n").unwrap();

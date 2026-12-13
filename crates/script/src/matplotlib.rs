@@ -1,6 +1,6 @@
 //! # matplotlib
 //!
-//! The matplotlib subset (R23) for export scripts: `matplotlib.pyplot`'s
+//! The matplotlib subset for export scripts: `matplotlib.pyplot`'s
 //! state calls and the `Figure` / `Axes` objects - `plot` (format
 //! strings), `scatter`, `bar` / `barh`, `hist`, `boxplot`, `errorbar`,
 //! `fill_between`, `axhline` / `axvline`, `text`, `legend`, titles,

@@ -1,7 +1,7 @@
 //! # script
 //!
 //! `evanalyzer cli script check <file.py> [--pipeline]`: the static check
-//! of a script (R3) - every problem with its line and column, nothing run.
+//! of a script - every problem with its line and column, nothing run.
 //! An export script by default, a Script step's with `--pipeline`.
 //!
 //! **Author:** Joachim Danmayr

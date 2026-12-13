@@ -5,7 +5,7 @@
 //! missing or has a fraction, bool, else object), pandas' missing-value
 //! texts, `a.1` for a repeated header name; written with the index,
 //! minimal quoting, floats as Python's repr and missing values empty.
-//! Files go through the host (R4), so the sandbox decides.
+//! Files go through the host, so the sandbox decides.
 //!
 //! **Author:** Joachim Danmayr
 //! **Date:** 2026-12-11

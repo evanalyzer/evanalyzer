@@ -1,6 +1,6 @@
 //! # script_convert
 //!
-//! Steps ↔ script (R20): pipeline steps written as the Python of a Script
+//! Steps ↔ script: pipeline steps written as the Python of a Script
 //! step, and a Script step turned into the steps it runs.
 //!
 //! Steps → Python always works. Every setting is written out (not only the

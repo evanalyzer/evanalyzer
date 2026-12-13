@@ -1,6 +1,6 @@
 //! # editing
 //!
-//! The code editor's editing keys for Python (R8): Tab / Shift+Tab on a line
+//! The code editor's editing keys for Python: Tab / Shift+Tab on a line
 //! or a selected block, Backspace at an indent, Enter keeping and extending
 //! the indentation, closing brackets, Ctrl+/ comments and tabs that came in
 //! by pasting. Each takes the text with its selection (`anchor`..`cursor`,
@@ -363,7 +363,7 @@ fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-/// An opening bracket or quote typed (R32): a selection is wrapped in the
+/// An opening bracket or quote typed: a selection is wrapped in the
 /// pair; at a free place the pair goes in with the cursor between. A quote
 /// at the closing quote of its string steps over it, a third quote after
 /// `""` makes `"""|"""`. `None` (typed as it is) in comments, inside

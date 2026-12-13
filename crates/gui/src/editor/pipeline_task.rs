@@ -18,7 +18,7 @@ pub struct PipelineTask {
     pub preview: bool,
     /// A preview of the whole image, not just the part in view.
     pub whole_image: bool,
-    /// The breakpoints of a preview (docs/breakpoints_plan.md).
+    /// The breakpoints of a preview.
     pub breakpoints: Vec<Breakpoint>,
     /// Optional user-chosen name for a full (non-preview) run, forwarded to
     /// `generate_analyze_job_from_project_settings`. Ignored for preview runs.

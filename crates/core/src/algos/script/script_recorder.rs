@@ -1,8 +1,7 @@
 //! # script_recorder
 //!
-//! What a script calls, written down as the pipeline it builds (R55,
-//! docs/python_scripting_plan.md): the script runs once, before any image is
-//! opened, and each command it calls is recorded instead of run.
+//! What a script calls, written down as the pipeline it builds: the script
+//! runs once, before any image is opened, and each command it calls is recorded instead of run.
 //!
 //! An image is a reference ([`ImageRef`]: "the image after that call"), never
 //! pixels. A pipeline works on its current image, so a call on another one

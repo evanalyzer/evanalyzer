@@ -8,8 +8,9 @@
 
 import { Ink, InkIcons, InkCheckList, InkButton, InkButtonKind, InkIconButton, InkCheckbox, InkSwitch, InkSegmented, InkSelect, InkTextField, InkListRow, InkLabel, InkCaption, InkHint, InkBanner, InkTone, InkMenuFrame, InkMenuItem, InkMenuCaption, InkMenuSeparator, InkProgressBar } from "../ink/ink.slint";
 import { ExportsState, ExportRow, ExportEntryRow, RunPart } from "../api/exports.slint";
-import { CodeEditorState } from "../api/code_editor.slint";
+import { CodeEditorUse } from "../api/code_editor.slint";
 import { ExportEditorState } from "../api/export_editor.slint";
+import { ScriptCard } from "../editor/script_card.slint";
 import { PipelineRunningState } from "../api/pipeline_running.slint";
 import { ColumnPicker, ValuesClassesPart, RelatedPart } from "../results/results_panel.slint";
 import { ViewPanel } from "../results/results_view_bar.slint";
@@ -824,42 +825,11 @@ component EntrySettings inherits VerticalLayout {
         // Internal: the code lives in the project.
         if ExportsState.runner == 0: Setting {
             label: "Script (kept in the project)";
-            VerticalLayout {
-                spacing: 8px;
-                Rectangle {
-                    border-radius: Ink.radius-md;
-                    border-width: 1px;
-                    border-color: Ink.border;
-                    background: Ink.ground;
-                    clip: true;
-                    height: min(preview.preferred-height + 16px, 220px);
-                    preview := Text {
-                        x: 10px;
-                        y: 8px;
-                        width: parent.width - 20px;
-                        text: ExportsState.script-code-preview;
-                        font-family: Ink.font-mono;
-                        font-size: Ink.fs-caption;
-                        color: Ink.text-dim;
-                        wrap: no-wrap;
-                        overflow: elide;
-                    }
-                    TouchArea {
-                        mouse-cursor: pointer;
-                        double-clicked => {
-                            ExportsState.edit-script();
-                        }
-                    }
-                }
-                HorizontalLayout {
-                    alignment: start;
-                    InkButton {
-                        small: true;
-                        text: "Edit script";
-                        clicked => {
-                            ExportsState.edit-script();
-                        }
-                    }
+            ScriptCard {
+                source: ExportsState.script-code;
+                use: CodeEditorUse.export-script;
+                edit(line) => {
+                    ExportsState.edit-script(line);
                 }
             }
         }

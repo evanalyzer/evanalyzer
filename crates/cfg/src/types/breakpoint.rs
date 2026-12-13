@@ -1,6 +1,6 @@
 //! # breakpoint
 //!
-//! The breakpoints of a preview run (docs/breakpoints_plan.md) - part of
+//! The breakpoints of a preview run - part of
 //! what a front end sends to `evanalyzer_app::job::start_preview`, so they
 //! live here rather than in core (see `events.rs` for the same reasoning on
 //! the response side).

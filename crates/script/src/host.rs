@@ -6,7 +6,7 @@
 //! the debugger's pauses, and the limits of a run.
 //!
 //! A script has no ambient authority: no files, clock, network or
-//! processes unless a registered module offers them (the sandbox, R4).
+//! processes unless a registered module offers them (the sandbox).
 //!
 //! **Author:** Joachim Danmayr
 //! **Date:** 2026-12-11
@@ -698,7 +698,7 @@ pub trait Host {
     /// `warnings.warn(text)` on `line` (CPython: to stderr).
     fn warn(&mut self, _text: &str, _line: u32) {}
 
-    /// The bytes of the file at `path` - only where the use allows (R4).
+    /// The bytes of the file at `path` - only where the use allows.
     fn read_file(&mut self, path: &str) -> Result<Vec<u8>, NativeError> {
         Err(no_files(path))
     }
@@ -753,7 +753,7 @@ pub enum FileKind {
     Dir,
 }
 
-/// The error of a script without file access (a pipeline script, R4).
+/// The error of a script without file access (a pipeline script).
 pub fn no_files(path: &str) -> NativeError {
     NativeError::new(
         ExcKind::PermissionError,
@@ -761,7 +761,7 @@ pub fn no_files(path: &str) -> NativeError {
     )
 }
 
-/// Caps of a run (R5).
+/// Caps of a run.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Limits {
     /// `None`: no cap (export scripts, Q4) - cancelling still works.
@@ -815,6 +815,6 @@ pub struct RunOptions {
     /// program, never inside the app).
     pub dunder_name: Option<String>,
     /// At the end (also after an error) hand the top-level names to
-    /// [`Host::finished`] - a test run's variables (R33).
+    /// [`Host::finished`] - a test run's variables.
     pub report_globals: bool,
 }

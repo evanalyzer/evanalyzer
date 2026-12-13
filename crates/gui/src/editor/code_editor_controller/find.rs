@@ -1,6 +1,6 @@
 //! # find
 //!
-//! *Find* and *Replace* in the code editor (Ctrl+F, Ctrl+H; R13, R32):
+//! *Find* and *Replace* in the code editor (Ctrl+F, Ctrl+H):
 //! every match of the search text or pattern, drawn as boxes; the next /
 //! previous one from the cursor (wrapping around), which the editor
 //! selects; replacing the selected match or all of them. Patterns are

@@ -5,7 +5,7 @@
 
 EVAnalyzer runs StarDist 2D in its own implementation (crates/nn,
 `model::stardist`) and reads only its own model files: safetensors with the
-architecture in `__metadata__` (docs/nn_burn_migration_plan.md, D2). This
+architecture in `__metadata__`. This
 script converts a StarDist model folder (`config.json` + `weights_best.h5`,
 e.g. the official `2D_versatile_fluo` from github.com/stardist/stardist-models)
 once, by hand, through the `stardist` package (BSD-3):

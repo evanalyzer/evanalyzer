@@ -92,7 +92,7 @@ fn configured(command: PipelineCommand, spotnet: &std::path::Path) -> PipelineCo
 }
 
 /// The AI steps run on the real models, converted to EVAnalyzer's files
-/// (git-ignored, see `docs/nn_burn_migration_plan.md`): what the analysis
+/// (git-ignored; made with the converters in `docs/`): what the analysis
 /// keeps of an inference depends on the outputs (StarDist's candidates) -
 /// random weights would detect anything. Without them, not measured.
 const UNET: &str = "tests/romantic-shark/romantic-shark.safetensors";

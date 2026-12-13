@@ -1,6 +1,6 @@
 //! # commands
 //!
-//! The code editor's function reference for a pipeline script (R11), generated
+//! The code editor's function reference for a pipeline script, generated
 //! from what the `evanalyzer` module registers plus Python's built-ins: the
 //! documentation F1 shows.
 //!

@@ -188,9 +188,8 @@ export global ExportsState {
     in property <string> script-file;
     // 0 internal (code in the project), 1 Python file, 2 R file.
     in property <int> runner;
-    // An internal script's code and its first lines.
+    // An internal script's code.
     in property <string> script-code;
-    in property <string> script-code-preview;
     in property <string> script-output;
     in property <[string]> script-files: [];
 
@@ -253,13 +252,14 @@ export global ExportsState {
     // "grid", "aggregation", "style", "brightness", "max-side",
     // "script-file", "runner", "script-code", "script-output", "name".
     callback set-entry-field(string, string);
-    // Opens the selected internal script in the code editor; its Apply
+    // Opens the selected internal script in the code editor at a 1-based
+    // line (0: the start); its Apply
     // comes back with this token (see ExportsView).
     in-out property <int> script-token: -1;
-    public function edit-script() {
+    public function edit-script(line: int) {
         CodeEditorState.token-counter += 1;
         self.script-token = CodeEditorState.token-counter;
-        ExportEditorState.open("Export script", self.script-code, self.script-token);
+        ExportEditorState.open-at("Export script", self.script-code, self.script-token, line);
     }
     // The column picker: (what, key, on) - "filter", "picked", "section",
     // "section-select", "intensity-channel", "intensity-value", "preset",

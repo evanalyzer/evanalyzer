@@ -1,8 +1,8 @@
 //! # card
 //!
-//! What a Script step's card shows of its script: the comment it starts
-//! with as a sentence, its first lines as the editor draws them, and the
-//! check's result (the same check as the editor's).
+//! What the card of a script (a Script step's, an export's) shows of it: the
+//! first paragraph of the comment it starts with, its first lines after that
+//! comment as the editor draws them, and the check's result.
 //!
 //! **Author:** Joachim Danmayr
 //! **Date:** 2026-12-13
@@ -20,7 +20,8 @@ const MAX_LINES: usize = 12;
 
 #[derive(Debug, PartialEq)]
 struct Parts<'a> {
-    /// The text of the comment the script starts with, on one line.
+    /// The first paragraph of the comment the script starts with, on one
+    /// line.
     description: String,
     /// The lines shown, and the 0-based line the first one is.
     shown: Vec<&'a str>,
@@ -40,7 +41,8 @@ fn parts(source: &str) -> Parts<'_> {
     let description = lines[..comments]
         .iter()
         .map(|l| l[1..].trim())
-        .filter(|l| !l.is_empty())
+        .skip_while(|l| l.is_empty())
+        .take_while(|l| !l.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
     let first = lines[comments..]
@@ -55,11 +57,11 @@ fn parts(source: &str) -> Parts<'_> {
     }
 }
 
-pub(super) fn card(source: &str) -> CodeCard {
+pub(super) fn card(source: &str, use_: CodeEditorUse) -> CodeCard {
     let parts = parts(source);
     let code = parts.shown.join("\n");
     let last = parts.first + parts.shown.len();
-    let problems = check::problems(source, CodeEditorUse::PipelineScript);
+    let problems = check::problems(source, use_);
     let marks: Vec<CodeProblem> = problems
         .iter()
         .filter(|p| (parts.first..last).contains(&p.line))
@@ -98,6 +100,10 @@ mod tests {
     use super::*;
     use slint::Model;
 
+    fn card(source: &str) -> CodeCard {
+        super::card(source, CodeEditorUse::PipelineScript)
+    }
+
     #[test]
     fn the_first_comment_is_the_description_and_the_numbers_stay() {
         let c =
@@ -108,6 +114,21 @@ mod tests {
         assert_eq!((c.first_line, c.lines), (4, 2));
         assert_eq!(c.status, "5 lines");
         assert!(c.ok);
+    }
+
+    #[test]
+    fn only_the_first_paragraph_of_the_comment_is_the_description() {
+        let c = card("#\n# Plots the lanes\n# per image.\n#\n# Usage: python plot.py\nx = 1\n");
+        assert_eq!(c.description, "Plots the lanes per image.");
+        assert_eq!((c.code.as_str(), c.first_line), ("x = 1", 6));
+    }
+
+    #[test]
+    fn an_export_script_is_checked_as_one() {
+        let source = "import argparse\nimport pandas as pd\np = argparse.ArgumentParser()\n";
+        let c = super::card(source, CodeEditorUse::ExportScript);
+        assert!(c.ok, "{}", c.status);
+        assert!(!card(source).ok, "not a pipeline script");
     }
 
     #[test]

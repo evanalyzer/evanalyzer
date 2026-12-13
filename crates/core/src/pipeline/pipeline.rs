@@ -39,7 +39,7 @@ pub struct BreakpointCapture {
     /// `None` if this pipeline step runs before instance labeling (e.g.
     /// before `ConnectedComponents`/`Watershed`).
     pub instances: Option<Arc<Image<u32, 1>>>,
-    /// The images the step's script handed to `show()` (R40), in call
+    /// The images the step's script handed to `show()`, in call
     /// order; empty for every other step.
     pub shown: Vec<ShownImage>,
 }
@@ -67,7 +67,7 @@ pub struct DebugView {
 }
 
 /// What a command of a preview with breakpoints does about them
-/// (docs/breakpoints_plan.md) - see `Pipeline::debug`.
+/// - see `Pipeline::debug`.
 #[derive(Clone, Debug, Default)]
 pub struct CommandDebug {
     /// The places that end after this command, deepest first: the lines of

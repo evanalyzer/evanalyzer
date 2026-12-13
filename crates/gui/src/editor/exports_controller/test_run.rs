@@ -1,8 +1,7 @@
 //! # test_run
 //!
-//! The test run of an export's internal script in the code editor (R14,
-//! R33, R42): on the project's newest analysis, the export's entries
-//! before the script run once into a temporary folder (its `--input`),
+//! The test run of an export's internal script in the code editor: on
+//! the project's newest analysis, the export's entries before the script run once into a temporary folder (its `--input`),
 //! then the script as typed, into a temporary output. What it printed,
 //! wrote and kept at the top level shows under the code. An edit that
 //! passes the check reruns it after a pause in typing - only while a run

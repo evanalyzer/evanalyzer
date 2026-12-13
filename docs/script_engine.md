@@ -4,9 +4,8 @@ How Python scripts run in EVAnalyzer: the interpreter, and how a Script step rec
 commands of its pipeline. For developers working on
 `crates/script` and `crates/core/src/algos/script`.
 
-**Status (2026-12-13).** The interpreter and recording (R55) are built. Measured values and
-the Python bindings are planned later. Requirements and decisions are in
-[python_scripting_plan.md](python_scripting_plan.md) (R55-R57).
+**Status (2026-12-13).** The interpreter and recording are built. What is open, such as
+measured values and Python bindings, is in [TODO](../TODO) under "Python scripts".
 
 - [In short](#in-short)
 - [Parts](#parts)
@@ -15,8 +14,7 @@ the Python bindings are planned later. Requirements and decisions are in
 - [How a pipeline runs](#how-a-pipeline-runs)
 - [Recording](#recording)
 - [The editor and the debugger](#the-editor-and-the-debugger)
-- [Measured values (planned later)](#measured-values-planned-later)
-- [Python bindings (planned later)](#python-bindings-planned-later)
+- [Decisions](#decisions)
 - [Where to find what](#where-to-find-what)
 
 ## In short
@@ -167,7 +165,7 @@ There is no image yet, so a script can only decide on what it can calculate with
 | `a - b` with two images | yes, recorded as Image Math |
 | `img.mean()`, `img.width`, `img * 0.5`, `img > 10` | no, needs pixels |
 | `if img:` | no, a reference is neither true nor false |
-| `if eva.count("nuclei") > 50` | not yet, see below |
+| `if eva.count("nuclei") > 50` | not yet: the value exists only after the last tile, see [TODO](../TODO) |
 | `random`, `time` | no, every recording would give a different list |
 
 As with steps, a script that keeps the mask of a threshold and loads it later gets it back
@@ -197,33 +195,23 @@ stages can allow more without changing what existing scripts do.
 - **Convert to steps** writes the recorded commands as steps. Plain scripts keep their
   comments as notes; loops and params are replaced by what they gave.
 
-## Measured values (planned later)
+## Decisions
 
-A measured value, such as the number of nuclei, exists per image and on a whole slide only
-after its last tile. By then the pixels are gone.
-
-| Stage | What it allows | Cost |
-|---|---|---|
-| 2 (R56) | `if` on a measured value, and settings calculated from one, for **whole-image commands**. The recorder notes both branches or the formula; the engine decides per image. | no extra pass over the tiles |
-| 3 (R57) | The same for **tile commands**, and loops over measured values. | whole slide: another pass over the tiles per value; small image: the image is held longer |
-
-```python
-# Stage 2
-size = 100 if eva.count("nuclei") > 50 else 200
-eva.classify_objects(min_size=size)
-```
-
-Scripts without measured values pay nothing for either stage.
-
-## Python bindings (planned later)
-
-A pip package could offer the same `eva` functions in real Python. The recorder isn't part
-of the interpreter, so both can use it:
-
-![The same recorder behind our interpreter and behind CPython](images/script_engine/python_bindings.svg)
-
-The same script then gives the same list, with one exception: real Python has `random`,
-the clock and files, which can make the list differ from run to run.
+- **Same result as CPython, or refused.** What runs internally gives the same result in
+  CPython (float rounding aside); anything else is refused before the run. A new function
+  comes with a conformance test and a real script that needs it.
+- **Clean room.** The interpreter is written from the Python language reference and the
+  behaviour of CPython; the pandas, matplotlib and SciPy subsets from their documentation.
+  No GPL code is read, and nothing GPL is shipped: users bring their own R.
+- **Scripts orchestrate commands.** There is no access to pixels or objects. What a script
+  needs beyond the commands becomes a new Rust command.
+- **A script is a second way to write a pipeline.** Every command works in a script exactly
+  as it does as a step.
+- **The project file is self-contained.** Internal scripts are stored in it. Only the export
+  runners for installed Python and R use files.
+- **Internal scripts never ask for trust**, as they are sandboxed. Python and R files do.
+- **Plots look like matplotlib** (colours, margins, ticks, DejaVu Sans), not like the app's
+  charts.
 
 ## Where to find what
 

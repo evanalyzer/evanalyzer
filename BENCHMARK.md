@@ -3192,7 +3192,7 @@ in 31 dimensions is slow to build and to search alike).
 `bench_pipeline --script FILE` puts a Script step with that source in place
 of the blur (then threshold, connected components, extract objects as
 always). Old = ab5a05c8 (Rhai), new = the internal Python subset
-(`crates/script`, P2 of `docs/python_scripting_plan.md`). Release
+(`crates/script`). Release
 (`cargo build-linux`), 1 thread, old and new alternated with 3 s pauses,
 5 rounds (small) / 3 rounds (large) each; same objects and rows hash in
 every run.
@@ -3215,7 +3215,7 @@ Peak RSS is within the run-to-run spread of the small images (±15 MB).
 
 ## Breakpoints for steps and script lines (plan C, 2026-12-12)
 
-What the one breakpoint mechanism (docs/breakpoints_plan.md, b2ee947e) costs.
+What the one breakpoint mechanism (b2ee947e) costs.
 Release builds (`cargo build-linux`), 22 cores. Old = 2997b1ec (before plan C,
 `/workspaces/target-baseline`).
 
@@ -3288,7 +3288,7 @@ Preview while debugging (median per round, 2 rounds):
 Pausing after steps now costs about as much as running without breakpoints
 (was +35 % / +21 % time and +30-40 / +200-240 MB); the Show is free too.
 
-## Script step records its commands (R55, 2026-12-13)
+## Script step records its commands (2026-12-13)
 
 Old = c6405452 (the script's Python runs in every tile), new = it runs once when
 the job is built and its commands run like steps. `bench_pipeline`, release

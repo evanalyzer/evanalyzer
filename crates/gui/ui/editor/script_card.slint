@@ -1,0 +1,210 @@
+// Copyright 2026 Joachim Danmayr.
+// Licensed under the PolyForm Noncommercial License 1.0.0.
+
+// script_card.slint
+// A script kept in the project, on a Script step's card and in an export's
+// script entry.
+
+import { Ink, InkSwatchName, InkTipZone } from "../ink/ink.slint";
+import { ClassificationState } from "../api/classification.slint";
+import { CodeCard, CodeEditorState, CodeEditorUse, CodeFont } from "../api/code_editor.slint";
+import { ModuleClassesState } from "../api/pipelines.slint";
+import { CodeColors, HighlightLayer } from "code_editor_panel.slint";
+
+// The first paragraph of the comment the script starts with, its first
+// lines drawn like in the editor, and one line with the check's result and
+// the classes the script uses. A click opens the editor at the line.
+export component ScriptCard inherits VerticalLayout {
+    in property <string> source;
+    // Which rules it is checked with.
+    in property <CodeEditorUse> use: CodeEditorUse.pipeline-script;
+    // The classes it uses ("3", "L1").
+    in property <[string]> classes;
+    // Open the editor with the cursor on a line (1-based; 0: the start).
+    callback edit(int);
+
+    property <CodeCard> card: CodeEditorState.card(root.source, root.use);
+    property <length> gutter: 26px;
+    property <length> pad: 6px;
+    property <bool> code-hovered;
+
+    spacing: 6px;
+
+    if root.card.description != "": Text {
+        text: root.card.description;
+        font-size: Ink.fs-secondary;
+        color: Ink.text;
+        wrap: word-wrap;
+    }
+
+    Rectangle {
+        border-radius: Ink.radius-md;
+        border-width: 1px;
+        border-color: root.code-hovered || edit-ta.has-hover ? Ink.focus.with-alpha(0.6) : Ink.border;
+        background: Ink.ground;
+        clip: true;
+
+        VerticalLayout {
+            if root.card.lines > 0: Rectangle {
+                height: numbers.preferred-height + 2 * root.pad;
+                property <length> lh: numbers.preferred-height / root.card.lines;
+                property <length> cw: cell.preferred-width / 10;
+                property <int> hover-line: code-ta.has-hover ? clamp(Math.floor((code-ta.mouse-y - root.pad) / self.lh), 0, root.card.lines - 1) : -1;
+
+                cell := Text {
+                    visible: false;
+                    text: "0000000000";
+                    font-family: CodeFont.family;
+                    font-size: Ink.fs-caption;
+                }
+
+                if self.hover-line >= 0: Rectangle {
+                    y: root.pad + parent.hover-line * parent.lh;
+                    height: parent.lh;
+                    background: Ink.hover;
+                }
+
+                numbers := HighlightLayer {
+                    x: 0px;
+                    y: root.pad;
+                    width: root.gutter - 6px;
+                    horizontal-alignment: right;
+                    font-size: Ink.fs-caption;
+                    text: root.card.highlight.line-numbers;
+                    color: Ink.text-mute;
+                }
+
+                // A problem's line: a bar at the left, as in the editor.
+                for p in root.card.problems: Rectangle {
+                    x: 1px;
+                    y: root.pad + p.line * parent.lh;
+                    width: 2px;
+                    height: parent.lh;
+                    background: p.unsupported ? Ink.warn : Ink.err;
+                }
+
+                Rectangle {
+                    x: root.gutter;
+                    y: root.pad;
+                    width: parent.width - root.gutter - root.pad;
+                    height: numbers.preferred-height;
+                    clip: true;
+
+                    for layer in [
+                        { text: root.card.code, color: Ink.text },
+                        { text: root.card.highlight.comments, color: CodeColors.comment },
+                        { text: root.card.highlight.strings, color: CodeColors.string },
+                        { text: root.card.highlight.numbers, color: CodeColors.number },
+                        { text: root.card.highlight.keywords, color: CodeColors.keyword },
+                        { text: root.card.highlight.functions, color: CodeColors.function },
+                    ]: HighlightLayer {
+                        x: 0px;
+                        y: 0px;
+                        font-size: Ink.fs-caption;
+                        text: layer.text;
+                        color: layer.color;
+                    }
+
+                    for p in root.card.problems: Rectangle {
+                        x: p.col * cell.preferred-width / 10;
+                        y: (p.line + 1) * numbers.preferred-height / root.card.lines - 2px;
+                        width: p.len * cell.preferred-width / 10;
+                        height: 2px;
+                        background: p.unsupported ? Ink.warn : Ink.err;
+                    }
+                }
+
+                code-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    changed has-hover => {
+                        root.code-hovered = self.has-hover;
+                    }
+                    clicked => {
+                        root.edit(root.card.first-line + parent.hover-line);
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 26px;
+                background: edit-ta.has-hover ? Ink.hover : Ink.raised;
+                accessible-role: button;
+                accessible-label: "Edit script";
+                accessible-description: root.card.status;
+                accessible-action-default => {
+                    root.edit(root.card.problem-line);
+                }
+
+                // A problem: the editor opens at it.
+                edit-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.edit(root.card.problem-line);
+                    }
+                }
+
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 6px;
+                    Text {
+                        text: root.card.ok ? "✓" : "⚠";
+                        font-size: Ink.fs-caption;
+                        color: root.card.ok ? Ink.ok : Ink.err;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
+                        horizontal-stretch: root.card.ok ? 0 : 1;
+                        min-width: 0px;
+                        text: root.card.status;
+                        font-size: Ink.fs-caption;
+                        color: root.card.ok ? Ink.text-dim : Ink.err;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    if root.card.ok: Rectangle {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        clip: true;
+                        HorizontalLayout {
+                            x: 0px;
+                            width: self.preferred-width;
+                            for class in root.classes: HorizontalLayout {
+                                for cls in ClassificationState.classes_list: HorizontalLayout {
+                                    if class == "\{cls.id}": InkSwatchName {
+                                        color: cls.color;
+                                        name: cls.name;
+                                        font-size: Ink.fs-caption;
+                                    }
+                                }
+                                for cls in ModuleClassesState.classes: HorizontalLayout {
+                                    if class == "L\{cls.id}": InkSwatchName {
+                                        color: cls.color;
+                                        name: cls.name;
+                                        font-size: Ink.fs-caption;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: "Edit";
+                        font-size: Ink.fs-caption;
+                        color: Ink.focus;
+                        vertical-alignment: center;
+                    }
+                }
+
+                InkTipZone {
+                    width: 100%;
+                    height: 100%;
+                    wanted: edit-ta.has-hover && !edit-ta.pressed && !root.card.ok;
+                    text: root.card.status;
+                }
+            }
+        }
+    }
+}

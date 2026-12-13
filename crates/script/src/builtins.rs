@@ -4,7 +4,7 @@
 //! constructors and usable with `isinstance`), the exception classes and
 //! the built-in functions, with CPython's behaviour and messages.
 //!
-//! Absent on purpose (the sandbox, R4): `open`, `input`, `eval`, `exec`,
+//! Absent on purpose (the sandbox): `open`, `input`, `eval`, `exec`,
 //! `compile`, `__import__`, `globals`, `locals`, `vars`, `getattr`,
 //! `setattr`, `id`.
 //!

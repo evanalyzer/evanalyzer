@@ -1,7 +1,7 @@
 //! # script_bridge
 //!
 //! Lets a script use the regular pipeline commands, one Python function per
-//! command (R17a), named by its key:
+//! command, named by its key:
 //!
 //! ```python
 //! import evanalyzer as eva

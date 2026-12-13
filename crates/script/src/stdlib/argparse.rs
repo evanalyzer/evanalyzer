@@ -1,6 +1,6 @@
 //! # argparse
 //!
-//! `argparse.ArgumentParser` for the runner's call contract (R21):
+//! `argparse.ArgumentParser` for the runner's call contract:
 //! `add_argument` with `--name` options and positionals, `type`
 //! (`int`/`float`/`str`), `default`, `required`, `help`, `choices` and
 //! `action="store_true"`/`"store_false"`; `parse_args()` reads

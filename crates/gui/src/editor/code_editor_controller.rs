@@ -1,6 +1,6 @@
 //! # code_editor_controller
 //!
-//! Backs the code editor (`editor/code_editor_panel.slint`, R7): one editor
+//! Backs the code editor (`editor/code_editor_panel.slint`): one editor
 //! for every kind of script, configured by its use (`CodeEditorUse`) - today
 //! the Script step's Python. Syntax colors, the live check, indent guides,
 //! find, format, the editing keys, undo and the command table all come from
@@ -66,7 +66,7 @@ impl CodeEditorController {
         };
         let state = ui.global::<CodeEditorState>();
         state.on_highlight(|text| highlight::highlight(&text).into());
-        state.on_card(|text| card::card(&text));
+        state.on_card(|text, use_| card::card(&text, use_));
         let app_state = self.app_state.clone();
         state.on_check(move |text, use_| {
             check::to_slint(&check::checked(&text, use_, app_state.as_deref()))
@@ -307,7 +307,7 @@ impl CodeEditorController {
 }
 
 /// The script's code without its comments, blank lines and spacing: two
-/// texts with the same signature run the same (R38 - an edit that only
+/// texts with the same signature run the same (an edit that only
 /// changes those starts no preview). Each line keeps its indentation.
 pub(crate) fn code_signature(src: &str) -> String {
     let mut out = String::with_capacity(src.len());

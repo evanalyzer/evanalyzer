@@ -1,11 +1,11 @@
 //! # structure
 //!
-//! What the code editor draws to show a script's blocks (R9): one indent
+//! What the code editor draws to show a script's blocks: one indent
 //! guide per level, the guide of the cursor's block highlighted, and a faint
 //! end-of-block marker (`╰ for lane in lanes`) after each block: on the
 //! blank line after it at the header's indentation, or - with no blank line
 //! there - behind the block's last line. And the bracket at the cursor with
-//! its partner (R32). Only drawn, never part of the text.
+//! its partner. Only drawn, never part of the text.
 //!
 //! **Author:** Joachim Danmayr
 //! **Date:** 2026-12-11

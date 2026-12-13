@@ -1,6 +1,6 @@
 //! # Script steps in a job: tests
 //!
-//! A Script step is the commands its script records (R55): the job of a
+//! A Script step is the commands its script records: the job of a
 //! script is the job of the same steps, for every command, with the same
 //! results; what it shows and its lines as places a preview stops at.
 //!

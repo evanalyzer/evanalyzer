@@ -179,7 +179,7 @@ pub struct PipelinesController {
     folded_sections: Mutex<std::collections::HashSet<(u32, StepId)>>,
 
     /// The Script step setting the code editor edits and its draft, which
-    /// the preview runs instead of the applied script (R37).
+    /// the preview runs instead of the applied script.
     script_draft: Mutex<Option<script_draft::ScriptDraft>>,
     /// The running preview's debugger, to answer its pause.
     debug_session: Mutex<Option<Arc<evanalyzer_app::jobs::DebugSession>>>,
@@ -398,11 +398,11 @@ impl PipelinesController {
                     }
                 });
 
-            // The answer to a pause in the debugger (R49).
+            // The answer to a pause in the debugger.
             let manager = self.clone();
             ui.global::<crate::CodeEditorState>()
                 .on_debug(move |action| manager.answer_pause(action));
-            // Run to cursor (R47).
+            // Run to cursor.
             let manager = self.clone();
             ui.global::<crate::CodeEditorState>()
                 .on_run_to(move |line| {
@@ -411,7 +411,7 @@ impl PipelinesController {
                     }
                 });
 
-            // A `show()` image picked (R40): the compare shows it.
+            // A `show()` image picked: the compare shows it.
             let manager = self.clone();
             ui.global::<crate::CodeEditorState>()
                 .on_pick_shown(move |line, label| {
@@ -2384,7 +2384,7 @@ impl PipelinesController {
                 }
             });
 
-            // The code editor's draft (R37).
+            // The code editor's draft.
             let manager = self.clone();
             ui.global::<crate::CodeEditorState>()
                 .on_draft(move |text, now| manager.script_draft_changed(text.into(), now));
@@ -3091,7 +3091,7 @@ impl PipelinesController {
         let draft = self.apply_script_draft(&mut project_tmp);
 
         // The user's breakpoints; without a Show the code editor's step
-        // shows (R40: its result and its `show()` images to compare).
+        // shows (its result and its `show()` images to compare).
         let breakpoints = self.preview_breakpoints();
         // A paused run holds the preview's worker.
         self.end_debug_session();
@@ -3923,7 +3923,7 @@ impl PipelinesController {
             manager.refresh_module_plan(&ui, from, to);
         });
 
-        // Steps ↔ script (R20, canvas B).
+        // Steps ↔ script.
         let manager = self.clone();
         panel.on_is_script_step(move |idx| {
             manager
@@ -4174,7 +4174,7 @@ impl PipelinesController {
         pipeline.steps.get(usize::try_from(idx).ok()?).map(f)
     }
 
-    /// One steps ↔ script change of the shown pipeline (R20) as an undo
+    /// One steps ↔ script change of the shown pipeline as an undo
     /// step of its own: `edit` returns the step to select, or why it can't
     /// (a warning titled `title`; nothing changed).
     fn convert_steps(
@@ -10715,7 +10715,7 @@ pub(crate) mod tests {
         assert_eq!(card.name, "Smooth twice");
     }
 
-    /// Steps ↔ script (R20): a pipeline as one Script step and back, each
+    /// Steps ↔ script: a pipeline as one Script step and back, each
     /// one undo step; "Copy as Python" with
     /// its note; a Script step with logic says why it can't.
     #[test]

@@ -1,6 +1,6 @@
 //! # templates
 //!
-//! Scripts to start from (R34): the empty editor offers them, and the
+//! Scripts to start from: the empty editor offers them, and the
 //! *Templates* button replaces the text with one. Each is a `.py` file
 //! next to this module, built into the app, for one use.
 //!

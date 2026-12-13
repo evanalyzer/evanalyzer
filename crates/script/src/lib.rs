@@ -1,7 +1,7 @@
 //! # evanalyzer_script
 //!
 //! The internal script language: a strict subset of Python 3, interpreted
-//! in Rust (docs/python_scripting_plan.md). What it runs, CPython runs the
+//! in Rust (docs/script_engine.md). What it runs, CPython runs the
 //! same; what it doesn't support is refused before the run with its line
 //! and a reason, never run differently.
 //!
@@ -10,7 +10,7 @@
 //! program.run(&mut host, &modules, &RunOptions::default())?;
 //! ```
 //!
-//! Scripts only orchestrate what native modules offer (T10): loops,
+//! Scripts only orchestrate what native modules offer: loops,
 //! branches and conditions around the commands; no files, clock or
 //! network unless a registered module offers them.
 //!

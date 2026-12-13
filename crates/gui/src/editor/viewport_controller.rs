@@ -328,7 +328,7 @@ pub struct BreakpointChannelData {
     /// instead of an unrelated one. `None` when the pipeline didn't start
     /// from a plain channel address; falls back to channel 0 for rendering.
     pub channel_idx: Option<i32>,
-    /// What the step's script handed to `show()` (R40), this tile's part.
+    /// What the step's script handed to `show()`, this tile's part.
     pub shown: Vec<evanalyzer_app::jobs::ShownImage>,
 }
 
@@ -402,8 +402,8 @@ pub struct ViewportController {
     /// Which of `breakpoint_tiles`' buffers to render (image/segmentation/
     /// instances). Stored as the raw `BreakpointViewMode` discriminant.
     pub(crate) breakpoint_view_mode: Arc<AtomicU8>,
-    /// The `show()` image the compare renders instead (its line and label,
-    /// R40); `None`: the step's own result.
+    /// The `show()` image the compare renders instead (its line and label);
+    /// `None`: the step's own result.
     pub(crate) shown_choice: RwLock<Option<(u32, String)>>,
     /// Compare (top bar, only with a breakpoint image): the original is
     /// rendered as the image and the breakpoint image as a second one over
@@ -1464,7 +1464,7 @@ impl ViewportController {
         }
     }
 
-    /// The chips of a run's `show()` images (R40): kept, the picked one
+    /// The chips of a run's `show()` images: kept, the picked one
     /// stays picked while the new run shows it again, else the step's
     /// result is shown.
     fn publish_shown(&self, shown: &[evanalyzer_app::jobs::ShownImage]) {
@@ -1497,7 +1497,7 @@ impl ViewportController {
         .ok();
     }
 
-    /// Compares with the `show()` image of `line` and `label` (R40);
+    /// Compares with the `show()` image of `line` and `label`;
     /// `None`: the step's own result.
     pub fn set_shown_choice(&self, choice: Option<(u32, String)>) {
         *self.shown_choice.write().unwrap() = choice;
@@ -2235,7 +2235,7 @@ mod breakpoint_state_tests {
         assert!(!object_slot(), "the same view: not");
     }
 
-    // -- show() images (R40) ---------------------------------------------------
+    // -- show() images ---------------------------------------------------
 
     fn gray_tile(value: f32) -> Arc<ImageContainer> {
         let size = ImageSize {

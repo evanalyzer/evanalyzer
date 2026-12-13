@@ -11,7 +11,7 @@ import { ViewportObjectState } from "viewport.slint";
 export enum CodeEditorUse {
     // A Script step's Python.
     pipeline-script,
-    // An export's internal script (pandas, matplotlib; R14 test run).
+    // An export's internal script (pandas, matplotlib; with a test run).
     export-script,
 }
 
@@ -34,7 +34,7 @@ export enum CodeAction {
     // After an edit: pasted tabs become blanks.
     detab,
     // `(` `[` `{` `"` `'`: the pair closes by itself; a selection is
-    // wrapped; a quote steps over the closing one (R32).
+    // wrapped; a quote steps over the closing one.
     open-paren,
     open-bracket,
     open-brace,
@@ -84,9 +84,10 @@ export struct CodeProblem {
     first-on-line: bool,
 }
 
-// What a Script step's card shows of its script.
+// What a script's card (`ScriptCard`) shows of it.
 export struct CodeCard {
-    // The comment the script starts with; not among the lines then.
+    // The first paragraph of the comment the script starts with; the whole
+    // comment is not among the lines.
     description: string,
     // The first lines, the 1-based line they start at, and how many.
     code: string,
@@ -195,14 +196,14 @@ export struct CodeHover {
     value-end: int,
 }
 
-// A script to start from (R34).
-// An image a script's `show(img, "label")` handed to the preview (R40).
+// A script to start from.
+// An image a script's `show(img, "label")` handed to the preview.
 export struct CodeShown {
     line: int,
     label: string,
 }
 
-// A name bound where the script paused (R49): its type and value (repr);
+// A name bound where the script paused: its type and value (repr);
 // `image` its index among the image chips, -1 for none.
 export struct CodeVariable {
     name: string,
@@ -211,7 +212,7 @@ export struct CodeVariable {
     image: int,
 }
 
-// A top-level variable after an export script's test run (R33).
+// A top-level variable after an export script's test run.
 export struct CodeTestVariable {
     name: string,
     type-name: string,
@@ -226,7 +227,7 @@ export struct CodeTemplate {
     source: string,
 }
 
-// A completion (R28) or quick fix (R31): replaces bytes `start..end` with
+// A completion or quick fix: replaces bytes `start..end` with
 // `insert` and puts the cursor `cursor` bytes into it.
 export struct CodeCompletion {
     label: string,
@@ -238,7 +239,7 @@ export struct CodeCompletion {
     end: int,
 }
 
-// The signature of the call the cursor is in (R29): `head` `before`
+// The signature of the call the cursor is in: `head` `before`
 // **`current`** `after`; `head` "" outside a call.
 export struct CodeSignature {
     head: string,
@@ -249,7 +250,7 @@ export struct CodeSignature {
     doc: string,
 }
 
-// What F1 shows (R30): the command table row `key` (or a row-less entry
+// What F1 shows: the command table row `key` (or a row-less entry
 // such as an image's member) with its documentation; `key` "" for nothing.
 export struct CodeDoc {
     key: string,
@@ -311,7 +312,7 @@ export global CodeEditorState {
     in-out property <string> edited-step;
 
     pure callback highlight(string) -> CodeHighlight;
-    pure callback card(string) -> CodeCard;
+    pure callback card(string, CodeEditorUse) -> CodeCard;
     pure callback check(string, CodeEditorUse) -> CodeCheck;
     // Indent guides and markers for the text with the cursor at the offset.
     pure callback structure(string, int) -> CodeStructure;
@@ -361,14 +362,14 @@ export global CodeEditorState {
     pure callback templates(CodeEditorUse) -> [CodeTemplate];
     // Save as .py: asks for the file (text, the script's title); sets `notice`.
     callback save-as(string, string);
-    // The draft preview (R37): the text changed and passes the check (text,
+    // The draft preview: the text changed and passes the check (text,
     // run now - Ctrl+Enter); the editor closed.
     callback draft(string, bool);
     callback draft-ended();
-    // R40: the last preview's `show()` images - chips on the image and a
+    // The last preview's `show()` images - chips on the image and a
     // ◉ in the gutter; `shown-choice` the one compared (-1: the step's
     // result). `pick-shown` tells Rust (line 0: the result).
-    // The script's line breakpoints (docs/breakpoints_plan.md, B2): the
+    // The script's line breakpoints: the
     // Stop lines (a red dot) and the Show line (an amber eye: its image
     // variables become chips); per line (index line - 1) 0 none, 1 Stop,
     // 2 Show. A click on an empty number sets a Stop, Alt+click a Show,
@@ -379,7 +380,7 @@ export global CodeEditorState {
     // Where the Show is now ("step 3", "line 6"), "" for none.
     in-out property <string> show-from;
     callback set-line-break(int, int);
-    // The preview paused after the commands of `paused-line` (R49, Stop); `paused-where`
+    // The preview paused after the commands of `paused-line` (Stop); `paused-where`
     // " in f()" inside a function. `debug(action)` answers: 0 continue
     // (F5), 1 step over (F10), 2 step into (F11), 4 step out (Shift+F11),
     // 3 stop (Shift+F5).
@@ -388,7 +389,7 @@ export global CodeEditorState {
     in-out property <string> paused-where;
     in-out property <[CodeVariable]> variables;
     callback debug(int);
-    // Run to cursor (R47, Ctrl+F10): pause after this line - from a
+    // Run to cursor (Ctrl+F10): pause after this line - from a
     // pause the run steps on to it, else the next preview pauses there.
     callback run-to(int);
     in-out property <[CodeShown]> shown;
@@ -415,7 +416,7 @@ export global CodeEditorState {
     // The 1-based line a run error names; 0: none.
     pure callback error-line(string) -> int;
 
-    // An export script's test run (R14, R33, R42): on the newest
+    // An export script's test run: on the newest
     // analysis, the export's entries before it into a temporary folder.
     // 0 not run yet, 1 running, 2 done, 3 failed, 4 stopped.
     in-out property <int> test-state;

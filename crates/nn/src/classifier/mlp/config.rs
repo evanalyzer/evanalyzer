@@ -9,7 +9,7 @@
 //!
 //! **The MLP's part of the `.evamodel` format**: [`Mlp`] (JSON) =
 //! [`MlpArchitecture`] + `weights`, the bytes of a safetensors file
-//! (`crate::weights`, D4 of the burn migration plan: never burn's own
+//! (`crate::weights`, never burn's own
 //! format) with metadata architecture [`ARCH`] version [`ARCH_VERSION`]
 //! (`config` = the architecture as JSON) and per layer `i` the f32 tensors
 //! [`weight_name`] `[out, in]` (PyTorch's layout) and [`bias_name`] `[out]`.

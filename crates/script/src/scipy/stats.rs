@@ -1,6 +1,6 @@
 //! # stats
 //!
-//! The computations of the `scipy.stats` subset (R24) on plain numbers:
+//! The computations of the `scipy.stats` subset on plain numbers:
 //! each test's statistic and p-value as SciPy 1.18 defines them
 //! (documented behaviour: which statistic is reported, when the exact
 //! distribution is used, continuity and tie corrections). NaN handling and

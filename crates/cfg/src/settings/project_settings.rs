@@ -41,7 +41,7 @@ pub enum TileMergeConnectivity {
 /// Project-level setting to reassemble objects that a tiled analysis run
 /// split across an internal tile boundary (e.g. a whole organ/tissue region
 /// on a whole-slide image) back into one correct object after every tile
-/// finishes - see `docs/tile_merge_plan.md`.
+/// finishes.
 ///
 /// `enabled: true` (the default) - a user has no reason to know or care
 /// about tiles, they just expect their objects to be detected correctly,

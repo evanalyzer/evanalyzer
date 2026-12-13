@@ -5,7 +5,7 @@
 
 EVAnalyzer runs Cellpose-SAM in its own implementation (crates/nn,
 `model::cellpose_sam`) and reads only its own model files: safetensors with
-the architecture in `__metadata__` (docs/nn_burn_migration_plan.md, D2). This
+the architecture in `__metadata__`. This
 script converts a Cellpose-SAM state dict once, by hand:
 
   * the tensors keep Cellpose's PyTorch names (`encoder.blocks.0.attn.qkv.weight`,

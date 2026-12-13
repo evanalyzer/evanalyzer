@@ -1,7 +1,7 @@
 //! # export
 //!
-//! *Save as .py* in the code editor (R12): a pipeline script as a Python
-//! file with a run block at its end (R45), so it runs in real Python once
+//! *Save as .py* in the code editor: a pipeline script as a Python
+//! file with a run block at its end, so it runs in real Python once
 //! the `evanalyzer` bindings exist. In the app the block never runs
 //! (`__name__` isn't `"__main__"` there) and the code above it is unchanged.
 //!

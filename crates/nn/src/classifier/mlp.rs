@@ -12,7 +12,7 @@
 //! training algorithm and its tests.
 //!
 //! Saved as `config.rs` describes: [`MlpArchitecture`] plus the weights as
-//! safetensors bytes (D4 of the burn migration plan: never in burn's own
+//! safetensors bytes (never in burn's own
 //! formats).
 
 use crate::classifier::{Classifier, Predictions, Samples, row_count};

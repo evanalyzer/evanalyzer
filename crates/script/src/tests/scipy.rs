@@ -1,6 +1,6 @@
 //! # Tests of the scipy.stats subset
 //!
-//! Results, unpacking and refusals of `scipy.stats` (R24), and the
+//! Results, unpacking and refusals of `scipy.stats`, and the
 //! conformance scripts in `tests/conformance_scipy` against SciPy's output.
 //!
 //! **Author:** Joachim Danmayr

@@ -1,6 +1,6 @@
 //! # pandas
 //!
-//! The pandas subset (R22) for export scripts: `DataFrame` and `Series`
+//! The pandas subset for export scripts: `DataFrame` and `Series`
 //! on columns of `int64` / `float64` / `bool` / `object` (+ missing
 //! values), `read_csv` / `to_csv`, selection (`df["a"]`, masks, `.loc`,
 //! `.iloc`), `groupby` with the common aggregations, `merge`, `concat`,

@@ -1,6 +1,6 @@
 //! # history
 //!
-//! Undo / redo for the code editor (R32). Slint's `TextInput` forgets its
+//! Undo / redo for the code editor. Slint's `TextInput` forgets its
 //! own undo steps whenever its text is set from code - which every editing
 //! key (Enter, Tab, ...) does - so the editor keeps this history instead.
 //! A run of typing at one place is one step, as is deleting one character

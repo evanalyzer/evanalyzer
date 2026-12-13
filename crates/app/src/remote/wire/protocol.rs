@@ -120,8 +120,8 @@ use std::sync::Arc;
 // count Manual | Auto).
 // 78: `Column::CentroidXPx` / `CentroidYPx` / `CentroidXNm` / `CentroidYNm`
 // (after `Extent`: the later variants' indices move).
-// 82: `BreakpointReached::shown` (the Script step's `show()` images, R40).
-// 83: `BreakpointSettings::lines` (a Script step's line breakpoints, R49).
+// 82: `BreakpointReached::shown` (the Script step's `show()` images).
+// 83: `BreakpointSettings::lines` (a Script step's line breakpoints).
 // 84: `PreviewRequest::breakpoints` (`Breakpoint` place + Stop | Show)
 // replaces `breakpoint: Option<BreakpointSettings>`.
 // 85: `ScriptSettings::classes` removed (read from the script).

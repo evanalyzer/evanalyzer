@@ -81,7 +81,7 @@ export component Workspace inherits Rectangle {
     property <length> steps-w: root.editor-left ? root.editor-w : Float.left-w;
     property <length> dock-x: root.left-shown ? root.steps-w + 2 * Float.gap : Float.gap;
     // The editor's compare divider goes into the middle of the image beside
-    // the sheet (R40).
+    // the sheet.
     property <float> editor-free-middle: root.width > 0px ? (root.dock-x + root.bar-right) / 2 / root.width : 0.5;
     changed editor-free-middle => {
         CodeEditorState.free-middle = self.editor-free-middle;
@@ -176,7 +176,7 @@ export component Workspace inherits Rectangle {
         free-w: root.dock-w;
     }
 
-    // R40: what the edited Script step's `show()` calls handed to the
+    // What the edited Script step's `show()` calls handed to the
     // preview - a chip picks the image the compare shows next to the
     // original (Result: the step's own).
     if CodeEditorState.is-open && CodeEditorState.shown.length > 0 && root.on-image: InkPopupSurface {
@@ -281,6 +281,7 @@ export component Workspace inherits Rectangle {
         dirty <=> CodeEditorState.dirty;
         text-ok <=> CodeEditorState.text-ok;
         notice <=> CodeEditorState.notice;
+        start-line <=> CodeEditorState.start-line;
         track(t, c, typing) => {
             CodeEditorState.track(t, c, typing);
         }
@@ -320,6 +321,7 @@ export component Workspace inherits Rectangle {
             dirty <=> ExportEditorState.dirty;
             text-ok <=> ExportEditorState.text-ok;
             notice <=> ExportEditorState.notice;
+            start-line <=> ExportEditorState.start-line;
             test-state: ExportEditorState.test-state;
             test-message: ExportEditorState.test-message;
             test-slow: ExportEditorState.test-slow;

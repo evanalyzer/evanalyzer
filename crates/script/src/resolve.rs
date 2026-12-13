@@ -1,6 +1,6 @@
 //! # resolve
 //!
-//! The static check and name resolution, before anything runs (R3):
+//! The static check and name resolution, before anything runs:
 //!
 //! - every name is resolved to a slot (local, shared cell, captured cell,
 //!   global or built-in) by Python's scoping rules - a name that exists
@@ -891,7 +891,7 @@ impl Resolver<'_> {
     }
 
     /// `x = f(..., x, ...)`: marks the argument `x` as its last use, so the
-    /// value moves into the call instead of being shared (R19). Only when
+    /// value moves into the call instead of being shared. Only when
     /// nothing else can see the name until the assignment rebinds it: the
     /// only use in the value, no `try` around it (a caught error would see
     /// the name unbound), and for a global only at the top level, called on

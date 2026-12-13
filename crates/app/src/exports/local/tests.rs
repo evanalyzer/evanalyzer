@@ -1433,7 +1433,7 @@ fn an_internal_script_stays_in_its_folders() {
     }
 }
 
-/// A test run hands back what it printed and its variables (R14, R33).
+/// A test run hands back what it printed and its variables.
 #[test]
 fn a_test_run_keeps_the_top_level_variables() {
     let dir = tempfile::tempdir().unwrap();
@@ -1470,7 +1470,7 @@ fn a_test_run_keeps_the_top_level_variables() {
     );
 }
 
-/// P6's acceptance: an export script run in the app prints and writes what
+/// An export script run in the app prints and writes what
 /// CPython with pandas 2.2 does (`tests/conformance_exports`: the `.out`
 /// and `lanes.csv` come from `python3 -I lanes.py --input lanes_input
 /// --output <folder>`).

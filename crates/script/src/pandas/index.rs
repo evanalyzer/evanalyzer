@@ -1,6 +1,6 @@
 //! # index
 //!
-//! The row labels of a frame or series (R22's minimal model): the
+//! The row labels of a frame or series (a minimal model): the
 //! default range `0..n`, or labels - after filtering or sorting the rows
 //! keep theirs, and a groupby result is labelled by its keys (several
 //! keys: one tuple per row, a level per key). `df.index` / `df.columns`
