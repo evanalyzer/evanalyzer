@@ -13,7 +13,6 @@
 use crate::images::image_entry::ImageEntryExt;
 use crate::images::image_list::GlobalImageSettingsExt;
 use crate::images::image_list::ImageListExt;
-use crate::project::FocusChannels;
 use crate::project::ProjectWithRuntime;
 use crate::project::utils::{ASSIGNED_WAVELENGTHS, wavelength_colors};
 use evanalyzer_cfg::core_types::ZProjection;
@@ -28,7 +27,9 @@ impl ProjectWithRuntime {
     /// Returns a map of channel IDs to their visibility, falling back to global settings if not set locally.
     pub fn get_image_channel_visibilities(&self) -> BTreeMap<i32, bool> {
         let mut visibilities = BTreeMap::new();
+        let mut rgb = false;
         if let Some((_, series)) = self.get_current_image_channel_settings() {
+            rgb = series.rgb;
             for (idx, channel) in &series.channels {
                 let visible = channel.visible.unwrap_or_else(|| {
                     self.images
@@ -44,10 +45,7 @@ impl ProjectWithRuntime {
         // Pipeline focus overrides the user's own settings while it is set.
         if let Some(focus) = &self.tmp_settings.pipeline_focus {
             for (idx, visible) in visibilities.iter_mut() {
-                *visible = match &focus.channels {
-                    FocusChannels::All => true,
-                    FocusChannels::Only(channels) => channels.contains(idx),
-                };
+                *visible = focus.shows_channel(*idx, rgb);
             }
         }
         // Grayscale mode shows one channel at a time - also over a focus

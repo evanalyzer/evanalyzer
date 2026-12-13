@@ -70,12 +70,35 @@ pub enum FocusChannels {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PipelineFocus {
     pub pipeline_id: PipelineId,
+    /// The channels the pipeline reads, as the analysis counts them: a colour
+    /// image is one channel there, but red, green and blue in the viewer
+    /// (see [`PipelineFocus::shows_channel`]).
     pub channels: FocusChannels,
+    /// The viewer channels the user picked while focused - instead of the
+    /// pipeline's.
+    pub user_channels: Option<FocusChannels>,
     /// The classes currently shown.
     pub visible_classes: HashSet<ObjectClass>,
     /// The pipeline's own classes when the focus was set, to tell whether a
     /// pipeline edit changed them.
     pub pipeline_classes: BTreeSet<ObjectClass>,
+}
+
+impl PipelineFocus {
+    /// Whether the viewer shows channel `idx` of the open image; `rgb`:
+    /// that image is a colour image. The analysis reads a colour image as a
+    /// whole, so all its colours are shown unless the user hid some.
+    pub(super) fn shows_channel(&self, idx: i32, rgb: bool) -> bool {
+        let channels = match &self.user_channels {
+            Some(picked) => picked,
+            None if rgb => return true,
+            None => &self.channels,
+        };
+        match channels {
+            FocusChannels::All => true,
+            FocusChannels::Only(channels) => channels.contains(&idx),
+        }
+    }
 }
 
 /// ProjectTmpSettings transient, never serialised

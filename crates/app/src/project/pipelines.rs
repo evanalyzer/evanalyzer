@@ -68,6 +68,7 @@ impl ProjectWithRuntime {
         self.tmp_settings.pipeline_focus = Some(PipelineFocus {
             pipeline_id,
             channels,
+            user_channels: None,
             visible_classes: pipeline_classes.iter().copied().collect(),
             pipeline_classes,
         });
@@ -86,12 +87,7 @@ impl ProjectWithRuntime {
             self.tmp_settings.pipeline_focus = None;
             return;
         };
-        let source_channels = focus_channels(pipeline, &self.modules);
-        let source_changed = match (&source_channels, &focus.channels) {
-            (FocusChannels::Only(new), FocusChannels::Only(old)) => !new.is_subset(old),
-            (a, b) => a != b,
-        };
-        if source_changed
+        if focus_channels(pipeline, &self.modules) != focus.channels
             || evanalyzer_core::pipeline_classes(pipeline, &self.modules) != focus.pipeline_classes
         {
             self.focus_pipeline(focus.pipeline_id);
@@ -133,7 +129,7 @@ impl ProjectWithRuntime {
         let Some(focus) = &mut self.tmp_settings.pipeline_focus else {
             return false;
         };
-        focus.channels = if channel_visibility.values().all(|&visible| visible) {
+        let picked = if channel_visibility.values().all(|&visible| visible) {
             FocusChannels::All
         } else {
             FocusChannels::Only(
@@ -144,6 +140,7 @@ impl ProjectWithRuntime {
                     .collect(),
             )
         };
+        focus.user_channels = Some(picked);
         true
     }
 }

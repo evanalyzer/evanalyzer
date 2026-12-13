@@ -1746,6 +1746,66 @@ fn grayscale_switched_on_while_focused_stays_one_channel_after_the_focus() {
     assert_eq!(shown_channels(&project), [0]);
 }
 
+/// Makes the open image a colour image: red, green and blue in the viewer,
+/// one channel for the analysis.
+fn make_rgb(project: &mut ProjectWithRuntime) {
+    let series = project.get_selected_image_series_mut().unwrap();
+    series.rgb = true;
+    let channel = series.channels[&0].clone();
+    series.channels = (0..3).map(|idx| (idx, channel.clone())).collect();
+}
+
+/// A pipeline on channel 0 reads a colour image as a whole - not only red.
+#[test]
+fn focus_on_a_colour_image_shows_red_green_and_blue() {
+    let mut project = project_with_focus_pipelines();
+    make_rgb(&mut project);
+    project.pipelines[0].image_source = ImageAddress::Channel(0);
+    project.focus_pipeline(PipelineId(1));
+    assert_eq!(shown_channels(&project), [0, 1, 2]);
+    // Grayscale still shows one channel at a time.
+    project.set_grayscale(true);
+    assert_eq!(shown_channels(&project), [0]);
+}
+
+/// Colours hidden while focused stay hidden, also after a pipeline edit;
+/// focusing anew shows the whole image again.
+#[test]
+fn a_colour_hidden_while_focused_stays_hidden() {
+    let mut project = project_with_focus_pipelines();
+    make_rgb(&mut project);
+    project.pipelines[0].image_source = ImageAddress::Channel(0);
+    for (hidden, shown) in [(0, [1, 2]), (1, [0, 2])] {
+        project.focus_pipeline(PipelineId(1));
+        project.set_global_preferences(&(0..3).map(|idx| (idx, idx != hidden)).collect());
+        assert_eq!(shown_channels(&project), shown);
+        project.pipelines[0].name = format!("hidden {hidden}");
+        project.refresh_pipeline_focus();
+        assert_eq!(shown_channels(&project), shown);
+    }
+    project.focus_pipeline(PipelineId(1));
+    assert_eq!(shown_channels(&project), [0, 1, 2]);
+}
+
+/// The focus stays on while another image opens: the channels shown follow
+/// the kind of image.
+#[test]
+fn a_focus_follows_from_a_gray_to_a_colour_image_and_back() {
+    let mut project = project_with_focus_pipelines();
+    project.pipelines[0].image_source = ImageAddress::Channel(0);
+    let gray = project.tmp_settings.current_image.clone();
+    let colour = add_second_image(&mut project, "Red");
+    project.focus_pipeline(PipelineId(1));
+    assert_eq!(shown_channels(&project), [0]);
+
+    project.tmp_settings.current_image = Some(colour);
+    make_rgb(&mut project);
+    assert_eq!(shown_channels(&project), [0, 1, 2]);
+
+    project.tmp_settings.current_image = gray;
+    assert_eq!(shown_channels(&project), [0]);
+}
+
 #[test]
 fn focusing_an_unknown_pipeline_clears_the_focus() {
     let mut project = project_with_focus_pipelines();
