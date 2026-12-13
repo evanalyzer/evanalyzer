@@ -65,7 +65,6 @@ const ALLOWED: &[&str] = &[
     "SizeUnits::to_pixel",
     "SizeUnitsRel::to_pixel",
     "fn max_gray_value",
-    "BreakpointSettings::run_step",
     // Accessors.
     "Class::global",
     "Class::local",
@@ -80,6 +79,8 @@ const ALLOWED: &[&str] = &[
     "ClassificationSettings::new",
     "ClassificationSettings::new_from_existing",
     "ObjectId::next",
+    "BreakPlace::step",
+    "BreakPlace::line",
     "MeasurementInfo::range",
     "MeasurementInfo::naming_objects",
     "MeasurementInfo::profile",

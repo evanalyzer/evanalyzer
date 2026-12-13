@@ -63,12 +63,6 @@ impl BreakPlace {
             line: Some(line),
         }
     }
-
-    /// How deep it is in the run: 1 for a pipeline step, one more per
-    /// module level, one more for a line (inside its step).
-    pub fn depth(&self) -> usize {
-        self.path.len() + usize::from(self.line.is_some())
-    }
 }
 
 /// A breakpoint: a place and what happens there.
@@ -76,19 +70,4 @@ impl BreakPlace {
 pub struct Breakpoint {
     pub place: BreakPlace,
     pub kind: BreakKind,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_place_is_as_deep_as_its_path_and_a_line_one_more() {
-        let step = BreakPlace::step(PipelineId(1), vec![StepId(4)]);
-        assert_eq!(step.depth(), 1);
-        let inner = BreakPlace::step(PipelineId(1), vec![StepId(4), StepId(2)]);
-        assert_eq!(inner.depth(), 2);
-        let line = BreakPlace::line(PipelineId(1), vec![StepId(4)], 9);
-        assert_eq!(line.depth(), 2);
-    }
 }
