@@ -393,6 +393,20 @@ The same comfort as with step settings: change the code, the preview follows.
     the pipeline; put the condition into a command (e.g. Exclude Image, Classify
     Objects)". Documented as a restriction in the user docs (see TODO for per-pixel /
     per-object Python and stage 2).
+  - **Room for measured values (R56, R57)** (decided 2026-12-13): stage 1 refuses, with line
+    and reason, everything the later stages give a meaning to, so adding them changes no
+    script that works. Never silently true, false or skipped:
+    1. **References aren't values**: `if img`, `while img`, `not img`, `img and …`,
+       `bool(img)`, `==`/`<`/`>`/`in` with a reference and `img + 1` are errors (Python
+       itself takes every object as true). Only `a + - * / b` between two images works
+       (R55a).
+    2. **Commands without a result image** (whole-image and dataset commands) return a
+       "no result" value: it may be assigned, any other use is an error as in 1 - not
+       `None`, which an `if` would silently skip.
+    3. **Reserved names**: the functions for measured values (`eva.count`, `eva.value`,
+       `eva.mean`, `eva.median`, `eva.min`, `eva.max`, `eva.sum`, `eva.std`,
+       `eva.percentile`) exist and say "measured values aren't supported yet"; a test
+       keeps command keys from taking one of them.
   - **Limits**: today's operation cap counts per recording instead of per tile; at
     most 10 000 recorded commands per Script step (a runaway loop says so at its line).
 
@@ -461,8 +475,9 @@ The same comfort as with step settings: change the code, the preview follows.
 
 - **R55d Build order** (each step: narrow tests, user commits):
   1. Recorder in `core::algos::script`, without interpreter types: command functions record (references, internal
-     slots + frees, Image Math for image operators), refusals with line, limits; unit
-     tests: script → expected command list.
+     slots + frees, Image Math for image operators), refusals with line, limits, the
+     three rules that leave room for measured values; unit tests: script → expected command
+     list, one test per refused use.
   2. Job integration: `expand_step` records Script steps (line stack on
      `ExpandedCommand`); classes / IDs / channels / citations / roles from the
      recording; per-tile runtime removed; tests: script job == steps job for every
