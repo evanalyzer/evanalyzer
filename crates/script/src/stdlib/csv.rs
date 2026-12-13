@@ -16,40 +16,58 @@ use crate::host::{CallCtx, ModuleDef, NativeError, ParamSpec, Signature};
 use crate::value::{Dict, Key, Value};
 use std::rc::Rc;
 
-/// One line's fields.
-fn split_line(line: &str, delim: char, quote: char) -> Vec<String> {
-    let mut fields = Vec::new();
-    let mut cur = String::new();
-    let mut in_quotes = false;
-    let mut chars = line.chars().peekable();
-    let mut at_start = true;
-    while let Some(c) = chars.next() {
-        if in_quotes {
-            if c == quote {
-                if chars.peek() == Some(&quote) {
-                    chars.next();
-                    cur.push(quote);
-                } else {
-                    in_quotes = false;
-                }
-            } else {
-                cur.push(c);
-            }
-            continue;
+/// The rows of lines; a quoted field may go on over several of them.
+struct Rows {
+    delim: char,
+    quote: char,
+    rows: Vec<Vec<String>>,
+    fields: Vec<String>,
+    field: String,
+    in_quotes: bool,
+}
+
+impl Rows {
+    fn line(&mut self, line: &str) {
+        let text = line.strip_suffix('\n').unwrap_or(line);
+        let text = text.strip_suffix('\r').unwrap_or(text);
+        if text.is_empty() && !self.in_quotes {
+            self.rows.push(Vec::new());
+            return;
         }
-        if c == quote && at_start {
-            in_quotes = true;
-            at_start = false;
-        } else if c == delim {
-            fields.push(std::mem::take(&mut cur));
-            at_start = true;
+        let mut chars = text.chars().peekable();
+        let mut at_start = !self.in_quotes;
+        while let Some(c) = chars.next() {
+            if self.in_quotes {
+                if c != self.quote {
+                    self.field.push(c);
+                } else if chars.peek() == Some(&self.quote) {
+                    chars.next();
+                    self.field.push(c);
+                } else {
+                    self.in_quotes = false;
+                }
+            } else if c == self.quote && at_start {
+                self.in_quotes = true;
+                at_start = false;
+            } else if c == self.delim {
+                self.fields.push(std::mem::take(&mut self.field));
+                at_start = true;
+            } else {
+                self.field.push(c);
+                at_start = false;
+            }
+        }
+        if self.in_quotes {
+            self.field.push_str(&line[text.len()..]);
         } else {
-            cur.push(c);
-            at_start = false;
+            self.end_row();
         }
     }
-    fields.push(cur);
-    fields
+
+    fn end_row(&mut self) {
+        self.fields.push(std::mem::take(&mut self.field));
+        self.rows.push(std::mem::take(&mut self.fields));
+    }
 }
 
 fn one_char(v: &Value, default: char, what: &str) -> Result<char, NativeError> {
@@ -68,25 +86,30 @@ fn rows(
     delim: &Value,
     quote: &Value,
 ) -> Result<Vec<Vec<String>>, NativeError> {
-    let delim = one_char(delim, ',', "delimiter")?;
-    let quote = one_char(quote, '"', "quotechar")?;
-    let mut out = Vec::new();
+    let mut out = Rows {
+        delim: one_char(delim, ',', "delimiter")?,
+        quote: one_char(quote, '"', "quotechar")?,
+        rows: Vec::new(),
+        fields: Vec::new(),
+        field: String::new(),
+        in_quotes: false,
+    };
     for line in ctx.collect(lines)? {
         let Some(text) = line.as_str() else {
             return Err(NativeError::new(
                 crate::value::ExcKind::Exception,
-                format!("iterator should return strings, not {}", line.type_name()),
+                format!(
+                    "iterator should return strings, not {} (the file should be opened in text mode)",
+                    line.type_name()
+                ),
             ));
         };
-        let text = text.strip_suffix('\n').unwrap_or(text);
-        let text = text.strip_suffix('\r').unwrap_or(text);
-        out.push(if text.is_empty() {
-            Vec::new()
-        } else {
-            split_line(text, delim, quote)
-        });
+        out.line(text);
     }
-    Ok(out)
+    if out.in_quotes {
+        out.end_row();
+    }
+    Ok(out.rows)
 }
 
 fn iterator(items: Vec<Value>) -> Value {

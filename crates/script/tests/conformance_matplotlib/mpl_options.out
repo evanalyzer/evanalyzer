@@ -1,0 +1,249 @@
+figure 6.4x4.8 dpi=100 axes=1
+axes 0
+  pos 0.125 0.110 0.775 0.770
+  title ''
+  xlabel '' ylabel ''
+  xlim -0.15 3.15 linear
+  ylim -0.3 6.3 linear
+  xticks 0:'0.0' 0.5:'0.5' 1:'1.0' 1.5:'1.5' 2:'2.0' 2.5:'2.5' 3:'3.0'
+  yticks 0:'0' 1:'1' 2:'2' 3:'3' 4:'4' 5:'5' 6:'6'
+  line color=#1f77b4 ls=- marker=None lw=1.5 label='series' x=[1, 2, 3] y=[4, nan, 6]
+  line color=#ff7f0e ls=- marker=None lw=1.5 label=None x=[0, 1, 2] y=[4, nan, 6]
+  line color=#ff0000 ls=-- marker=^ lw=0.5 label=None x=[0, 1, 2] y=[3, 1, 2]
+  line color=#d62728 ls=None marker=s lw=1.5 label=None x=[1, 2] y=[1, 2]
+  line color=#000000 ls=: marker=None lw=1.5 label=None x=[1, 2] y=[2, 1]
+  line color=#8040bf ls=-. marker=D lw=1.5 label=None x=[1, 2] y=[0, 0]
+  line color=#808080 ls=-- marker=* lw=1.5 label=None x=[1, 2] y=[1, 1]
+  line color=#1a2b3c ls=None marker=x lw=1.5 label=None x=[1, 2] y=[1, 3]
+  line color=#aabbcc ls=- marker=None lw=1.5 label=None x=[1, 2] y=[1, 3]
+  line color=#87ceeb ls=- marker=None lw=1.5 label=None x=[1, 2] y=[2, 2]
+no data ok
+lengths ValueError
+format ValueError
+colour ValueError
+marker ValueError
+line style ValueError
+figure 6.4x4.8 dpi=100 axes=1
+axes 0
+  pos 0.125 0.110 0.775 0.770
+  title ''
+  xlabel '' ylabel ''
+  xlim 0.9 3.1 linear
+  ylim 0.9 3.1 linear
+  xticks 1:'1.00' 1.25:'1.25' 1.5:'1.50' 1.75:'1.75' 2:'2.00' 2.25:'2.25' 2.5:'2.50' 2.75:'2.75' 3:'3.00'
+  yticks 1:'1.00' 1.25:'1.25' 1.5:'1.50' 1.75:'1.75' 2:'2.00' 2.25:'2.25' 2.5:'2.50' 2.75:'2.75' 3:'3.00'
+  scatter color=#ff0000 label=None offsets=[(1, 1), (2, 2), (3, 3)]
+  scatter color=#e377c2 label='one colour' offsets=[(1, 3), (2, 2)]
+  scatter color=#1f77b4 label=None offsets=[(2, 2)]
+  legend 'one colour':scatter
+scatter sizes ValueError
+scatter colours ValueError
+figure 9x3 dpi=100 axes=3
+axes 0
+  pos 0.125 0.110 0.228 0.770
+  title ''
+  xlabel '' ylabel ''
+  xlim 0.5875 4.1625 linear
+  ylim 0 4.2 linear
+  xticks 1:'1' 2:'2' 3:'3' 4:'4'
+  yticks 0:'0' 1:'1' 2:'2' 3:'3' 4:'4'
+  rect color=#ff0000 x=0.75 y=1 w=0.5 h=1
+  rect color=#008000 x=1.75 y=1 w=0.5 h=2
+  rect color=#0000ff x=2.75 y=1 w=0.5 h=3
+  rect color=#1f77b4 x=4 y=0 w=-0.4 h=2
+  segments color=#000000 n=1
+axes 1
+  pos 0.399 0.110 0.228 0.770
+  title ''
+  xlabel '' ylabel ''
+  xlim 0.51 2.49 linear
+  ylim 0 4.725 linear
+  xticks 1:'one' 2:'two'
+  yticks 0:'0' 1:'1' 2:'2' 3:'3' 4:'4'
+  rect color=#1f77b4 x=0.6 y=0 w=0.8 h=3
+  rect color=#1f77b4 x=1.6 y=0 w=0.8 h=4
+  segments color=#808080 n=2
+  segments color=#808080 n=2
+axes 2
+  pos 0.672 0.110 0.228 0.770
+  title ''
+  xlabel '' ylabel ''
+  xlim 1 4.4125 linear
+  ylim -0.27 1.27 linear
+  xticks 1:'1' 2:'2' 3:'3' 4:'4'
+  yticks 0:'a' 1:'b'
+  line color=#000000 ls=None marker=| lw=1.5 label=None x=[2.5, 3.75] y=[0, 1]
+  line color=#000000 ls=None marker=| lw=1.5 label=None x=[3.5, 4.25] y=[0, 1]
+  rect color=#1f77b4 x=1 y=-0.2 w=2 h=0.4
+  rect color=#1f77b4 x=1 y=0.8 w=3 h=0.4
+  segments color=#000000 n=2
+bar align ValueError
+negative error ValueError
+bar labels ValueError
+[0.222222, 0.222222, 0.666667, 0.222222] [1.2, 1.95, 2.7, 3.45, 4.2]
+figure 6.4x4.8 dpi=100 axes=6
+axes 0
+  pos 0.125 0.530 0.228 0.350
+  title ''
+  xlabel '' ylabel ''
+  xlim 1.05 4.35 linear
+  ylim 0 0.7 linear
+  xticks 2:'2' 4:'4'
+  yticks 0:'0.0' 0.2:'0.2' 0.4:'0.4' 0.6:'0.6'
+  rect color=#bcbd22 x=1.2 y=0 w=0.75 h=0.222222
+  rect color=#bcbd22 x=1.95 y=0 w=0.75 h=0.222222
+  rect color=#bcbd22 x=2.7 y=0 w=0.75 h=0.666667
+  rect color=#bcbd22 x=3.45 y=0 w=0.75 h=0.222222
+axes 1
+  pos 0.399 0.530 0.228 0.350
+  title ''
+  xlabel '' ylabel ''
+  xlim 0.91 5.09 linear
+  ylim 0 9.45 linear
+  xticks 2:'2' 4:'4'
+  yticks 0:'0' 2:'2' 4:'4' 6:'6' 8:'8'
+  rect color=#1f77b4 x=1.1 y=0 w=0.8 h=2
+  rect color=#1f77b4 x=2.2 y=0 w=1.6 h=9
+  rect color=#1f77b4 x=4.1 y=0 w=0.8 h=1
+axes 2
+  pos 0.672 0.530 0.228 0.350
+  title ''
+  xlabel '' ylabel ''
+  xlim 1.9 4.1 linear
+  ylim 0 4.2 linear
+  xticks 2:'2' 3:'3' 4:'4'
+  yticks 0:'0' 1:'1' 2:'2' 3:'3' 4:'4'
+  rect color=#1f77b4 x=2 y=0 w=0.4 h=2
+  rect color=#1f77b4 x=2.4 y=0 w=0.4 h=0
+  rect color=#1f77b4 x=2.8 y=0 w=0.4 h=4
+  rect color=#1f77b4 x=3.2 y=0 w=0.4 h=2
+  rect color=#1f77b4 x=3.6 y=0 w=0.4 h=1
+axes 3
+  pos 0.125 0.110 0.228 0.350
+  title ''
+  xlabel '' ylabel ''
+  xlim 3.9 6.1 linear
+  ylim 0 1.05 linear
+  xticks 4:'4' 5:'5' 6:'6'
+  yticks 0:'0.0' 0.2:'0.2' 0.4:'0.4' 0.6:'0.6' 0.8:'0.8' 1:'1.0'
+  rect color=#1f77b4 x=4 y=0 w=0.666667 h=1
+  rect color=#1f77b4 x=4.66667 y=0 w=0.666667 h=0
+  rect color=#1f77b4 x=5.33333 y=0 w=0.666667 h=1
+axes 4
+  pos 0.399 0.110 0.228 0.350
+  title ''
+  xlabel '' ylabel ''
+  xlim 0 1 linear
+  ylim 0 1 linear
+  xticks 0:'0.0' 0.5:'0.5' 1:'1.0'
+  yticks 0:'0.0' 0.2:'0.2' 0.4:'0.4' 0.6:'0.6' 0.8:'0.8' 1:'1.0'
+axes 5
+  pos 0.672 0.110 0.228 0.350
+  title ''
+  xlabel '' ylabel ''
+  xlim 4.45 5.55 linear
+  ylim 0 3.15 linear
+  xticks 4.5:'4.5' 5:'5.0' 5.5:'5.5'
+  yticks 0:'0' 1:'1' 2:'2' 3:'3'
+  rect color=#1f77b4 x=4.5 y=0 w=0.1 h=0
+  rect color=#1f77b4 x=4.6 y=0 w=0.1 h=0
+  rect color=#1f77b4 x=4.7 y=0 w=0.1 h=0
+  rect color=#1f77b4 x=4.8 y=0 w=0.1 h=0
+  rect color=#1f77b4 x=4.9 y=0 w=0.1 h=0
+  rect color=#1f77b4 x=5 y=0 w=0.1 h=3
+  rect color=#1f77b4 x=5.1 y=0 w=0.1 h=0
+  rect color=#1f77b4 x=5.2 y=0 w=0.1 h=0
+  rect color=#1f77b4 x=5.3 y=0 w=0.1 h=0
+  rect color=#1f77b4 x=5.4 y=0 w=0.1 h=0
+no bins ValueError
+bins order ValueError
+hist type ValueError
+figure 6.4x4.8 dpi=100 axes=3
+axes 0
+  pos 0.125 0.110 0.228 0.770
+  title ''
+  xlabel '' ylabel ''
+  xlim 0.5 1.5 linear
+  ylim 0.05 20.95 linear
+  xticks 1:'1'
+  yticks 2.5:'2.5' 5:'5.0' 7.5:'7.5' 10:'10.0' 12.5:'12.5' 15:'15.0' 17.5:'17.5' 20:'20.0'
+  line color=#000000 ls=- marker=None lw=1 label=None x=[0.925, 1.075, 1.075, 0.925, 0.925] y=[2, 2, 4, 4, 2]
+  line color=#000000 ls=- marker=None lw=1 label=None x=[1, 1] y=[2, 1]
+  line color=#000000 ls=- marker=None lw=1 label=None x=[1, 1] y=[4, 4]
+  line color=#000000 ls=- marker=None lw=1 label=None x=[0.9625, 1.0375] y=[1, 1]
+  line color=#000000 ls=- marker=None lw=1 label=None x=[0.9625, 1.0375] y=[4, 4]
+  line color=#ff7f0e ls=- marker=None lw=1 label=None x=[0.925, 1.075] y=[3, 3]
+  line color=#000000 ls=None marker=o lw=1 label=None x=[1] y=[20]
+axes 1
+  pos 0.399 0.110 0.228 0.770
+  title ''
+  xlabel '' ylabel ''
+  xlim 0.5 3.5 linear
+  ylim 0.825 4.675 linear
+  xticks 1:'1' 3:'3'
+  yticks 1:'1.0' 1.5:'1.5' 2:'2.0' 2.5:'2.5' 3:'3.0' 3.5:'3.5' 4:'4.0' 4.5:'4.5'
+  line color=#000000 ls=- marker=None lw=1 label=None x=[0.75, 1.25, 1.25, 0.75, 0.75] y=[1.5, 1.5, 2.5, 2.5, 1.5]
+  line color=#000000 ls=- marker=None lw=1 label=None x=[1, 1] y=[1.5, 1]
+  line color=#000000 ls=- marker=None lw=1 label=None x=[1, 1] y=[2.5, 3]
+  line color=#000000 ls=- marker=None lw=1 label=None x=[0.875, 1.125] y=[1, 1]
+  line color=#000000 ls=- marker=None lw=1 label=None x=[0.875, 1.125] y=[3, 3]
+  line color=#ff7f0e ls=- marker=None lw=1 label=None x=[0.75, 1.25] y=[2, 2]
+  line color=#000000 ls=- marker=None lw=1 label=None x=[2.75, 3.25, 3.25, 2.75, 2.75] y=[1.75, 1.75, 4.5, 4.5, 1.75]
+  line color=#000000 ls=- marker=None lw=1 label=None x=[3, 3] y=[1.75, 1]
+  line color=#000000 ls=- marker=None lw=1 label=None x=[3, 3] y=[4.5, 4.5]
+  line color=#000000 ls=- marker=None lw=1 label=None x=[2.875, 3.125] y=[1, 1]
+  line color=#000000 ls=- marker=None lw=1 label=None x=[2.875, 3.125] y=[4.5, 4.5]
+  line color=#ff7f0e ls=- marker=None lw=1 label=None x=[2.75, 3.25] y=[2.5, 2.5]
+axes 2
+  pos 0.672 0.110 0.228 0.770
+  title ''
+  xlabel '' ylabel ''
+  xlim 0.5 2.5 linear
+  ylim 0.75 6.25 linear
+  xticks 1:'1' 2:'2'
+  yticks 1:'1' 2:'2' 3:'3' 4:'4' 5:'5' 6:'6'
+  line color=#000000 ls=- marker=None lw=1 label=None x=[0.925, 1.075, 1.075, 0.925, 0.925] y=[1.5, 1.5, 2.5, 2.5, 1.5]
+  line color=#000000 ls=- marker=None lw=1 label=None x=[1, 1] y=[1.5, 1]
+  line color=#000000 ls=- marker=None lw=1 label=None x=[1, 1] y=[2.5, 3]
+  line color=#000000 ls=- marker=None lw=1 label=None x=[0.9625, 1.0375] y=[1, 1]
+  line color=#000000 ls=- marker=None lw=1 label=None x=[0.9625, 1.0375] y=[3, 3]
+  line color=#ff7f0e ls=- marker=None lw=1 label=None x=[0.925, 1.075] y=[2, 2]
+  line color=#000000 ls=None marker=o lw=1 label=None x=[] y=[]
+  line color=#000000 ls=- marker=None lw=1 label=None x=[1.925, 2.075, 2.075, 1.925, 1.925] y=[4.5, 4.5, 5.5, 5.5, 4.5]
+  line color=#000000 ls=- marker=None lw=1 label=None x=[2, 2] y=[4.5, 4]
+  line color=#000000 ls=- marker=None lw=1 label=None x=[2, 2] y=[5.5, 6]
+  line color=#000000 ls=- marker=None lw=1 label=None x=[1.9625, 2.0375] y=[4, 4]
+  line color=#000000 ls=- marker=None lw=1 label=None x=[1.9625, 2.0375] y=[6, 6]
+  line color=#ff7f0e ls=- marker=None lw=1 label=None x=[1.925, 2.075] y=[5, 5]
+  line color=#000000 ls=None marker=o lw=1 label=None x=[] y=[]
+figure 6.4x4.8 dpi=100 axes=1
+axes 0
+  pos 0.125 0.110 0.775 0.770
+  title ''
+  xlabel '' ylabel ''
+  xlim 0.79 3.21 linear
+  ylim -0.2 4.2 linear
+  xticks 1:'1.0' 1.5:'1.5' 2:'2.0' 2.5:'2.5' 3:'3.0'
+  yticks 0:'0.0' 0.5:'0.5' 1:'1.0' 1.5:'1.5' 2:'2.0' 2.5:'2.5' 3:'3.0' 3.5:'3.5' 4:'4.0'
+  line color=#008000 ls=- marker=None lw=1.5 label=None x=[1, 2, 3] y=[1, 2, 3]
+  line color=#ff0000 ls=None marker=| lw=1.5 label=None x=[0.9, 1.9, 2.9] y=[1, 2, 3]
+  line color=#ff0000 ls=None marker=| lw=1.5 label=None x=[1.1, 2.1, 3.1] y=[1, 2, 3]
+  line color=#ff0000 ls=None marker=_ lw=1.5 label=None x=[1, 2, 3] y=[0.9, 1.8, 2.7]
+  line color=#ff0000 ls=None marker=_ lw=1.5 label=None x=[1, 2, 3] y=[1.3, 2.2, 3.1]
+  line color=#1f77b4 ls=None marker=^ lw=1.5 label=None x=[1, 2] y=[2, 2]
+  line color=#ff0000 ls=-- marker=None lw=1.5 label='h' x=[0.25, 0.75] y=[2, 2]
+  line color=#1f77b4 ls=- marker=None lw=3 label=None x=[1.5, 1.5] y=[0.5, 1]
+  line color=#1f77b4 ls=- marker=None lw=1.5 label=None x=[0, 1] y=[1, 1]
+  segments color=#ff0000 n=3
+  segments color=#ff0000 n=3
+  segments color=#1f77b4 n=2
+  fill color=#17becf label='area' n=9
+  fill color=#1f77b4 label=None n=9
+  text 'left\ntop' at 1 1
+  text 'centre' at 0.5 0.5
+  text 'base' at 2 2
+  legend 'area':patch 'h':line 'bars only':errorbar
+error lengths ValueError
+align ValueError
+valign ValueError
+legend place ValueError

@@ -34,6 +34,8 @@ pub(crate) struct Pattern {
     source: Rc<str>,
     flags: i64,
     re: regex::Regex,
+    /// [`Translated::dollar`].
+    dollar: bool,
     /// Anchored at the start (`match`) and at both ends (`fullmatch`).
     at_start: OnceCell<regex::Regex>,
     whole: OnceCell<regex::Regex>,
@@ -43,68 +45,253 @@ fn re_error(message: impl std::fmt::Display) -> NativeError {
     NativeError::value_error(format!("re.error: {message}"))
 }
 
-/// Python pattern syntax to the `regex` crate's (`\Z` → `\z`), refusing
-/// what has no equal.
-fn translate(pattern: &str) -> Result<String, NativeError> {
-    let mut out = String::with_capacity(pattern.len() + 8);
-    let mut chars = pattern.chars().peekable();
-    let mut in_class = false;
-    while let Some(c) = chars.next() {
+/// A pattern in the syntax of the `regex` crate.
+struct Translated {
+    pattern: String,
+    /// A `$` that (without MULTILINE) also matches before a last newline,
+    /// which the crate's `$` does not ([`Pattern::captures_at`]).
+    dollar: bool,
+}
+
+/// What a pattern may use in Python but not here.
+fn refused(what: &str) -> NativeError {
+    re_error(format!("{what} are not supported in internal scripts"))
+}
+
+/// One character that means itself, in and outside of a class.
+fn literal(c: char, out: &mut String) {
+    if c.is_whitespace() {
+        // VERBOSE would skip it.
+        out.push_str(&format!("\\x{{{:x}}}", c as u32));
+    } else {
+        // `\<` and `\>` are word boundaries in the crate.
+        if c.is_ascii_punctuation() && !matches!(c, '<' | '>') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+}
+
+/// Python pattern syntax to the `regex` crate's: the same characters mean the
+/// same, and what has no equal is refused - never read as something else.
+struct Translator<'a> {
+    chars: &'a [char],
+    i: usize,
+    out: String,
+    verbose: bool,
+}
+
+impl Translator<'_> {
+    fn peek(&self, ahead: usize) -> Option<char> {
+        self.chars.get(self.i + ahead).copied()
+    }
+
+    /// The escape after a `\` (already read).
+    fn escape(&mut self, in_class: bool) -> Result<(), NativeError> {
+        let Some(c) = self.peek(0) else {
+            return Err(re_error("bad escape (end of pattern)"));
+        };
+        self.i += 1;
         match c {
-            '\\' => {
-                let Some(n) = chars.next() else {
-                    return Err(re_error("bad escape (end of pattern)"));
+            'd' | 'D' | 's' | 'S' | 'w' | 'W' | 'a' | 'f' | 'n' | 'r' | 't' | 'v' => {
+                self.out.push('\\');
+                self.out.push(c);
+            }
+            'b' if in_class => self.out.push_str("\\x08"),
+            'A' | 'b' | 'B' if !in_class => {
+                self.out.push('\\');
+                self.out.push(c);
+            }
+            'Z' if !in_class => self.out.push_str("\\z"),
+            'x' | 'u' | 'U' => {
+                let n = match c {
+                    'x' => 2,
+                    'u' => 4,
+                    _ => 8,
                 };
-                match n {
-                    'Z' if !in_class => out.push_str("\\z"),
-                    '1'..='9' if !in_class => {
-                        return Err(re_error(
-                            "back references in a pattern (\\1) are not supported in internal scripts",
-                        ));
-                    }
-                    _ => {
-                        out.push('\\');
-                        out.push(n);
-                    }
-                }
+                let code = self
+                    .chars
+                    .get(self.i..self.i + n)
+                    .map(|d| d.iter().collect::<String>())
+                    .filter(|d| d.chars().all(|c| c.is_ascii_hexdigit()))
+                    .ok_or_else(|| re_error(format!("incomplete escape \\{c}")))?;
+                self.i += n;
+                self.out.push_str(&format!("\\x{{{code}}}"));
             }
-            '[' if !in_class => {
-                in_class = true;
-                out.push(c);
-                if chars.peek() == Some(&'^') {
-                    out.push(chars.next().unwrap_or('^'));
-                }
-                if chars.peek() == Some(&']') {
-                    chars.next();
-                    out.push_str("\\]");
-                }
+            '0' if !self.peek(0).is_some_and(|d| d.is_digit(8)) => self.out.push_str("\\x00"),
+            '1'..='9' if !in_class => {
+                return Err(refused("back references in a pattern (\\1)"));
             }
-            ']' if in_class => {
-                in_class = false;
-                out.push(c);
+            '0'..='9' => return Err(refused("octal escapes (\\012)")),
+            c if c.is_ascii_alphabetic() => {
+                return Err(re_error(format!("bad escape \\{c}")));
             }
-            '(' if !in_class && chars.peek() == Some(&'?') => {
-                let rest: String = chars.clone().take(3).collect();
-                if rest.starts_with("?=")
-                    || rest.starts_with("?!")
-                    || rest.starts_with("?<=")
-                    || rest.starts_with("?<!")
-                {
-                    return Err(re_error(
-                        "look-ahead and look-behind ((?=...), (?<=...)) are not supported in internal scripts",
-                    ));
-                }
-                if rest.starts_with("?P=") {
-                    return Err(re_error(
-                        "back references in a pattern ((?P=name)) are not supported in internal scripts",
-                    ));
-                }
-                out.push(c);
-            }
-            _ => out.push(c),
+            c => literal(c, &mut self.out),
+        }
+        Ok(())
+    }
+
+    /// One member of a class: a character or an escape.
+    fn member(&mut self) -> Result<(), NativeError> {
+        let c = self
+            .peek(0)
+            .ok_or_else(|| re_error("unterminated character set"))?;
+        self.i += 1;
+        if c == '\\' {
+            self.escape(true)
+        } else {
+            literal(c, &mut self.out);
+            Ok(())
         }
     }
-    Ok(out)
+
+    /// A class, after its `[`. `[`, `&&`, `--` and `~~` mean themselves in it.
+    fn class(&mut self) -> Result<(), NativeError> {
+        self.out.push('[');
+        if self.peek(0) == Some('^') {
+            self.out.push('^');
+            self.i += 1;
+        }
+        let mut first = true;
+        while first || self.peek(0) != Some(']') {
+            first = false;
+            self.member()?;
+            if self.peek(0) == Some('-') && self.peek(1).is_some_and(|c| c != ']') {
+                self.i += 1;
+                self.out.push('-');
+                self.member()?;
+            }
+        }
+        self.i += 1;
+        self.out.push(']');
+        Ok(())
+    }
+
+    /// `{m,n}` after its `{`: (m, n) and its length, or `None` where the
+    /// braces are plain text.
+    fn repeat(&self) -> Option<(String, usize)> {
+        let len = self.chars[self.i..].iter().position(|c| *c == '}')?;
+        let body: String = self.chars[self.i..self.i + len].iter().collect();
+        let number = |t: &str| t.chars().all(|c| c.is_ascii_digit());
+        let text = match body.split_once(',') {
+            Some((m, n)) if number(m) && number(n) => {
+                format!("{{{},{n}}}", if m.is_empty() { "0" } else { m })
+            }
+            None if !body.is_empty() && number(&body) => format!("{{{body}}}"),
+            _ => return None,
+        };
+        Some((text, len + 1))
+    }
+
+    /// `(?...` after the `(?`.
+    fn extension(&mut self) -> Result<(), NativeError> {
+        let rest: String = self.chars[self.i..].iter().take(3).collect();
+        if ["=", "!", "<=", "<!"].iter().any(|s| rest.starts_with(s)) {
+            return Err(refused("look-ahead and look-behind ((?=...), (?<=...))"));
+        }
+        if rest.starts_with("P=") {
+            return Err(refused("back references in a pattern ((?P=name))"));
+        }
+        if rest.starts_with('(') || rest.starts_with('>') {
+            return Err(refused("conditions and atomic groups ((?(1)...), (?>...))"));
+        }
+        if rest.starts_with('#') {
+            let end = self.chars[self.i..].iter().position(|c| *c == ')');
+            self.i += end.ok_or_else(|| re_error("missing ), unterminated comment"))? + 1;
+            return Ok(());
+        }
+        let flags = self.chars[self.i..]
+            .iter()
+            .take_while(|c| matches!(c, 'i' | 'm' | 's' | 'x' | 'u' | '-'))
+            .count();
+        let named = rest.starts_with("P<");
+        if !named && !matches!(self.peek(flags), Some(':' | ')')) {
+            return Err(re_error("unknown extension or flag after (?"));
+        }
+        self.out.push_str("(?");
+        // Up to the `:`, the `)` or the name's `>`: the same in both.
+        let n = if named { 2 } else { flags + 1 };
+        self.out.extend(&self.chars[self.i..self.i + n]);
+        self.i += n;
+        Ok(())
+    }
+
+    fn run(&mut self) -> Result<bool, NativeError> {
+        let mut dollar = false;
+        // Whether the last thing read was a repeat, or a lazy one.
+        let (mut repeated, mut lazy) = (false, false);
+        while let Some(c) = self.peek(0) {
+            self.i += 1;
+            let repeat = match c {
+                '*' | '+' | '?' => Some((c.to_string(), 0)),
+                '{' => self.repeat(),
+                _ => None,
+            };
+            if let Some((text, len)) = repeat {
+                if repeated && c == '+' {
+                    return Err(refused("possessive repeats (a++)"));
+                }
+                if lazy || (repeated && c != '?') {
+                    return Err(re_error("multiple repeat"));
+                }
+                (repeated, lazy) = (true, repeated);
+                self.i += len;
+                self.out.push_str(&text);
+                continue;
+            }
+            if self.verbose && c.is_whitespace() {
+                continue;
+            }
+            if self.verbose && c == '#' {
+                while self.peek(0).is_some_and(|c| c != '\n') {
+                    self.i += 1;
+                }
+                continue;
+            }
+            (repeated, lazy) = (false, false);
+            match c {
+                '\\' => self.escape(false)?,
+                '[' => self.class()?,
+                '(' if self.peek(0) == Some('?') => {
+                    self.i += 1;
+                    self.extension()?;
+                }
+                '$' => {
+                    dollar = true;
+                    self.out.push('$');
+                }
+                '(' | ')' | '|' | '.' | '^' => self.out.push(c),
+                c => literal(c, &mut self.out),
+            }
+        }
+        Ok(dollar)
+    }
+}
+
+/// `pattern` for the `regex` crate, read with `flags`.
+fn translate(pattern: &str, flags: i64) -> Result<Translated, NativeError> {
+    let chars: Vec<char> = pattern.chars().collect();
+    // The flags for the whole pattern stand at its start: `(?im)`.
+    let whole = pattern
+        .strip_prefix("(?")
+        .and_then(|r| r.split_once(')'))
+        .map_or("", |(f, _)| f);
+    let whole = if whole.chars().all(|c| "imsxu".contains(c)) {
+        whole
+    } else {
+        ""
+    };
+    let mut t = Translator {
+        chars: &chars,
+        i: 0,
+        out: String::with_capacity(pattern.len() + 8),
+        verbose: flags & VERBOSE != 0 || whole.contains('x'),
+    };
+    let dollar = t.run()?;
+    Ok(Translated {
+        pattern: t.out,
+        dollar: dollar && flags & MULTILINE == 0 && !whole.contains('m'),
+    })
 }
 
 fn build(pattern: &str, flags: i64) -> Result<regex::Regex, NativeError> {
@@ -137,11 +324,13 @@ fn build(pattern: &str, flags: i64) -> Result<regex::Regex, NativeError> {
 
 impl Pattern {
     pub(crate) fn new(source: &str, flags: i64) -> Result<Pattern, NativeError> {
-        let re = build(&translate(source)?, flags)?;
+        let t = translate(source, flags)?;
+        let re = build(&t.pattern, flags)?;
         Ok(Pattern {
             source: Rc::from(source),
             flags,
             re,
+            dollar: t.dollar,
             at_start: OnceCell::new(),
             whole: OnceCell::new(),
         })
@@ -152,7 +341,7 @@ impl Pattern {
         if let Some(r) = cell.get() {
             return Ok(r);
         }
-        let t = translate(&self.source)?;
+        let t = translate(&self.source, self.flags)?.pattern;
         let p = if whole {
             format!("\\A(?:{t})\\z")
         } else {
@@ -160,6 +349,39 @@ impl Pattern {
         };
         let r = build(&p, self.flags)?;
         Ok(cell.get_or_init(|| r))
+    }
+
+    /// The first match of `re` (this pattern or an anchored one) from byte
+    /// `pos` on: its captures in `locs`, and its span.
+    ///
+    /// Python's `$` also matches before a newline that ends the text. Such a
+    /// match is the one in the text without that newline, so it is looked for
+    /// there too and the first one wins.
+    fn captures_at(
+        &self,
+        re: &regex::Regex,
+        locs: &mut regex::CaptureLocations,
+        text: &str,
+        pos: usize,
+    ) -> Option<(usize, usize)> {
+        let found = re
+            .captures_read_at(locs, text, pos)
+            .map(|m| (m.start(), m.end()));
+        let Some(short) = text
+            .strip_suffix('\n')
+            .filter(|t| self.dollar && pos <= t.len())
+        else {
+            return found;
+        };
+        let mut other = re.capture_locations();
+        match re.captures_read_at(&mut other, short, pos) {
+            Some(m) if found.is_none_or(|(s, _)| m.start() < s) => {
+                let span = (m.start(), m.end());
+                *locs = other;
+                Some(span)
+            }
+            _ => found,
+        }
     }
 
     fn group_names(&self) -> Vec<Option<Rc<str>>> {
@@ -175,10 +397,9 @@ impl Pattern {
         let mut empty_at: Option<usize> = None;
         let mut locs = self.re.capture_locations();
         while pos <= text.len() && (limit == 0 || out.len() < limit) {
-            let Some(m) = self.re.captures_read_at(&mut locs, text, pos) else {
+            let Some((s, e)) = self.captures_at(&self.re, &mut locs, text, pos) else {
                 break;
             };
-            let (s, e) = (m.start(), m.end());
             if s == e && empty_at == Some(s) {
                 match text[s..].chars().next() {
                     Some(c) => {
@@ -201,7 +422,8 @@ pub(crate) struct Match {
     text: Rc<str>,
     spans: Vec<Option<(usize, usize)>>,
     names: Vec<Option<Rc<str>>>,
-    pattern: Rc<str>,
+    /// The pattern and its flags, compiled again where `.re` is asked for.
+    source: (Rc<str>, i64),
 }
 
 /// Character position of byte `b` in `text`.
@@ -214,6 +436,13 @@ fn char_pos(text: &str, b: usize) -> usize {
 }
 
 impl Match {
+    /// The last group that took part.
+    fn last_group(&self) -> Option<usize> {
+        (1..self.spans.len())
+            .rev()
+            .find(|i| self.spans[*i].is_some())
+    }
+
     fn index(&self, g: &Value) -> Result<usize, NativeError> {
         if let Some(name) = g.as_str() {
             return self
@@ -264,12 +493,17 @@ impl NativeObject for Match {
         match name {
             "string" => Some(Value::Str(self.text.clone())),
             "lastindex" => Some(
-                (1..self.spans.len())
-                    .rev()
-                    .find(|i| self.spans[*i].is_some())
+                self.last_group()
                     .map_or(Value::None, |i| Value::Int(i as i64)),
             ),
-            "re" => Some(str_value(&self.pattern)),
+            "lastgroup" => Some(
+                self.last_group()
+                    .and_then(|i| self.names[i].clone())
+                    .map_or(Value::None, Value::Str),
+            ),
+            "re" => Pattern::new(&self.source.0, self.source.1)
+                .ok()
+                .map(|p| Value::Object(Rc::new(p))),
             _ => None,
         }
     }
@@ -359,7 +593,7 @@ impl Pattern {
             text: text.clone(),
             spans,
             names: self.group_names(),
-            pattern: self.source.clone(),
+            source: (self.source.clone(), self.flags),
         }))
     }
 
@@ -370,7 +604,7 @@ impl Pattern {
             _ => self.anchored(true)?,
         };
         let mut locs = re.capture_locations();
-        Ok(match re.captures_read(&mut locs, text) {
+        Ok(match self.captures_at(re, &mut locs, text, 0) {
             Some(_) => self.to_match(text, (0..locs.len()).map(|i| locs.get(i)).collect()),
             None => Value::None,
         })
@@ -559,9 +793,21 @@ impl NativeObject for Pattern {
     }
 
     fn repr(&self) -> String {
+        let flags: Vec<&str> = [
+            (IGNORECASE, "re.IGNORECASE"),
+            (MULTILINE, "re.MULTILINE"),
+            (DOTALL, "re.DOTALL"),
+            (VERBOSE, "re.VERBOSE"),
+        ]
+        .into_iter()
+        .filter(|(bit, _)| self.flags & bit != 0)
+        .map(|(_, name)| name)
+        .collect();
         format!(
-            "re.compile({})",
-            crate::format::repr(&Value::Str(self.source.clone()))
+            "re.compile({}{}{})",
+            crate::format::repr(&Value::Str(self.source.clone())),
+            if flags.is_empty() { "" } else { ", " },
+            flags.join("|")
         )
     }
 
@@ -789,12 +1035,10 @@ pub(super) fn module() -> ModuleDef {
             let t = string_arg(&a[0])?;
             let mut out = String::with_capacity(t.len());
             for c in t.chars() {
-                if c.is_ascii_alphanumeric() || c == '_' || !c.is_ascii() {
-                    out.push(c);
-                } else {
+                if "()[]{}?*+-|^$\\.&~# \t\n\r\x0b\x0c".contains(c) {
                     out.push('\\');
-                    out.push(c);
                 }
+                out.push(c);
             }
             Ok(str_value(out))
         },
@@ -804,7 +1048,7 @@ pub(super) fn module() -> ModuleDef {
 
 /// A Python pattern as a `regex` (flags inline).
 pub(crate) fn compile(pattern: &str) -> Result<regex::Regex, NativeError> {
-    build(&translate(pattern)?, 0)
+    build(&translate(pattern, 0)?.pattern, 0)
 }
 
 /// `\1`, `\g<1>`, `\g<name>` → `${1}`, `${name}`; `$` → `$$`.

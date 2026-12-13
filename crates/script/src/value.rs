@@ -449,7 +449,8 @@ pub enum Key {
     Float(u64),
     Str(Rc<str>),
     Tuple(Rc<[Key]>),
-    /// Hashed by identity (functions, types, modules, objects).
+    /// Hashed by identity (functions, modules, objects without a
+    /// [`NativeObject::hash_key`](crate::host::NativeObject::hash_key)).
     Ptr(usize),
     Type(String),
     Ellipsis,
@@ -487,7 +488,9 @@ impl Key {
             Value::Function(f) => Key::Ptr(Rc::as_ptr(f) as *const u8 as usize),
             Value::Native(f) => Key::Ptr(Rc::as_ptr(f) as *const u8 as usize),
             Value::Module(m) => Key::Ptr(Rc::as_ptr(m) as *const u8 as usize),
-            Value::Object(o) => Key::Ptr(Rc::as_ptr(o) as *const u8 as usize),
+            Value::Object(o) => o
+                .hash_key()
+                .unwrap_or(Key::Ptr(Rc::as_ptr(o) as *const u8 as usize)),
             Value::Exception(e) => Key::Ptr(Rc::as_ptr(e) as *const u8 as usize),
             Value::Builtin(i) => Key::Ptr(*i as usize),
             Value::Type(t) => Key::Type(t.name().to_string()),

@@ -1,0 +1,39 @@
+(5, ['for-else', 'while-else', 'boom', 'finally', 5, 4.0, 6, 1, 'k', ['extra']], '5.00 1', 1, [2], ['finally', 'boom', 'while-else', 'for-else'], 'yes', [5, 6], -4, {'a': 1, 'b': 2})
+(5, ['for-else', 'while-else', 'no error', 'finally', 5, 4.0, 6, 1, 'k', ['extra']], '5.00 1', 'x', ['y', 'z'], ['finally', 'no error', 'while-else', 'for-else'], 'no', [6, 7], -4, {'a': 'x', 'b': 'y'})
+(2, 2, 5, ['z', 'q', 'c'], 4, 'z', True, ['z', 'q', 'c'], 'c', 'c', '   5', ['z', 'q', 'c'], 5, False, 5, {5: 4, 'x': 5}, {5}, ['z', 'q', 'c'], (5,), False, 5)
+6 0
+[10, 11, 12] [2, 2, 2]
+UnboundLocalError: cannot access local variable 'zz' where it is not associated with a value
+NameError: cannot access free variable 'later' where it is not associated with a value in enclosing scope
+UnboundLocalError: cannot access local variable 'v' where it is not associated with a value
+UnboundLocalError: cannot access local variable 'v' where it is not associated with a value
+(1, 2, (), 3, 4, {})
+(1, 2, (3, 4), 5, 4, {'e': 6})
+TypeError: opts() missing 1 required positional argument: 'a'
+TypeError: opts() missing 1 required keyword-only argument: 'c'
+TypeError: opts() got multiple values for argument 'a'
+(1, 2, (3,), 1, 4, {'z': 2})
+TypeError: plain() missing 1 required positional argument: 'b'
+TypeError: plain() missing 2 required positional arguments: 'a' and 'b'
+TypeError: plain() takes 2 positional arguments but 3 were given
+TypeError: plain() got an unexpected keyword argument 'c'
+(2, 1)
+TypeError: none() takes 0 positional arguments but 1 was given
+None
+TypeError: <lambda>() missing 1 required keyword-only argument: 'k'
+1
+[1, 2] [3]
+1307674368000 True True
+[0, 1, 2] outer {'a': 1, 'b': 1} outer [1, 2, 3] outer
+None
+outer
+2 end end [('return', 0), ('return', 1), ('return', 2), ('break', 0), ('break', 1), ('break', 2), ('break', 3), ('continue', 0), ('continue', 1), ('continue', 2), ('continue', 3), ('continue', 4)]
+finally
+KeyError: 'k'
+TypeError: exceptions must derive from BaseException
+RuntimeError: No active exception to reraise
+IndexError: list index out of range
+TypeError: catching classes that do not inherit from BaseException is not allowed
+AssertionError: 
+one
+line

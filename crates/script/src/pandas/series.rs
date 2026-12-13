@@ -17,7 +17,7 @@ use super::col::{Col, DType, is_missing, nan, order};
 use super::index::{Index, Labels, index_value};
 use super::{fmt, frame_of, ndarray_value, new_frame, no_method, np_sum, series_of};
 use crate::ast::{BinOp, CmpOp, UnaryOp};
-use crate::host::{Args, CallCtx, NativeError, NativeObject};
+use crate::host::{Args, Asked, CallCtx, NativeError, NativeObject};
 use crate::stdlib::{bind, flag, integer, str_value};
 use crate::value::{ExcKind, Value};
 use std::any::Any;
@@ -101,12 +101,12 @@ fn align(a: &SeriesData, b: &SeriesData) -> (Index, Vec<Option<usize>>, Vec<Opti
     )
 }
 
-fn arith(op: BinOp, a: &Value, b: &Value) -> Value {
+fn arith(op: BinOp, a: &Value, b: &Value) -> Result<Value, NativeError> {
     if is_missing(a) || is_missing(b) {
-        return match op {
+        return Ok(match op {
             BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor => Value::Bool(false),
             _ => nan(),
-        };
+        });
     }
     // numpy float rules: division by zero is inf / NaN, not an error.
     if let (Some(x), Some(y)) = (a.as_f64(), b.as_f64())
@@ -116,57 +116,46 @@ fn arith(op: BinOp, a: &Value, b: &Value) -> Value {
         let ints = matches!(a, Value::Int(_) | Value::Bool(_))
             && matches!(b, Value::Int(_) | Value::Bool(_));
         match op {
-            BinOp::Div => return Value::Float(x / y),
+            BinOp::Div => return Ok(Value::Float(x / y)),
             BinOp::FloorDiv | BinOp::Mod if y == 0.0 => {
-                return Value::Float(if op == BinOp::Mod || x == 0.0 {
+                return Ok(Value::Float(if op == BinOp::Mod || x == 0.0 {
                     f64::NAN
                 } else {
                     x / y
-                });
+                }));
             }
-            BinOp::FloorDiv if !ints => return Value::Float((x / y).floor()),
+            BinOp::FloorDiv if !ints => return Ok(Value::Float((x / y).floor())),
             BinOp::Mod if !ints => {
                 let r = x % y;
-                return Value::Float(if r != 0.0 && (r < 0.0) != (y < 0.0) {
+                return Ok(Value::Float(if r != 0.0 && (r < 0.0) != (y < 0.0) {
                     r + y
                 } else {
                     r
-                });
+                }));
             }
-            BinOp::Pow if !ints => return Value::Float(x.powf(y)),
+            BinOp::Pow if !ints => return Ok(Value::Float(x.powf(y))),
             BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor
                 if matches!(a, Value::Bool(_)) && matches!(b, Value::Bool(_)) =>
             {
                 let (p, q) = (a.truthy(), b.truthy());
-                return Value::Bool(match op {
+                return Ok(Value::Bool(match op {
                     BinOp::BitAnd => p & q,
                     BinOp::BitOr => p | q,
                     _ => p ^ q,
-                });
+                }));
             }
             _ => {}
         }
     }
     crate::ops::binary(op, a, b, &crate::host::Limits::unlimited_operations())
-        .unwrap_or_else(|_| nan())
 }
 
 /// `a op b` per value.
 fn arith_cols(op: BinOp, a: &Col, b: &Col) -> Result<Col, NativeError> {
     let n = a.len();
-    // Fast paths.
+    // Fast paths: whole numbers stay whole except for `/`, every other pair
+    // of number columns is calculated in floats.
     match (a, b, op) {
-        (Col::Float(x), Col::Float(y), BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div) => {
-            let f: fn(f64, f64) -> f64 = match op {
-                BinOp::Add => |p, q| p + q,
-                BinOp::Sub => |p, q| p - q,
-                BinOp::Mul => |p, q| p * q,
-                _ => |p, q| p / q,
-            };
-            return Ok(Col::Float(
-                x.iter().zip(y).map(|(p, q)| f(*p, *q)).collect(),
-            ));
-        }
         (Col::Int(x), Col::Int(y), BinOp::Add | BinOp::Sub | BinOp::Mul) => {
             let f: fn(i64, i64) -> i64 = match op {
                 BinOp::Add => i64::wrapping_add,
@@ -174,6 +163,33 @@ fn arith_cols(op: BinOp, a: &Col, b: &Col) -> Result<Col, NativeError> {
                 _ => i64::wrapping_mul,
             };
             return Ok(Col::Int(x.iter().zip(y).map(|(p, q)| f(*p, *q)).collect()));
+        }
+        (
+            Col::Int(_) | Col::Float(_),
+            Col::Int(_) | Col::Float(_),
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div,
+        ) => {
+            let f: fn(f64, f64) -> f64 = match op {
+                BinOp::Add => |p, q| p + q,
+                BinOp::Sub => |p, q| p - q,
+                BinOp::Mul => |p, q| p * q,
+                _ => |p, q| p / q,
+            };
+            return Ok(Col::Float(match (a, b) {
+                (Col::Float(x), Col::Float(y)) => x.iter().zip(y).map(|(p, q)| f(*p, *q)).collect(),
+                (Col::Float(x), Col::Int(y)) => {
+                    x.iter().zip(y).map(|(p, q)| f(*p, *q as f64)).collect()
+                }
+                (Col::Int(x), Col::Float(y)) => {
+                    x.iter().zip(y).map(|(p, q)| f(*p as f64, *q)).collect()
+                }
+                (Col::Int(x), Col::Int(y)) => x
+                    .iter()
+                    .zip(y)
+                    .map(|(p, q)| f(*p as f64, *q as f64))
+                    .collect(),
+                _ => unreachable!("number columns"),
+            }));
         }
         _ => {}
     }
@@ -185,7 +201,10 @@ fn arith_cols(op: BinOp, a: &Col, b: &Col) -> Result<Col, NativeError> {
             "Integers to negative integer powers are not allowed.",
         ));
     }
-    let out: Vec<Value> = (0..n).map(|i| arith(op, &a.get(i), &b.get(i))).collect();
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        out.push(arith(op, &a.get(i), &b.get(i))?);
+    }
     let col = Col::from_values(out);
     // Keep the numeric dtype numpy would give.
     Ok(match (a.dtype(), b.dtype(), &col) {
@@ -200,23 +219,68 @@ fn arith_cols(op: BinOp, a: &Col, b: &Col) -> Result<Col, NativeError> {
     })
 }
 
-fn cmp_values(op: CmpOp, a: &Value, b: &Value) -> bool {
+/// `a op b` of two values - text and a number have no order, as in Python.
+fn cmp_values(op: CmpOp, a: &Value, b: &Value) -> Result<bool, NativeError> {
     if is_missing(a) || is_missing(b) {
-        return op == CmpOp::NotEq;
+        return Ok(op == CmpOp::NotEq);
     }
-    match op {
+    Ok(match op {
         CmpOp::Eq => crate::ops::eq(a, b),
         CmpOp::NotEq => !crate::ops::eq(a, b),
-        _ => crate::ops::partial_cmp(a, b, op)
-            .ok()
-            .flatten()
-            .is_some_and(|o| match op {
-                CmpOp::Lt => o.is_lt(),
-                CmpOp::LtE => o.is_le(),
-                CmpOp::Gt => o.is_gt(),
-                _ => o.is_ge(),
-            }),
+        _ => crate::ops::partial_cmp(a, b, op)?.is_some_and(|o| match op {
+            CmpOp::Lt => o.is_lt(),
+            CmpOp::LtE => o.is_le(),
+            CmpOp::Gt => o.is_gt(),
+            _ => o.is_ge(),
+        }),
+    })
+}
+
+/// `a op b` per value.
+fn cmp_cols(op: CmpOp, a: &Col, b: &Col) -> Result<Vec<bool>, NativeError> {
+    // Fast path: floats and whole numbers a float holds exactly. NaN is
+    // unequal to everything, as a missing value is.
+    const EXACT: u64 = 1 << 53;
+    let exact = |c: &Col| match c {
+        Col::Float(_) => true,
+        Col::Int(v) => v.iter().all(|x| x.unsigned_abs() <= EXACT),
+        _ => false,
+    };
+    if exact(a) && exact(b) {
+        let f: fn(f64, f64) -> bool = match op {
+            CmpOp::Eq => |p, q| p == q,
+            CmpOp::NotEq => |p, q| p != q,
+            CmpOp::Lt => |p, q| p < q,
+            CmpOp::LtE => |p, q| p <= q,
+            CmpOp::Gt => |p, q| p > q,
+            CmpOp::GtE => |p, q| p >= q,
+            _ => return cmp_each(op, a, b),
+        };
+        return Ok(match (a, b) {
+            (Col::Float(x), Col::Float(y)) => x.iter().zip(y).map(|(p, q)| f(*p, *q)).collect(),
+            (Col::Float(x), Col::Int(y)) => {
+                x.iter().zip(y).map(|(p, q)| f(*p, *q as f64)).collect()
+            }
+            (Col::Int(x), Col::Float(y)) => {
+                x.iter().zip(y).map(|(p, q)| f(*p as f64, *q)).collect()
+            }
+            (Col::Int(x), Col::Int(y)) => x
+                .iter()
+                .zip(y)
+                .map(|(p, q)| f(*p as f64, *q as f64))
+                .collect(),
+            _ => unreachable!("number columns"),
+        });
     }
+    cmp_each(op, a, b)
+}
+
+fn cmp_each(op: CmpOp, a: &Col, b: &Col) -> Result<Vec<bool>, NativeError> {
+    let mut out = Vec::with_capacity(a.len());
+    for i in 0..a.len() {
+        out.push(cmp_values(op, &a.get(i), &b.get(i))?);
+    }
+    Ok(out)
 }
 
 impl SeriesData {
@@ -262,7 +326,7 @@ impl SeriesData {
         };
         let (a, b) = if reflected { (b, a) } else { (a, b) };
         let col = arith_cols(op, &a, &b)?;
-        Ok(series_value(col, index, self.name.clone()))
+        Ok(series_value(col, index, self.name_with(other)))
     }
 
     pub(crate) fn compare(
@@ -298,10 +362,17 @@ impl SeriesData {
             o => o,
         };
         let op = if reflected { flip(op) } else { op };
-        let out: Vec<bool> = (0..self.len())
-            .map(|i| cmp_values(op, &self.col.get(i), &b.get(i)))
-            .collect();
-        Ok(series_value(Col::Bool(out), index, self.name.clone()))
+        let out = cmp_cols(op, &self.col, &b)?;
+        Ok(series_value(Col::Bool(out), index, self.name_with(other)))
+    }
+
+    /// The name of the result with `other`: kept unless that is a series
+    /// of another name.
+    fn name_with(&self, other: &Value) -> Value {
+        match series_of(other) {
+            Some(o) if !crate::ops::eq(&o.name, &self.name) => Value::None,
+            _ => self.name.clone(),
+        }
     }
 
     fn floats(&self) -> Result<Vec<f64>, NativeError> {
@@ -734,9 +805,12 @@ impl NativeObject for SeriesObj {
         self.0.borrow().repr()
     }
 
-    fn truthy(&self) -> bool {
-        // pandas raises; scripts that test a series' truth are wrong.
-        true
+    fn refused(&self, what: &Asked<'_>) -> Option<NativeError> {
+        (*what == Asked::Truth).then(|| {
+            NativeError::value_error(
+                "The truth value of a Series is ambiguous. Use a.empty, a.any() or a.all().",
+            )
+        })
     }
 
     fn get_attr(&self, name: &str) -> Option<Value> {
@@ -773,7 +847,10 @@ impl NativeObject for SeriesObj {
     fn get_item(&self, key: &Value) -> Option<Result<Value, NativeError>> {
         let s = self.0.borrow();
         Some((|| {
-            if let Some(rows) = SeriesData::mask_rows(&s.index, key)? {
+            let sliced = super::frame::slice_key(&s.index, key)?;
+            if let Some(rows) =
+                sliced.map_or_else(|| SeriesData::mask_rows(&s.index, key), |r| Ok(Some(r)))?
+            {
                 let t = s.take(&rows);
                 return Ok(series_value(t.col, t.index, t.name));
             }
@@ -801,28 +878,17 @@ impl NativeObject for SeriesObj {
         })())
     }
 
-    fn get_slice(
-        &self,
-        lower: Option<i64>,
-        upper: Option<i64>,
-        step: Option<i64>,
-    ) -> Option<Result<Value, NativeError>> {
-        let s = self.0.borrow();
-        Some((|| {
-            let (start, st, count) = crate::interp::slice_indices(s.len(), lower, upper, step)
-                .map_err(|_| NativeError::value_error("slice step cannot be zero"))?;
-            let rows: Vec<usize> = (0..count)
-                .map(|k| (start + k as i64 * st) as usize)
-                .collect();
-            let t = s.take(&rows);
-            Ok(series_value(t.col, t.index, t.name))
-        })())
+    fn takes_slices(&self) -> bool {
+        true
     }
 
     fn set_item(&self, key: Value, value: Value) -> Option<Result<(), NativeError>> {
         let mut s = self.0.borrow_mut();
         Some((|| {
-            let rows = match SeriesData::mask_rows(&s.index, &key)? {
+            let sliced = super::frame::slice_key(&s.index, &key)?;
+            let rows = match sliced
+                .map_or_else(|| SeriesData::mask_rows(&s.index, &key), |r| Ok(Some(r)))?
+            {
                 Some(r) => r,
                 None => vec![
                     s.index
@@ -996,7 +1062,7 @@ fn method(
                 }
             }
             Err(NativeError::value_error(format!(
-                "attempt to get {} of an empty sequence",
+                "attempt to get arg{} of an empty sequence",
                 &name[3..]
             )))
         }
@@ -1067,18 +1133,18 @@ fn method(
                 .iter()
                 .map(|v| {
                     let l = if inc == "both" || inc == "left" {
-                        cmp_values(CmpOp::GtE, v, lo)
+                        cmp_values(CmpOp::GtE, v, lo)?
                     } else {
-                        cmp_values(CmpOp::Gt, v, lo)
+                        cmp_values(CmpOp::Gt, v, lo)?
                     };
                     let r = if inc == "both" || inc == "right" {
-                        cmp_values(CmpOp::LtE, v, hi)
+                        cmp_values(CmpOp::LtE, v, hi)?
                     } else {
-                        cmp_values(CmpOp::Lt, v, hi)
+                        cmp_values(CmpOp::Lt, v, hi)?
                     };
-                    l && r
+                    Ok(l && r)
                 })
-                .collect();
+                .collect::<Result<_, NativeError>>()?;
             Ok(s.with(Col::Bool(out)))
         }
         "diff" | "shift" => {
@@ -1099,6 +1165,14 @@ fn method(
                         .map(|i| i.map_or_else(|| a[1].clone(), |i| s.col.get(i)))
                         .collect();
                     return Ok(s.with(keep_kind(&s.col, Col::from_values(vals))));
+                }
+                // Text moves in None, as pandas 2 does.
+                if let Col::Obj(v) = &s.col {
+                    return Ok(s.with(Col::Obj(
+                        idx.iter()
+                            .map(|i| i.map_or(Value::None, |i| v[i].clone()))
+                            .collect(),
+                    )));
                 }
                 return Ok(s.with(s.col.take_opt(&idx)));
             }
@@ -1197,7 +1271,7 @@ fn method(
             } else {
                 s.index.all()
             };
-            let rows = sort_rows(&[keys], &[asc]);
+            let rows = sort_rows_na(&[keys], &[asc], na_first(&a[1])?);
             let t = s.take(&rows);
             Ok(series_value(t.col, t.index, t.name))
         }
@@ -1390,6 +1464,22 @@ fn keep_kind(old: &Col, new: Col) -> Col {
 
 /// The row order sorting by `keys` (stable; missing values last).
 pub(crate) fn sort_rows(keys: &[Vec<Value>], ascending: &[bool]) -> Vec<usize> {
+    sort_rows_na(keys, ascending, false)
+}
+
+/// `na_position=`: whether missing values come first.
+pub(crate) fn na_first(v: &Value) -> Result<bool, NativeError> {
+    match v.as_str() {
+        Some("first") => Ok(true),
+        Some("last") | None => Ok(false),
+        Some(o) => Err(NativeError::value_error(format!(
+            "invalid na_position: {o}"
+        ))),
+    }
+}
+
+/// [`sort_rows`] with the missing values at the start or at the end.
+pub(crate) fn sort_rows_na(keys: &[Vec<Value>], ascending: &[bool], na_first: bool) -> Vec<usize> {
     let n = keys.first().map_or(0, Vec::len);
     let mut rows: Vec<usize> = (0..n).collect();
     rows.sort_by(|a, b| {
@@ -1398,8 +1488,8 @@ pub(crate) fn sort_rows(keys: &[Vec<Value>], ascending: &[bool]) -> Vec<usize> {
             let (mx, my) = (is_missing(x), is_missing(y));
             let o = match (mx, my) {
                 (true, true) => std::cmp::Ordering::Equal,
-                (true, false) => std::cmp::Ordering::Greater,
-                (false, true) => std::cmp::Ordering::Less,
+                (true, false) | (false, true) if mx == na_first => std::cmp::Ordering::Less,
+                (true, false) | (false, true) => std::cmp::Ordering::Greater,
                 _ => {
                     let o = order(x, y);
                     if ascending.get(k).copied().unwrap_or(true) {

@@ -337,3 +337,175 @@ fn same_dump(got: &str, want: &str) -> bool {
                 }
         })
 }
+
+/// The SVG `code` (which draws on `ax`) is saved as.
+fn svg_of(code: &str) -> String {
+    let h = run_host(&format!(
+        "fig, ax = plt.subplots()\n{code}\nfig.savefig('o.svg')\n"
+    ));
+    String::from_utf8(h.files["o.svg"].clone()).unwrap()
+}
+
+/// The numbers of attribute `name` in the first tag of `svg` that has `mark`.
+fn tag(svg: &str, mark: &str) -> String {
+    svg.split('<')
+        .find(|t| t.contains(mark))
+        .unwrap_or_else(|| panic!("no tag with {mark} in {svg}"))
+        .to_string()
+}
+
+fn number(tag: &str, name: &str) -> f64 {
+    tag.split(&format!(" {name}=\""))
+        .nth(1)
+        .and_then(|r| r.split('"').next())
+        .and_then(|v| v.parse().ok())
+        .unwrap_or_else(|| panic!("no {name} in {tag}"))
+}
+
+/// The frames (x, y, width, height in points) are the ones matplotlib 3.10
+/// gives for the same figures.
+#[test]
+fn a_legend_is_placed_and_sized_like_matplotlibs() {
+    let up = "ax.plot([0, 1, 2], [0, 1, 2], label='up')\n";
+    let two = "ax.plot([0, 1], [0, 1], label='first line')\nax.plot([0, 1], [1, 0], 'o', label='second')\nax.plot([0, 1], [1, 2], label='third')\n";
+    let at = |loc: &str| format!("{up}ax.legend(loc='{loc}')");
+    for (code, want) in [
+        (at("upper right"), [361.03, 46.47, 48.69, 17.68]),
+        (at("upper left"), [62.6, 46.47, 48.69, 17.68]),
+        (at("lower left"), [62.6, 284.91, 48.69, 17.67]),
+        (at("lower right"), [361.03, 284.91, 48.69, 17.67]),
+        (at("right"), [361.03, 165.69, 48.69, 17.68]),
+        (at("center left"), [62.6, 165.69, 48.69, 17.68]),
+        (at("center right"), [361.03, 165.69, 48.69, 17.68]),
+        (at("lower center"), [211.82, 284.91, 48.68, 17.67]),
+        (at("upper center"), [211.82, 46.47, 48.68, 17.68]),
+        (at("center"), [211.82, 165.69, 48.68, 17.68]),
+        // Without `loc`: where it hides the least.
+        (format!("{up}ax.legend()"), [62.6, 46.47, 48.69, 17.68]),
+        (
+            "ax.plot([0, 1, 2], [2, 1, 0], label='down')\nax.legend()".into(),
+            [346.74, 46.47, 62.98, 17.68],
+        ),
+        (
+            "ax.bar([0, 1, 2], [3, 2, 1], label='bars')\nax.legend()".into(),
+            [351.92, 46.47, 57.8, 17.68],
+        ),
+        (
+            "ax.scatter([0, 1, 2, 2], [3, 3, 3, 0], label='pts')\nax.legend()".into(),
+            [62.6, 284.91, 51.48, 17.67],
+        ),
+        (
+            "ax.fill_between([0, 1, 2], [3, 3, 0], label='area')\nax.legend()".into(),
+            [351.42, 46.47, 58.3, 17.68],
+        ),
+        (
+            format!("{two}ax.legend(ncol=2, title='Title', loc='upper left')"),
+            [62.6, 46.47, 148.08, 47.04],
+        ),
+        (
+            format!("{two}ax.legend(fontsize=8, loc='lower right')"),
+            [349.31, 265.96, 61.41, 37.62],
+        ),
+    ] {
+        let svg = svg_of(&code);
+        let frame = tag(&svg, " rx=");
+        let got = ["x", "y", "width", "height"].map(|n| number(&frame, n));
+        for (g, w) in got.iter().zip(want) {
+            assert!((g - w).abs() < 1.0, "{code}: {got:?} instead of {want:?}");
+        }
+    }
+}
+
+#[test]
+fn every_marker_has_its_own_shape_at_the_data_points() {
+    let markers = [
+        ".", ",", "o", "s", "^", "v", "<", ">", "D", "d", "p", "h", "*", "+", "x", "|", "_",
+    ];
+    let mut shapes = std::collections::BTreeSet::new();
+    for m in markers {
+        let svg = svg_of(&format!(
+            "ax.plot([0, 1, float('nan')], [0, 1, 1], '{m}', markersize=10)\nax.scatter([0.5], [0.5], marker='{m}', s=100)"
+        ));
+        // The margins of 5 % put the points at 1/22 and 21/22 of the axes.
+        let uses: Vec<(f64, f64)> = svg
+            .split("<use ")
+            .skip(1)
+            .filter(|u| u.contains("href=\"#m"))
+            .map(|u| (number(&format!(" {u}"), "x"), number(&format!(" {u}"), "y")))
+            .collect();
+        assert_eq!(uses.len(), 2, "{m}: a missing value has no marker");
+        for ((x, y), (fx, fy)) in uses.iter().zip([(1.0, 21.0), (21.0, 1.0)]) {
+            assert!((x - (57.6 + 357.12 * fx / 22.0)).abs() < 0.01, "{m} {x}");
+            assert!((y - (41.472 + 266.112 * fy / 22.0)).abs() < 0.01, "{m} {y}");
+        }
+        let scatter = tag(&svg, "path transform=\"translate(236.16 174.528)");
+        let shape = scatter.split(" d=\"").nth(1).unwrap().to_string();
+        let shape = shape.split('"').next().unwrap().to_string();
+        // Lines have no area to fill.
+        assert_eq!(
+            scatter.contains("fill=\"none\""),
+            matches!(m, "+" | "x" | "|" | "_"),
+            "{m}: {scatter}"
+        );
+        shapes.insert(shape);
+    }
+    assert_eq!(shapes.len(), markers.len(), "{shapes:?}");
+}
+
+#[test]
+fn the_svg_holds_every_artist_with_its_colours() {
+    let svg = svg_of(
+        r#"
+ax.plot([0, 1, 2], [0, 1, 2], "r--", label="a & <b>", linewidth=2)
+ax.errorbar([0, 1], [1, 1], yerr=0.2, label="err", marker="x", capsize=3)
+ax.scatter([0, 1], [2, 0.5], s=[16, 64], c=["g", "b"], edgecolors="k", label="dots")
+ax.fill_between([0, 1, 2], [0, 0.5, 0], alpha=0.3, label="area")
+ax.bar([0.5], [1], width=0.2, color="none", edgecolor="m", label="bar")
+ax.axhline(1.5, color="c", linestyle=":")
+ax.text(1, 1, "two\nlines", rotation=45, ha="center", color="orange")
+ax.grid(True)
+ax.set_title("A title")
+ax.legend(title="All", loc="center right")
+"#,
+    );
+    for part in [
+        "stroke=\"#ff0000\"",
+        "stroke-dasharray",
+        "a &amp; &lt;b&gt;",
+        "fill=\"#008000\"",
+        "fill-opacity=\"0.3\"",
+        "stroke=\"#bf00bf\"",
+        "stroke=\"#00bfbf\"",
+        "rotate(-45",
+        ">two</tspan>",
+        ">lines</tspan>",
+        "fill=\"#ffa500\"",
+        "stroke=\"#b0b0b0\"",
+        ">A title<",
+        ">All<",
+        "<clipPath",
+    ] {
+        assert!(svg.contains(part), "no {part} in {svg}");
+    }
+    assert!(!svg.contains("NaN") && !svg.contains("inf"), "{svg}");
+    // Every label of the legend once, in matplotlib's order.
+    let order: Vec<usize> = ["a &amp; &lt;b&gt;", ">dots<", ">area<", ">err<", ">bar<"]
+        .iter()
+        .map(|l| {
+            assert_eq!(svg.matches(l).count(), 1, "{l}");
+            svg.find(l).unwrap()
+        })
+        .collect();
+    assert!(order.is_sorted(), "{order:?}");
+}
+
+#[test]
+fn log_labels_have_exponents_and_invisible_parts_are_not_drawn() {
+    let svg = svg_of("ax.plot([1, 10, 1000], [1, 2, 3])\nax.set_xscale('log')");
+    assert!(svg.contains(">10<"), "{svg}");
+    assert!(svg.contains(">3</"), "{svg}");
+    let frame = |s: &str| s.matches("<path").count() + s.matches("<line").count();
+    let all = svg_of("ax.plot([0, 1], [0, 1])");
+    let bare = svg_of("ax.plot([0, 1], [0, 1])\nax.axis('off')");
+    assert!(frame(&bare) < frame(&all) && !bare.contains("<text"));
+}

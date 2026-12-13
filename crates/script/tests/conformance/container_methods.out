@@ -1,0 +1,69 @@
+TypeError: insert expected 2 arguments, got 1
+TypeError: 'str' object cannot be interpreted as an integer
+['first', 3, 1, 2, 'last']
+IndexError: pop index out of range
+'last'
+'first'
+IndexError: pop from empty list
+ValueError: 9 is not in list
+2
+ValueError: 3 is not in list
+1
+ValueError: list.remove(x): x not in list
+TypeError: 'int' object is not iterable
+1
+TypeError: '<' not supported between instances of 'str' and 'int'
+[3, 1, 2]
+[] [1, 2, 1, 2] [1, 2, 1, 2] [[0, 0], [0, 0]]
+[0, 1, 5, 6, 7, 8, 9]
+[1, 6, 8]
+[]
+[0, 7, 8, 3, 4, 'x', 'y']
+[4, 7, 3, 3, 2, 'x', 1]
+ValueError: attempt to assign sequence of size 1 to extended slice of size 4
+TypeError: must assign iterable to extended slice
+IndexError: list assignment index out of range
+IndexError: list assignment index out of range
+TypeError: list indices must be integers or slices, not str
+TypeError: 'tuple' object doesn't support item deletion
+ValueError: not enough values to unpack (expected 2, got 1)
+ValueError: too many values to unpack (expected 2)
+TypeError: cannot unpack non-iterable int object
+ValueError: not enough values to unpack (expected at least 2, got 1)
+1
+KeyError: 'a'
+None
+('c', 3)
+KeyError: 'popitem(): dictionary is empty'
+TypeError: unhashable type: 'list'
+2
+None
+[]
+{'b': 5, 'n': None, 'm': [], 'z': 1, 'y': 0} {'b': 5, 'n': None, 'm': [], 'z': 1, 'y': 0} False
+TypeError: 'int' object is not iterable
+{'n': None, 'm': [], 'z': 1, 'y': 0} ['n', 'm', 'z', 'y'] ['n', 'm', 'z', 'y'] {0: 'y'}
+KeyError: 'nope'
+dict_keys(['n', 'm', 'z', 'y']) dict_values([None, [], 1, 0]) dict_items([('n', None), ('m', []), ('z', 1), ('y', 0)]) 4 [('y', 0), ('z', 1), ('m', []), ('n', None)]
+{} {1: 'bool'}
+[1, 2, 3] 3
+KeyError: 9
+TypeError: unhashable type: 'list'
+KeyError: 'pop from an empty set'
+5 [1, 2, 3, 7, 8] [2] [3] [2, 3, 9]
+True True True False True
+[6, 7, 100]
+set() [6, 7, 100] set() {1}
+TypeError: 'int' object is not iterable
+TypeError: 'int' object is not iterable
+TypeError: set.update() takes no keyword arguments
+2 3 (2, 2, 3) (3, 2, 2, 1) (1, 2, 2, 3, 4) (1, 2, 2, 3, 1, 2, 2, 3) ()
+ValueError: tuple.index(x): x not in tuple
+2
+{'l': [1, {'t': 'new'}, 1], 's': {4}}
+[1, [...]] {'me': {...}}
+1 2 3 [4, 5] x y
+[3, 2, 1] [3, 2, 1, 'a', 'b'] (3, 2, 1, 0) [1, 2, 3] {'a': 3, 'b': 2}
+0 x 1
+1 y 2
+[0, 0, 2] {0, 1, 2} {0: 0, 1: 1, 2: 4}
+[['a', 'b'], ['c']] 10 [1]

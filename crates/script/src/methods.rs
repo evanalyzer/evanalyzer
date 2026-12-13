@@ -28,6 +28,7 @@ const STR: &[&str] = &[
     "center",
     "count",
     "endswith",
+    "expandtabs",
     "find",
     "format",
     "index",
@@ -133,11 +134,9 @@ pub(crate) fn call(it: &mut Interp, recv: &Value, name: &str, args: Args) -> R<V
     match recv {
         Value::Str(s) => str_method(it, s, name, args),
         Value::List(l) => list_method(it, recv, l, name, args),
-        Value::Tuple(t) => {
-            let a = bind(args, name, &["value"], 1)?;
-            let x = a[0].as_ref().unwrap();
-            seq_method(t, name, x, "tuple.index(x): x not in tuple")
-        }
+        Value::Tuple(t) => seq_method(t, name, args, |_| {
+            "tuple.index(x): x not in tuple".to_string()
+        }),
         Value::Dict(d) => dict_method(it, d, name, args),
         Value::Set(s) => set_method(it, s, name, args),
         Value::Int(_) | Value::Bool(_) => {
@@ -156,17 +155,32 @@ pub(crate) fn call(it: &mut Interp, recv: &Value, name: &str, args: Args) -> R<V
     }
 }
 
-fn seq_method(items: &[Value], name: &str, x: &Value, missing: &str) -> R<Value> {
-    match name {
-        "count" => Ok(Value::Int(
-            items.iter().filter(|v| v.is(x) || ops::eq(v, x)).count() as i64,
-        )),
-        _ => items
-            .iter()
-            .position(|v| v.is(x) || ops::eq(v, x))
-            .map(|i| Value::Int(i as i64))
-            .ok_or_else(|| value_error(missing.to_string())),
+/// `count(value)` and `index(value, start, stop)` of a list or tuple.
+fn seq_method(
+    items: &[Value],
+    name: &str,
+    args: Args,
+    missing: impl Fn(&Value) -> String,
+) -> R<Value> {
+    if name == "count" {
+        let a = bind(args, name, &["value"], 1)?;
+        let x = a[0].as_ref().unwrap();
+        let n = items.iter().filter(|v| v.is(x) || ops::eq(v, x)).count();
+        return Ok(Value::Int(n as i64));
     }
+    let a = bind(args, name, &["value", "start", "stop"], 1)?;
+    let x = a[0].as_ref().unwrap();
+    let start = a[1].as_ref().map(int_arg).transpose()?;
+    let stop = a[2].as_ref().map(int_arg).transpose()?;
+    let (from, _, count) = crate::interp::slice_indices(items.len(), start, stop, None)?;
+    items
+        .iter()
+        .enumerate()
+        .skip(from as usize)
+        .take(count)
+        .find(|(_, v)| v.is(x) || ops::eq(v, x))
+        .map(|(i, _)| Value::Int(i as i64))
+        .ok_or_else(|| value_error(missing(x)))
 }
 
 // ------------------------------------------------------------ str
@@ -174,10 +188,7 @@ fn seq_method(items: &[Value], name: &str, x: &Value, missing: &str) -> R<Value>
 fn str_arg(v: &Value, what: &str) -> R<Rc<str>> {
     match v {
         Value::Str(s) => Ok(s.clone()),
-        other => Err(type_error(format!(
-            "{what} must be str, not {}",
-            other.type_name()
-        ))),
+        other => Err(type_error(format!("{what}, not {}", other.type_name()))),
     }
 }
 
@@ -334,7 +345,9 @@ fn str_method(it: &mut Interp, s: &Rc<str>, name: &str, args: Args) -> R<Value> 
             bind(args, name, &[], 0)?;
             Ok(text(match name {
                 "upper" => s.to_uppercase(),
-                "lower" | "casefold" => s.to_lowercase(),
+                "lower" => s.to_lowercase(),
+                // The letters whose folded form is not the lower-case one.
+                "casefold" => s.to_lowercase().replace('ß', "ss").replace('ς', "σ"),
                 "swapcase" => s
                     .chars()
                     .flat_map(|c| -> Vec<char> {
@@ -357,6 +370,35 @@ fn str_method(it: &mut Interp, s: &Rc<str>, name: &str, args: Args) -> R<Value> 
                     }
                 }
             }))
+        }
+        "expandtabs" => {
+            let a = bind(args, name, &["tabsize"], 0)?;
+            let size = a[0].as_ref().map(int_arg).transpose()?.unwrap_or(8).max(0) as usize;
+            ops::check_str_len(
+                s.len()
+                    .saturating_add(s.matches('\t').count().saturating_mul(size)),
+                &it.limits,
+            )?;
+            let mut out = String::with_capacity(s.len());
+            let mut column = 0;
+            for c in s.chars() {
+                match c {
+                    '\t' => {
+                        let n = if size == 0 { 0 } else { size - column % size };
+                        out.extend(std::iter::repeat_n(' ', n));
+                        column += n;
+                    }
+                    _ => {
+                        out.push(c);
+                        column = if matches!(c, '\n' | '\r') {
+                            0
+                        } else {
+                            column + 1
+                        };
+                    }
+                }
+            }
+            Ok(text(out))
         }
         "isalnum" | "isalpha" | "isascii" | "isdecimal" | "isdigit" | "isnumeric" | "isspace"
         | "islower" | "isupper" | "istitle" | "isidentifier" => {
@@ -385,7 +427,7 @@ fn str_method(it: &mut Interp, s: &Rc<str>, name: &str, args: Args) -> R<Value> 
         }
         "strip" | "lstrip" | "rstrip" => {
             let a = bind(args, name, &["chars"], 0)?;
-            let chars = opt_str(&a[0], &format!("{name} arg"))?;
+            let chars = opt_str(&a[0], &format!("{name} arg must be None or str"))?;
             let r = strip(s, chars.as_deref(), name != "rstrip", name != "lstrip");
             Ok(if r.len() == s.len() {
                 Value::Str(s.clone())
@@ -453,8 +495,8 @@ fn str_method(it: &mut Interp, s: &Rc<str>, name: &str, args: Args) -> R<Value> 
         }
         "replace" => {
             let a = bind(args, name, &["old", "new", "count"], 2)?;
-            let old = str_arg(a[0].as_ref().unwrap(), "replace() argument 1")?;
-            let new = str_arg(a[1].as_ref().unwrap(), "replace() argument 2")?;
+            let old = str_arg(a[0].as_ref().unwrap(), "replace() argument 1 must be str")?;
+            let new = str_arg(a[1].as_ref().unwrap(), "replace() argument 2 must be str")?;
             let count = match &a[2] {
                 Some(v) => int_arg(v)?,
                 None => -1,
@@ -505,7 +547,10 @@ fn str_method(it: &mut Interp, s: &Rc<str>, name: &str, args: Args) -> R<Value> 
                 Value::Str(p) => Ok(Value::Bool(test(p))),
                 Value::Tuple(ps) => {
                     for p in ps.iter() {
-                        if test(&str_arg(p, "tuple for startswith item")?) {
+                        if test(&str_arg(
+                            p,
+                            &format!("tuple for {name} must only contain str"),
+                        )?) {
                             return Ok(Value::Bool(true));
                         }
                     }
@@ -519,7 +564,10 @@ fn str_method(it: &mut Interp, s: &Rc<str>, name: &str, args: Args) -> R<Value> 
         }
         "find" | "rfind" | "index" | "rindex" | "count" => {
             let a = bind(args, name, &["sub", "start", "end"], 1)?;
-            let sub = str_arg(a[0].as_ref().unwrap(), "must be str")?;
+            let sub = str_arg(
+                a[0].as_ref().unwrap(),
+                &format!("{name}() argument 1 must be str"),
+            )?;
             let (x, y) = str_range(s, &a[1], &a[2])?;
             let part = &s[x..y];
             if name == "count" {
@@ -592,7 +640,10 @@ fn str_method(it: &mut Interp, s: &Rc<str>, name: &str, args: Args) -> R<Value> 
         }
         "removeprefix" | "removesuffix" => {
             let a = bind(args, name, &["fix"], 1)?;
-            let fix = str_arg(a[0].as_ref().unwrap(), &format!("{name}() argument"))?;
+            let fix = str_arg(
+                a[0].as_ref().unwrap(),
+                &format!("{name}() argument must be str"),
+            )?;
             let r = if name == "removeprefix" {
                 s.strip_prefix(&*fix)
             } else {
@@ -650,9 +701,11 @@ fn format_field(name: &str, args: &Args, auto: &mut Option<usize>) -> R<Value> {
                 .find(']')
                 .ok_or_else(|| value_error("Missing ']' in format string"))?;
             let key = &r[..close];
+            // Only digits are an index: `{0[-1]}` looks up the text "-1".
+            let digits = !key.is_empty() && key.bytes().all(|b| b.is_ascii_digit());
             let k = match key.parse::<i64>() {
-                Ok(i) => Value::Int(i),
-                Err(_) => Value::str(key),
+                Ok(i) if digits => Value::Int(i),
+                _ => Value::str(key),
             };
             v = match &v {
                 Value::Dict(d) => {
@@ -853,26 +906,10 @@ fn list_method(
             }
         }
         "index" | "count" => {
-            let a = bind(args, name, &["value", "start", "stop"], 1)?;
-            let x = a[0].as_ref().unwrap();
             let items = l.borrow().clone();
-            if name == "index" && (a[1].is_some() || a[2].is_some()) {
-                let start = a[1].as_ref().map(int_arg).transpose()?;
-                let stop = a[2].as_ref().map(int_arg).transpose()?;
-                let (s0, _, count) = crate::interp::slice_indices(items.len(), start, stop, None)?;
-                for i in s0 as usize..s0 as usize + count {
-                    if items[i].is(x) || ops::eq(&items[i], x) {
-                        return Ok(Value::Int(i as i64));
-                    }
-                }
-                return Err(value_error(format!("{} is not in list", format::repr(x))));
-            }
-            seq_method(
-                &items,
-                name,
-                x,
-                &format!("{} is not in list", format::repr(x)),
-            )
+            seq_method(&items, name, args, |x| {
+                format!("{} is not in list", format::repr(x))
+            })
         }
         "reverse" => {
             bind(args, name, &[], 0)?;

@@ -630,20 +630,28 @@ pub(crate) fn bar(
         ));
     }
     // Error bars (black, like matplotlib's bar).
-    let err_name = if horizontal { "xerr" } else { "yerr" };
-    if let Some(err) = b.get(err_name) {
+    for (err_name, along_x) in [("xerr", true), ("yerr", false)] {
+        let Some(err) = b.get(err_name) else {
+            continue;
+        };
         let ends: Vec<f64> = base.iter().zip(&lens).map(|(b0, l)| b0 + l).collect();
+        // In the middle of the bar, also with align="edge".
+        let mid: Vec<f64> = pos
+            .iter()
+            .zip(&thick)
+            .map(|(p, t)| if align_edge { p + t / 2.0 } else { *p })
+            .collect();
         let (lo, hi) = err_pairs(ctx, err, n)?;
         let color = b.color(&["ecolor"])?.unwrap_or(Rgba::BLACK);
         let capsize = b.f64(&["capsize"])?.unwrap_or(0.0);
-        let (xs, ys) = if horizontal { (ends, pos) } else { (pos, ends) };
+        let (xs, ys) = if horizontal { (ends, mid) } else { (mid, ends) };
         add_error_bars(
             ax,
             &xs,
             &ys,
             &lo,
             &hi,
-            horizontal,
+            along_x,
             color,
             rc.line_width,
             capsize,
@@ -675,18 +683,21 @@ fn err_pairs(
         && vals
             .iter()
             .all(|x| matches!(x, Value::List(_) | Value::Tuple(_)) || series_of(x).is_some());
-    if nested && n != 2 {
-        let lo = broadcast(floats(ctx, &vals[0])?, n, "error")?;
-        let hi = broadcast(floats(ctx, &vals[1])?, n, "error")?;
-        return Ok((lo, hi));
-    }
-    let e = broadcast(convert(vals, &mut AxisSpec::new_plain())?, n, "error")?;
-    if e.iter().any(|x| *x < 0.0) {
+    let (lo, hi) = if nested {
+        (
+            broadcast(floats(ctx, &vals[0])?, n, "error")?,
+            broadcast(floats(ctx, &vals[1])?, n, "error")?,
+        )
+    } else {
+        let e = broadcast(convert(vals, &mut AxisSpec::new_plain())?, n, "error")?;
+        (e.clone(), e)
+    };
+    if lo.iter().chain(&hi).any(|x| *x < 0.0) {
         return Err(NativeError::value_error(
             "'yerr' must not contain negative values",
         ));
     }
-    Ok((e.clone(), e))
+    Ok((lo, hi))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -783,6 +794,7 @@ pub(crate) fn errorbar(
     }
     let fmt = b.text(&["fmt"])?.unwrap_or_default();
     let none = fmt.eq_ignore_ascii_case("none");
+    let cycle = ax.line_cycle;
     let mut line = line_style(
         ax,
         rc,
@@ -793,6 +805,10 @@ pub(crate) fn errorbar(
         },
         b,
     )?;
+    if none {
+        // No line drawn: the next one gets this colour.
+        ax.line_cycle = cycle;
+    }
     line.x = x.clone();
     line.y = y.clone();
     line.zorder = b.f64(&["zorder"])?.unwrap_or(2.0) + 0.1;
@@ -800,13 +816,16 @@ pub(crate) fn errorbar(
     let ecolor = b.color(&["ecolor"])?.unwrap_or(line.color);
     let elw = b.f64(&["elinewidth"])?.unwrap_or(line.lw);
     let capsize = b.f64(&["capsize"])?.unwrap_or(0.0);
-    let capthick = b.f64(&["capthick"])?.unwrap_or(elw);
+    let capthick = b.f64(&["capthick"])?.unwrap_or(1.0);
     let n = x.len();
     let line_z = line.zorder;
     if !none {
         ax.add(Artist::Line(line.clone()), None);
     }
-    if let Some(e) = b.get("yerr") {
+    for (err_name, along_x) in [("xerr", true), ("yerr", false)] {
+        let Some(e) = b.get(err_name) else {
+            continue;
+        };
         let (lo, hi) = err_pairs(ctx, e, n)?;
         add_error_bars(
             ax,
@@ -814,23 +833,7 @@ pub(crate) fn errorbar(
             &y,
             &lo,
             &hi,
-            false,
-            ecolor,
-            elw,
-            capsize,
-            capthick,
-            line_z - 0.1,
-        );
-    }
-    if let Some(e) = b.get("xerr") {
-        let (lo, hi) = err_pairs(ctx, e, n)?;
-        add_error_bars(
-            ax,
-            &x,
-            &y,
-            &lo,
-            &hi,
-            true,
+            along_x,
             ecolor,
             elw,
             capsize,

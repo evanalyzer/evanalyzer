@@ -262,6 +262,57 @@ fn argparse_reads_sys_argv_and_a_wrong_call_exits_with_2() {
     );
 }
 
+/// Every wrong command line ends the script with 2 and says which
+/// argument and why, in argparse's own words.
+#[test]
+fn argparse_names_the_wrong_argument() {
+    let src = "import argparse\np = argparse.ArgumentParser()\np.add_argument('path')\n\
+               p.add_argument('--scale', '-s', type=float)\n\
+               p.add_argument('--mode', choices=['a', 'b'])\nprint(p.parse_args().path)\n";
+    for (args, message) in [
+        (
+            vec!["x", "-s", "big"],
+            "argument --scale/-s: invalid float value: 'big'",
+        ),
+        (
+            vec!["x", "--mode", "c"],
+            "argument --mode: invalid choice: 'c' (choose from 'a', 'b')",
+        ),
+        (vec!["x", "y"], "unrecognized arguments: y"),
+        (vec!["x", "--far", "1"], "unrecognized arguments: --far 1"),
+        (
+            vec!["x", "--mode"],
+            "argument --mode: expected one argument",
+        ),
+        (vec![], "the following arguments are required: path"),
+    ] {
+        let mut h = FsHost::default();
+        let mut argv = vec!["tool.py"];
+        argv.extend(args);
+        let e = run_in(src, &mut h, &argv).unwrap_err();
+        assert_eq!(e.kind, ScriptErrorKind::Fatal(FatalKind::Exit(2)));
+        assert_eq!(h.warnings[0].0, format!("tool.py: error: {message}"));
+        assert_eq!(h.out, "");
+    }
+    for (call, message) in [
+        ("p.add_argument()", "add_argument() needs a name"),
+        (
+            "p.add_argument('--x', action='fly')",
+            "unknown action 'fly'",
+        ),
+        (
+            "p.add_argument('--x', choices=3)",
+            "must be a list or tuple",
+        ),
+        ("p.parse_args(['x']).gone", "has no attribute 'gone'"),
+    ] {
+        let mut h = FsHost::default();
+        let src = format!("{}{call}\n", &src[..src.find("print").unwrap()]);
+        let e = run_in(&src, &mut h, &["tool.py"]).unwrap_err();
+        assert!(e.to_string().contains(message), "{call}: {e}");
+    }
+}
+
 #[test]
 fn unknown_module_names_and_keywords_fail_the_check() {
     let m = modules(&[]);

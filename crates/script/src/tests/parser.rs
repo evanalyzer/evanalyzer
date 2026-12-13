@@ -211,3 +211,23 @@ fn long_scripts_and_lists_are_no_chain() {
     parse(&format!("x = f({})", "a.b(2 ** -1), ".repeat(2000)));
     parse(&format!("x = 1{}", "+1".repeat(249)));
 }
+
+/// Every case of `tests/diagnostics.json`: a source and what the check says
+/// about it (nothing: it is accepted). CPython refuses the same sources, but
+/// for what internal scripts do not offer.
+#[test]
+fn every_wrong_text_is_refused_where_it_is_wrong() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/diagnostics.json");
+    let cases: Vec<(String, Vec<String>)> =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    assert!(cases.len() > 150);
+    let mut modules = crate::Modules::new();
+    crate::register_stdlib(&mut modules, &crate::StdlibOptions::default());
+    for (source, want) in cases {
+        let got: Vec<String> = crate::check(&source, &modules)
+            .iter()
+            .map(|d| d.to_string())
+            .collect();
+        assert_eq!(got, want, "{source}");
+    }
+}

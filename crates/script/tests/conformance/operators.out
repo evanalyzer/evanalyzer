@@ -1,0 +1,269 @@
+2 2 4 0 4 1.0 1 0 2 2 0
+2 -3 -1 5 -6 -0.6666666666666666 -1 -1 0 -1 -1
+2 0 2 2 0 ZeroDivisionError ZeroDivisionError ZeroDivisionError 0 2 2
+2 2.5 4.5 -0.5 5.0 0.8 0.0 2.0 TypeError TypeError TypeError
+2 -0.5 1.5 2.5 -1.0 -4.0 -4.0 -0.0 TypeError TypeError TypeError
+2 True 3 1 2 2.0 2 0 0 3 3
+2 'ab' TypeError TypeError 'abab' TypeError TypeError TypeError TypeError TypeError TypeError
+2 [1] TypeError TypeError [1, 1] TypeError TypeError TypeError TypeError TypeError TypeError
+2 (1,) TypeError TypeError (1, 1) TypeError TypeError TypeError TypeError TypeError TypeError
+2 {1} TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+2 {'a': 1} TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+2 None TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+2 range(0, 2) TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+-3 2 -1 -5 -6 -1.5 -2 1 0 -1 -1
+-3 -3 -6 0 9 1.0 1 0 -3 -3 0
+-3 0 -3 -3 0 ZeroDivisionError ZeroDivisionError ZeroDivisionError 0 -3 -3
+-3 2.5 -0.5 -5.5 -7.5 -1.2 -2.0 2.0 TypeError TypeError TypeError
+-3 -0.5 -3.5 -2.5 1.5 6.0 6.0 -0.0 TypeError TypeError TypeError
+-3 True -2 -4 -3 -3.0 -3 0 1 -3 -4
+-3 'ab' TypeError TypeError '' TypeError TypeError TypeError TypeError TypeError TypeError
+-3 [1] TypeError TypeError [] TypeError TypeError TypeError TypeError TypeError TypeError
+-3 (1,) TypeError TypeError () TypeError TypeError TypeError TypeError TypeError TypeError
+-3 {1} TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+-3 {'a': 1} TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+-3 None TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+-3 range(0, 2) TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+0 2 2 -2 0 0.0 0 0 0 2 2
+0 -3 -3 3 0 -0.0 0 0 0 -3 -3
+0 0 0 0 0 ZeroDivisionError ZeroDivisionError ZeroDivisionError 0 0 0
+0 2.5 2.5 -2.5 0.0 0.0 0.0 0.0 TypeError TypeError TypeError
+0 -0.5 -0.5 0.5 -0.0 -0.0 -0.0 -0.0 TypeError TypeError TypeError
+0 True 1 -1 0 0.0 0 0 0 1 1
+0 'ab' TypeError TypeError '' TypeError TypeError TypeError TypeError TypeError TypeError
+0 [1] TypeError TypeError [] TypeError TypeError TypeError TypeError TypeError TypeError
+0 (1,) TypeError TypeError () TypeError TypeError TypeError TypeError TypeError TypeError
+0 {1} TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+0 {'a': 1} TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+0 None TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+0 range(0, 2) TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+2.5 2 4.5 0.5 5.0 1.25 1.0 0.5 TypeError TypeError TypeError
+2.5 -3 -0.5 5.5 -7.5 -0.8333333333333334 -1.0 -0.5 TypeError TypeError TypeError
+2.5 0 2.5 2.5 0.0 ZeroDivisionError ZeroDivisionError ZeroDivisionError TypeError TypeError TypeError
+2.5 2.5 5.0 0.0 6.25 1.0 1.0 0.0 TypeError TypeError TypeError
+2.5 -0.5 2.0 3.0 -1.25 -5.0 -5.0 -0.0 TypeError TypeError TypeError
+2.5 True 3.5 1.5 2.5 2.5 2.0 0.5 TypeError TypeError TypeError
+2.5 'ab' TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+2.5 [1] TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+2.5 (1,) TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+2.5 {1} TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+2.5 {'a': 1} TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+2.5 None TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+2.5 range(0, 2) TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+-0.5 2 1.5 -2.5 -1.0 -0.25 -1.0 1.5 TypeError TypeError TypeError
+-0.5 -3 -3.5 2.5 1.5 0.16666666666666666 0.0 -0.5 TypeError TypeError TypeError
+-0.5 0 -0.5 -0.5 -0.0 ZeroDivisionError ZeroDivisionError ZeroDivisionError TypeError TypeError TypeError
+-0.5 2.5 2.0 -3.0 -1.25 -0.2 -1.0 2.0 TypeError TypeError TypeError
+-0.5 -0.5 -1.0 0.0 0.25 1.0 1.0 -0.0 TypeError TypeError TypeError
+-0.5 True 0.5 -1.5 -0.5 -0.5 -1.0 0.5 TypeError TypeError TypeError
+-0.5 'ab' TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+-0.5 [1] TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+-0.5 (1,) TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+-0.5 {1} TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+-0.5 {'a': 1} TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+-0.5 None TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+-0.5 range(0, 2) TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+True 2 3 -1 2 0.5 0 1 0 3 3
+True -3 -2 4 -3 -0.3333333333333333 -1 -2 1 -3 -4
+True 0 1 1 0 ZeroDivisionError ZeroDivisionError ZeroDivisionError 0 1 1
+True 2.5 3.5 -1.5 2.5 0.4 0.0 1.0 TypeError TypeError TypeError
+True -0.5 0.5 1.5 -0.5 -2.0 -2.0 -0.0 TypeError TypeError TypeError
+True True 2 0 1 1.0 1 0 True True False
+True 'ab' TypeError TypeError 'ab' TypeError TypeError TypeError TypeError TypeError TypeError
+True [1] TypeError TypeError [1] TypeError TypeError TypeError TypeError TypeError TypeError
+True (1,) TypeError TypeError (1,) TypeError TypeError TypeError TypeError TypeError TypeError
+True {1} TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+True {'a': 1} TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+True None TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+True range(0, 2) TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+'ab' 2 TypeError TypeError 'abab' TypeError TypeError TypeError TypeError TypeError TypeError
+'ab' -3 TypeError TypeError '' TypeError TypeError TypeError TypeError TypeError TypeError
+'ab' 0 TypeError TypeError '' TypeError TypeError TypeError TypeError TypeError TypeError
+'ab' 2.5 TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+'ab' -0.5 TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+'ab' True TypeError TypeError 'ab' TypeError TypeError TypeError TypeError TypeError TypeError
+'ab' 'ab' 'abab' TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+'ab' [1] TypeError TypeError TypeError TypeError TypeError 'ab' TypeError TypeError TypeError
+'ab' (1,) TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+'ab' {1} TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+'ab' {'a': 1} TypeError TypeError TypeError TypeError TypeError 'ab' TypeError TypeError TypeError
+'ab' None TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+'ab' range(0, 2) TypeError TypeError TypeError TypeError TypeError 'ab' TypeError TypeError TypeError
+[1] 2 TypeError TypeError [1, 1] TypeError TypeError TypeError TypeError TypeError TypeError
+[1] -3 TypeError TypeError [] TypeError TypeError TypeError TypeError TypeError TypeError
+[1] 0 TypeError TypeError [] TypeError TypeError TypeError TypeError TypeError TypeError
+[1] 2.5 TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+[1] -0.5 TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+[1] True TypeError TypeError [1] TypeError TypeError TypeError TypeError TypeError TypeError
+[1] 'ab' TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+[1] [1] [1, 1] TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+[1] (1,) TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+[1] {1} TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+[1] {'a': 1} TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+[1] None TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+[1] range(0, 2) TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+(1,) 2 TypeError TypeError (1, 1) TypeError TypeError TypeError TypeError TypeError TypeError
+(1,) -3 TypeError TypeError () TypeError TypeError TypeError TypeError TypeError TypeError
+(1,) 0 TypeError TypeError () TypeError TypeError TypeError TypeError TypeError TypeError
+(1,) 2.5 TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+(1,) -0.5 TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+(1,) True TypeError TypeError (1,) TypeError TypeError TypeError TypeError TypeError TypeError
+(1,) 'ab' TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+(1,) [1] TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+(1,) (1,) (1, 1) TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+(1,) {1} TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+(1,) {'a': 1} TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+(1,) None TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+(1,) range(0, 2) TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+{1} 2 TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+{1} -3 TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+{1} 0 TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+{1} 2.5 TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+{1} -0.5 TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+{1} True TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+{1} 'ab' TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+{1} [1] TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+{1} (1,) TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+{1} {1} TypeError set() TypeError TypeError TypeError TypeError {1} {1} set()
+{1} {'a': 1} TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+{1} None TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+{1} range(0, 2) TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+{'a': 1} 2 TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+{'a': 1} -3 TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+{'a': 1} 0 TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+{'a': 1} 2.5 TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+{'a': 1} -0.5 TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+{'a': 1} True TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+{'a': 1} 'ab' TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+{'a': 1} [1] TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+{'a': 1} (1,) TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+{'a': 1} {1} TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+{'a': 1} {'a': 1} TypeError TypeError TypeError TypeError TypeError TypeError TypeError {'a': 1} TypeError
+{'a': 1} None TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+{'a': 1} range(0, 2) TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+None 2 TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+None -3 TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+None 0 TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+None 2.5 TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+None -0.5 TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+None True TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+None 'ab' TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+None [1] TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+None (1,) TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+None {1} TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+None {'a': 1} TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+None None TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+None range(0, 2) TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+range(0, 2) 2 TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+range(0, 2) -3 TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+range(0, 2) 0 TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+range(0, 2) 2.5 TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+range(0, 2) -0.5 TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+range(0, 2) True TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+range(0, 2) 'ab' TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+range(0, 2) [1] TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+range(0, 2) (1,) TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+range(0, 2) {1} TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+range(0, 2) {'a': 1} TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+range(0, 2) None TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+range(0, 2) range(0, 2) TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+2 TffTfTfTfTfTfTTffTfTfTfTfT-fT-fT-fT-fT-fT-fT-
+-3 fTTfTffTfTTffTTffTTffTTffT-fT-fT-fT-fT-fT-fT-
+0 fTTffTfTTffTfTTffTfTfTTffT-fT-fT-fT-fT-fT-fT-
+2.5 fTfTfTfTfTfTTffTfTfTfTfTfT-fT-fT-fT-fT-fT-fT-
+-0.5 fTTffTfTfTTffTTfTffTfTTffT-fT-fT-fT-fT-fT-fT-
+True fTTffTfTfTfTfTTffTfTTffTfT-fT-fT-fT-fT-fT-fT-
+'ab' fT-fT-fT-fT-fT-fT-TffTfT-fT-fT-fT-fT-fT-
+[1] fT-fT-fT-fT-fT-fT-fT-TffTfT-fT-fT-fT-fT-
+(1,) fT-fT-fT-fT-fT-fT-fT-fT-TffTfT-fT-fT-fT-
+{1} fT-fT-fT-fT-fT-fT-fT-fT-fT-TffTfT-fT-fT-
+{'a': 1} fT-fT-fT-fT-fT-fT-fT-fT-fT-fT-Tf-fT-fT-
+None fT-fT-fT-fT-fT-fT-fT-fT-fT-fT-fT-Tf-fT-
+range(0, 2) fT-fT-fT-fT-fT-fT-fT-fT-fT-fT-fT-fT-Tf-
+TypeError: '<' not supported between instances of 'int' and 'str'
+TypeError: '<' not supported between instances of 'list' and 'tuple'
+TypeError: unsupported operand type(s) for +: 'int' and 'str'
+TypeError: can only concatenate str (not "int") to str
+TypeError: can only concatenate list (not "tuple") to list
+TypeError: can only concatenate tuple (not "list") to tuple
+TypeError: unsupported operand type(s) for +: 'NoneType' and 'int'
+ZeroDivisionError: division by zero
+ZeroDivisionError: integer division or modulo by zero
+ZeroDivisionError: integer modulo by zero
+ZeroDivisionError: float division by zero
+ZeroDivisionError: float floor division by zero
+ZeroDivisionError: float modulo by zero
+ZeroDivisionError: 0.0 cannot be raised to a negative power
+ZeroDivisionError: 0.0 cannot be raised to a negative power
+0.25
+1.4142135623730951
+64
+OverflowError: (34, 'Numerical result out of range')
+ValueError: negative shift count
+ValueError: negative shift count
+1024
+-3
+-1
+0
+TypeError: unsupported operand type(s) for <<: 'float' and 'int'
+-6
+-1
+TypeError: bad operand type for unary +: 'str'
+TypeError: bad operand type for unary -: 'list'
+TypeError: bad operand type for unary ~: 'float'
+True
+2 1 2.3333333333333335
+-3 2 -2.3333333333333335
+-3 -2 -2.3333333333333335
+2 -1 2.3333333333333335
+3.0 1.5 3.75
+-4.0 0.5 -3.75
+-4.0 -0.5 -3.75
+-0.0 0.0 -0.0
+-2.0 -0.0 -2.0
+2.0 0.09999999999999998 2.9999999999999996
+True True True False True False True False
+True True False True True True True
+True True True True True False
+True False True False True True False
+{1, 2, 3} {2, 3} {1, 3} {1, 3} {'a': 2, 'b': 3}
+['b'] ['a', 'b', 'c'] ['a'] ['a', 'c'] []
+True False True
+True True True False True
+True False True False True False True False False
+True False True True False True True True True True
+TypeError: argument of type 'int' is not iterable
+TypeError: unhashable type: 'list'
+TypeError: unhashable type: 'list'
+KeyError: 'zz'
+KeyError: 3
+TypeError: unhashable type: 'list'
+TypeError: unhashable type: 'list'
+TypeError: list indices must be integers or slices, not str
+IndexError: list index out of range
+IndexError: tuple index out of range
+IndexError: range object index out of range
+range(2, 8, 3)
+9
+TypeError: 'int' object is not subscriptable
+TypeError: 'set' object is not subscriptable
+ValueError: slice step cannot be zero
+TypeError: 'int' object is not callable
+AttributeError: 'NoneType' object has no attribute 'foo'
+AttributeError: 'int' object has no attribute 'foo'
+AttributeError: 'list' object has no attribute 'foo'
+True False True True True
+2 0 x None False 2
+True False True True True
+[1, 2, 1, 2]
+25.0
+20
+[3, 4, 9] True
+{'a': 1, 'b': 2} True
+(1, 2, 1, 2)
+[6, 2, 7, 8, 3] {'a': 10, 'b': 2}
+[6, 2, 7, 8, 3, 'a', 'b', 'c', 'd']
+TypeError: 'int' object is not iterable
+TypeError: 'tuple' object does not support item assignment
+TypeError: 'str' object does not support item assignment
+AttributeError: 'int' object has no attribute 'x' and no __dict__ for setting new attributes

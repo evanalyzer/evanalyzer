@@ -1,0 +1,124 @@
+['Hello, World', 'Hello, World  ', '  Hello, World', 'ello, Worl', '  HELLO, WORLD  ', '  hello, world  ', '  hELLO, wORLD  ', '  Hello, World  ', 'Hello, world']
+[True, False, True, False, False, True, False, True, False, False]
+[True, False, True, False, True, False, False, True, False, False]
+[False, False, True, False, False, True, False, True, False, False]
+[False, True, True, False, False, False, False, False, True, True]
+[False, False, False, False, False, False, False, False, False, False]
+[False, False, False, True, False, False, False, False, False, False]
+[False, False, False, False, False, False, True, False, False, False]
+[False, False, False, False, False, True, False, True, False, False]
+[False, False, True, False, False, True, False, False, False, False]
+[True, False, True, False, False, True, False, True, False, False]
+[False, False, True, False, False, False, False, False, True, False]
+[True, False, True, False, False, False, False, True, False, False]
+[False, False, True, False, True, False, True, True, False, False]
+['a', 'b', '', 'c']
+['a', 'b,,c']
+['a,b,', 'c']
+['a', 'b', '', 'c']
+['a', 'b', 'c']
+['a', 'b c ']
+[' a  b', 'c']
+ValueError: empty separator
+['a', 'b', 'c']
+['a\n', 'b\r\n', 'c\n']
+[]
+('a', '-', 'b-c')
+('a-b', '-', 'c')
+('abc', '', '')
+('', '', 'abc')
+ValueError: empty separator
+'a-b'
+TypeError: sequence item 1: expected str instance, int found
+'a-b-c'
+'bonono'
+'bonona'
+'.b.a.n.a.n.a.'
+TypeError: replace() argument 2 must be str, not int
+1
+3
+-1
+-1
+3
+2
+ValueError: substring not found
+5
+ValueError: substring not found
+3
+7
+2
+2
+TypeError: find() argument 1 must be str, not int
+True
+True
+True
+True
+False
+TypeError: endswith first arg must be str or a tuple of str, not int
+False
+'***ab**'
+'  ab  '
+'ab...'
+'   ab'
+'ab'
+TypeError: The fill character must be exactly one character long
+'005'
+'-005'
+'+005'
+'abc'
+'00'
+'abxx'
+'xxab'
+'abc'
+'a       bc      d'
+'a   bc  d'
+'a  b\nabc   d'
+'ab'
+'strasse'
+'a1b2'
+'xyx'
+"1-'q'-   1"
+"'\\xe9'"
+'one m'
+'6'
+'6'
+'b'
+'3'
+KeyError: 'k'
+TypeError: list indices must be integers or slices, not str
+IndexError: list index out of range
+TypeError: 'int' object is not subscriptable
+'    a|    3.14'
+ValueError: cannot switch from automatic field numbering to manual field specification
+ValueError: cannot switch from manual field specification to automatic field numbering
+IndexError: Replacement index 1 out of range for positional args tuple
+KeyError: 'x'
+'{} 1'
+ValueError: Single '{' encountered in format string
+ValueError: Single '}' encountered in format string
+ValueError: Unknown conversion specifier x
+ValueError: Unknown format code 'd' for object of type 'str'
+'1,234,567 1_234_567 +5 25.000000%'
+'x'
+abcabcabc ababab   ab True True True
+TypeError: 'in <string>' requires string as left operand, not int
+TypeError: can only concatenate str (not "int") to str
+TypeError: unsupported operand type(s) for -: 'str' and 'str'
+IndexError: string index out of range
+TypeError: string indices must be integers, not 'str'
+bcd fedcba ef  ö ace edc
+"a'b" 3 "a'b"
+'a"b' 3 'a"b'
+'a\'"b' 4 'a\'"b'
+'tab\t' 4 'tab\t'
+'nl\r\n' 4 'nl\r\n'
+'\x00\x7f' 2 '\x00\x7f'
+'é€' 2 '\xe9\u20ac'
+'\u200b' 1 '\u200b'
+'😀' 1 '\U0001f600'
+'\\' 1 '\\'
+'\x07\x08\x0c\x0b' 4 '\x07\x08\x0c\x0b'
+'A0\x07' 3 'A0\x07'
+'Aé' 2 'A\xe9'
+\n \t ab x
+y it's

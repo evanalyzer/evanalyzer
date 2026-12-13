@@ -494,7 +494,7 @@ fn module() -> ModuleDef {
         |_, args| {
             let a = bind(args, "to_numeric", &["arg", "errors"], 1)?;
             let coerce = a[1].as_str() == Some("coerce");
-            let conv = |v: &Value| -> Result<Value, NativeError> {
+            let conv = |i: usize, v: &Value| -> Result<Value, NativeError> {
                 Ok(match v {
                     Value::Str(s) => match s.trim().parse::<i64>() {
                         Ok(i) => Value::Int(i),
@@ -503,7 +503,7 @@ fn module() -> ModuleDef {
                             None if coerce => Value::Float(f64::NAN),
                             None => {
                                 return Err(NativeError::value_error(format!(
-                                    "Unable to parse string \"{s}\""
+                                    "Unable to parse string \"{s}\" at position {i}"
                                 )));
                             }
                         },
@@ -518,11 +518,12 @@ fn module() -> ModuleDef {
                         .col
                         .values()
                         .iter()
-                        .map(conv)
+                        .enumerate()
+                        .map(|(i, v)| conv(i, v))
                         .collect::<Result<Vec<_>, _>>()?;
                     Ok(series_value(Col::from_values(vals), s.index, s.name))
                 }
-                None => conv(&a[0]),
+                None => conv(0, &a[0]),
             }
         },
     );

@@ -1,0 +1,51 @@
+PosixPath('a/b.c') a/b.c b.c b .c ['.c'] a ('a', 'b.c') False a/b.c
+('a', 'b.c') ('a/b', '.c') b.c a
+PosixPath('/') /    [] / ('/',) True /
+('/', '') ('/', '')  /
+PosixPath('.') .    [] . () False .
+('', '.') ('.', '') . 
+PosixPath('..') .. .. ..  [] . ('..',) False ..
+('', '..') ('..', '') .. 
+PosixPath('../x') ../x x x  [] .. ('..', 'x') False ../x
+('..', 'x') ('../x', '') x ..
+PosixPath('a/..') a/.. .. ..  [] a ('a', '..') False a/..
+('a', '..') ('a/..', '') .. a
+PosixPath('a/b') a/b b b  [] a ('a', 'b') False a/b
+('a/.', 'b') ('a/./b', '') b a/.
+PosixPath('a b/c d.e f') a b/c d.e f c d.e f c d .e f ['.e f'] a b ('a b', 'c d.e f') False a b/c d.e f
+('a b', 'c d.e f') ('a b/c d', '.e f') c d.e f a b
+PosixPath('.hidden') .hidden .hidden .hidden  [] . ('.hidden',) False .hidden
+('', '.hidden') ('.hidden', '') .hidden 
+PosixPath('a.') a. a. a.  [] . ('a.',) False a.
+('', 'a.') ('a', '.') a. 
+PosixPath('a.b.') a.b. a.b. a.b.  [] . ('a.b.',) False a.b.
+('', 'a.b.') ('a.b', '.') a.b. 
+PosixPath('/a') /a a a  [] / ('/', 'a') True /a
+('/', 'a') ('/a', '') a /
+PosixPath('x/.y.z') x/.y.z .y.z .y .z ['.z'] x ('x', '.y.z') False x/.y.z
+('x', '.y.z') ('x/.y', '.z') .y.z x
+PosixPath('a/b/c')
+ValueError: Invalid suffix 'csv'
+ValueError: Invalid suffix '.'
+ValueError: Invalid name ''
+ValueError: Invalid name 'x/y'
+ValueError: PosixPath('/') has an empty name
+PosixPath('b/c.txt')
+ValueError: 'a/b/c.txt' is not in the subpath of 'x'
+PosixPath('.')
+PosixPath('a/b/c.txt')
+PosixPath('a/b/c.txt/d/e')
+PosixPath('/abs')
+TypeError: unsupported operand type(s) for /: 'PosixPath' and 'int'
+TypeError: unsupported operand type(s) for /: 'int' and 'PosixPath'
+PosixPath('a/b/c')
+PosixPath('.')
+'a/b'
+'b'
+'a/'
+TypeError: expected str, bytes or os.PathLike object, not int
+'a/b'
+'b'
+True True False True True True False True
+TypeError: '<' not supported between instances of 'PosixPath' and 'str'
+1 1 [PosixPath('a'), PosixPath('a/z'), PosixPath('b/a')] a/b/c.txt    c.txt a/b/c.txt

@@ -682,6 +682,16 @@ pub fn contains(container: &Value, x: &Value) -> Result<bool, NativeError> {
 }
 
 pub fn unhashable(v: &Value) -> NativeError {
+    // A tuple is unhashable because of something in it (the levels are
+    // bounded: a tuple can be nested without end).
+    let mut v = v;
+    for _ in 0..32 {
+        let Value::Tuple(t) = v else { break };
+        let Some(inner) = t.iter().find(|x| Key::of(x).is_none()) else {
+            break;
+        };
+        v = inner;
+    }
     NativeError::type_error(format!("unhashable type: '{}'", v.type_name()))
 }
 

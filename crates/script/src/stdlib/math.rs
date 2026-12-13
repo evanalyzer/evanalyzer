@@ -454,7 +454,8 @@ pub(super) fn module() -> ModuleDef {
                 ]));
             }
             Ok(Value::tuple(vec![
-                Value::Float(x.fract()),
+                // The fraction keeps the sign of x (-1 → -0.0).
+                Value::Float(x.fract().copysign(x)),
                 Value::Float(x.trunc()),
             ]))
         },
@@ -527,6 +528,10 @@ pub(super) fn module() -> ModuleDef {
             let a = bind(args, "fsum", &["iterable"], 1)?;
             let items = ctx.collect(&a[0])?;
             let xs = items.iter().map(real).collect::<Result<Vec<_>, _>>()?;
+            let infinite = |sign: f64| xs.contains(&(f64::INFINITY * sign));
+            if infinite(1.0) && infinite(-1.0) {
+                return Err(NativeError::value_error("-inf + inf in fsum"));
+            }
             Ok(Value::Float(fsum(xs)))
         },
     );

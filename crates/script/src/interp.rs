@@ -410,10 +410,14 @@ fn norm_index(i: i64, len: usize) -> Option<usize> {
 
 fn index_of(v: &Value, what: &str) -> R<i64> {
     v.as_int().ok_or_else(|| {
-        type_error(format!(
-            "{what} indices must be integers or slices, not {}",
-            v.type_name()
-        ))
+        type_error(if what == "string" {
+            format!("string indices must be integers, not '{}'", v.type_name())
+        } else {
+            format!(
+                "{what} indices must be integers or slices, not {}",
+                v.type_name()
+            )
+        })
     })
 }
 
@@ -466,6 +470,10 @@ pub(crate) fn is_instance(v: &Value, t: &Ty) -> bool {
         (Ty::Exc(k), Ty::Exc(vk)) => vk.is_subclass(*k),
         _ => vt == *t,
     }
+}
+
+fn takes_slices(v: &Value) -> bool {
+    matches!(v, Value::Object(o) if o.takes_slices())
 }
 
 impl Interp<'_> {
@@ -1127,7 +1135,9 @@ impl Interp<'_> {
             ExprKind::Tuple(items) | ExprKind::List(items) => self.unpack(f, items, v),
             ExprKind::Subscript { value, index } => {
                 let c = self.eval(f, value)?;
-                if let ExprKind::Slice { lower, upper, step } = &index.kind {
+                if let ExprKind::Slice { lower, upper, step } = &index.kind
+                    && !takes_slices(&c)
+                {
                     let (l, u, s) = self.slice_bounds(f, lower, upper, step)?;
                     return self.set_slice(&c, l, u, s, v);
                 }
@@ -1230,7 +1240,9 @@ impl Interp<'_> {
             }
             ExprKind::Subscript { value, index } => {
                 let c = self.eval(f, value)?;
-                if let ExprKind::Slice { lower, upper, step } = &index.kind {
+                if let ExprKind::Slice { lower, upper, step } = &index.kind
+                    && !takes_slices(&c)
+                {
                     let (l, u, s) = self.slice_bounds(f, lower, upper, step)?;
                     return match &c {
                         Value::List(list) => {
@@ -1245,10 +1257,7 @@ impl Interp<'_> {
                             }
                             Ok(())
                         }
-                        other => Err(type_error(format!(
-                            "'{}' object doesn't support item deletion",
-                            other.type_name()
-                        ))),
+                        other => Err(no_deletion(other)),
                     };
                 }
                 let i = self.eval(f, index)?;
@@ -1271,10 +1280,7 @@ impl Interp<'_> {
                             None => Err(key_error(i)),
                         }
                     }
-                    other => Err(type_error(format!(
-                        "'{}' object doesn't support item deletion",
-                        other.type_name()
-                    ))),
+                    other => Err(no_deletion(other)),
                 }
             }
             _ => Err(type_error("cannot delete this expression")),
@@ -1295,7 +1301,9 @@ impl Interp<'_> {
             }
             ExprKind::Subscript { value: cont, index } => {
                 let c = self.eval(f, cont)?;
-                if let ExprKind::Slice { lower, upper, step } = &index.kind {
+                if let ExprKind::Slice { lower, upper, step } = &index.kind
+                    && !takes_slices(&c)
+                {
                     let (l, u, s) = self.slice_bounds(f, lower, upper, step)?;
                     let old = self.get_slice(&c, l, u, s)?;
                     let rhs = self.eval(f, value)?;
@@ -1950,7 +1958,9 @@ impl Interp<'_> {
 
     fn eval_subscript(&mut self, f: &mut Frame, value: &Expr, index: &Expr) -> R<Value> {
         let v = self.eval(f, value)?;
-        if let ExprKind::Slice { lower, upper, step } = &index.kind {
+        if let ExprKind::Slice { lower, upper, step } = &index.kind
+            && !takes_slices(&v)
+        {
             let (l, u, s) = self.slice_bounds(f, lower, upper, step)?;
             return self.get_slice(&v, l, u, s);
         }
@@ -2091,10 +2101,11 @@ impl Interp<'_> {
     fn compare_chain(&mut self, f: &mut Frame, left: &Expr, cmps: &[(CmpOp, Expr)]) -> R<Value> {
         let mut a = self.eval(f, left)?;
         let mut last = Value::Bool(true);
-        for (op, right) in cmps {
+        for (i, (op, right)) in cmps.iter().enumerate() {
             let b = self.eval(f, right)?;
             last = self.compare_value(*op, &a, &b)?;
-            if !last.truth()? {
+            // Only `a < b < c` asks: `series > 2` has no truth of its own.
+            if i + 1 == cmps.len() || !last.truth()? {
                 return Ok(last);
             }
             a = b;
@@ -2437,4 +2448,17 @@ fn bind_params(frame: &mut Frame, func: &Function, args: Args) -> R<()> {
         frame.set(param_slot(kw), Value::dict(kwextra));
     }
     Ok(())
+}
+
+/// `del x[i]` on something without items to delete - CPython words it
+/// differently for the types that have items.
+fn no_deletion(v: &Value) -> Flow {
+    let does_not = match v {
+        Value::Str(_) | Value::Tuple(_) | Value::Range(_) => "doesn't",
+        _ => "does not",
+    };
+    type_error(format!(
+        "'{}' object {does_not} support item deletion",
+        v.type_name()
+    ))
 }

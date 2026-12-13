@@ -15,11 +15,12 @@
 use super::col::{Col, DType, is_missing, nan};
 use super::index::{Index, Labels, index_value};
 use super::series::{
-    Operand, SeriesData, astype, describe, dtype_arg, operand, round_to, series_value, sort_rows,
+    Operand, SeriesData, astype, describe, dtype_arg, na_first, operand, round_to, series_value,
+    sort_rows, sort_rows_na,
 };
 use super::{fmt, frame_of, groupby, io, no_method, series_of};
 use crate::ast::{BinOp, CmpOp};
-use crate::host::{Args, CallCtx, NativeError, NativeObject};
+use crate::host::{Args, Asked, CallCtx, NativeError, NativeObject};
 use crate::memory;
 use crate::stdlib::{bind, flag, integer, str_value};
 use crate::value::{ExcKind, SliceValue, Value};
@@ -89,10 +90,12 @@ impl FrameData {
             .map(crate::format::repr)
             .collect();
         if !missing.is_empty() {
-            return Err(NativeError::key_error(format!(
-                "\"None of [Index([{}], dtype='object')] are in the [columns]\"",
-                missing.join(", ")
-            )));
+            let names = missing.join(", ");
+            return Err(NativeError::key_error(if missing.len() == labels.len() {
+                format!("None of [Index([{names}], dtype='object')] are in the [columns]")
+            } else {
+                format!("[{names}] not in index")
+            }));
         }
         for l in labels {
             cols.push((l.clone(), self.column(l)?.clone()));
@@ -129,6 +132,32 @@ impl FrameData {
                     s.col.take_opt(&idx)
                 }
             }
+        })
+    }
+
+    /// A list given to several columns: one value per column (the same in
+    /// all `rows` rows), or a list per row - the values column by column.
+    /// `None`: it has another shape.
+    fn per_column(values: &[Value], columns: usize, rows: usize) -> Option<Vec<Vec<Value>>> {
+        let lists: Vec<Vec<Value>> = values
+            .iter()
+            .filter_map(|v| match v {
+                Value::List(l) => Some(l.borrow().clone()),
+                Value::Tuple(t) => Some(t.to_vec()),
+                _ => None,
+            })
+            .collect();
+        if lists.is_empty() {
+            return (values.len() == columns)
+                .then(|| values.iter().map(|v| vec![v.clone(); rows]).collect());
+        }
+        (lists.len() == values.len()
+            && lists.len() == rows
+            && lists.iter().all(|row| row.len() == columns))
+        .then(|| {
+            (0..columns)
+                .map(|c| lists.iter().map(|row| row[c].clone()).collect())
+                .collect()
         })
     }
 
@@ -206,7 +235,21 @@ pub(crate) fn make_frame(
             .map(|f| f.borrow().clone())
             .unwrap_or_else(|| unreachable!()),
         Value::Dict(d) => {
-            let items: Vec<(Value, Value)> = d.borrow().map.values().cloned().collect();
+            let mut items: Vec<(Value, Value)> = d.borrow().map.values().cloned().collect();
+            // Labels of series are sorted, those of dicts keep their order.
+            let sorted = items.iter().any(|(_, v)| series_of(v).is_some());
+            for (_, v) in &mut items {
+                if let Value::Dict(column) = v {
+                    let column = column.borrow();
+                    let part = series_value(
+                        Col::from_values(column.values()),
+                        Index::values(column.keys(), None),
+                        Value::None,
+                    );
+                    drop(column);
+                    *v = part;
+                }
+            }
             let series: Vec<SeriesData> = items.iter().filter_map(|(_, v)| series_of(v)).collect();
             let n_index = match index {
                 Value::None => None,
@@ -227,7 +270,9 @@ pub(crate) fn make_frame(
                             }
                         }
                     }
-                    labels.sort_by(super::col::order);
+                    if sorted {
+                        labels.sort_by(super::col::order);
+                    }
                     Index::values(labels, None)
                 }
             } else {
@@ -415,10 +460,12 @@ pub(crate) fn concat(objs: &[Value], axis: i64, ignore_index: bool) -> Result<Va
             columns_name: None,
         };
         let mut first = true;
-        for (k, o) in objs.iter().enumerate() {
+        let mut unnamed = 0;
+        for o in objs {
             let part = if let Some(s) = series_of(o) {
                 let name = if matches!(s.name, Value::None) {
-                    Value::Int(k as i64)
+                    unnamed += 1;
+                    Value::Int(unnamed - 1)
                 } else {
                     s.name.clone()
                 };
@@ -612,8 +659,7 @@ pub(crate) fn merge(
             .map(|(l, _)| l.clone())
             .collect();
         if common.is_empty() {
-            return Err(NativeError::new(
-                ExcKind::Exception,
+            return Err(NativeError::value_error(
                 "No common columns to perform merge on.",
             ));
         }
@@ -776,6 +822,14 @@ impl NativeObject for FrameObj {
         self.0.borrow().repr()
     }
 
+    fn refused(&self, what: &Asked<'_>) -> Option<NativeError> {
+        (*what == Asked::Truth).then(|| {
+            NativeError::value_error(
+                "The truth value of a DataFrame is ambiguous. Use a.empty, a.any() or a.all().",
+            )
+        })
+    }
+
     fn get_attr(&self, name: &str) -> Option<Value> {
         let f = self.0.borrow();
         Some(match name {
@@ -828,7 +882,7 @@ impl NativeObject for FrameObj {
     fn get_item(&self, key: &Value) -> Option<Result<Value, NativeError>> {
         let f = self.0.borrow();
         Some((|| {
-            if let Some(rows) = SeriesData::mask_rows(&f.index, key)? {
+            if let Some(rows) = f.row_key(key)? {
                 return Ok(frame_value(f.take(&rows)));
             }
             match key {
@@ -860,21 +914,20 @@ impl NativeObject for FrameObj {
         })())
     }
 
-    fn get_slice(
-        &self,
-        lower: Option<i64>,
-        upper: Option<i64>,
-        step: Option<i64>,
-    ) -> Option<Result<Value, NativeError>> {
-        let f = self.0.borrow();
-        Some(slice_rows(f.nrows(), lower, upper, step).map(|rows| frame_value(f.take(&rows))))
+    fn takes_slices(&self) -> bool {
+        true
     }
 
     fn set_item(&self, key: Value, value: Value) -> Option<Result<(), NativeError>> {
         let mut f = self.0.borrow_mut();
         Some((|| {
-            if let Some(rows) = SeriesData::mask_rows(&f.index, &key)? {
+            if let Some(rows) = f.row_key(&key)? {
                 // df[mask] = scalar
+                if !matches!(operand(&value), Operand::Scalar(_)) {
+                    return Err(NativeError::value_error(
+                        "df[rows] = ... takes one value here - use df.loc[rows, column] = ...",
+                    ));
+                }
                 for (_, c) in f.cols.iter_mut() {
                     for r in &rows {
                         c.set(*r, value.clone());
@@ -885,6 +938,18 @@ impl NativeObject for FrameObj {
             if let Value::List(labels) = &key {
                 let labels = labels.borrow().clone();
                 let src = frame_of(&value);
+                if src.is_none()
+                    && let Operand::Values(values) = operand(&value)
+                {
+                    let columns = FrameData::per_column(&values, labels.len(), f.nrows())
+                        .ok_or_else(|| {
+                            NativeError::value_error("Columns must be same length as key")
+                        })?;
+                    for (l, values) in labels.into_iter().zip(columns) {
+                        f.set_column(l, Col::from_values(values));
+                    }
+                    return Ok(());
+                }
                 for (k, l) in labels.iter().enumerate() {
                     let col = match &src {
                         Some(s) => {
@@ -995,6 +1060,38 @@ impl NativeObject for FrameObj {
     }
 }
 
+impl FrameData {
+    /// The rows `df[key]` means: a slice or a mask (`None`: columns).
+    fn row_key(&self, key: &Value) -> Result<Option<Vec<usize>>, NativeError> {
+        if let Some(rows) = slice_key(&self.index, key)? {
+            return Ok(Some(rows));
+        }
+        SeriesData::mask_rows(&self.index, key).map_err(|e| NativeError {
+            kind: if e.kind == ExcKind::IndexError {
+                ExcKind::ValueError
+            } else {
+                e.kind
+            },
+            ..e
+        })
+    }
+}
+
+/// The rows of the slice `key` (`None`: no slice) of a table or series
+/// itself: by position, by label if its ends are labels.
+pub(crate) fn slice_key(labels: &Index, key: &Value) -> Result<Option<Vec<usize>>, NativeError> {
+    let Value::Object(o) = key else {
+        return Ok(None);
+    };
+    let Some(slice) = o.as_any().downcast_ref::<SliceValue>() else {
+        return Ok(None);
+    };
+    let positions = [&slice.lower, &slice.upper]
+        .iter()
+        .all(|v| matches!(v, Value::None | Value::Int(_)));
+    select_axis(labels, key, positions).map(|(rows, _)| Some(rows))
+}
+
 fn slice_rows(
     n: usize,
     lower: Option<i64>,
@@ -1061,7 +1158,7 @@ fn method(
                 .iter()
                 .map(|b| f.column(b).map(Col::values))
                 .collect::<Result<_, _>>()?;
-            let rows = sort_rows(&keys, &asc);
+            let rows = sort_rows_na(&keys, &asc, na_first(&a[2])?);
             let mut out = f.take(&rows);
             if flag(&a[3], false) {
                 out.index = Index::range(out.nrows());
@@ -1132,6 +1229,30 @@ fn method(
                     "rename(columns=...) takes a dict here",
                 ));
             }
+            match &a[1] {
+                Value::None => {}
+                Value::Dict(d) => {
+                    let d = d.borrow();
+                    let labels = f.index.all().into_iter().map(|l| {
+                        let new = crate::ops::key_of(&l).ok().and_then(|k| d.get(&k).cloned());
+                        new.unwrap_or(l)
+                    });
+                    out.index = Index {
+                        labels: Labels::Values(labels.collect()),
+                        names: f.index.names.clone(),
+                    };
+                }
+                _ => {
+                    return Err(NativeError::type_error(
+                        "rename(index=...) takes a dict here",
+                    ));
+                }
+            }
+            if !matches!(a[0], Value::None) {
+                return Err(NativeError::type_error(
+                    "rename() takes columns= or index= here",
+                ));
+            }
             Ok(frame_value(out))
         }
         "drop" => {
@@ -1161,13 +1282,21 @@ fn method(
             for c in &cols {
                 if out.position(c).is_none() && !ignore {
                     return Err(NativeError::key_error(format!(
-                        "\"[{}] not found in axis\"",
+                        "[{}] not found in axis",
                         crate::format::repr(c)
                     )));
                 }
                 out.cols.retain(|(l, _)| !crate::ops::eq(l, c));
             }
             if !rows.is_empty() {
+                if let Some(r) = rows.iter().find(|r| f.index.position(r).is_none())
+                    && !ignore
+                {
+                    return Err(NativeError::key_error(format!(
+                        "[{}] not found in axis",
+                        crate::format::repr(r)
+                    )));
+                }
                 let keep: Vec<usize> = (0..f.nrows())
                     .filter(|i| !rows.iter().any(|r| crate::ops::eq(r, &f.index.get(*i))))
                     .collect();
@@ -1354,13 +1483,17 @@ fn method(
         }
         "round" => {
             let a = bind(args, name, &["decimals"], 0)?;
-            let d = if matches!(a[0], Value::None) {
-                0
-            } else {
-                integer(&a[0], "")?
-            };
             let mut out = f.clone();
-            for (_, c) in out.cols.iter_mut() {
+            for (l, c) in out.cols.iter_mut() {
+                let d = match &a[0] {
+                    Value::None => 0,
+                    // Decimals per column; the others stay as they are.
+                    Value::Dict(d) => match d.borrow().get(&crate::ops::key_of(l)?) {
+                        Some(d) => integer(d, "")?,
+                        None => continue,
+                    },
+                    d => integer(d, "")?,
+                };
                 if let Col::Float(v) = c {
                     *c = Col::Float(v.iter().map(|x| round_to(*x, d)).collect());
                 }
@@ -1524,7 +1657,6 @@ fn select_axis(
     labels: &Index,
     key: &Value,
     positional: bool,
-    what: &str,
 ) -> Result<(Vec<usize>, bool), NativeError> {
     let n = labels.len();
     if let Value::Object(o) = key
@@ -1561,7 +1693,19 @@ fn select_axis(
                 .position(u)
                 .ok_or_else(|| NativeError::missing_key(u.clone()))?,
         };
-        return Ok(((start..=end).collect(), false));
+        let step = match &sl.step {
+            Value::None => 1,
+            s => integer(s, "")?,
+        };
+        if step < 1 {
+            return Err(NativeError::value_error(
+                "a slice of labels takes a step of 1 or more here",
+            ));
+        }
+        return Ok((
+            (start..n.min(end + 1)).step_by(step as usize).collect(),
+            false,
+        ));
     }
     if let Some(rows) = SeriesData::mask_rows(labels, key)? {
         return Ok((rows, false));
@@ -1579,7 +1723,7 @@ fn select_axis(
         let mut rows = Vec::new();
         for k in &list {
             rows.push(if positional {
-                pos(k, n, what)?
+                pos(k, n)?
             } else {
                 labels
                     .position(k)
@@ -1589,7 +1733,7 @@ fn select_axis(
         return Ok((rows, false));
     }
     if positional {
-        return Ok((vec![pos(key, n, what)?], true));
+        return Ok((vec![pos(key, n)?], true));
     }
     let rows = labels.positions(key);
     if rows.is_empty() {
@@ -1598,13 +1742,13 @@ fn select_axis(
     Ok((rows.clone(), rows.len() == 1))
 }
 
-fn pos(k: &Value, n: usize, what: &str) -> Result<usize, NativeError> {
+fn pos(k: &Value, n: usize) -> Result<usize, NativeError> {
     let i = integer(k, "")?;
     let n = n as i64;
     if !(-n..n).contains(&i) {
-        return Err(NativeError::index_error(format!(
-            "single positional indexer is out-of-bounds ({what})"
-        )));
+        return Err(NativeError::index_error(
+            "single positional indexer is out-of-bounds",
+        ));
     }
     Ok(if i < 0 { (i + n) as usize } else { i as usize })
 }
@@ -1622,10 +1766,10 @@ impl FrameIndexer {
             }
             other => (other.clone(), None),
         };
-        let (rows, one_row) = select_axis(&f.index, &rk, self.positional, "rows")?;
+        let (rows, one_row) = select_axis(&f.index, &rk, self.positional)?;
         let (cols, one_col) = match &ck {
             None => ((0..f.cols.len()).collect(), false),
-            Some(c) => select_axis(&Self::columns_index(&f), c, self.positional, "columns")?,
+            Some(c) => select_axis(&Self::columns_index(&f), c, self.positional)?,
         };
         match (one_row, one_col) {
             (true, true) => Ok(f.cols[cols[0]].1.get(rows[0])),
@@ -1658,7 +1802,7 @@ impl FrameIndexer {
             Value::Tuple(t) if t.len() == 2 => (t[0].clone(), Some(t[1].clone())),
             other => (other.clone(), None),
         };
-        let (rows, _) = select_axis(&f.index, &rk, self.positional, "rows")?;
+        let (rows, _) = select_axis(&f.index, &rk, self.positional)?;
         let col_labels: Vec<Value> = match &ck {
             None => f.cols.iter().map(|(l, _)| l.clone()).collect(),
             Some(c)
@@ -1670,13 +1814,30 @@ impl FrameIndexer {
                 vec![c.clone()]
             }
             Some(c) => {
-                let (cols, _) =
-                    select_axis(&Self::columns_index(&f), c, self.positional, "columns")?;
+                let (cols, _) = select_axis(&Self::columns_index(&f), c, self.positional)?;
                 cols.iter().map(|i| f.cols[*i].0.clone()).collect()
             }
         };
         let values: Vec<Value> = match operand(&value) {
             Operand::Scalar(v) => vec![v; rows.len()],
+            Operand::Values(v) if col_labels.len() != 1 => {
+                let columns =
+                    FrameData::per_column(&v, col_labels.len(), rows.len()).ok_or_else(|| {
+                        NativeError::value_error(
+                            "Must have equal len keys and value when setting with an iterable",
+                        )
+                    })?;
+                for (l, values) in col_labels.iter().zip(columns) {
+                    let p = f
+                        .position(l)
+                        .ok_or_else(|| NativeError::missing_key(l.clone()))?;
+                    let col = &mut f.cols[p].1;
+                    for (r, v) in rows.iter().zip(values) {
+                        col.set(*r, v);
+                    }
+                }
+                return Ok(());
+            }
             Operand::Values(v) => v,
             Operand::Series(s) => rows
                 .iter()
@@ -1718,18 +1879,8 @@ impl NativeObject for FrameIndexer {
         Some(self.get(key))
     }
 
-    fn get_slice(
-        &self,
-        lower: Option<i64>,
-        upper: Option<i64>,
-        step: Option<i64>,
-    ) -> Option<Result<Value, NativeError>> {
-        let key = Value::Object(Rc::new(SliceValue {
-            lower: lower.map_or(Value::None, Value::Int),
-            upper: upper.map_or(Value::None, Value::Int),
-            step: step.map_or(Value::None, Value::Int),
-        }));
-        Some(self.get(&key))
+    fn takes_slices(&self) -> bool {
+        true
     }
 
     fn set_item(&self, key: Value, value: Value) -> Option<Result<(), NativeError>> {
@@ -1750,7 +1901,7 @@ pub(crate) struct SeriesIndexer {
 impl SeriesIndexer {
     fn get(&self, key: &Value) -> Result<Value, NativeError> {
         let s = &self.series;
-        let (rows, one) = select_axis(&s.index, key, self.positional, "rows")?;
+        let (rows, one) = select_axis(&s.index, key, self.positional)?;
         if one {
             return Ok(s.col.get(rows[0]));
         }
@@ -1772,18 +1923,8 @@ impl NativeObject for SeriesIndexer {
         Some(self.get(key))
     }
 
-    fn get_slice(
-        &self,
-        lower: Option<i64>,
-        upper: Option<i64>,
-        step: Option<i64>,
-    ) -> Option<Result<Value, NativeError>> {
-        let key = Value::Object(Rc::new(SliceValue {
-            lower: lower.map_or(Value::None, Value::Int),
-            upper: upper.map_or(Value::None, Value::Int),
-            step: step.map_or(Value::None, Value::Int),
-        }));
-        Some(self.get(&key))
+    fn takes_slices(&self) -> bool {
+        true
     }
 
     fn as_any(&self) -> &dyn Any {

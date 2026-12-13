@@ -37,7 +37,7 @@ fn quote(s: &str, ascii: bool, out: &mut String) {
             '\t' => out.push_str("\\t"),
             '\u{08}' => out.push_str("\\b"),
             '\u{0c}' => out.push_str("\\f"),
-            c if (c as u32) < 0x20 || (ascii && !c.is_ascii()) => {
+            c if (c as u32) < 0x20 || (ascii && c as u32 >= 0x7f) => {
                 let mut buf = [0u16; 2];
                 for u in c.encode_utf16(&mut buf) {
                     let _ = write!(out, "\\u{u:04x}");
@@ -160,6 +160,46 @@ fn dump(v: &Value, o: &Opts, level: usize, out: &mut String) -> Result<(), Nativ
     Ok(())
 }
 
+/// Starts the texts [`mark_special`] puts in (a private-use character).
+const SPECIAL: char = '\u{f8ff}';
+
+/// `NaN`, `Infinity` and `-Infinity` - which `dumps` writes and Python reads,
+/// but which are no JSON - as marked texts.
+fn mark_special(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains("NaN") && !text.contains("Infinity") {
+        return text.into();
+    }
+    let mut out = String::with_capacity(text.len() + 16);
+    let mut rest = text;
+    let mut in_text = false;
+    while let Some(c) = rest.chars().next() {
+        let word = ["NaN", "Infinity", "-Infinity"]
+            .into_iter()
+            .find(|w| !in_text && rest.starts_with(w));
+        let len = match word {
+            Some(w) => {
+                out.push('"');
+                out.push(SPECIAL);
+                out.push_str(w);
+                out.push('"');
+                w.len()
+            }
+            None => {
+                // An escape in a text is one unit: `\"` does not end it.
+                let len = match rest[c.len_utf8()..].chars().next() {
+                    Some(n) if in_text && c == '\\' => 1 + n.len_utf8(),
+                    _ => c.len_utf8(),
+                };
+                in_text ^= c == '"';
+                out.push_str(&rest[..len]);
+                len
+            }
+        };
+        rest = &rest[len..];
+    }
+    out.into()
+}
+
 fn from_json(v: serde_json::Value) -> Value {
     match v {
         serde_json::Value::Null => Value::None,
@@ -168,7 +208,12 @@ fn from_json(v: serde_json::Value) -> Value {
             Some(i) => Value::Int(i),
             None => Value::Float(n.as_f64().unwrap_or(f64::NAN)),
         },
-        serde_json::Value::String(s) => str_value(s),
+        serde_json::Value::String(s) => match s.strip_prefix(SPECIAL) {
+            Some("NaN") => Value::Float(f64::NAN),
+            Some("Infinity") => Value::Float(f64::INFINITY),
+            Some("-Infinity") => Value::Float(f64::NEG_INFINITY),
+            _ => str_value(s),
+        },
         serde_json::Value::Array(a) => Value::list(a.into_iter().map(from_json).collect()),
         serde_json::Value::Object(m) => {
             let mut d = Dict::default();
@@ -254,7 +299,7 @@ pub(super) fn module() -> ModuleDef {
                     a[0].type_name()
                 )));
             };
-            let v: serde_json::Value = serde_json::from_str(text)
+            let v: serde_json::Value = serde_json::from_str(&mark_special(text))
                 .map_err(|e| NativeError::value_error(format!("json.JSONDecodeError: {e}")))?;
             Ok(from_json(v))
         },

@@ -1,0 +1,274 @@
+   index  g  h    v  n
+0      0  a  1  1.0  3
+1      1  b  1  2.0  1
+2      2  a  2  NaN  2
+3      3  b  2  4.0  5
+4      4  a  1  5.0  4
+5      5  a  1  1.0  3
+   h    v  n
+g           
+a  1  1.0  3
+b  1  2.0  1
+a  2  NaN  2
+b  2  4.0  5
+a  1  5.0  4
+a  1  1.0  3
+   g  h    v  n
+0  a  1  1.0  3
+1  b  1  2.0  1
+2  a  2  NaN  2
+3  b  2  4.0  5
+4  a  1  5.0  4
+5  a  1  1.0  3
+   h    v  n
+g           
+a  1  1.0  3
+a  2  NaN  2
+a  1  5.0  4
+a  1  1.0  3
+b  1  2.0  1
+b  2  4.0  5
+   g  h    v
+n           
+5  b  2  4.0
+4  a  1  5.0
+3  a  1  1.0
+3  a  1  1.0
+2  a  2  NaN
+1  b  1  2.0
+       v  n
+g h        
+a 1  1.0  3
+b 1  2.0  1
+a 2  NaN  2
+b 2  4.0  5
+a 1  5.0  4
+  1  1.0  3
+   g  h    v  n
+0  b  1  2.0  1
+1  a  2  NaN  2
+2  a  1  1.0  3
+3  a  1  1.0  3
+4  a  1  5.0  4
+5  b  2  4.0  5
+   g  h    v  n
+2  a  2  NaN  2
+4  a  1  5.0  4
+3  b  2  4.0  5
+1  b  1  2.0  1
+0  a  1  1.0  3
+5  a  1  1.0  3
+   g  h    v  n
+0  b  1  2.0  1
+1  a  2  NaN  2
+2  a  1  1.0  3
+3  a  1  1.0  3
+4  a  1  5.0  4
+5  b  2  4.0  5
+   g  h    v  n
+0  a  1  1.0  3
+1  b  1  2.0  1
+2  a  2  NaN  2
+3  b  2  4.0  5
+4  a  1  5.0  4
+   g  h    v  n
+0  a  1  1.0  3
+1  b  1  2.0  1
+   g  h    v  n
+1  b  1  2.0  1
+2  a  2  NaN  2
+3  b  2  4.0  5
+5  a  1  1.0  3
+   g  h    v  n
+0  a  1  1.0  3
+1  a  2  NaN  2
+   g  h    v  n
+1  b  1  2.0  1
+3  b  2  4.0  5
+4  a  1  5.0  4
+5  a  1  1.0  3
+   g    v  n
+0  a  1.0  3
+1  b  2.0  1
+2  a  NaN  2
+3  b  4.0  5
+4  a  5.0  4
+5  a  1.0  3
+   h    v  n
+0  1  1.0  3
+2  2  NaN  2
+3  2  4.0  5
+4  1  5.0  4
+5  1  1.0  3
+(6, 4)
+drop KeyError
+drop row KeyError
+   g  h    v  n
+0  a  1  1.0  3
+1  b  1  2.0  1
+3  b  2  4.0  5
+4  a  1  5.0  4
+5  a  1  1.0  3
+(6, 4)
+       g      h      v      n
+0  False  False  False  False
+1  False  False  False  False
+2  False  False   True  False
+3  False  False  False  False
+4  False  False  False  False
+5  False  False  False  False
+g    6
+h    6
+v    5
+n    6
+dtype: int64
+   g  h    v  n
+0  a  1  1.0  3
+1  b  1  2.0  1
+2  a  2  0.0  2
+3  b  2  4.0  5
+4  a  1  5.0  4
+5  a  1  1.0  3
+0    1.0
+1    2.0
+2    2.6
+3    4.0
+4    5.0
+5    1.0
+Name: v, dtype: float64
+   g  h    v  n   x   y
+0  a  1  1.0  3   6   7
+1  b  1  2.0  1   2   3
+2  a  2  NaN  2   4   5
+3  b  2  4.0  5  10  11
+4  a  1  5.0  4   8   9
+5  a  1  1.0  3   6   7
+      v   n
+0   2.0   6
+1   4.0   2
+2   NaN   4
+3   8.0  10
+4  10.0   8
+5   2.0   6
+     v  n
+0  0.0  2
+1  1.0  0
+2  NaN  1
+3  3.0  4
+4  4.0  3
+5  0.0  2
+   n
+0  7
+1  9
+2  8
+3  5
+4  6
+5  7
+       v      n
+0  False   True
+1  False  False
+2  False  False
+3   True   True
+4   True   True
+5  False   True
+v    13.0
+n    18.0
+dtype: float64 v    2.6
+n    3.0
+dtype: float64 v    1.816590
+n    1.414214
+dtype: float64
+v    1.0
+n    1.0
+dtype: float64 v    5.0
+n    5.0
+dtype: float64 v    2.0
+n    3.0
+dtype: float64 g    6
+h    6
+v    5
+n    6
+dtype: int64 g    2
+h    2
+v    4
+n    5
+dtype: int64
+h    1.333333
+v    2.600000
+n    3.000000
+dtype: float64 n    1.666667
+dtype: float64
+mean of text TypeError
+   g  h    v  n
+0  a  1  1.0  3
+1  b  1  2.0  1
+2  a  2  NaN  2
+3  b  2  4.0  5
+4  a  1  5.0  4
+5  a  1  1.0  3    g  h    v  n
+0  a  1  1.0  3
+1  b  1  2.0  1
+2  a  2  NaN  2
+3  b  2  4.0  5
+4  a  1  5.0  4
+5  a  1  1.0  3
+g     object
+h      int64
+v    float64
+n    float64
+dtype: object
+n    object
+h    object
+dtype: object
+     n    h
+0  3.0  1.0
+1  1.0  1.0
+2  2.0  2.0
+3  5.0  2.0
+4  4.0  1.0
+5  3.0  1.0
+['first', 1, 2, 3, 4, 5]
+(6, 4)
+{'g': {0: 'a', 1: 'b', 2: 'a', 3: 'b', 4: 'a', 5: 'a'}, 'h': {0: 1, 1: 1, 2: 2, 3: 2, 4: 1, 5: 1}, 'v': {0: 1.0, 1: 2.0, 2: nan, 3: 4.0, 4: 5.0, 5: 1.0}, 'n': {0: 3, 1: 1, 2: 2, 3: 5, 4: 4, 5: 3}}
+{'g': ['a', 'b', 'a', 'b', 'a', 'a'], 'h': [1, 1, 2, 2, 1, 1], 'v': [1.0, 2.0, nan, 4.0, 5.0, 1.0], 'n': [3, 1, 2, 5, 4, 3]}
+[{'g': 'a', 'h': 1, 'v': 1.0, 'n': 3}, {'g': 'b', 'h': 1, 'v': 2.0, 'n': 1}]
+orient ValueError
+   g  h    v  n
+0  a  1  1.0  3
+1  b  1  2.0  1
+2  a  2  NaN  2
+3  b  2  4.0  5
+4  a  1  5.0  4
+5  a  1  1.0  3
+Empty DataFrame
+Columns: [g, h, v, n]
+Index: []
+   g  h    v  n
+4  a  1  5.0  4
+5  a  1  1.0  3
+   g  h    v  n
+0  a  1  1.0  3
+1  b  1  2.0  1
+              h        v         n
+count  6.000000  5.00000  6.000000
+mean   1.333333  2.60000  3.000000
+std    0.516398  1.81659  1.414214
+min    1.000000  1.00000  1.000000
+25%    1.000000  1.00000  2.250000
+50%    1.000000  2.00000  3.000000
+75%    1.750000  4.00000  3.750000
+max    2.000000  5.00000  5.000000
+count     6
+unique    2
+top       a
+freq      4
+Name: g, dtype: object
+count    6.000000
+mean     3.000000
+std      1.414214
+min      1.000000
+25%      2.250000
+50%      3.000000
+75%      3.750000
+max      5.000000
+Name: n, dtype: float64

@@ -536,10 +536,22 @@ pub trait NativeObject: Any {
         true
     }
 
+    /// `obj["a":"c"]` is a slice of labels, handed to [`Self::get_item`] and
+    /// [`Self::set_item`] as a [`crate::value::SliceValue`].
+    fn takes_slices(&self) -> bool {
+        false
+    }
+
     /// Why a script can't ask for `what` of this object (`None`: it can) -
     /// for an object that stands for something not known yet, where
     /// Python's own rule (every object is true) would give a wrong answer.
     fn refused(&self, _what: &Asked<'_>) -> Option<NativeError> {
+        None
+    }
+
+    /// The dict key of an object that equals others by its value (two equal
+    /// paths are one key); `None`: every object is its own key.
+    fn hash_key(&self) -> Option<crate::value::Key> {
         None
     }
 

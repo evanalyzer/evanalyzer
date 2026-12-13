@@ -436,6 +436,10 @@ fn table_text(cols: &[(Value, &Col)], index: &Index, o: &CsvOptions) -> String {
             cols.iter()
                 .map(|(_, c)| field(value_text(&c.get(i), o), o.sep)),
         );
+        if row.len() == 1 && row[0].is_empty() {
+            // An empty line would be no row at all.
+            row[0].push_str("\"\"");
+        }
         out.push_str(&row.join(&sep));
         out.push('\n');
     }

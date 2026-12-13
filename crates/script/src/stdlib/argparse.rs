@@ -17,7 +17,8 @@
 
 use super::{bind, doc, flag, str_value};
 use crate::host::{
-    Args, CallCtx, ModuleDef, NativeError, NativeObject, ParamKind, ParamSpec, Raised, Signature,
+    Args, Asked, CallCtx, ModuleDef, NativeError, NativeObject, ParamKind, ParamSpec, Raised,
+    Signature,
 };
 use crate::interp::FatalKind;
 use crate::value::{ExcKind, Ty, Value};
@@ -66,6 +67,18 @@ impl NativeObject for Namespace {
             .iter()
             .find(|(k, _)| k == name)
             .map(|(_, v)| v.clone())
+    }
+
+    /// A mistyped argument name is an error where it is read, not a method
+    /// that counts as true in `if args.verbos:`.
+    fn refused(&self, what: &Asked<'_>) -> Option<NativeError> {
+        match what {
+            Asked::Attribute(name) if self.get_attr(name).is_none() => Some(NativeError::new(
+                ExcKind::AttributeError,
+                format!("'Namespace' object has no attribute '{name}'"),
+            )),
+            _ => None,
+        }
     }
 
     fn call_method(

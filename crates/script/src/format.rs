@@ -327,6 +327,9 @@ struct Spec {
     ty: Option<char>,
 }
 
+/// What [`parse_spec`] says about characters left over.
+const INVALID_SPEC: &str = "Invalid format specifier";
+
 fn parse_spec(spec: &str) -> Result<Spec, String> {
     let chars: Vec<char> = spec.chars().collect();
     let mut i = 0;
@@ -352,7 +355,8 @@ fn parse_spec(spec: &str) -> Result<Spec, String> {
         s.alt = true;
         i += 1;
     }
-    if i < chars.len() && chars[i] == '0' {
+    // With a fill given, a leading 0 is just a part of the width.
+    if i < chars.len() && chars[i] == '0' && s.fill.is_none() {
         s.zero = true;
         i += 1;
     }
@@ -390,7 +394,7 @@ fn parse_spec(spec: &str) -> Result<Spec, String> {
         i += 1;
     }
     if i < chars.len() {
-        return Err("Invalid format specifier".into());
+        return Err(INVALID_SPEC.into());
     }
     Ok(s)
 }
@@ -400,7 +404,13 @@ pub fn format_value(v: &Value, spec: &str) -> Result<String, String> {
     if spec.is_empty() {
         return Ok(to_str(v));
     }
-    let s = parse_spec(spec)?;
+    let s = parse_spec(spec).map_err(|e| {
+        if e == INVALID_SPEC {
+            invalid_spec(spec, v)
+        } else {
+            e
+        }
+    })?;
     if s.width > MAX_WIDTH || memory::would_exceed(s.width) {
         return Err("the width is too large".into());
     }
@@ -414,7 +424,8 @@ pub fn format_value(v: &Value, spec: &str) -> Result<String, String> {
                 None | Some('d' | 'n' | 'b' | 'o' | 'x' | 'X' | 'c') => format_int(i, &s),
                 Some('e' | 'E' | 'f' | 'F' | 'g' | 'G' | '%') => format_float(i as f64, &s),
                 Some(t) => Err(format!(
-                    "Unknown format code '{t}' for object of type 'int'"
+                    "Unknown format code '{t}' for object of type '{}'",
+                    v.type_name()
                 )),
             }
         }
@@ -436,6 +447,9 @@ pub fn format_value(v: &Value, spec: &str) -> Result<String, String> {
             if s.alt {
                 return Err("Alternate form (#) not allowed in string format specifier".into());
             }
+            if let Some(g) = s.grouping {
+                return Err(format!("Cannot specify '{g}' with 's'."));
+            }
             if s.align == Some('=') {
                 return Err("'=' alignment not allowed in string format specifier".into());
             }
@@ -446,6 +460,12 @@ pub fn format_value(v: &Value, spec: &str) -> Result<String, String> {
             Ok(pad(&body, "", &s, '<'))
         }
         Value::None => Err("unsupported format string passed to NoneType.__format__".into()),
+        Value::List(_) | Value::Tuple(_) | Value::Dict(_) | Value::Set(_) | Value::Range(_) => {
+            Err(format!(
+                "unsupported format string passed to {}.__format__",
+                v.type_name()
+            ))
+        }
         other => {
             // Other objects format their str() with the string rules.
             let text = to_str(other);
@@ -460,13 +480,21 @@ pub fn format_value(v: &Value, spec: &str) -> Result<String, String> {
     }
 }
 
+/// The message of a spec that cannot be read, with the type it was for.
+fn invalid_spec(spec: &str, v: &Value) -> String {
+    format!(
+        "Invalid format specifier '{spec}' for object of type '{}'",
+        v.type_name()
+    )
+}
+
 /// Pads `body` (with `prefix` = sign/base prefix placed before `=` padding).
 fn pad(body: &str, prefix: &str, s: &Spec, default_align: char) -> String {
-    let (fill, align) = if s.zero && s.align.is_none() && s.fill.is_none() {
-        ('0', '=')
-    } else {
-        (s.fill.unwrap_or(' '), s.align.unwrap_or(default_align))
-    };
+    let fill = s.fill.unwrap_or(if s.zero { '0' } else { ' ' });
+    let align = s.align.unwrap_or(match default_align {
+        '>' if s.zero => '=',
+        a => a,
+    });
     let len = prefix.chars().count() + body.chars().count();
     if len >= s.width {
         return format!("{prefix}{body}");
@@ -505,11 +533,31 @@ fn group(digits: &str, sep: char, every: usize) -> String {
     out
 }
 
+/// `digits` grouped by `sep`, filled up with grouped zeros to `min` characters
+/// where the spec pads with zeros (`08,d`).
+fn group_padded(digits: &str, sep: char, every: usize, min: usize, s: &Spec) -> String {
+    let zeros =
+        s.fill.unwrap_or(if s.zero { '0' } else { ' ' }) == '0' && s.align.is_none_or(|a| a == '=');
+    if !zeros {
+        return group(digits, sep, every);
+    }
+    // The fewest digits whose grouped text is at least `min` long; a text
+    // never starts with the separator, so it may become one longer.
+    let mut n = digits.len();
+    while n + (n - 1) / every < min {
+        n += 1;
+    }
+    group(&format!("{digits:0>n$}"), sep, every)
+}
+
 fn format_int(i: i64, s: &Spec) -> Result<String, String> {
     if s.precision.is_some() {
         return Err("Precision not allowed in integer format specifier".into());
     }
     if s.ty == Some('c') {
+        if s.sign.is_some() {
+            return Err("Sign not allowed with integer format specifier 'c'".into());
+        }
         let c = char::from_u32(i as u32)
             .filter(|_| (0..=0x10ffff).contains(&i))
             .ok_or("%c arg not in range(0x110000)")?;
@@ -524,19 +572,20 @@ fn format_int(i: i64, s: &Spec) -> Result<String, String> {
         Some('X') => (format!("{mag:X}"), "0X", 4),
         _ => (mag.to_string(), "", 3),
     };
+    let mut prefix = sign_prefix(neg, s).to_string();
+    if s.alt {
+        prefix.push_str(base_prefix);
+    }
     let digits = match s.grouping {
         Some(g) => {
             if g == ',' && every == 4 {
                 return Err(format!("Cannot specify ',' with '{}'.", s.ty.unwrap()));
             }
-            group(&digits, g, every)
+            let min = s.width.saturating_sub(prefix.len());
+            group_padded(&digits, g, every, min, s)
         }
         None => digits,
     };
-    let mut prefix = sign_prefix(neg, s).to_string();
-    if s.alt {
-        prefix.push_str(base_prefix);
-    }
     Ok(pad(&digits, &prefix, s, '>'))
 }
 
@@ -558,8 +607,18 @@ fn format_float(f: f64, s: &Spec) -> Result<String, String> {
         if ty == Some('%') { format!("{t}%") } else { t }
     } else {
         match ty {
-            Some('f' | 'F') => format!("{:.*}", s.precision.unwrap_or(6), f),
-            Some('%') => format!("{:.*}%", s.precision.unwrap_or(6), f * 100.0),
+            Some('f' | 'F' | '%') => {
+                let percent = ty == Some('%');
+                let p = s.precision.unwrap_or(6);
+                let mut t = format!("{:.*}", p, if percent { f * 100.0 } else { f });
+                if s.alt && p == 0 {
+                    t.push('.');
+                }
+                if percent {
+                    t.push('%');
+                }
+                t
+            }
             Some('e' | 'E') => {
                 let p = s.precision.unwrap_or(6);
                 let t = format!("{:.*e}", p, f);
@@ -595,14 +654,15 @@ fn format_float(f: f64, s: &Spec) -> Result<String, String> {
     {
         neg = false;
     }
-    if let Some(g) = s.grouping {
+    let prefix = sign_prefix(neg, s);
+    if let Some(g) = s.grouping.filter(|_| f.is_finite()) {
         let (int_part, rest) = match body.find(|c: char| !c.is_ascii_digit()) {
             Some(i) => body.split_at(i),
             None => (body.as_str(), ""),
         };
-        body = format!("{}{rest}", group(int_part, g, 3));
+        let min = s.width.saturating_sub(prefix.len() + rest.len());
+        body = format!("{}{rest}", group_padded(int_part, g, 3, min, s));
     }
-    let prefix = sign_prefix(neg, s);
     Ok(pad(&body, prefix, s, '>'))
 }
 
@@ -644,7 +704,9 @@ fn general(f: f64, precision: usize, alt: bool, repr_style: bool) -> String {
         if !alt && t.contains('.') {
             t = t.trim_end_matches('0').trim_end_matches('.').to_string();
         }
-        if repr_style && !t.contains('.') {
+        if alt && !t.contains('.') {
+            t.push('.');
+        } else if repr_style && !t.contains('.') {
             t.push_str(".0");
         }
         t
@@ -667,7 +729,6 @@ pub fn percent_format(fmt: &str, args: &Value) -> Result<String, (bool, String)>
     let mut next = 0usize;
     let chars: Vec<char> = fmt.chars().collect();
     let mut i = 0;
-    let mut used_dict = false;
     while i < chars.len() {
         let c = chars[i];
         if c != '%' {
@@ -698,7 +759,27 @@ pub fn percent_format(fmt: &str, args: &Value) -> Result<String, (bool, String)>
             });
             i += 1;
         }
+        // `*`: the width or precision is the next argument.
+        let mut star = |i: &mut usize| -> Result<Option<i64>, (bool, String)> {
+            if chars.get(*i) != Some(&'*') {
+                return Ok(None);
+            }
+            *i += 1;
+            let n = items
+                .get(next)
+                .ok_or((true, "not enough arguments for format string".to_string()))?
+                .as_int()
+                .ok_or((true, "* wants int".to_string()))?;
+            next += 1;
+            Ok(Some(n))
+        };
         let mut width = String::new();
+        if let Some(n) = star(&mut i)? {
+            if n < 0 {
+                spec.push('<');
+            }
+            width = n.unsigned_abs().to_string();
+        }
         while i < chars.len() && chars[i].is_ascii_digit() {
             width.push(chars[i]);
             i += 1;
@@ -713,6 +794,9 @@ pub fn percent_format(fmt: &str, args: &Value) -> Result<String, (bool, String)>
         if i < chars.len() && chars[i] == '.' {
             i += 1;
             prec.push('.');
+            if let Some(n) = star(&mut i)? {
+                prec.push_str(&n.max(0).to_string());
+            }
             while i < chars.len() && chars[i].is_ascii_digit() {
                 prec.push(chars[i]);
                 i += 1;
@@ -734,7 +818,6 @@ pub fn percent_format(fmt: &str, args: &Value) -> Result<String, (bool, String)>
             let Some(d) = &dict else {
                 return Err((true, "format requires a mapping".into()));
             };
-            used_dict = true;
             let d = d.borrow();
             d.get(&crate::value::Key::Str(k.as_str().into()))
                 .cloned()
@@ -772,8 +855,10 @@ pub fn percent_format(fmt: &str, args: &Value) -> Result<String, (bool, String)>
             's' | 'r' | 'a' => {
                 let t = if conv == 's' {
                     to_str(&arg)
-                } else {
+                } else if conv == 'r' {
                     repr(&arg)
+                } else {
+                    crate::interp::ascii(&repr(&arg))
                 };
                 let t = match prec.strip_prefix('.') {
                     Some(p) => t.chars().take(p.parse().unwrap_or(0)).collect(),
@@ -800,7 +885,31 @@ pub fn percent_format(fmt: &str, args: &Value) -> Result<String, (bool, String)>
                         ),
                     ))?,
                 };
-                format_value(&Value::Int(n), &py_spec).map_err(|e| (false, e))?
+                // A precision is the least number of digits.
+                let digits: usize = prec.get(1..).and_then(|p| p.parse().ok()).unwrap_or(0);
+                if digits > n.unsigned_abs().to_string().len() {
+                    if digits > MAX_WIDTH {
+                        return Err((false, "precision too big".into()));
+                    }
+                    let sign = if n < 0 {
+                        "-"
+                    } else if plus {
+                        "+"
+                    } else if space {
+                        " "
+                    } else {
+                        ""
+                    };
+                    let t = format!("{sign}{:0>digits$}", n.unsigned_abs());
+                    let w: usize = width.parse().unwrap_or(0);
+                    if left {
+                        format!("{t:<w$}")
+                    } else {
+                        format!("{t:>w$}")
+                    }
+                } else {
+                    format_value(&Value::Int(n), &py_spec).map_err(|e| (false, e))?
+                }
             }
             'x' | 'X' | 'o' => {
                 let n = arg.as_int().ok_or((
@@ -829,7 +938,7 @@ pub fn percent_format(fmt: &str, args: &Value) -> Result<String, (bool, String)>
                 Value::Str(s) if s.chars().count() == 1 => s.to_string(),
                 v => match v.as_int().and_then(|i| char::from_u32(i as u32)) {
                     Some(c) => c.to_string(),
-                    None => return Err((true, "%c requires an int or a unicode character".into())),
+                    None => return Err((true, "%c requires int or char".into())),
                 },
             },
             other => {
@@ -845,19 +954,12 @@ pub fn percent_format(fmt: &str, args: &Value) -> Result<String, (bool, String)>
         };
         out.push_str(&text);
     }
-    if !used_dict && dict.is_none() && next < items.len() && matches!(args, Value::Tuple(_)) {
-        return Err((
-            true,
-            "not all arguments converted during string formatting".into(),
-        ));
-    }
-    if !used_dict
-        && dict.is_none()
-        && next == 0
-        && !matches!(args, Value::Tuple(_))
-        && !items.is_empty()
-        && !fmt.contains('%')
-    {
+    // Whatever can be indexed by a key may be left unused (`'x' % [1]`).
+    let keyed = matches!(
+        args,
+        Value::Dict(_) | Value::List(_) | Value::Range(_) | Value::Object(_)
+    );
+    if !keyed && next < items.len() {
         return Err((
             true,
             "not all arguments converted during string formatting".into(),

@@ -554,17 +554,11 @@ pub(crate) fn ndarray_text(col: &Col, repr: bool) -> String {
             if repr { ", " } else { " " },
         ),
     };
-    // numpy pads every item to the same width (right-aligned).
+    // numpy pads every item to the same width (right-aligned, floats with
+    // their points below each other).
     let w = items.iter().map(|s| width(s)).max().unwrap_or(0);
     let padded: Vec<String> = match col {
         Col::Obj(_) => items.clone(),
-        Col::Float(_) => items
-            .iter()
-            .map(|s| ljust(s, w))
-            .collect::<Vec<_>>()
-            .iter()
-            .map(|s| s.to_string())
-            .collect(),
         _ => items.iter().map(|s| rjust(s, w)).collect(),
     };
     let body = padded.join(sep);

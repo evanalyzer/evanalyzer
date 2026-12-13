@@ -16,7 +16,7 @@ use super::col::{Col, DType, is_missing, nan};
 use super::frame::{FrameData, frame_value, new_frame};
 use super::index::{Index, Labels};
 use super::series::{SeriesData, median, quantile, series_value, sort_rows};
-use super::{kwarg, no_method};
+use super::{kwarg, no_method, series_of};
 use crate::host::{Args, CallCtx, NativeError, NativeObject};
 use crate::stdlib::{bind, flag, integer, str_value};
 use crate::value::Key;
@@ -96,7 +96,11 @@ fn groups_of(
     let mut map: HashMap<Vec<Key>, usize> = HashMap::new();
     let mut groups: Vec<Group> = Vec::new();
     for i in 0..frame.nrows() {
-        let key: Vec<Value> = cols.iter().map(|c| c.get(i)).collect();
+        // A missing key is NaN, also where the column has None.
+        let key: Vec<Value> = cols
+            .iter()
+            .map(|c| if c.is_na(i) { nan() } else { c.get(i) })
+            .collect();
         if dropna && key.iter().any(is_missing) {
             continue;
         }
@@ -563,8 +567,15 @@ impl GroupBy {
             let mut results = Vec::new();
             for g in &groups {
                 let v = agg_one(ctx, how, &c, &g.rows, &s, 1)?;
-                for r in &g.rows {
-                    per_row[*r] = v.clone();
+                // One value for the whole group, or one for each of its rows.
+                let own = series_of(&v).map(|s| s.col);
+                if own.as_ref().is_some_and(|c| c.len() != g.rows.len()) {
+                    return Err(NativeError::value_error(
+                        "transform: the function must return one value or one per row of the group",
+                    ));
+                }
+                for (k, r) in g.rows.iter().enumerate() {
+                    per_row[*r] = own.as_ref().map_or_else(|| v.clone(), |c| c.get(k));
                 }
                 results.push(v);
             }

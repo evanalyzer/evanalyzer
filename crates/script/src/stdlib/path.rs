@@ -19,7 +19,7 @@ use crate::ast::{BinOp, CmpOp};
 use crate::host::{
     Args, CallCtx, FileKind, ModuleDef, NativeError, NativeObject, ParamKind, ParamSpec, Signature,
 };
-use crate::value::{ExcKind, Value};
+use crate::value::{ExcKind, Key, Value};
 use std::any::Any;
 use std::rc::Rc;
 
@@ -254,6 +254,13 @@ impl NativeObject for PathObj {
         self.0.clone()
     }
 
+    fn hash_key(&self) -> Option<Key> {
+        Some(Key::Tuple(Rc::from([
+            Key::Type(self.type_name().to_string()),
+            Key::Str(self.0.as_str().into()),
+        ])))
+    }
+
     fn get_attr(&self, name: &str) -> Option<Value> {
         Some(match name {
             "name" => str_value(self.name()),
@@ -265,6 +272,8 @@ impl NativeObject for PathObj {
             }
             "suffixes" => {
                 let n = self.name().trim_start_matches('.');
+                // "a." has no suffix at all.
+                let n = if n.ends_with('.') { "" } else { n };
                 let parts: Vec<&str> = n.split('.').collect();
                 Value::list(
                     parts
@@ -351,7 +360,31 @@ impl NativeObject for PathObj {
     }
 }
 
+/// The text argument of `with_name` and its kin.
+fn name_arg<'a>(v: &'a Value, method: &str) -> Result<&'a str, NativeError> {
+    v.as_str().ok_or_else(|| {
+        NativeError::type_error(format!("{method}() needs a str, not {}", v.type_name()))
+    })
+}
+
 impl PathObj {
+    /// This path with another last part.
+    fn renamed(&self, name: &str) -> Result<Value, NativeError> {
+        if self.name().is_empty() {
+            return Err(NativeError::value_error(format!(
+                "{} has an empty name",
+                self.repr()
+            )));
+        }
+        if name.is_empty() || name.contains('/') || name == "." {
+            return Err(NativeError::value_error(format!(
+                "Invalid name {}",
+                crate::format::str_repr(name)
+            )));
+        }
+        Ok(path_value(PathObj(self.parent()).joined(name)))
+    }
+
     fn method(&self, ctx: &mut CallCtx<'_>, name: &str, args: Args) -> Result<Value, NativeError> {
         let p = self.0.as_str();
         match name {
@@ -438,25 +471,24 @@ impl PathObj {
             }
             "with_suffix" => {
                 let a = bind(args, name, &["suffix"], 1)?;
-                let s = a[0].as_str().unwrap_or("");
+                let s = name_arg(&a[0], name)?;
                 if !s.is_empty() && (!s.starts_with('.') || s == ".") {
                     return Err(NativeError::value_error(format!(
                         "Invalid suffix {}",
                         crate::format::str_repr(s)
                     )));
                 }
-                let stem_len = self.0.len() - self.suffix().len();
-                Ok(path_value(format!("{}{s}", &self.0[..stem_len])))
+                let old = self.name();
+                self.renamed(&format!("{}{s}", &old[..old.len() - self.suffix().len()]))
             }
             "with_name" => {
                 let a = bind(args, name, &["name"], 1)?;
-                let n = a[0].as_str().unwrap_or("");
-                Ok(path_value(PathObj(self.parent()).joined(n)))
+                self.renamed(name_arg(&a[0], name)?)
             }
             "with_stem" => {
                 let a = bind(args, name, &["stem"], 1)?;
-                let n = format!("{}{}", a[0].as_str().unwrap_or(""), self.suffix());
-                Ok(path_value(PathObj(self.parent()).joined(&n)))
+                let stem = name_arg(&a[0], name)?;
+                self.renamed(&format!("{stem}{}", self.suffix()))
             }
             "joinpath" => {
                 let mut cur = self.0.clone();

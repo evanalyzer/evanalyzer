@@ -1,0 +1,97 @@
+    a    b  c
+r2  2  NaN  y
+r3  3  2.5  x
+r1    1
+r2    2
+Name: a, dtype: int64
+       c  a
+r4  None  4
+r1     x  1
+r3    2.5
+r4    4.0
+Name: b, dtype: float64
+a      1
+b    1.5
+c      x
+Name: r1, dtype: object
+r1    1.5
+r3    2.5
+Name: b, dtype: float64
+    a    b
+r1  1  1.5
+r2  2  NaN
+r3  3  2.5
+r4  4  4.0
+    a    b  c
+r1  1  1.5  x
+r3  3  2.5  x
+    a    b  c
+r2  2  NaN  y
+r3  3  2.5  x
+[2, 3] 4 2 3
+r2    2
+r3    3
+Name: a, dtype: int64
+r3    3
+r1    1
+Name: a, dtype: int64
+r3    3
+r1    1
+Name: a, dtype: int64
+r2    2
+r3    3
+Name: a, dtype: int64
+     a    b     c    d
+r1  10  1.5     x  NaN
+r2  20  9.5     y  NaN
+r3  30  2.5     x  7.0
+r4  40  4.0  None  NaN
+     a    b     c    d    e      f     g
+r1  10  1.5     x  NaN  NaN   True  same
+r2  20  9.5     y  NaN  1.0  False  same
+r3  30  2.5     x  7.0  NaN   True  same
+r4  40  4.0  None  NaN  NaN  False  same
+       a   b     c    d    e      f     g
+r1   2.0  10     x  NaN  NaN   True  same
+r2  10.0  20     y  NaN  1.0  False  same
+r3   2.0  30     x  7.0  NaN   True  same
+r4   4.0  40  None  NaN  NaN  False  same
+True False ['a', 'b', 'c', 'd', 'e', 'f', 'g']
+x    1
+y    5
+z    3
+Name: n, dtype: int64 True False
+x   -1
+y   -5
+z   -3
+Name: n, dtype: int64 x    1
+y    5
+z    3
+Name: n, dtype: int64 x     True
+y    False
+z    False
+Name: n, dtype: bool x   -2
+y   -6
+z   -4
+Name: n, dtype: int64
+3 3 (3,) False n int64 True
+[('x', 1), ('y', 5), ('z', 3)] ['x', 'y', 'z']
+label KeyError
+column KeyError
+columns KeyError
+loc KeyError
+iloc IndexError
+iloc list IndexError
+mask ValueError
+length ValueError
+scalars ValueError
+index length ValueError
+[2.0, 10.0, 2.0, 4.0] 28 False (4, 7)
+Index(['r1', 'r2', 'r3', 'r4'], dtype='object') Index(['a', 'b', 'c', 'd', 'e', 'f', 'g'], dtype='object') RangeIndex(start=0, stop=1, step=1)
+r1 r4 4 True ['r1', 'r2', 'r3', 'r4'] None
+a [2.0, 10.0, 2.0, 4.0]
+g ['same', 'same', 'same', 'same']
+r1 2.0 same
+r2 10.0 same
+r3 2.0 same
+r4 4.0 same

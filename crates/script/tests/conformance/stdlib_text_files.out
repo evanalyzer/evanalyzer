@@ -1,0 +1,280 @@
+"a\\b/\"c\"\n\r\t\b\f\u0001\u007f \u00e9 \ud83d\ude00" "é 😀\u0001"
+{"1": 4, "2.5": 2, "null": 3, "false": 5, "Infinity": 6}
+[Infinity, -Infinity, NaN, 1e+16, 1e-07, -0.0, 1000000000000000]
+TypeError: keys must be str, int, float, bool or None, not tuple
+TypeError: Object of type builtin_function_or_method is not JSON serializable
+'{\n "a": [\n  3\n ],\n "b": {\n  "c": 2,\n  "d": 1\n }\n}'
+'{\n  "a": [],\n  "b": {},\n  "c": [\n    []\n  ]\n}'
+'[\n1,\n{\n"a": 2\n}\n]'
+'[1, {"a"=2}]'
+'[\n--1,\n--2\n]'
+[1, -2500.0, 0.001, 'é😀\n/', True]
+'x'
+{'NaN': nan, 'a\\" Infinity': [-inf]}
+{'a': 2}
+[nan, inf, -inf]
+TypeError: the JSON object must be str, bytes or bytearray, not int
+bad ''
+bad '[1,]'
+bad '[1 2]'
+bad '{"a" 1}'
+bad '{a: 1}'
+bad "{'a': 1}"
+bad '"abc'
+bad 'nul'
+bad '01'
+bad '[1'
+bad '{"a": 1'
+bad '{"a": 1,}'
+bad '1 2'
+bad '"\\x"'
+bad '+1'
+bad '.5'
+bad '"a\nb"'
+[['a', 'b "q" c', 'd'], ['xy', '2'], [], [' s ', ' t '], ['ab', 'c'], ['', ''], ['', '1']]
+[['a', 'b'], ['1', '2']]
+[{'a': '1', 'b': '2', None: ['3', '4']}, {'a': '5', 'b': None}, {'a': '6', 'b': '7'}]
+['2']
+TypeError: "delimiter" must be a 1-character string
+TypeError: 'int' object is not iterable
+sqrt 0 0
+sqrt 1 1
+sqrt -1 ValueError math domain error
+sqrt 2.5 1.58113883008
+sqrt -0.5 ValueError math domain error
+sqrt inf inf
+sqrt -inf ValueError math domain error
+sqrt nan nan
+log 0 ValueError math domain error
+log 1 0
+log -1 ValueError math domain error
+log 2.5 0.916290731874
+log -0.5 ValueError math domain error
+log inf inf
+log -inf ValueError math domain error
+log nan nan
+log2 0 ValueError math domain error
+log2 1 0
+log2 -1 ValueError math domain error
+log2 2.5 1.32192809489
+log2 -0.5 ValueError math domain error
+log2 inf inf
+log2 -inf ValueError math domain error
+log2 nan nan
+log10 0 ValueError math domain error
+log10 1 0
+log10 -1 ValueError math domain error
+log10 2.5 0.397940008672
+log10 -0.5 ValueError math domain error
+log10 inf inf
+log10 -inf ValueError math domain error
+log10 nan nan
+exp 0 1
+exp 1 2.71828182846
+exp -1 0.367879441171
+exp 2.5 12.1824939607
+exp -0.5 0.606530659713
+exp inf inf
+exp -inf 0
+exp nan nan
+sin 0 0
+sin 1 0.841470984808
+sin -1 -0.841470984808
+sin 2.5 0.598472144104
+sin -0.5 -0.479425538604
+sin inf ValueError math domain error
+sin -inf ValueError math domain error
+sin nan nan
+asin 0 0
+asin 1 1.57079632679
+asin -1 -1.57079632679
+asin 2.5 ValueError math domain error
+asin -0.5 -0.523598775598
+asin inf ValueError math domain error
+asin -inf ValueError math domain error
+asin nan nan
+acos 0 1.57079632679
+acos 1 0
+acos -1 3.14159265359
+acos 2.5 ValueError math domain error
+acos -0.5 2.09439510239
+acos inf ValueError math domain error
+acos -inf ValueError math domain error
+acos nan nan
+atan 0 0
+atan 1 0.785398163397
+atan -1 -0.785398163397
+atan 2.5 1.19028994968
+atan -0.5 -0.463647609001
+atan inf 1.57079632679
+atan -inf -1.57079632679
+atan nan nan
+floor 0 0
+floor 1 1
+floor -1 -1
+floor 2.5 2
+floor -0.5 -1
+floor inf OverflowError cannot convert float infinity to integer
+floor -inf OverflowError cannot convert float infinity to integer
+floor nan ValueError cannot convert float NaN to integer
+ceil 0 0
+ceil 1 1
+ceil -1 -1
+ceil 2.5 3
+ceil -0.5 0
+ceil inf OverflowError cannot convert float infinity to integer
+ceil -inf OverflowError cannot convert float infinity to integer
+ceil nan ValueError cannot convert float NaN to integer
+trunc 0 0
+trunc 1 1
+trunc -1 -1
+trunc 2.5 2
+trunc -0.5 0
+trunc inf OverflowError cannot convert float infinity to integer
+trunc -inf OverflowError cannot convert float infinity to integer
+trunc nan ValueError cannot convert float NaN to integer
+fabs 0 0
+fabs 1 1
+fabs -1 1
+fabs 2.5 2.5
+fabs -0.5 0.5
+fabs inf inf
+fabs -inf inf
+fabs nan nan
+degrees 0 0
+degrees 1 57.2957795131
+degrees -1 -57.2957795131
+degrees 2.5 143.239448783
+degrees -0.5 -28.6478897565
+degrees inf inf
+degrees -inf -inf
+degrees nan nan
+isnan 0 False
+isnan 1 False
+isnan -1 False
+isnan 2.5 False
+isnan -0.5 False
+isnan inf False
+isnan -inf False
+isnan nan True
+isinf 0 False
+isinf 1 False
+isinf -1 False
+isinf 2.5 False
+isinf -0.5 False
+isinf inf True
+isinf -inf True
+isinf nan False
+isfinite 0 True
+isfinite 1 True
+isfinite -1 True
+isfinite 2.5 True
+isfinite -0.5 True
+isfinite inf False
+isfinite -inf False
+isfinite nan False
+modf 0 (0.0, 0.0)
+modf 1 (0.0, 1.0)
+modf -1 (-0.0, -1.0)
+modf 2.5 (0.5, 2.0)
+modf -0.5 (-0.5, -0.0)
+modf inf (0.0, inf)
+modf -inf (-0.0, -inf)
+modf nan (nan, nan)
+TypeError: must be real number, not str
+TypeError: must be real number, not str
+3.0
+ZeroDivisionError: float division by zero
+ValueError: math domain error
+ValueError: math domain error
+ValueError: math domain error
+ValueError: math domain error
+OverflowError: math range error
+8.0
+-1.0
+ValueError: math domain error
+5.0
+3.0
+inf
+5.0
+ValueError: both points must have the same number of dimensions
+3
+0
+12
+0
+TypeError: 'float' object cannot be interpreted as an integer
+10
+0
+ValueError: n must be a non-negative integer
+20
+120
+3628800
+ValueError: factorial() not defined for negative values
+TypeError: 'float' object cannot be interpreted as an integer
+-3.0
+True
+True
+True
+ValueError: tolerances must be non-negative
+False
+1.0
+1.0
+inf
+ValueError: -inf + inf in fsum
+0.0
+24
+5
+3.0
+3.141592653589793
+2.356194490192345
+3.141592653589793 2.718281828459045 6.283185307179586 inf nan
+3.3
+StatisticsError
+4
+2.5
+3.3
+StatisticsError
+4.0
+2.5
+2
+StatisticsError
+4
+2.5
+2
+StatisticsError
+4
+2
+2
+StatisticsError
+4
+3
+2
+StatisticsError
+4
+1
+[2]
+[]
+[4]
+[1, 2, 3, 4]
+2.6832815729997477
+StatisticsError
+StatisticsError
+1.2909944487358056
+7.2
+StatisticsError
+StatisticsError
+1.6666666666666667
+2.4
+StatisticsError
+0.0
+1.118033988749895
+5.76
+StatisticsError
+0
+1.25
+'b'
+TypeError: can't convert type 'str' to numerator/denominator
+'b'
+[1.5, 3.0, 4.5]
+[1.4, 1.8, 2.2, 2.6, 3.0, 3.4, 3.8, 4.2, 4.6]
+ValueError: Unknown method: 'foo'

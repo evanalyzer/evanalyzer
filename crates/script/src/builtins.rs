@@ -210,6 +210,33 @@ pub(crate) fn int_arg(v: &Value) -> R<i64> {
     })
 }
 
+/// `zip(..., strict=True)`: all must be equally long. They are read before the
+/// first pair, so the error comes at the call.
+fn strict_zip(it: &mut Interp, of: &[Value]) -> R<Value> {
+    let columns: Vec<Vec<Value>> = of.iter().map(|v| it.collect(v)).collect::<R<_>>()?;
+    let rows = columns.first().map_or(0, Vec::len);
+    for (i, c) in columns.iter().enumerate() {
+        if c.len() != rows {
+            let than = if i == 1 {
+                "argument 1".to_string()
+            } else {
+                format!("arguments 1-{i}")
+            };
+            return Err(value_error(format!(
+                "zip() argument {} is {} than {than}",
+                i + 1,
+                if c.len() < rows { "shorter" } else { "longer" }
+            )));
+        }
+    }
+    let rows: Vec<Value> = (0..rows)
+        .map(|r| Value::tuple(columns.iter().map(|c| c[r].clone()).collect()))
+        .collect();
+    Ok(Value::Iterator(Rc::new(RefCell::new(ValueIter::seq(
+        rows, "zip",
+    )))))
+}
+
 fn overflow() -> Flow {
     err(
         ExcKind::OverflowError,
@@ -886,18 +913,18 @@ pub(crate) fn call(it: &mut Interp, i: u32, mut args: Args) -> R<Value> {
                 return Err(type_error("print(file=...) is not supported internally"));
             }
             no_keywords(&args, "print")?;
-            let text_of = |v: Option<Value>, default: &str| -> R<String> {
+            let text_of = |name: &str, v: Option<Value>, default: &str| -> R<String> {
                 match &v {
                     None | Some(Value::None) => Ok(default.to_string()),
                     Some(Value::Str(s)) => Ok(s.to_string()),
                     Some(o) => Err(type_error(format!(
-                        "sep must be None or a string, not {}",
+                        "{name} must be None or a string, not {}",
                         o.type_name()
                     ))),
                 }
             };
-            let sep = text_of(sep, " ")?;
-            let end = text_of(end, "\n")?;
+            let sep = text_of("sep", sep, " ")?;
+            let end = text_of("end", end, "\n")?;
             let mut out = String::new();
             for (n, v) in args.positional.iter().enumerate() {
                 if n > 0 {
@@ -969,13 +996,14 @@ pub(crate) fn call(it: &mut Interp, i: u32, mut args: Args) -> R<Value> {
             ))))
         }
         "zip" => {
-            take_kw(&mut args, "strict");
+            let strict = take_kw(&mut args, "strict").is_some_and(|s| s.truthy());
             no_keywords(&args, "zip")?;
+            if strict {
+                return strict_zip(it, &args.positional);
+            }
             let mut inner = Vec::with_capacity(args.positional.len());
-            for (n, v) in args.positional.iter().enumerate() {
-                inner.push(it.iter_of(v).map_err(|_| {
-                    type_error(format!("zip argument #{} must support iteration", n + 1))
-                })?);
+            for v in &args.positional {
+                inner.push(it.iter_of(v)?);
             }
             Ok(Value::Iterator(Rc::new(RefCell::new(ValueIter::Zip(
                 inner,

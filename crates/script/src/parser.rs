@@ -421,6 +421,7 @@ impl Parser {
     /// Parameters up to `close` (`)` for def, `:` for lambda).
     fn params(&mut self, close: &str, annotations: bool) -> PResult<Params> {
         let mut p = Params::default();
+        let mut bare_star = None;
         let mut star_seen = false;
         let mut default_seen = false;
         while !self.at_op(close) {
@@ -465,6 +466,8 @@ impl Parser {
                         default: None,
                         span: pspan,
                     });
+                } else {
+                    bare_star = Some(pspan);
                 }
             } else {
                 let n = self.expect_name()?;
@@ -498,6 +501,12 @@ impl Parser {
             if !self.eat_op(",") {
                 break;
             }
+        }
+        if let Some(span) = bare_star.filter(|_| p.kwonly.is_empty()) {
+            return Err(Diagnostic::syntax(
+                span,
+                "named arguments must follow bare *",
+            ));
         }
         let mut seen: Vec<&str> = Vec::new();
         let all = p
@@ -815,6 +824,12 @@ impl Parser {
             }
             for t in &targets {
                 check_target(t)?;
+            }
+            if let ExprKind::Starred(_) = value.kind {
+                return Err(Diagnostic::syntax(
+                    value.span,
+                    "can't use starred expression here",
+                ));
             }
             return Ok(Stmt {
                 kind: StmtKind::Assign { targets, value },
@@ -1274,6 +1289,12 @@ impl Parser {
                 args.push(Arg::StarStar(self.test()?));
                 kw_seen = true;
             } else if self.eat_op("*") {
+                if args.iter().any(|a| matches!(a, Arg::StarStar(_))) {
+                    return Err(Diagnostic::syntax(
+                        aspan,
+                        "iterable argument unpacking follows keyword argument unpacking",
+                    ));
+                }
                 args.push(Arg::Star(self.test()?));
             } else if matches!(self.peek(), Tok::Name(_)) && matches!(self.peek_at(1), Tok::Op("="))
             {

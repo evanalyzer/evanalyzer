@@ -1,0 +1,84 @@
+missing one ! TypeError: one() missing 1 required positional argument: 'a'
+too many ! TypeError: one() takes 1 positional argument but 2 were given
+unexpected ! TypeError: one() got an unexpected keyword argument 'b'
+twice ! TypeError: one() got multiple values for argument 'a'
+missing two ! TypeError: several() missing 2 required positional arguments: 'a' and 'b'
+missing keyword ! TypeError: several() missing 1 required keyword-only argument: 'd'
+positional keyword ! TypeError: several() takes from 2 to 3 positional arguments but 4 were given
+fine -> (1, 2, 3, 4, 5)
+rest -> (1, (2, 3), [('x', 4), ('y', 5)])
+rest missing ! TypeError: rest() missing 1 required positional argument: 'a'
+star call -> (1, 2, 3, 4, 6)
+star not iterable ! TypeError: len() takes exactly one argument (2 given)
+assign tuple item ! TypeError: 'tuple' object does not support item assignment
+assign text item ! TypeError: 'str' object does not support item assignment
+delete number item ! TypeError: 'int' object does not support item deletion
+delete text item ! TypeError: 'str' object doesn't support item deletion
+delete several -> ([4], {'y': 2})
+delete missing ! KeyError: 'x'
+use before ! UnboundLocalError: cannot access local variable 'later' where it is not associated with a value
+use deleted ! UnboundLocalError: cannot access local variable 'x' where it is not associated with a value
+index number ! TypeError: 'int' object is not subscriptable
+index none ! TypeError: 'NoneType' object is not subscriptable
+call number ! TypeError: 'int' object is not callable
+iterate number ! TypeError: 'int' object is not iterable
+iterate none ! TypeError: 'NoneType' object is not iterable
+in number ! TypeError: argument of type 'int' is not iterable
+add text number ! TypeError: can only concatenate str (not "int") to str
+add number text ! TypeError: unsupported operand type(s) for +: 'int' and 'str'
+subtract lists ! TypeError: unsupported operand type(s) for -: 'list' and 'list'
+negate text ! TypeError: bad operand type for unary -: 'str'
+invert float ! TypeError: bad operand type for unary ~: 'float'
+compare ! TypeError: '<' not supported between instances of 'int' and 'str'
+compare none ! TypeError: '<' not supported between instances of 'NoneType' and 'NoneType'
+divide ! ZeroDivisionError: division by zero
+floor divide ! ZeroDivisionError: integer division or modulo by zero
+modulo ! ZeroDivisionError: integer modulo by zero
+float modulo ! ZeroDivisionError: float modulo by zero
+power ! ZeroDivisionError: 0.0 cannot be raised to a negative power
+list index ! IndexError: list index out of range
+tuple index ! IndexError: tuple index out of range
+text index ! IndexError: string index out of range
+list text index ! TypeError: list indices must be integers or slices, not str
+key ! KeyError: 'b'
+slice step ! ValueError: slice step cannot be zero
+slice text ! TypeError: slice indices must be integers or None or have an __index__ method
+number attribute ! AttributeError: 'int' object has no attribute 'name'
+int text ! ValueError: invalid literal for int() with base 10: 'x'
+int float text ! ValueError: invalid literal for int() with base 10: '1.5'
+int nan ! ValueError: cannot convert float NaN to integer
+int inf ! OverflowError: cannot convert float infinity to integer
+int none ! TypeError: int() argument must be a string, a bytes-like object or a real number, not 'NoneType'
+float text ! ValueError: could not convert string to float: 'x'
+float none ! TypeError: float() argument must be a string or a real number, not 'NoneType'
+sqrt ! ValueError: math domain error
+log ! ValueError: math domain error
+json object ! TypeError: Object of type set is not JSON serializable
+max empty ! ValueError: max() iterable argument is empty
+sum text ! TypeError: unsupported operand type(s) for +: 'int' and 'str'
+sorted mixed ! TypeError: '<' not supported between instances of 'str' and 'int'
+range float ! TypeError: 'float' object cannot be interpreted as an integer
+range step ! ValueError: range() arg 3 must not be zero
+chr ! ValueError: chr() arg not in range(0x110000)
+ord ! TypeError: ord() expected a character, but string of length 2 found
+round ! TypeError: type str doesn't define __round__ method
+len ! TypeError: object of type 'int' has no len()
+abs ! TypeError: bad operand type for abs(): 'str'
+unhashable ! TypeError: unhashable type: 'list'
+unhashable set ! TypeError: unhashable type: 'list'
+unpack few ! ValueError: not enough values to unpack (expected 2, got 1)
+unpack many ! ValueError: too many values to unpack (expected 2)
+unpack star ! ValueError: not enough values to unpack (expected at least 2, got 1)
+unpack number ! TypeError: cannot unpack non-iterable int object
+raise class ! ValueError: 
+raise text ! TypeError: exceptions must derive from BaseException
+raise again ! RuntimeError: No active exception to reraise
+raise from ! ValueError: no a
+catch number ! TypeError: catching classes that do not inherit from BaseException is not allowed
+augmented -> ([11, 9, 4, 5], True, {'n': 6})
+augmented missing ! KeyError: 'n'
+cleaned 0
+cleaned 1
+finally returns -> first
+finally continues -> [0, 0, -1, 2, -2, -3, 'end']
+True KeyError('a') 'a' ValueError()

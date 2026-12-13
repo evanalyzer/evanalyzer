@@ -1,0 +1,136 @@
+no column ! KeyError: 'z'
+no columns ! KeyError: "['z'] not in index"
+no row ! KeyError: 9
+position ! IndexError: single positional indexer is out-of-bounds
+lengths ! ValueError: All arrays must be of the same length
+set short ! ValueError: Length of values (2) does not match length of index (3)
+set two columns ->
+   a    b  c  p  q
+0  1  1.5  x  1  2
+1  2  2.5  y  1  2
+2  3  NaN  x  1  2
+set per row ->
+   a    b  c  p  q
+0  1  1.5  x  1  u
+1  2  2.5  y  2  v
+2  3  NaN  x  3  w
+set wrong ! ValueError: Columns must be same length as key
+set square ->
+   a  b
+0  8  2
+1  9  4
+set rows ->
+   a    b  c
+0  7  8.5  x
+1  2  0.0  y
+2  3  0.0  x
+drop column ! KeyError: "['z'] not found in axis"
+sort by ! KeyError: 'z'
+group by ! KeyError: 'z'
+merge on ! KeyError: 'z'
+merge how refused True
+truth refused True
+add text ! TypeError: can only concatenate str (not "int") to str
+text less ! TypeError: '<' not supported between instances of 'str' and 'int'
+astype ! ValueError: invalid literal for int() with base 10: 'x'
+astype nan refused True
+to_numeric ! ValueError: Unable to parse string "x" at position 0
+to_numeric coerce ->
+0    1.0
+1    NaN
+2    2.5
+dtype: float64
+empty idxmax ! ValueError: attempt to get argmax of an empty sequence
+sum texts ->
+xyx
+max texts ->
+y
+abs ->
+0    1.5
+1    2.0
+dtype: float64
+cumsum ->
+0    1.5
+1    4.0
+2    NaN
+Name: b, dtype: float64
+diff ->
+0    NaN
+1    1.0
+2    1.0
+Name: a, dtype: float64
+shift ->
+0    None
+1       x
+2       y
+Name: c, dtype: object
+divide by zero ->
+0    inf
+1    NaN
+2   -inf
+dtype: float64
+floor divide ->
+0    2
+1   -3
+dtype: int64
+modulo ->
+0    2
+1    1
+dtype: int64
+power ->
+0    4
+1    9
+dtype: int64
+and ->
+0    False
+1    False
+2     True
+dtype: bool
+not ->
+0     True
+1    False
+2    False
+Name: a, dtype: bool
+negative ->
+0   -1.5
+1   -2.5
+2    NaN
+Name: b, dtype: float64
+int plus float ->
+0    2.5
+1    4.5
+2    NaN
+dtype: float64
+other index ->
+x     NaN
+y    12.0
+z     NaN
+dtype: float64
+mixed column ->
+0       1
+1       a
+2    None
+dtype: object
+booleans ->
+1
+concat wrong refused False
+concat none ! ValueError: No objects to concatenate
+merge series ->
+   k
+0  2
+from rows ->
+   n  t
+0  1  a
+1  2  b
+from rows wrong ! ValueError: 1 columns passed, passed data had 2 columns
+from dicts ->
+   a    b
+0  1  NaN
+1  3  2.5
+assign ->
+   a    b  c  d  e
+0  1  1.5  x  2  1
+1  2  2.5  y  4  1
+2  3  NaN  x  6  1
+rename function ->
+['A', 'b', 'c']
