@@ -10,6 +10,7 @@
 // usable.
 
 import { PreviewRunState } from "../api/pipeline_running.slint";
+import { DebugState } from "../api/debugger.slint";
 import { LayoutState, WorkspaceMode } from "../api/layout.slint";
 import { ViewportState } from "../api/viewport.slint";
 import { Ink, InkIcons, InkBusy, InkTipZone } from "../ink/ink.slint";
@@ -104,6 +105,8 @@ export component PreviewRendering inherits Rectangle {
     // The image still loading: says so in place of the preview (it waits
     // for the image anyway), and only that when there is no preview.
     property <bool> opening: ViewportState.opening || !PreviewRunState.shown;
+    // Waiting at a breakpoint: nothing is busy until Continue.
+    property <bool> paused: DebugState.paused && !root.opening && !PreviewRunState.done;
     property <bool> failed: !root.opening && PreviewRunState.done && PreviewRunState.has-error;
     property <string> failed-in: PreviewRunState.failed-where == "" ? "" : " in " + PreviewRunState.failed-where;
     property <length> max-w: min(560px, root.free-w - 32px);
@@ -133,9 +136,14 @@ export component PreviewRendering inherits Rectangle {
 
                 Rectangle {
                     width: 13px;
-                    if root.opening || !PreviewRunState.done: InkBusy {
+                    if root.opening || (!PreviewRunState.done && !root.paused): InkBusy {
                         size: 13px;
                         tint: #FFFFFF;
+                    }
+                    if root.paused: Image {
+                        source: InkIcons.pause;
+                        width: 13px;
+                        colorize: #FFFFFF;
                     }
                     if !root.opening && PreviewRunState.done: Image {
                         source: root.failed ? InkIcons.error : InkIcons.check;
@@ -146,6 +154,7 @@ export component PreviewRendering inherits Rectangle {
 
                 Text {
                     text: root.opening ? (ViewportState.opening_name == "" ? "Opening image…" : "Opening " + ViewportState.opening_name + "…")
+                        : root.paused ? "Paused at a breakpoint"
                         : !PreviewRunState.done
                         ? (PreviewRunState.whole-image ? "Previewing the whole image…" : PreviewRunState.draft ? "Previewing the draft…" : "Generating preview…")
                         : root.failed ? "Preview failed" + root.failed-in + ": " + PreviewRunState.status-message
@@ -161,7 +170,7 @@ export component PreviewRendering inherits Rectangle {
                     overflow: elide;
                 }
 
-                if !root.opening && PreviewRunState.total > 0 && !PreviewRunState.done: Text {
+                if !root.opening && !root.paused && PreviewRunState.total > 0 && !PreviewRunState.done: Text {
                     text: PreviewRunState.processed + " / " + PreviewRunState.total
                         + " · " + round(PreviewRunState.processed * 100 / PreviewRunState.total) + "%";
                     font-size: Ink.fs-secondary;

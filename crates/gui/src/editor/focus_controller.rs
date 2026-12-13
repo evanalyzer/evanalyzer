@@ -10,7 +10,6 @@
 //!   it right away and switches focus mode on for this session; doing it
 //!   again on the focused pipeline leaves the focus. (Double-click opens the
 //!   pipeline's edit dialog - the usual meaning of double-click.)
-//! - "Show all" in the banner leaves the focus for this session.
 //!
 //! The focus itself is a runtime overlay in the project (see
 //! `ProjectWithRuntime::focus_pipeline`): the user's own visibility settings are never
@@ -108,20 +107,11 @@ impl FocusController {
                 this.focus(pipeline_id);
             }
         });
-
-        let this = self.clone();
-        state.on_exit(move || {
-            if let Some(ui) = this.ui.upgrade() {
-                ui.global::<PipelineFocusState>().set_enabled(false);
-            }
-            this.clear();
-        });
     }
 
     /// Re-evaluates the focus after pipelines were edited or deleted, or a
     /// project was opened (which starts without a focus). Refreshes the
-    /// channel/class lists and the viewer only if the focus changed; the
-    /// banner always.
+    /// channel/class lists and the viewer only if the focus changed.
     pub fn refresh(&self) {
         let changed = {
             let mut project = self.app_state.get_project_runtime_write();
@@ -131,8 +121,6 @@ impl FocusController {
         };
         if changed {
             self.apply();
-        } else {
-            self.update_banner();
         }
     }
 
@@ -160,10 +148,9 @@ impl FocusController {
         self.apply();
     }
 
-    /// Pushes the current focus to the UI: banner, channel list, class list
-    /// and viewer.
+    /// Pushes the current focus to the UI: channel list, class list and
+    /// viewer.
     fn apply(&self) {
-        self.update_banner();
         if let Err(e) = self.image_meta_controller.sync_image_meta_to_slint() {
             warn!("Failed to refresh the channel list after a focus change: {e:?}");
         }
@@ -172,27 +159,6 @@ impl FocusController {
         self.viewport_controller
             .trigger_redraw_low_res_and_high_res();
         self.viewport_controller.trigger_image_redraw_objects();
-    }
-
-    /// Shows the focused pipeline's name in the banner (empty = hidden).
-    fn update_banner(&self) {
-        let name = {
-            let project = self.app_state.get_project();
-            project
-                .focused_pipeline()
-                .and_then(|id| project.pipelines.iter().find(|p| p.id == id))
-                .map(|p| p.name.clone())
-                .unwrap_or_default()
-        };
-        let ui_weak = self.ui.clone();
-        if let Err(e) = crate::helper::ui_thread::invoke_from_event_loop(move || {
-            if let Some(ui) = ui_weak.upgrade() {
-                ui.global::<PipelineFocusState>()
-                    .set_focused_pipeline_name(name.into());
-            }
-        }) {
-            warn!("Failed to update the pipeline focus banner: {e}");
-        }
     }
 }
 
@@ -205,7 +171,6 @@ mod tests {
     use super::*;
     use crate::editor::object_list_controller::ObjectListController;
     use crate::editor::test_support::{test_ui_window, ui_state_with_window};
-    use crate::helper::ui_thread::drain_ui_queue;
     use evanalyzer_app::project::ProjectWithRuntime;
     use evanalyzer_cfg::core_types::{ImageAddress, ObjectClass};
     use evanalyzer_cfg::settings::pipeline_command::PipelineCommand;
@@ -299,10 +264,6 @@ mod tests {
         fn state(&self) -> PipelineFocusState<'_> {
             self.ui.global::<PipelineFocusState>()
         }
-        fn banner(&self) -> String {
-            drain_ui_queue();
-            self.state().get_focused_pipeline_name().to_string()
-        }
     }
 
     #[test]
@@ -313,7 +274,8 @@ mod tests {
         let f = fixture(true);
         f.state().invoke_pipeline_selected(1);
         f.controller.refresh();
-        f.state().invoke_exit();
+        f.state().invoke_toggle_pipeline_focus(1);
+        assert_eq!(f.focused(), None);
         assert!(!f.ui_state.undo(), "nothing to undo");
     }
 
@@ -332,11 +294,9 @@ mod tests {
         let f = fixture(true);
         f.state().invoke_pipeline_selected(1);
         assert_eq!(f.focused(), Some(PipelineId(1)));
-        assert_eq!(f.banner(), "Nuclei");
         // The focus follows the selection.
         f.state().invoke_pipeline_selected(2);
         assert_eq!(f.focused(), Some(PipelineId(2)));
-        assert_eq!(f.banner(), "Cells");
     }
 
     #[test]
@@ -352,7 +312,6 @@ mod tests {
         f.state().invoke_toggle_mode();
         assert!(!f.state().get_enabled());
         assert_eq!(f.focused(), None);
-        assert_eq!(f.banner(), "");
         assert!(!f.remembered());
     }
 
@@ -392,24 +351,14 @@ mod tests {
     }
 
     #[test]
-    fn show_all_leaves_the_focus_for_this_session() {
+    fn opening_another_project_clears_the_focus() {
         let f = fixture(true);
         f.state().invoke_pipeline_selected(1);
-        f.state().invoke_exit();
-        assert_eq!(f.focused(), None);
-        assert!(!f.state().get_enabled());
-        assert!(f.remembered(), "\"Show all\" doesn't change the preference");
-    }
-
-    #[test]
-    fn opening_another_project_clears_the_banner() {
-        let f = fixture(true);
-        f.state().invoke_pipeline_selected(1);
-        assert_eq!(f.banner(), "Nuclei");
+        assert_eq!(f.focused(), Some(PipelineId(1)));
         // A freshly loaded project starts without a focus.
         *f.ui_state.get_project_write() = ProjectWithRuntime::default();
         f.controller.refresh();
-        assert_eq!(f.banner(), "");
+        assert_eq!(f.focused(), None);
         // Focus mode itself stays on for the next selection.
         assert!(f.state().get_enabled());
     }
@@ -421,6 +370,5 @@ mod tests {
         f.ui_state.get_project_write().pipelines.remove(0);
         f.controller.refresh();
         assert_eq!(f.focused(), None);
-        assert_eq!(f.banner(), "");
     }
 }

@@ -116,7 +116,7 @@ impl NativeObject for ScriptImage {
         // Two images: `Host::binary_op`, which can record.
         Some(Err(NativeError::type_error(
             "an image can only be combined with another image (`a - b`, with + - * /) - for \
-             numbers use a command (e.g. eva.intensity_transform)",
+             numbers use a command (e.g. eva.intensity_transformation)",
         )))
     }
 

@@ -687,19 +687,6 @@ impl PipelinesController {
                         .invoke_pipeline_selected(next);
                 });
 
-            // The switcher's search
-            let ui_weak = self.ui.clone();
-            ui.global::<PipelinesPanelState>()
-                .on_switcher_search(move |query| {
-                    let Some(ui) = ui_weak.upgrade() else {
-                        return;
-                    };
-                    let state = ui.global::<PipelinesPanelState>();
-                    let pipelines: Vec<Pipeline> = state.get_pipelines().iter().collect();
-                    let items = switcher_items(&pipelines, &query);
-                    state.set_switcher_items(ModelRc::new(VecModel::from(items)));
-                });
-
             // Edit pipeline - open edit dialog
             let manager = self.clone();
             ui.global::<PipelinesPanelState>()
@@ -5317,9 +5304,7 @@ impl PipelinesController {
                     state.set_active_pipeline_image_source("".into());
                     state.set_active_commands(ModelRc::default());
                 }
-                let items = switcher_items(&slint_pipelines, &state.get_switcher_query());
                 state.set_pipelines(ModelRc::new(VecModel::from(slint_pipelines)));
-                state.set_switcher_items(ModelRc::new(VecModel::from(items)));
                 state.set_enabled_pipeline_count(enabled_count);
             }
         }) {
@@ -8237,21 +8222,6 @@ fn neighbour_pipeline(ids: &[i32], active: i32, delta: i32) -> Option<i32> {
     Some(ids[next as usize])
 }
 
-/// The switcher's rows: the pipelines whose name contains `query`
-/// (ignoring case; all for an empty one), with their place in the order.
-fn switcher_items(pipelines: &[Pipeline], query: &str) -> Vec<crate::SwitcherItem> {
-    let query = query.trim().to_lowercase();
-    pipelines
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| query.is_empty() || p.name.to_lowercase().contains(&query))
-        .map(|(i, p)| crate::SwitcherItem {
-            pipeline: p.clone(),
-            number: i as i32 + 1,
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod pipeline_list_tests {
     use super::*;
@@ -8305,28 +8275,6 @@ mod pipeline_list_tests {
         assert_eq!((source_kind(&shared), source_index(&shared)), ("shared", 3));
         assert_eq!(source_kind(&ImageAddress::Scratchpad), "scratchpad");
         assert_eq!(source_kind(&ImageAddress::None), "none");
-    }
-
-    #[test]
-    fn the_switcher_finds_pipelines_by_name_and_keeps_their_place() {
-        let pipelines: Vec<Pipeline> = ["Cell", "Nuclei", "Cell spots"]
-            .iter()
-            .map(|name| Pipeline {
-                name: (*name).into(),
-                ..Default::default()
-            })
-            .collect();
-        let found = switcher_items(&pipelines, " cell ");
-        let got: Vec<(String, i32)> = found
-            .iter()
-            .map(|it| (it.pipeline.name.to_string(), it.number))
-            .collect();
-        assert_eq!(
-            got,
-            [("Cell".to_string(), 1), ("Cell spots".to_string(), 3)]
-        );
-        assert_eq!(switcher_items(&pipelines, "").len(), 3);
-        assert!(switcher_items(&pipelines, "xyz").is_empty());
     }
 }
 

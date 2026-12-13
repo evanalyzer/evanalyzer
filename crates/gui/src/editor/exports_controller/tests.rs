@@ -38,6 +38,28 @@ fn exports(ui_state: &UiState) -> Vec<ExportSettings> {
     ui_state.get_project().settings.exports.clone()
 }
 
+/// The rows are groups (the project's grouping), not only a plate's wells.
+#[test]
+fn the_outputs_speak_of_groups() {
+    use i_slint_backend_testing::ElementHandle;
+    let (ui, _ui_state, _controller) = setup(ProjectWithRuntime::default());
+    ui.window()
+        .set_size(slint::LogicalSize::new(1600.0, 1400.0));
+    ui.global::<crate::LayoutState>()
+        .set_mode(crate::WorkspaceMode::Exports);
+    ui.global::<ExportsState>().invoke_new_export();
+    drain_ui_queue();
+    let switches: Vec<String> = ElementHandle::find_by_element_type_name(&ui, "InkSwitch")
+        .filter_map(|e| e.accessible_label())
+        .map(|label| label.to_string())
+        .filter(|label| label.starts_with("Classes side by side"))
+        .collect();
+    assert_eq!(switches.len(), 1, "{switches:?}");
+    for text in [switches[0].as_str(), output_tip(DataOutput::Groups)] {
+        assert!(text.contains("group") && !text.contains("well"), "{text}");
+    }
+}
+
 /// New: an export with a table, picked; its name stays unique.
 #[test]
 fn a_new_export_has_a_table_and_is_picked() {

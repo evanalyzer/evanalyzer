@@ -1395,7 +1395,6 @@ export component TopBar inherits Rectangle {
                 InkMenuItem {
                     text: LayoutState.mode == WorkspaceMode.images ? "Images" : "Steps";
                     checked: LayoutState.steps-open;
-                    shortcut: "Alt 1";
                     clicked => {
                         LayoutState.steps-open = !LayoutState.steps-open;
                         LayoutState.panels-hidden = false;
@@ -1406,7 +1405,6 @@ export component TopBar inherits Rectangle {
                 InkMenuItem {
                     text: "Classes";
                     checked: LayoutState.classes-open;
-                    shortcut: "Alt 2";
                     clicked => {
                         LayoutState.classes-open = !LayoutState.classes-open;
                         LayoutState.panels-hidden = false;
@@ -1417,7 +1415,6 @@ export component TopBar inherits Rectangle {
                 InkMenuItem {
                     text: "Image";
                     checked: LayoutState.image-open;
-                    shortcut: "Alt 3";
                     clicked => {
                         LayoutState.image-open = !LayoutState.image-open;
                         LayoutState.panels-hidden = false;
@@ -1428,7 +1425,6 @@ export component TopBar inherits Rectangle {
                 InkMenuItem {
                     text: "Objects";
                     checked: LayoutState.objects-open;
-                    shortcut: "Alt 4";
                     clicked => {
                         LayoutState.objects-open = !LayoutState.objects-open;
                         LayoutState.panels-hidden = false;
@@ -1439,7 +1435,6 @@ export component TopBar inherits Rectangle {
                 InkMenuItem {
                     text: "Measurements";
                     checked: LayoutState.measurements-open;
-                    shortcut: "Alt 5";
                     clicked => {
                         LayoutState.measurements-open = !LayoutState.measurements-open;
                         LayoutState.panels-hidden = false;

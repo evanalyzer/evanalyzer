@@ -337,7 +337,7 @@ export component GlobalShortcuts inherits FocusScope {
 
         // -- Z / T -- the stack bar's ◀ ▶ (the slice only while no
         // projection is shown).
-        // Ctrl+PgUp / PgDn: the previous / next pipeline (the switcher's ‹ ›).
+        // Ctrl+PgUp / PgDn: the previous / next pipeline.
         if (e.text == Key.PageUp || e.text == Key.PageDown) && e.modifiers.control && LayoutState.mode == WorkspaceMode.pipelines {
             PipelinesPanelState.switch-pipeline(e.text == Key.PageUp ? -1 : 1);
             return accept;

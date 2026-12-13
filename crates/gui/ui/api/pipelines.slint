@@ -268,13 +268,6 @@ export struct Pipeline {
     source-index: int,
 }
 
-// A row of the pipeline switcher's list: the pipeline and its place in
-// the order (1-based; the list may be filtered by the search).
-export struct SwitcherItem {
-    pipeline: Pipeline,
-    number: int,
-}
-
 export global Cat {
         public pure function color(c: StepCategory) -> color {
             if c == StepCategory.preprocess {
@@ -448,16 +441,9 @@ export global PipelinesPanelState {
         // A new pipeline at this place in the order (0 = top), its edit
         // dialog opened - the insert line between two rows, New above/below.
         callback insert-pipeline(int);
-        // Shows the next (1) or previous (-1) pipeline - the switcher's ‹ ›
-        // and Ctrl+PgUp/PgDn.
+        // Shows the next (1) or previous (-1) pipeline:
+        // Ctrl+PgUp/PgDn.
         callback switch-pipeline(int);
-        // The switcher's list: the pipelines whose name has the search
-        // text (all for ""), in order. Filled by the host on
-        // `switcher-search` and whenever the pipelines change.
-        in property <[SwitcherItem]> switcher-items: [];
-        in-out property <string> switcher-query;
-        in-out property <bool> switcher-open: false;
-        callback switcher-search(string);
         callback duplicate-pipeline(int);
         callback delete-pipeline(int);
         callback pipeline-more(int);

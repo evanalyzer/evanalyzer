@@ -56,7 +56,7 @@ fn output_tip(output: DataOutput) -> &'static str {
         DataOutput::Objects => "A row per object",
         DataOutput::Images => "A row per image and class",
         DataOutput::Groups => {
-            "A row per well and class - the wells from the image names (the project's plate grouping)"
+            "A row per group and class - the groups from the image names (the project's grouping)"
         }
         DataOutput::Folders => "A row per folder of images and class",
         DataOutput::ColocPairs => "A row per pair of overlapping objects",

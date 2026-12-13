@@ -2463,4 +2463,221 @@ mod ui_state_tests {
             );
         }
     }
+
+    // -- preview pill, shortcuts ---------------------------------------------
+
+    /// What accessibility (and so a test) reads of the window: whether a
+    /// text with exactly this wording is shown.
+    fn shows(ui: &AppWindow, text: &str) -> bool {
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(ui, text)
+            .next()
+            .is_some()
+    }
+
+    /// A run waiting at a breakpoint isn't busy: the pill says so without a
+    /// spinner or a count, ✕ still cancels, and after Continue the progress
+    /// is back.
+    #[test]
+    fn the_preview_pill_says_when_the_run_is_paused() {
+        use i_slint_backend_testing::ElementHandle;
+        let ui = crate::editor::test_support::test_ui_window();
+        ui.window().set_size(slint::LogicalSize::new(1600.0, 900.0));
+        ui.global::<LayoutState>()
+            .set_mode(WorkspaceMode::Pipelines);
+        let run = ui.global::<PreviewRunState>();
+        run.set_shown(true);
+        run.set_total(4);
+        run.set_processed(1);
+        let cancelled = std::rc::Rc::new(std::cell::Cell::new(0));
+        let seen = cancelled.clone();
+        run.on_cancel(move || seen.set(seen.get() + 1));
+        let debug = ui.global::<DebugState>();
+        let busy = || ElementHandle::find_by_element_type_name(&ui, "InkBusy").count();
+        const PAUSED: &str = "Paused at a breakpoint";
+        const COUNT: &str = "1 / 4 · 25%";
+
+        for (draft, whole_image, text) in [
+            (false, false, "Generating preview…"),
+            (true, false, "Previewing the draft…"),
+            (false, true, "Previewing the whole image…"),
+        ] {
+            run.set_draft(draft);
+            run.set_whole_image(whole_image);
+            debug.set_paused(false);
+            assert!(shows(&ui, text) && shows(&ui, COUNT), "{text}");
+            assert!(!shows(&ui, PAUSED), "{text}");
+            assert_eq!(busy(), 1, "{text}");
+
+            debug.set_paused(true);
+            assert!(shows(&ui, PAUSED), "{text}");
+            assert!(!shows(&ui, text) && !shows(&ui, COUNT), "{text}");
+            assert_eq!(busy(), 0, "{text}");
+        }
+
+        let pill = ElementHandle::find_by_accessible_label(&ui, "Preview")
+            .find(|e| e.size().height == 32.0)
+            .expect("the pill");
+        let close = ElementHandle::find_by_accessible_label(&ui, "Close")
+            .find(|e| {
+                let (at, pill_at) = (e.absolute_position(), pill.absolute_position());
+                at.x >= pill_at.x
+                    && at.x < pill_at.x + pill.size().width
+                    && at.y >= pill_at.y
+                    && at.y < pill_at.y + pill.size().height
+            })
+            .expect("the pill's ✕");
+        close.invoke_accessible_default_action();
+        assert_eq!(cancelled.get(), 1);
+
+        // An image opening or a finished preview comes before the pause.
+        run.set_whole_image(false);
+        run.set_done(true);
+        assert!(shows(&ui, "Preview ready") && !shows(&ui, PAUSED));
+        run.set_done(false);
+        ui.global::<ViewportState>().set_opening(true);
+        assert!(shows(&ui, "Opening image…") && !shows(&ui, PAUSED));
+    }
+
+    /// The code editor's list of keys (Ctrl+K) says what the line numbers
+    /// do: click, Alt+click and right-click.
+    #[test]
+    fn the_code_editors_key_list_names_the_three_clicks_on_a_line_number() {
+        use slint::platform::{Key, WindowEvent};
+        let ui = crate::editor::test_support::test_ui_window();
+        ui.window()
+            .set_size(slint::LogicalSize::new(1600.0, 1000.0));
+        ui.global::<LayoutState>()
+            .set_mode(WorkspaceMode::Pipelines);
+        ui.global::<CodeEditorState>().invoke_open(
+            "Script".into(),
+            "a = 1\n".into(),
+            1,
+            CodeEditorUse::PipelineScript,
+        );
+        // The editor takes the keyboard a moment after it opened.
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(100));
+        for (pressed, text) in [
+            (true, slint::SharedString::from(Key::Control)),
+            (true, "k".into()),
+            (false, "k".into()),
+            (false, Key::Control.into()),
+        ] {
+            ui.window().dispatch_event(if pressed {
+                WindowEvent::KeyPressed { text }
+            } else {
+                WindowEvent::KeyReleased { text }
+            });
+        }
+        assert!(shows(&ui, "Keys of the code editor"), "the list is open");
+
+        for (keys, does) in [
+            ("Click", "Line number: stop after it, or remove its mark"),
+            ("Alt+click", "Line number: show its image"),
+            ("Right-click", "Line number: menu"),
+        ] {
+            assert!(shows(&ui, keys), "{keys}");
+            assert!(shows(&ui, does), "{does}");
+        }
+    }
+
+    /// The text of a `.slint` file without its comments.
+    fn without_comments(source: &str) -> String {
+        let mut out = String::new();
+        let mut rest = source;
+        while let Some(c) = rest.chars().next() {
+            if c == '"' {
+                // A text, up to its closing quote.
+                let mut end = 1;
+                while let Some(&b) = rest.as_bytes().get(end) {
+                    end += if b == b'\\' { 2 } else { 1 };
+                    if b == b'"' {
+                        break;
+                    }
+                }
+                let end = end.min(rest.len());
+                out.push_str(&rest[..end]);
+                rest = &rest[end..];
+            } else if rest.starts_with("//") {
+                rest = rest.find('\n').map_or("", |i| &rest[i..]);
+            } else if rest.starts_with("/*") {
+                rest = rest.find("*/").map_or("", |i| &rest[i + 2..]);
+            } else {
+                out.push(c);
+                rest = &rest[c.len_utf8()..];
+            }
+        }
+        out
+    }
+
+    /// The literal texts of `name: "…"` in a `.slint` source.
+    fn literals(source: &str, name: &str) -> Vec<String> {
+        let name = format!("{name}:");
+        source
+            .match_indices(&name)
+            .filter(|(i, _)| {
+                !source[..*i].ends_with(|c: char| c.is_alphanumeric() || c == '-' || c == '_')
+            })
+            .filter_map(|(i, _)| {
+                let text = source[i + name.len()..].trim_start().strip_prefix('"')?;
+                Some(text[..text.find('"')?].to_string())
+            })
+            .collect()
+    }
+
+    /// Every key a menu or button shows is in the F1 help (in the code
+    /// editor: in its own list of keys), so neither can go out of date
+    /// alone.
+    #[test]
+    fn every_shortcut_shown_is_in_the_help() {
+        fn slint_files(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    slint_files(&path, out);
+                } else if path.extension().is_some_and(|e| e == "slint") {
+                    out.push(path);
+                }
+            }
+        }
+        let ui = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui");
+        let read =
+            |path: &std::path::Path| without_comments(&std::fs::read_to_string(path).unwrap());
+        // "Ctrl O" is "Ctrl+O"; a range ("Alt+1 … Alt+6") stays one text.
+        let plain = |combo: &str| combo.trim().replace(' ', "+");
+        let listed = |path: &std::path::Path, name: &str| -> std::collections::HashSet<String> {
+            literals(&read(path), name)
+                .iter()
+                .flat_map(|combos| combos.split(" / "))
+                .map(plain)
+                .collect()
+        };
+        let code_editor = ui.join("editor/code_editor_panel.slint");
+        let help = listed(&ui.join("api/shortcuts.slint"), "combo");
+        let editor_keys = listed(&code_editor, "keys");
+        assert!(help.contains("Ctrl+O") && editor_keys.contains("Ctrl+F"));
+
+        let mut files = Vec::new();
+        slint_files(&ui, &mut files);
+        let (mut found, mut missing) = (0, Vec::new());
+        for file in files.iter().filter(|f| !f.ends_with("ink/gallery.slint")) {
+            let known = if *file == code_editor {
+                &editor_keys
+            } else {
+                &help
+            };
+            for shortcut in literals(&read(file), "shortcut") {
+                // Mouse gestures are no keys.
+                if shortcut.to_lowercase().ends_with("click") {
+                    continue;
+                }
+                found += 1;
+                if !known.contains(&plain(&shortcut)) {
+                    let file = file.strip_prefix(&ui).unwrap().display();
+                    missing.push(format!("{file}: {shortcut}"));
+                }
+            }
+        }
+        assert!(found > 15, "only {found} shortcuts found");
+        assert!(missing.is_empty(), "not in the help: {missing:#?}");
+    }
 }

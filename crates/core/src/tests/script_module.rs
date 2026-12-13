@@ -224,6 +224,44 @@ fn what_needs_the_image_is_refused_with_its_line() {
     }
 }
 
+/// "use a command (e.g. eva.<name>)": the command exists.
+#[test]
+fn the_commands_an_error_suggests_exist() {
+    let mut suggested = 0;
+    for use_ in [
+        "x = img * 2",
+        "x = img * 0.5",
+        "x = 1 - img",
+        "x = -img",
+        "x = +img",
+        "x = img > 10",
+        "x = img.mean()",
+        "x = eva.dot(img, img)",
+        "x = eva.instance_count()",
+        "if img:\n    pass",
+        "x = eva.voronoi() + 1",
+    ] {
+        let error = refused(&format!("img = eva.image()\n{use_}"));
+        let names: Vec<&str> = error
+            .split("e.g. eva.")
+            .skip(1)
+            .map(|rest| {
+                rest.split(|c: char| !c.is_alphanumeric() && c != '_')
+                    .next()
+                    .unwrap_or_default()
+            })
+            .collect();
+        if ["x = img * 2", "x = -img"].contains(&use_) {
+            assert!(!names.is_empty(), "{use_}: {error}");
+        }
+        for name in names {
+            assert!(PipelineCommand::KEYS.contains(&name), "{use_}: {error}");
+            suggested += 1;
+        }
+    }
+    assert!(suggested >= 2);
+}
+
 #[test]
 fn a_command_without_an_image_gives_nothing_to_work_with() {
     // Kept in a variable is fine.

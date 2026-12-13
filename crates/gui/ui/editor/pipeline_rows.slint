@@ -2,9 +2,8 @@
 // Licensed under the PolyForm Noncommercial License 1.0.0.
 
 // pipeline_rows.slint
-// The pipelines list's parts: a pipeline's row (expanded list and the
-// switcher's list), its image source label, and the insert line between
-// two rows (also between steps).
+// The pipelines list's parts: a pipeline's row, its image source label, and
+// the insert line between two rows (also between steps).
 
 import { Ink, InkIcons, InkIconButton } from "../ink/ink.slint";
 import { ChannelState } from "../api/state.slint";
@@ -74,11 +73,7 @@ export component PipelineRow inherits Rectangle {
     // Its place in the order, 1-based.
     in property <int> number;
     in property <bool> active;
-    // On the pipelines area (darker ground) or the switcher's card.
-    in property <bool> on-tray: true;
     in property <bool> draggable: true;
-    // The keyboard's cursor (switcher list).
-    in property <bool> cursor: false;
     callback selected;
     callback double-clicked;
     callback alt-clicked;
@@ -92,7 +87,6 @@ export component PipelineRow inherits Rectangle {
     // Dragged by the grip: how far, while the mouse is down.
     property <length> drag-dy: 0px;
     property <int> drag-rows: round(root.drag-dy / root.height);
-    property <color> mute: root.on-tray ? Ink.text-dim : Ink.text-mute;
     // Not in the run: every list's rule, the content at 50 %, the buttons
     // (the crossed eye) in full.
     property <float> dim: root.pipeline.enabled ? 1.0 : 0.5;
@@ -119,9 +113,9 @@ export component PipelineRow inherits Rectangle {
         // class - one look for 'in use' in every list.
         background: root.dragging ? Ink.panel
             : root.active ? Ink.row-lift
-            : root.hovered || root.cursor ? Ink.row-hover : transparent;
-        border-width: root.cursor || root.active ? 1px : 0px;
-        border-color: root.cursor ? Ink.focus : root.on-tray ? Ink.tray-lift-ring : Ink.row-lift-ring;
+            : root.hovered ? Ink.row-hover : transparent;
+        border-width: root.active ? 1px : 0px;
+        border-color: Ink.tray-lift-ring;
         drop-shadow-blur: root.dragging ? 12px : 0px;
         drop-shadow-color: Ink.shadow;
 
@@ -153,7 +147,7 @@ export component PipelineRow inherits Rectangle {
                         text: root.number;
                         font-size: Ink.fs-caption;
                         font-family: Ink.font-mono;
-                        color: root.mute;
+                        color: Ink.text-dim;
                         opacity: root.dim;
                         horizontal-alignment: right;
                         vertical-alignment: center;
@@ -225,7 +219,7 @@ export component PipelineRow inherits Rectangle {
                         text: "\{root.pipeline.enabled-step-count}/\{root.pipeline.total-step-count}";
                         font-size: Ink.fs-caption;
                         font-family: Ink.font-mono;
-                        color: root.mute;
+                        color: Ink.text-dim;
                         opacity: root.dim;
                         horizontal-alignment: right;
                         vertical-alignment: center;

@@ -8,8 +8,6 @@ export global PipelineFocusState {
     // Focus mode switch (header button). While on, selecting a pipeline
     // focuses it.
     in-out property <bool> enabled: false;
-    // Name of the focused pipeline; empty = no focus active.
-    in property <string> focused-pipeline-name: "";
 
     // Header button: switches focus mode on/off (and remembers the choice).
     callback toggle-mode();
@@ -18,6 +16,4 @@ export global PipelineFocusState {
     // Alt+click on a pipeline, or F for the selected one: quick focus on it
     // (or leave the focus when it already is the focused one).
     callback toggle-pipeline-focus(int);
-    // "Show all" in the banner: leaves the focus.
-    callback exit();
 }

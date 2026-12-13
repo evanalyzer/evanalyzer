@@ -224,6 +224,10 @@ export component CodeEditorPanel inherits InkPanelSurface {
     // Go to line (Ctrl+G) and the list of keys (Ctrl+K).
     property <bool> goto-open;
     property <bool> keys-open;
+    // What the line numbers do, in the list and in their tooltip.
+    property <string> number-click: "stop after it";
+    property <string> number-alt-click: "show its image";
+    property <string> number-right-click: "menu";
     property <[{keys: string, does: string}]> key-list: [
         { keys: "Ctrl+Space", does: "Complete the word" },
         { keys: "Ctrl+Shift+Space", does: "Show the signature again" },
@@ -239,7 +243,9 @@ export component CodeEditorPanel inherits InkPanelSurface {
         { keys: "Ctrl+F / Ctrl+H", does: "Find / replace" },
         { keys: "F3 / Shift+F3", does: "Next / previous match" },
         { keys: "Ctrl+G", does: "Go to line" },
-        { keys: "Click a line number", does: "Stop / snapshot / no breakpoint" },
+        { keys: "Click", does: "Line number: \{root.number-click}, or remove its mark" },
+        { keys: "Alt+click", does: "Line number: \{root.number-alt-click}" },
+        { keys: "Right-click", does: "Line number: \{root.number-right-click}" },
         { keys: "Ctrl+F10", does: "Run to the cursor's line" },
         { keys: "F5 / F10 / F11", does: "Paused: continue / step over / step into" },
         { keys: "Shift+F11", does: "Paused: step out of the function" },
@@ -829,7 +835,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
                         wanted: gutter-ta.has-hover && parent.tip-ready && !gutter-ta.pressed;
                         text: CodeEditorState.line-marks[gutter-ta.hover-line - 1] == 1 ? "Stops after line \{gutter-ta.hover-line} - click to remove, right-click for more"
                             : CodeEditorState.line-marks[gutter-ta.hover-line - 1] == 2 ? "Shows the image after line \{gutter-ta.hover-line} - click to remove, right-click for more"
-                            : "Line \{gutter-ta.hover-line} - click: stop after it, Alt+click: show its image, right-click: menu";
+                            : "Line \{gutter-ta.hover-line} - click: \{root.number-click}, Alt+click: \{root.number-alt-click}, right-click: \{root.number-right-click}";
                     }
 
                     break-menu := BreakMenu {

@@ -3190,7 +3190,7 @@ component StepRow inherits Rectangle {
             InkMenuItem {
                 icon: InkIcons.delete;
                 text: "Delete step";
-                shortcut: "Del";
+                shortcut: "Delete";
                 danger: true;
                 enabled: root.editable;
                 clicked => {
@@ -3214,22 +3214,19 @@ export component PipelinesPanel inherits Rectangle {
     // A pipeline is shown (none: -1, see `deselect-pipeline`).
     property <bool> pipeline-selected: root.has-pipeline && PipelinesPanelState.active-pipeline-id >= 0;
     // Expanded: the pipelines area above the steps; collapsed: the
-    // switcher head. With none shown (or none yet) always the area - its
+    // head with the selected row. With none shown (or none yet) always the area - its
     // rows are how to pick one.
     property <bool> list-shown: LayoutState.pipelines-list-open || !root.pipeline-selected;
     property <length> pipeline-row-h: 30px;
     // The pipelines area shows this many rows; more scroll.
     property <int> list-rows-max: 6;
-    // The switcher list's keyboard cursor (index into `switcher-items`).
-    property <int> switcher-cursor: 0;
     property <string> run-count: "\{PipelinesPanelState.enabled-pipeline-count} of \{PipelinesPanelState.pipelines.length} run";
 
-    // ⌃ / ⌄: the pipelines area or the switcher head; with no pipeline
+    // ⌃ / ⌄: the pipelines area or the collapsed head; with no pipeline
     // the body lists them anyway - a new one then.
     function toggle-list() {
         if root.has-pipeline {
             LayoutState.pipelines-list-open = !LayoutState.pipelines-list-open;
-            PipelinesPanelState.switcher-open = false;
             LayoutState.panels-changed();
         } else {
             PipelinesPanelState.new-pipeline();
@@ -3248,20 +3245,6 @@ export component PipelinesPanel inherits Rectangle {
         if id == PipelinesPanelState.active-pipeline-id {
             PipelinesPanelState.deselect-pipeline();
         } else {
-            root.show-pipeline(id);
-        }
-    }
-
-    function open-switcher(cursor: int) {
-        PipelinesPanelState.switcher-query = "";
-        PipelinesPanelState.switcher-search("");
-        root.switcher-cursor = cursor;
-        PipelinesPanelState.switcher-open = true;
-    }
-
-    function pick-from-switcher(id: int) {
-        PipelinesPanelState.switcher-open = false;
-        if id != PipelinesPanelState.active-pipeline-id {
             root.show-pipeline(id);
         }
     }
@@ -3971,230 +3954,7 @@ export component PipelinesPanel inherits Rectangle {
         }
     }
 
-    // -- The switcher's list, over the steps (collapsed only) --
-    if PipelinesPanelState.switcher-open && root.pipeline-selected && !root.list-shown: Rectangle {
-        y: Ink.head-h;
-        height: root.height - Ink.head-h;
-        background: Ink.panel.with-alpha(0.65);
-
-        // A click beside the card closes it.
-        TouchArea {
-            clicked => {
-                PipelinesPanelState.switcher-open = false;
-            }
-        }
-
-        Rectangle {
-            x: 6px;
-            y: 4px;
-            width: parent.width - 12px;
-            height: min(card.preferred-height, parent.height - 8px);
-            background: Ink.panel;
-            border-radius: Ink.radius-lg;
-            border-width: 1px;
-            border-color: Ink.border;
-            drop-shadow-blur: 24px;
-            drop-shadow-offset-y: 8px;
-            drop-shadow-color: Ink.shadow;
-            clip: true;
-
-            // Clicks on the card stay on it.
-            TouchArea { }
-
-            card := VerticalLayout {
-                padding: 8px;
-                spacing: 2px;
-
-                keys := FocusScope {
-                    height: search.height;
-                    capture-key-pressed(e) => {
-                        if e.text == Key.Escape {
-                            PipelinesPanelState.switcher-open = false;
-                            return accept;
-                        }
-                        if PipelinesPanelState.switcher-items.length == 0 {
-                            return reject;
-                        }
-                        if e.modifiers.alt && (e.text == Key.UpArrow || e.text == Key.DownArrow) {
-                            if PipelinesPanelState.switcher-query == "" {
-                                let id = PipelinesPanelState.switcher-items[root.switcher-cursor].pipeline.id;
-                                if e.text == Key.UpArrow && root.switcher-cursor > 0 {
-                                    PipelinesPanelState.move-pipeline-up(id);
-                                    root.switcher-cursor -= 1;
-                                }
-                                if e.text == Key.DownArrow && root.switcher-cursor < PipelinesPanelState.switcher-items.length - 1 {
-                                    PipelinesPanelState.move-pipeline-down(id);
-                                    root.switcher-cursor += 1;
-                                }
-                            }
-                            return accept;
-                        }
-                        if e.text == Key.UpArrow {
-                            root.switcher-cursor = max(0, root.switcher-cursor - 1);
-                            return accept;
-                        }
-                        if e.text == Key.DownArrow {
-                            root.switcher-cursor = min(PipelinesPanelState.switcher-items.length - 1, root.switcher-cursor + 1);
-                            return accept;
-                        }
-                        if e.text == Key.Return {
-                            root.pick-from-switcher(PipelinesPanelState.switcher-items[clamp(root.switcher-cursor, 0, PipelinesPanelState.switcher-items.length - 1)].pipeline.id);
-                            return accept;
-                        }
-                        // Space toggles the run - while nothing is typed.
-                        if e.text == " " && PipelinesPanelState.switcher-query == "" {
-                            PipelinesPanelState.toggle-pipeline(PipelinesPanelState.switcher-items[root.switcher-cursor].pipeline.id);
-                            return accept;
-                        }
-                        reject
-                    }
-
-                    search := InkSearchField {
-                        placeholder: "Find a pipeline";
-                        text <=> PipelinesPanelState.switcher-query;
-                        init => {
-                            self.focus-input();
-                        }
-                        edited(t) => {
-                            PipelinesPanelState.switcher-search(t);
-                            root.switcher-cursor = 0;
-                        }
-                    }
-                }
-
-                HorizontalLayout {
-                    height: 24px;
-                    padding-left: 4px;
-                    padding-right: 4px;
-                    spacing: 8px;
-                    Rectangle {
-                        width: 16px;
-                    }
-
-                    InkCaption {
-                        horizontal-stretch: 1;
-                        text: "PIPELINE";
-                    }
-
-                    InkCaption {
-                        width: 92px;
-                        text: "SOURCE";
-                    }
-
-                    InkCaption {
-                        width: 36px;
-                        text: "STEPS";
-                        horizontal-alignment: right;
-                    }
-
-                    Rectangle {
-                        width: 20px;
-                    }
-
-                    // The ⋯ column.
-                    Rectangle {
-                        width: 20px;
-                    }
-                }
-
-                if PipelinesPanelState.switcher-items.length == 0: Text {
-                    height: 32px;
-                    text: "No pipeline matches";
-                    font-size: Ink.fs-secondary;
-                    color: Ink.text-mute;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-
-                ScrollView {
-                    height: min(PipelinesPanelState.switcher-items.length, 10) * 32px;
-                    VerticalLayout {
-                        for it[k] in PipelinesPanelState.switcher-items: PipelineRow {
-                            height: 32px;
-                            pipeline: it.pipeline;
-                            number: it.number;
-                            on-tray: false;
-                            active: it.pipeline.id == PipelinesPanelState.active-pipeline-id;
-                            cursor: k == root.switcher-cursor;
-                            // Reordering a filtered list would skip rows.
-                            draggable: PipelinesPanelState.switcher-query == "";
-                            selected => {
-                                root.pick-from-switcher(it.pipeline.id);
-                            }
-                            double-clicked => {
-                                PipelinesPanelState.switcher-open = false;
-                                PipelinesPanelState.pipeline-more(it.pipeline.id);
-                            }
-                            alt-clicked => {
-                                PipelineFocusState.toggle-pipeline-focus(it.pipeline.id);
-                            }
-                            toggled => {
-                                PipelinesPanelState.toggle-pipeline(it.pipeline.id);
-                            }
-                            move-by(rows) => {
-                                PipelinesPanelState.move-pipeline-by(it.pipeline.id, rows);
-                            }
-                            more-clicked => {
-                                root.open-pipeline-menu(it.pipeline.id, it.pipeline.name, it.number - 1, self.absolute-position.y - root.absolute-position.y + self.height);
-                            }
-                        }
-                    }
-                }
-
-                InkDivider { }
-
-                new-row := Rectangle {
-                    height: 30px;
-                    accessible-role: button;
-                    accessible-label: "New pipeline at the end";
-                    accessible-action-default => {
-                        PipelinesPanelState.switcher-open = false;
-                        PipelinesPanelState.new-pipeline();
-                    }
-                    border-radius: Ink.radius-sm;
-                    background: new-ta.has-hover ? Ink.hover : transparent;
-                    HorizontalLayout {
-                        padding-left: 10px;
-                        padding-right: 8px;
-                        spacing: 8px;
-                        Image {
-                            y: (parent.height - self.height) / 2;
-                            source: InkIcons.add;
-                            width: 12px;
-                            height: 12px;
-                            colorize: Ink.text;
-                        }
-
-                        Text {
-                            horizontal-stretch: 1;
-                            text: "New pipeline at the end";
-                            font-size: Ink.fs-body;
-                            color: Ink.text;
-                            vertical-alignment: center;
-                        }
-
-                        Text {
-                            text: "↑↓ Enter · Space · Esc";
-                            font-size: Ink.fs-caption;
-                            font-family: Ink.font-mono;
-                            color: Ink.text-mute;
-                            vertical-alignment: center;
-                        }
-                    }
-
-                    new-ta := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => {
-                            PipelinesPanelState.switcher-open = false;
-                            PipelinesPanelState.new-pipeline();
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // A pipeline's actions - a row's ⋯ (opening below it) or the switcher
+    // A pipeline's actions - a row's ⋯ (opening below it) or the collapsed
     // head's ⋯ (the shown pipeline).
     property <int> menu-pipeline-id: -1;
     property <string> menu-pipeline-name;

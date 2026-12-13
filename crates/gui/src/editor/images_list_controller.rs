@@ -2603,6 +2603,57 @@ mod tests {
         assert_eq!(marker(&state), None);
     }
 
+    /// Alt+1 … 6 mark the open image; they were the panels' keys once.
+    #[test]
+    fn alt_1_marks_the_open_image_and_leaves_the_panels() {
+        use crate::helper::ui_thread::drain_ui_queue;
+        use slint::platform::{Key, WindowEvent};
+        let ui = test_ui_window();
+        let controller = Arc::new(make_controller_with_ui(ui.as_weak()));
+        let state = controller.app_state.clone();
+        *state.get_project_write() = crate::editor::test_support::project_with_one_image();
+        controller.init_review_callbacks();
+        ui.global::<crate::ImageReviewState>().set_has_image(true);
+        let layout = ui.global::<crate::LayoutState>();
+        let panels = || {
+            [
+                layout.get_steps_open(),
+                layout.get_classes_open(),
+                layout.get_image_open(),
+                layout.get_objects_open(),
+                layout.get_measurements_open(),
+                layout.get_panels_hidden(),
+            ]
+        };
+        let marker = || {
+            let project = state.get_project();
+            let image = project.images.list.get(std::path::Path::new("img.tif"));
+            image.unwrap().review.marker.map(|m| m.number())
+        };
+
+        for mode in [
+            crate::WorkspaceMode::Images,
+            crate::WorkspaceMode::Pipelines,
+        ] {
+            layout.set_mode(mode);
+            let before = panels();
+            for (key, expected) in [("1", Some(1)), ("5", Some(5)), ("0", None)] {
+                let alt = || slint::SharedString::from(Key::Alt);
+                for event in [
+                    WindowEvent::KeyPressed { text: alt() },
+                    WindowEvent::KeyPressed { text: key.into() },
+                    WindowEvent::KeyReleased { text: key.into() },
+                    WindowEvent::KeyReleased { text: alt() },
+                ] {
+                    ui.window().dispatch_event(event);
+                }
+                drain_ui_queue();
+                assert_eq!(marker(), expected, "Alt+{key}");
+                assert_eq!(panels(), before, "Alt+{key}");
+            }
+        }
+    }
+
     /// The review popover: opened for a row or the open image, every change
     /// lands in the project and in all the places it shows.
     #[test]

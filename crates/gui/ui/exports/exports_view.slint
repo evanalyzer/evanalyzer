@@ -588,7 +588,7 @@ component EntrySettings inherits VerticalLayout {
                 }
             }
             if ExportsState.can-transpose: InkSwitch {
-                text: "Classes side by side (objects, images, wells, folders)";
+                text: "Classes side by side (objects, images, groups, folders)";
                 checked: ExportsState.transposed;
                 toggled(on) => {
                     ExportsState.set-entry-field("transposed", on ? "1" : "0");
@@ -668,7 +668,7 @@ component EntrySettings inherits VerticalLayout {
                     ExportsState.picker("coloc-only-occurring", "", on);
                 }
             }
-            // Children and linked objects: tables of objects, images, wells,
+            // Children and linked objects: tables of objects, images, groups,
             // folders and coloc pairs.
             RelatedPart {
                 pill-width: 380px;
