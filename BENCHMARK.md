@@ -2795,6 +2795,7 @@ graphics driver).
 | Cellpose-SAM, one 1024² image, CPU | ~1.9 GB | 2026-10-19 | AI models |
 | Running a pipeline: 200 images 2048², 8 threads | ~1 GB (1.05 GB with masks) | 2026-10-23 | Object masks in the results |
 | Preview while debugging, one 2048² / 8192² image (Stops, stepping) | 143-168 MB / 1.33-1.39 GB (test process; as without breakpoints since label maps are shared, was +30-40 / +200-240 MB) | 2026-12-12 | Breakpoints for steps and script lines |
+| Script editor, whole slide (9343×27143, 5 channels), Auto preview: 6 % / 18 % zoom | ~5.2-5.3 GB / ~2.7-2.8 GB (64 GB computer, up to 15 tiles; 350 / 590 MB with Auto preview off) | 2026-12-13 | Typing in the code editor |
 | Running a pipeline: 50 images 2048², 8 threads, with the z columns | 860-963 MB | 2026-10-25 | 3D-ready results |
 | Image viewer, whole slide, after the 3D viewer changes (2D) | 260-275 MB (test process) | 2026-10-25 | 3D viewer |
 | Orthogonal views of a z-stack (57 planes, 256²) | +66 KB kept | 2026-10-25 | 3D viewer |
@@ -3336,3 +3337,53 @@ the hash is the same in every run (10 runs on 8192², 4.65-5.41 s, 605-612 MB).
 A script's lists and texts may take 64 MB. Measured with 256 MB: 900 lists of 1,000,000
 items end after 0.4 s at a peak of 319 MB (before: aborted at 11.5 GB). Counting them costs nothing
 measurable: building the job of 50,000 loop rounds takes 29-38 ms (32-43 ms before).
+
+## Scripts that can't crash the app (2026-12-13)
+
+Limits on nesting, chains and memory in the script interpreter, old = 4853a43b. Release,
+one core, old and new alternated, 7 rounds, median of each round's median of 9 runs:
+
+| Script | old | new |
+|---|---|---|
+| 300,000 loop rounds of integer maths | 38.2 ms | 39.5 ms |
+| 100,000 lists with a tuple, then read | 55.0 ms | 58.6 ms |
+| 100,000 dicts in a dict | 76.5 ms | 78.0 ms |
+| 150,000 function calls | 40.7 ms | 40.3 ms |
+| 80,000 formatted texts | 59.8 ms | 58.2 ms |
+| pandas: 5 × groupby + filter of 100,000 rows | 79.5 ms | 81.9 ms |
+| checking a 24,000-line script | 458 ms | 459 ms |
+
+About 4 ns per statement and 10 ns per list or tuple dropped. Peak RAM not measured: nothing is
+kept in addition.
+
+## Typing in the code editor (2026-12-13)
+
+Release build, the real app on Xvfb with the software renderer, 1500×900 window, Core
+Ultra 9 185H. `xdotool` types one key at a time; time = CPU of the UI thread per key
+(one busy stretch, so about the delay until the key is drawn), median (max). One build,
+no before/after.
+
+| Script | in a comment | in code | RSS |
+|---|---|---|---|
+| 20 lines | 8-9 ms (11) | 8-10 ms (11) | 127 MB |
+| 194 lines | 15-16 ms (28) | 17 ms (24) | 132-135 MB |
+| 2,000 lines | 94-97 ms (104) | 99-101 ms (151) | 207-210 MB |
+
+Up to a few hundred lines a key takes about a frame. At 2,000 lines typing lags: every
+key highlights, checks and lays out the whole text.
+
+A whole slide (`tests/haut`, VSI 9343×27143, 5 channels), script with 2 blurs and a
+subtraction. CPU of the whole process; "after" = the 12 s after the last key. One round.
+
+| | while typing | after | peak RSS |
+|---|---|---|---|
+| Auto preview off, 25 keys every 0.2 s | 3-4 % of a core | 0.1 s | 350-590 MB |
+| 6 % zoom, 25 keys every 0.2 s | 3 % of a core | 39 s (one preview) | 5.2 GB |
+| 6 % zoom, 10 keys every 1.2 s | 120 s in 12 s (10 cores) | 45 s | 5.3 GB |
+| 18 % zoom, 25 keys every 0.2 s | 3 % of a core | 12 s (one preview) | 2.7 GB |
+| 18 % zoom, 10 keys every 1.2 s | 48 s in 12 s (4 cores) | 15 s | 2.8 GB |
+
+- Typing without a pause of 600 ms starts no preview, a change in a comment none at all;
+  zoomed out beyond the tile limit Auto preview turns itself off.
+- With pauses every change of the code starts a preview, also one that records the same
+  commands (here `a = 0.12…`, used nowhere).

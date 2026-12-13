@@ -30,6 +30,19 @@ pub fn to_str(v: &Value) -> String {
     }
 }
 
+/// The widest text a format spec pads to.
+const MAX_WIDTH: usize = 64 << 20;
+/// Digits after the point (Rust formats no more than `u16::MAX`).
+const MAX_PRECISION: usize = 10_000;
+
+/// `repr(v)` for a host showing a script's value: the text ends after a few
+/// MB (lists in lists can print far longer than they are), and it doesn't
+/// count for the run.
+pub fn bounded_repr(v: &Value) -> String {
+    let _own_count = memory::start(Some(4 << 20), false);
+    repr(v)
+}
+
 /// `repr(v)`
 pub fn repr(v: &Value) -> String {
     let mut out = String::new();
@@ -66,6 +79,13 @@ fn write_items(out: &mut String, items: &[Value]) {
 }
 
 fn write_repr(out: &mut String, v: &Value) {
+    let _nested = match v {
+        Value::None | Value::Bool(_) | Value::Int(_) | Value::Float(_) | Value::Str(_) => None,
+        _ => match memory::nested() {
+            Some(nested) => Some(nested),
+            None => return,
+        },
+    };
     match v {
         Value::None | Value::Unbound => out.push_str("None"),
         Value::Bool(true) => out.push_str("True"),
@@ -381,8 +401,11 @@ pub fn format_value(v: &Value, spec: &str) -> Result<String, String> {
         return Ok(to_str(v));
     }
     let s = parse_spec(spec)?;
-    if memory::would_exceed(s.width.saturating_add(s.precision.unwrap_or(0))) {
+    if s.width > MAX_WIDTH || memory::would_exceed(s.width) {
         return Err("the width is too large".into());
+    }
+    if s.precision.is_some_and(|p| p > MAX_PRECISION) && !matches!(v, Value::Str(_)) {
+        return Err("precision too big".into());
     }
     match v {
         Value::Int(_) | Value::Bool(_) => {
@@ -679,6 +702,12 @@ pub fn percent_format(fmt: &str, args: &Value) -> Result<String, (bool, String)>
         while i < chars.len() && chars[i].is_ascii_digit() {
             width.push(chars[i]);
             i += 1;
+        }
+        if width
+            .parse::<usize>()
+            .map_or(!width.is_empty(), |w| w > MAX_WIDTH)
+        {
+            return Err((false, "the width is too large".into()));
         }
         let mut prec = String::new();
         if i < chars.len() && chars[i] == '.' {

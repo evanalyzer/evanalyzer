@@ -26,6 +26,7 @@ pub fn parse_module(source: &str) -> PResult<Vec<Stmt>> {
         tokens,
         pos: 0,
         depth: 0,
+        tall: 0,
     };
     let mut body = Vec::new();
     while !p.at(&Tok::Eof) {
@@ -42,6 +43,9 @@ struct Parser {
     pos: usize,
     /// Nesting of expressions and blocks, against a stack overflow.
     depth: u32,
+    /// At most how many levels the tree parsed so far in this construct has
+    /// (see [`MAX_HEIGHT`]).
+    tall: u32,
 }
 
 /// How deep expressions and blocks may nest. CPython allows 200
@@ -49,6 +53,11 @@ struct Parser {
 /// 50, and recursive descent needs ~19 KB of stack per level in a debug
 /// build (a few KB optimised), so 50 stays well inside a 2 MB thread.
 const MAX_NESTING: u32 = 50;
+
+/// How many levels the syntax tree may have. A chain (`a + b + c`, `a.b.c`,
+/// `elif`) nests in the tree without any bracket - resolving, running and
+/// freeing the tree need stack for each of its levels.
+const MAX_HEIGHT: u32 = 250;
 
 fn name(id: Rc<str>) -> Name {
     Name {
@@ -133,6 +142,41 @@ impl Parser {
             return Err(Diagnostic::syntax(
                 self.span(),
                 format!("too deeply nested (at most {MAX_NESTING} levels)"),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Parses one construct: its height counts from 0, not on top of what
+    /// was parsed before it.
+    fn scoped<T>(&mut self, parse: impl FnOnce(&mut Self) -> PResult<T>) -> PResult<T> {
+        let before = std::mem::take(&mut self.tall);
+        let r = parse(self);
+        self.tall = self.tall.max(before);
+        r
+    }
+
+    /// One level further in: a bracket, a block, a sign.
+    fn level<T>(&mut self, parse: impl FnOnce(&mut Self) -> PResult<T>) -> PResult<T> {
+        self.enter()?;
+        let r = self.scoped(|p| {
+            let v = parse(p)?;
+            p.grow()?;
+            Ok(v)
+        });
+        self.depth -= 1;
+        r
+    }
+
+    /// The tree gets a level above what this construct has so far.
+    fn grow(&mut self) -> PResult<()> {
+        self.tall += 1;
+        if self.tall > MAX_HEIGHT {
+            return Err(Diagnostic::syntax(
+                self.prev_span(),
+                format!(
+                    "too long a chain (at most {MAX_HEIGHT} operators, calls or 'elif' in a row)"
+                ),
             ));
         }
         Ok(())
@@ -249,18 +293,38 @@ impl Parser {
     }
 
     fn if_stmt(&mut self) -> PResult<Stmt> {
-        let start = self.span();
-        self.pos += 1; // if / elif
-        let test = self.named_test()?;
-        let body = self.block()?;
-        let orelse = if self.at_kw("elif") {
-            vec![self.if_stmt()?]
-        } else {
-            self.else_block()?
+        self.scoped(Self::if_stmt_inner)
+    }
+
+    fn if_stmt_inner(&mut self) -> PResult<Stmt> {
+        let mut branches = Vec::new();
+        loop {
+            let start = self.span();
+            self.pos += 1; // if / elif
+            let test = self.named_test()?;
+            let body = self.block()?;
+            branches.push((start, test, body));
+            self.grow()?;
+            if !self.at_kw("elif") {
+                break;
+            }
+        }
+        let mut orelse = self.else_block()?;
+        // An `elif` is an `if` in the `else` of the one before it.
+        let (first, rest) = {
+            let mut branches = branches.into_iter();
+            (branches.next().expect("one 'if'"), branches)
         };
+        for (span, test, body) in rest.rev() {
+            orelse = vec![Stmt {
+                kind: StmtKind::If { test, body, orelse },
+                span,
+            }];
+        }
+        let (span, test, body) = first;
         Ok(Stmt {
             kind: StmtKind::If { test, body, orelse },
-            span: start,
+            span,
         })
     }
 
@@ -459,10 +523,7 @@ impl Parser {
 
     /// `:` then the statements of a block (on the same line or indented).
     fn block(&mut self) -> PResult<Vec<Stmt>> {
-        self.enter()?;
-        let r = self.block_inner();
-        self.depth -= 1;
-        r
+        self.level(Self::block_inner)
     }
 
     fn block_inner(&mut self) -> PResult<Vec<Stmt>> {
@@ -864,10 +925,7 @@ impl Parser {
     }
 
     fn test(&mut self) -> PResult<Expr> {
-        self.enter()?;
-        let r = self.test_inner();
-        self.depth -= 1;
-        r
+        self.level(Self::test_inner)
     }
 
     fn test_inner(&mut self) -> PResult<Expr> {
@@ -973,10 +1031,7 @@ impl Parser {
         if !self.at_kw("not") {
             return self.not_test_inner();
         }
-        self.enter()?;
-        let r = self.not_test_inner();
-        self.depth -= 1;
-        r
+        self.level(Self::not_test_inner)
     }
 
     fn not_test_inner(&mut self) -> PResult<Expr> {
@@ -1061,6 +1116,10 @@ impl Parser {
     }
 
     fn binary(&mut self, min_level: u8) -> PResult<Expr> {
+        self.scoped(|p| p.binary_inner(min_level))
+    }
+
+    fn binary_inner(&mut self, min_level: u8) -> PResult<Expr> {
         let start = self.span();
         let mut left = self.factor()?;
         loop {
@@ -1075,6 +1134,7 @@ impl Parser {
             }
             self.pos += 1;
             let right = self.binary(level + 1)?;
+            self.grow()?;
             left = Expr::new(
                 ExprKind::BinOp {
                     left: Box::new(left),
@@ -1091,10 +1151,7 @@ impl Parser {
         if !matches!(self.peek(), Tok::Op("-" | "+" | "~")) {
             return self.factor_inner();
         }
-        self.enter()?;
-        let r = self.factor_inner();
-        self.depth -= 1;
-        r
+        self.level(Self::factor_inner)
     }
 
     fn factor_inner(&mut self) -> PResult<Expr> {
@@ -1132,7 +1189,7 @@ impl Parser {
         let start = self.span();
         let base = self.primary()?;
         if self.eat_op("**") {
-            let exp = self.factor()?;
+            let exp = self.level(Self::factor)?;
             return Ok(Expr::new(
                 ExprKind::BinOp {
                     left: Box::new(base),
@@ -1146,6 +1203,10 @@ impl Parser {
     }
 
     fn primary(&mut self) -> PResult<Expr> {
+        self.scoped(Self::primary_inner)
+    }
+
+    fn primary_inner(&mut self) -> PResult<Expr> {
         let start = self.span();
         let mut e = self.atom()?;
         loop {
@@ -1158,6 +1219,7 @@ impl Parser {
             } else {
                 return Ok(e);
             };
+            self.grow()?;
         }
     }
 
@@ -1331,6 +1393,7 @@ impl Parser {
                 ifs.push(self.test_no_cond()?);
             }
             gens.push(Comprehension { target, iter, ifs });
+            self.grow()?;
         }
         Ok(gens)
     }
@@ -1593,13 +1656,15 @@ impl Parser {
                         tokens,
                         pos: 0,
                         depth: self.depth + 1,
+                        tall: 0,
                     };
                     let expr = sub.testlist_star()?;
+                    self.tall = self.tall.max(sub.tall);
                     if !sub.at(&Tok::Eof) {
                         return Err(sub.unexpected());
                     }
                     let spec = match f.spec {
-                        Some(s) => Some(self.fparts(s)?),
+                        Some(s) => Some(self.level(|p| p.fparts(s))?),
                         None => None,
                     };
                     out.push(FStrPart::Field {

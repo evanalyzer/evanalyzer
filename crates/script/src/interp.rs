@@ -42,6 +42,8 @@ pub enum FatalKind {
     OperationLimit,
     /// More strings and collections than [`Limits::max_memory`].
     MemoryLimit,
+    /// Values nested in each other too deeply to print, compare or hash.
+    NestingLimit,
     /// [`Host::cancelled`] said so.
     Cancelled,
     /// The debugger's Stop.
@@ -270,7 +272,7 @@ pub(crate) fn run(
     modules: &Modules,
     options: &RunOptions,
 ) -> Result<(), ScriptError> {
-    let _memory = memory::start(options.limits.max_memory);
+    let _memory = memory::start(options.limits.max_memory, options.limits.memory_from_host);
     let mut globals = vec![Value::Unbound; code.globals.len()];
     globals[0] = Value::str(options.dunder_name.as_deref().unwrap_or("__script__"));
     let debug = (!options.breakpoints.is_empty() || options.step_first).then(|| {
@@ -321,6 +323,13 @@ pub(crate) fn run(
                     "the script did more than {} operations (an endless loop?)",
                     it.limits.max_operations.unwrap_or(0)
                 ),
+                FatalKind::NestingLimit => {
+                    "the script's values are nested too deeply (lists in lists in lists ...)"
+                        .to_string()
+                }
+                FatalKind::MemoryLimit if it.limits.memory_from_host => {
+                    "the script needs more memory than the computer has left".to_string()
+                }
                 FatalKind::MemoryLimit => format!(
                     "the script's lists and texts need more than {} MB",
                     it.limits.max_memory.unwrap_or(0) >> 20
@@ -332,15 +341,6 @@ pub(crate) fn run(
             line,
         }),
     }
-}
-
-/// Ends the run once it created more than [`Limits::max_memory`].
-#[inline]
-fn within_memory() -> R<()> {
-    if memory::exceeded() {
-        return Err(Flow::Fatal(FatalKind::MemoryLimit, 0));
-    }
-    Ok(())
 }
 
 fn with_line(e: Flow, line: u32) -> Flow {
@@ -473,8 +473,13 @@ impl Interp<'_> {
 
     #[inline]
     fn tick(&mut self) -> R<()> {
+        self.within_memory()?;
+        self.count()
+    }
+
+    #[inline]
+    fn count(&mut self) -> R<()> {
         self.ops += 1;
-        within_memory()?;
         if let Some(max) = self.limits.max_operations
             && self.ops > max
         {
@@ -487,6 +492,46 @@ impl Interp<'_> {
             }
         }
         Ok(())
+    }
+
+    /// One more call fits on the stack.
+    #[inline]
+    fn check_stack(&self) -> R<()> {
+        if self.depth >= self.limits.max_call_depth
+            || self.stack_base.saturating_sub(stack_address()) > STACK_BUDGET
+        {
+            return Err(err(
+                ExcKind::RecursionError,
+                "maximum recursion depth exceeded",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Ends the run once it created more than it may
+    /// ([`Limits::max_memory`]).
+    #[inline]
+    fn within_memory(&mut self) -> R<()> {
+        if memory::exceeded() {
+            return self.over_memory();
+        }
+        Ok(())
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn over_memory(&mut self) -> R<()> {
+        if memory::too_deep() {
+            return Err(Flow::Fatal(FatalKind::NestingLimit, 0));
+        }
+        if self.limits.memory_from_host
+            && let Some(created) = memory::created()
+            && let Some(limit) = self.host.more_memory(created)
+        {
+            memory::raise_limit(limit.max(created));
+            return Ok(());
+        }
+        Err(Flow::Fatal(FatalKind::MemoryLimit, 0))
     }
 
     /// The debugger's look at a line about to run.
@@ -594,11 +639,24 @@ impl Interp<'_> {
     fn exec_stmt(&mut self, f: &mut Frame, s: &Stmt) -> R<Ctl> {
         let line = s.span.line;
         self.line = line;
-        self.tick().map_err(|e| with_line(e, line))?;
+        // (The statement before this one ended within its memory.)
+        self.count().map_err(|e| with_line(e, line))?;
         if self.debug.is_some() {
             self.debug_hook(f, line, s as *const Stmt as usize)?;
         }
-        self.stmt(f, s).map_err(|e| with_line(e, line))
+        // Its last operation may have been one too many: an error of this
+        // line, not of the next one.
+        self.stmt(f, s)
+            .and_then(|ctl| self.within_memory().map(|()| ctl))
+            .map_err(|e| {
+                let e = if memory::too_deep() {
+                    // Whatever the value nested too deeply led to.
+                    Flow::Fatal(FatalKind::NestingLimit, 0)
+                } else {
+                    e
+                };
+                with_line(e, line)
+            })
     }
 
     // The dispatchers stay small: every arm with temporaries is a function
@@ -795,9 +853,9 @@ impl Interp<'_> {
         if let Some(c) = cause {
             self.eval(f, c)?;
         }
-        let ev = match v {
-            Value::Exception(e) => e,
-            Value::Type(t) => match &*t {
+        let ev = match &v {
+            Value::Exception(e) => e.clone(),
+            Value::Type(t) => match &**t {
                 Ty::Exc(k) => Rc::new(ExcValue {
                     kind: *k,
                     args: Vec::new(),
@@ -1545,7 +1603,7 @@ impl Interp<'_> {
                     ViewKind::Items => ValueIter::seq(d.items(), "dict_itemiterator"),
                 }
             }
-            Value::Iterator(it) => ValueIter::Shared(it.clone()),
+            Value::Iterator(_) => ValueIter::Shared(v.clone()),
             Value::Object(o) if let Some(items) = o.iter() => ValueIter::seq(items?, "iterator"),
             other => return Err(not_iterable(other)),
         })
@@ -1603,7 +1661,13 @@ impl Interp<'_> {
                 }
                 None => Ok(None),
             },
-            ValueIter::Shared(rc) => {
+            ValueIter::Shared(shared) => {
+                let Value::Iterator(rc) = shared else {
+                    return Ok(None);
+                };
+                // `map` over `map` over ...: one call inside the other.
+                self.check_stack()?;
+                let rc = rc.clone();
                 // Taken out while it runs, so a re-entrant use sees it
                 // exhausted instead of a borrow panic.
                 let mut inner = std::mem::replace(&mut *rc.borrow_mut(), ValueIter::Done);
@@ -1758,14 +1822,7 @@ impl Interp<'_> {
     }
 
     fn call_function(&mut self, func: &Rc<Function>, args: Args) -> R<Value> {
-        if self.depth >= self.limits.max_call_depth
-            || self.stack_base.saturating_sub(stack_address()) > STACK_BUDGET
-        {
-            return Err(err(
-                ExcKind::RecursionError,
-                "maximum recursion depth exceeded",
-            ));
-        }
+        self.check_stack()?;
         #[cfg(test)]
         STACK_PEAK.with(|p| p.set(p.get().max(self.stack_base.saturating_sub(stack_address()))));
         self.tick()?;
@@ -1797,7 +1854,7 @@ impl Interp<'_> {
             keywords: Vec::new(),
         };
         for a in args {
-            within_memory()?;
+            self.within_memory()?;
             match a {
                 Arg::Pos(e) => out.positional.push(self.eval(f, e)?),
                 Arg::Star(e) => {
@@ -2087,7 +2144,7 @@ impl Interp<'_> {
     fn display(&mut self, f: &mut Frame, items: &[Expr]) -> R<Vec<Value>> {
         let mut out = Vec::with_capacity(items.len());
         for i in items {
-            within_memory()?;
+            self.within_memory()?;
             if let ExprKind::Starred(inner) = &i.kind {
                 let v = self.eval(f, inner)?;
                 out.extend(self.collect(&v)?);
@@ -2102,7 +2159,7 @@ impl Interp<'_> {
     fn dict_display(&mut self, f: &mut Frame, items: &[(Option<Expr>, Expr)]) -> R<Value> {
         let mut d = Dict::default();
         for (k, v) in items {
-            within_memory()?;
+            self.within_memory()?;
             match k {
                 Some(k) => {
                     let k = self.eval(f, k)?;

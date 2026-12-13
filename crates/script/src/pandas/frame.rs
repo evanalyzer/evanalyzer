@@ -20,6 +20,7 @@ use super::series::{
 use super::{fmt, frame_of, groupby, io, no_method, series_of};
 use crate::ast::{BinOp, CmpOp};
 use crate::host::{Args, CallCtx, NativeError, NativeObject};
+use crate::memory;
 use crate::stdlib::{bind, flag, integer, str_value};
 use crate::value::{ExcKind, SliceValue, Value};
 use std::any::Any;
@@ -45,6 +46,7 @@ pub(crate) fn new_frame(cols: Vec<(Value, Col)>, index: Index) -> Value {
 }
 
 pub(crate) fn frame_value(f: FrameData) -> Value {
+    memory::cells(f.cols.iter().map(|(_, c)| c.len()).sum());
     Value::Object(Rc::new(FrameObj(Rc::new(RefCell::new(f)))))
 }
 
@@ -645,6 +647,9 @@ pub(crate) fn merge(
         "inner" | "left" | "outer" => {
             let mut matched_right = vec![false; right.nrows()];
             for (i, k) in lkeys.iter().enumerate() {
+                if memory::would_exceed(std::mem::size_of_val(&pairs[..])) {
+                    return Err(NativeError::value_error("the merged table is too large"));
+                }
                 let mut any = false;
                 for (j, r) in rkeys.iter().enumerate() {
                     if same(k, r) {
@@ -681,6 +686,9 @@ pub(crate) fn merge(
         }
         "right" => {
             for (j, r) in rkeys.iter().enumerate() {
+                if memory::would_exceed(std::mem::size_of_val(&pairs[..])) {
+                    return Err(NativeError::value_error("the merged table is too large"));
+                }
                 let mut any = false;
                 for (i, k) in lkeys.iter().enumerate() {
                     if same(k, r) {

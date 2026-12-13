@@ -889,6 +889,9 @@ pub(crate) fn histogram(
                     "`bins` must be positive, when an integer",
                 ));
             }
+            if k > 100_000 {
+                return Err(NativeError::value_error("too many `bins` (at most 100000)"));
+            }
             let (mut lo, mut hi) = range.unwrap_or_else(|| {
                 if finite.is_empty() {
                     (0.0, 1.0)

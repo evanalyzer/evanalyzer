@@ -35,6 +35,7 @@ pub(crate) struct SeriesData {
 pub(crate) struct SeriesObj(pub(crate) RefCell<SeriesData>);
 
 pub(crate) fn series_value(col: Col, index: Index, name: Value) -> Value {
+    crate::memory::cells(col.len());
     Value::Object(Rc::new(SeriesObj(RefCell::new(SeriesData {
         col,
         index,

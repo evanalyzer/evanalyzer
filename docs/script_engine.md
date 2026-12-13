@@ -45,7 +45,7 @@ The two uses differ in what they register:
 | Modules | `evanalyzer`, `math`, `statistics` | standard library, pandas, matplotlib and SciPy subsets |
 | Files | none | reads below `--input`, writes below `--output` |
 | Operation limit | 1,000,000 per run | none |
-| Memory of its lists and texts | 64 MB per run, also those dropped again | none |
+| Memory of its lists and texts | 64 MB per run, also those dropped again | what the computer has left |
 | Call depth | 64 | 200 |
 
 A script can only do what a registered module offers. There is no `open`, `eval`, network,

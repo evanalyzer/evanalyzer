@@ -142,11 +142,15 @@ pub(crate) fn mannwhitneyu(
     Ok((u1, p.clamp(0.0, 1.0)))
 }
 
+/// The longest table of exact counts.
+const MAX_EXACT: usize = 1 << 24;
+
 /// How many arrangements of `m` and `n` values give each U = 0..=mn: the
 /// coefficients of the Gaussian binomial `[m+n choose m]_q`. `None` when
 /// they don't fit.
 fn mwu_counts(m: usize, n: usize) -> Option<Vec<i128>> {
-    let len = m.checked_mul(n)? + 1;
+    // Far above what fits - and no table for it made first.
+    let len = m.checked_mul(n).filter(|l| *l <= MAX_EXACT)? + 1;
     let mut c = vec![0i128; len];
     c[0] = 1;
     // ∏_{i=1..m} (1 - q^{n+i}) / (1 - q^i).
@@ -213,6 +217,12 @@ pub(crate) fn wilcoxon(
     } else if method == Method::Exact {
         // With ties or zeros the statistic can be a half: rounded to the
         // conservative side in each tail, as SciPy does.
+        // 2^n patterns: more don't fit into a float.
+        if n > 1000 {
+            return Err(
+                "the samples are too large for method='exact' - use 'asymptotic'".to_string(),
+            );
+        }
         let counts = signed_rank_counts(n);
         let total: f64 = counts.iter().sum();
         let last = counts.len() - 1;

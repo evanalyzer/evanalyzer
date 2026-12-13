@@ -20,6 +20,7 @@ use crate::format;
 use crate::host::Args;
 use crate::interp::{Flow, Interp, R, err, format_with, is_instance, type_error, value_error};
 use crate::iter::{ValueIter, range_len};
+use crate::memory;
 use crate::ops;
 use crate::value::{Dict, ExcKind, ExcValue, Key, Set, Ty, Value};
 use std::cell::RefCell;
@@ -630,7 +631,9 @@ fn round(x: &Value, nd: Option<&Value>) -> R<Value> {
             let i = x.as_int().unwrap();
             match nd {
                 Some(n) if n < 0 => {
-                    let Some(p) = 10i64.checked_pow((-n).min(19) as u32).filter(|_| n >= -18)
+                    let Some(p) = 10i64
+                        .checked_pow(n.saturating_neg().min(19) as u32)
+                        .filter(|_| n >= -18)
                     else {
                         return Ok(Value::Int(0));
                     };
@@ -655,7 +658,7 @@ fn round(x: &Value, nd: Option<&Value>) -> R<Value> {
                 Ok(Value::Float(s.parse().expect("formatted float")))
             }
             Some(n) => {
-                let p = 10f64.powi((-n).min(400) as i32);
+                let p = 10f64.powi(n.saturating_neg().min(400) as i32);
                 if p.is_infinite() {
                     return Ok(Value::Float(0.0 * f));
                 }
@@ -884,7 +887,7 @@ pub(crate) fn call(it: &mut Interp, i: u32, mut args: Args) -> R<Value> {
             }
             no_keywords(&args, "print")?;
             let text_of = |v: Option<Value>, default: &str| -> R<String> {
-                match v {
+                match &v {
                     None | Some(Value::None) => Ok(default.to_string()),
                     Some(Value::Str(s)) => Ok(s.to_string()),
                     Some(o) => Err(type_error(format!(
@@ -1025,6 +1028,9 @@ pub(crate) fn call(it: &mut Interp, i: u32, mut args: Args) -> R<Value> {
                 match t {
                     Value::Type(ty) => Ok(is_instance(v, ty)),
                     Value::Tuple(ts) => {
+                        let Some(_nested) = memory::nested() else {
+                            return Ok(false);
+                        };
                         for t in ts.iter() {
                             if check(v, t)? {
                                 return Ok(true);
@@ -1134,7 +1140,7 @@ pub(crate) fn call(it: &mut Interp, i: u32, mut args: Args) -> R<Value> {
                     v.type_name()
                 )));
             };
-            let mut inner = ValueIter::Shared(rc.clone());
+            let mut inner = ValueIter::Shared(Value::Iterator(rc.clone()));
             match it.next(&mut inner)? {
                 Some(x) => Ok(x),
                 None => default.ok_or_else(|| err(ExcKind::StopIteration, "")),

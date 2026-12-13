@@ -15,6 +15,7 @@
 
 use crate::ast::{BinOp, CmpOp};
 use crate::host::{Limits, NativeError};
+use crate::memory;
 use crate::value::{ExcKind, Key, Set, Value, ViewKind};
 use std::cmp::Ordering;
 use std::rc::Rc;
@@ -460,14 +461,20 @@ pub fn eq(a: &Value, b: &Value) -> bool {
             if Rc::ptr_eq(x, y) {
                 return true;
             }
+            let Some(_nested) = memory::nested() else {
+                return false;
+            };
             let (x, y) = (x.borrow().clone(), y.borrow().clone());
             seq_eq(&x, &y)
         }
-        (Value::Tuple(x), Value::Tuple(y)) => seq_eq(x, y),
+        (Value::Tuple(x), Value::Tuple(y)) => memory::nested().is_some_and(|_nested| seq_eq(x, y)),
         (Value::Dict(x), Value::Dict(y)) => {
             if Rc::ptr_eq(x, y) {
                 return true;
             }
+            let Some(_nested) = memory::nested() else {
+                return false;
+            };
             let (x, y) = (x.borrow().clone(), y.borrow().clone());
             x.len() == y.len()
                 && x.map
@@ -604,6 +611,9 @@ fn not_supported(op: CmpOp, a: &Value, b: &Value) -> NativeError {
 }
 
 fn seq_cmp(x: &[Value], y: &[Value], op: CmpOp) -> Result<Option<Ordering>, NativeError> {
+    let Some(_nested) = memory::nested() else {
+        return Ok(None);
+    };
     for (a, b) in x.iter().zip(y) {
         if a.is(b) || eq(a, b) {
             continue;

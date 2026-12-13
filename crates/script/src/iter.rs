@@ -50,8 +50,9 @@ pub enum ValueIter {
         i: i64,
         inner: Box<ValueIter>,
     },
-    /// An iterator value iterated again (`for x in it`).
-    Shared(Rc<RefCell<ValueIter>>),
+    /// An iterator value iterated again (`for x in it`): a
+    /// `Value::Iterator`, which drops nested ones safely.
+    Shared(Value),
     Done,
 }
 
@@ -83,7 +84,8 @@ impl ValueIter {
             ValueIter::Filter { .. } => "filter",
             ValueIter::Zip(_) => "zip",
             ValueIter::Enumerate { .. } => "enumerate",
-            ValueIter::Shared(s) => s.borrow().type_name(),
+            ValueIter::Shared(Value::Iterator(s)) => s.borrow().type_name(),
+            ValueIter::Shared(_) => "iterator",
             ValueIter::Done => "iterator",
         }
     }

@@ -974,3 +974,195 @@ def f(v):
     assert_eq!(calls[3].args, vec![Lit::Name("v".into())]);
     assert_eq!(calls[3].keywords[0].1, Lit::Other);
 }
+
+/// What an export script can import.
+fn hostile_modules() -> Modules {
+    let mut m = Modules::new();
+    register_stdlib(&mut m, &StdlibOptions { argv: Vec::new() });
+    register_pandas(&mut m);
+    register_matplotlib(&mut m);
+    register_scipy(&mut m);
+    m
+}
+
+/// Runs `source` as an export does, on a thread with the app's stack.
+fn run_hostile(source: &str, max_memory: Option<usize>) -> Result<String, ScriptError> {
+    let source = source.to_string();
+    std::thread::Builder::new()
+        .stack_size(2 << 20)
+        .spawn(move || {
+            let mut h = TestHost::default();
+            let mut o = RunOptions::default();
+            o.limits = Limits::unlimited_operations();
+            o.limits.max_memory = max_memory;
+            let m = hostile_modules();
+            let program = compile(&source, &m).expect("compiles");
+            program.run(&mut h, &m, &o).map(|()| h.out)
+        })
+        .unwrap()
+        .join()
+        .expect("no panic")
+}
+
+#[test]
+fn values_nested_without_end_dont_overflow_the_stack() {
+    let nest = "a = []\nfor i in range(200000):\n    a = [a]\n";
+    let tuples = "a = ()\nfor i in range(200000):\n    a = (a,)\n";
+    let dicts = "a = {}\nfor i in range(200000):\n    a = {1: a}\n";
+    // Dropping them is fine, in every container.
+    for source in [nest, tuples, dicts] {
+        assert_eq!(
+            run_hostile(&format!("{source}a = None\nprint('ok')"), None).unwrap(),
+            "ok\n"
+        );
+    }
+    let maps = "a = [1]\nfor i in range(100000):\n    a = map(str, a)\n";
+    assert_eq!(
+        run_hostile(&format!("{maps}a = None\nprint('ok')"), None).unwrap(),
+        "ok\n"
+    );
+    let e = run_hostile(&format!("{maps}print(list(a))"), None).unwrap_err();
+    assert_eq!(e.kind, ScriptErrorKind::Exception(ExcKind::RecursionError));
+    let both = format!("{nest}b = []\nfor i in range(200000):\n    b = [b]\n");
+    for source in [
+        format!("{nest}print(a)"),
+        format!("{nest}x = str(a)"),
+        format!("{nest}x = f'{{a}}'"),
+        format!("{both}x = a == b"),
+        format!("{both}x = a < b"),
+        format!("{tuples}x = {{a: 1}}"),
+        format!("{tuples}x = hash(a)"),
+        format!("{tuples}x = isinstance(1, a)"),
+        format!("{nest}import json\nx = json.dumps(a)"),
+        "a = []\na.append(a)\nb = []\nb.append(b)\nx = a == b".to_string(),
+    ] {
+        let e = run_hostile(&source, None).unwrap_err();
+        let last = source.lines().last().unwrap();
+        assert_eq!(
+            e.kind,
+            ScriptErrorKind::Fatal(FatalKind::NestingLimit),
+            "{last}: {e}"
+        );
+        assert_eq!(e.line as usize, source.lines().count(), "{last}: {e}");
+    }
+}
+
+#[test]
+fn a_host_shows_any_value() {
+    // 2^40 items printed, 40 lists in memory.
+    let mut wide = Value::list(vec![Value::Int(0)]);
+    for _ in 0..40 {
+        wide = Value::list(vec![wide.clone(), wide]);
+    }
+    assert!((1 << 20..16 << 20).contains(&repr(&wide).len()));
+    let mut deep = Value::list(Vec::new());
+    for _ in 0..1000 {
+        deep = Value::list(vec![deep]);
+    }
+    assert!(repr(&deep).starts_with("[[[["));
+    assert_eq!(repr(&Value::Int(1)), "1");
+}
+
+#[test]
+fn values_nested_deeply_still_work() {
+    let source = "a = []\nfor i in range(150):\n    a = [a]\nprint(len(str(a)), a == a[:])";
+    assert_eq!(run(source), "302 True\n");
+}
+
+#[test]
+fn the_longest_chain_runs_in_the_deepest_call() {
+    // The tallest tree, evaluated where the calls have used their stack.
+    let source = format!(
+        "def f(n):\n    try:\n        return f(n + 1)\n    except RecursionError:\n        return 1{}\nprint(f(0))",
+        "+1".repeat(240)
+    );
+    assert_eq!(run_hostile(&source, None).unwrap(), "241\n");
+    let source = format!(
+        "def g(x):\n    return x\ndef f(n):\n    {}f(n + 1){}\nf(0)",
+        "g(".repeat(40),
+        ")".repeat(40)
+    );
+    let e = run_hostile(&source, None).unwrap_err();
+    assert_eq!(e.kind, ScriptErrorKind::Exception(ExcKind::RecursionError));
+}
+
+#[test]
+fn huge_single_values_are_refused() {
+    for source in [
+        "x = '{:>99999999999}'.format(1)",
+        "x = f'{1:.99999999f}'",
+        "x = '%99999999999d' % 1",
+        "import json\nx = json.dumps([1], indent=99999999999)",
+        "import matplotlib.pyplot as plt\nplt.hist([1, 2], bins=10**10)",
+        "import matplotlib.pyplot as plt\nplt.subplots(10**5, 10**5)",
+        "import statistics\nstatistics.quantiles([1], n=10**12)",
+    ] {
+        let e = run_hostile(source, None).unwrap_err();
+        assert!(
+            matches!(e.kind, ScriptErrorKind::Exception(_)),
+            "{source}: {e}"
+        );
+    }
+    assert_eq!(
+        run_hostile("print(round(5, -10**18), round(5.0, -10**18))", None).unwrap(),
+        "0 0.0\n"
+    );
+}
+
+#[test]
+fn tables_count_as_memory() {
+    let source = "import pandas as pd\ndf = pd.DataFrame({'a': [1.5] * 100000})\n\
+         keep = []\nwhile True:\n    df = pd.concat([df, df])\n    keep.append(df)";
+    let e = run_hostile(source, Some(64 << 20)).unwrap_err();
+    assert_eq!(e.kind, ScriptErrorKind::Fatal(FatalKind::MemoryLimit));
+    assert_eq!(e.line, 5);
+}
+
+/// Gives more memory `steps` times.
+struct GenerousHost {
+    steps: u32,
+    asked: u32,
+}
+
+impl Host for GenerousHost {
+    fn print(&mut self, _text: &str, _line: u32) {}
+
+    fn more_memory(&mut self, created: usize) -> Option<usize> {
+        self.asked += 1;
+        (self.asked <= self.steps).then_some(created + (1 << 20))
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+}
+
+#[test]
+fn past_the_limit_the_host_is_asked_for_memory() {
+    let mut o = RunOptions::default();
+    o.limits = Limits::unlimited_operations();
+    o.limits.max_memory = Some(1 << 20);
+    o.limits.memory_from_host = true;
+    let run = |source: &str, steps: u32| {
+        let m = hostile_modules();
+        let program = compile(source, &m).unwrap();
+        let mut host = GenerousHost { steps, asked: 0 };
+        let r = program.run(&mut host, &m, &o);
+        (r, host.asked)
+    };
+    let (r, asked) = run(
+        "x = []\nfor i in range(50):\n    x.append([0] * 10000)",
+        100,
+    );
+    assert!(r.is_ok());
+    assert!((5..=20).contains(&asked), "{asked}");
+    let (r, asked) = run("x = []\nwhile True:\n    x.append([0] * 10000)", 3);
+    let e = r.unwrap_err();
+    assert_eq!(e.kind, ScriptErrorKind::Fatal(FatalKind::MemoryLimit));
+    assert!(e.message.contains("than the computer has left"), "{e}");
+    assert_eq!(asked, 4);
+    // A single huge text is refused without asking.
+    let (r, asked) = run("x = f'{1:>60000000}' * 1000", 100);
+    assert!(r.is_err());
+    assert!(asked < 100);
+}

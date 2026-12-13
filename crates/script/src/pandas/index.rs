@@ -135,9 +135,9 @@ impl Index {
         }
         self.all()
             .into_iter()
-            .map(|t| match t {
+            .map(|t| match &t {
                 Value::Tuple(t) => t.get(l).cloned().unwrap_or(Value::None),
-                other => other,
+                _ => t,
             })
             .collect()
     }

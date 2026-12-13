@@ -272,6 +272,7 @@ impl Host for RecordHost {
         /// Kept of what a script prints: more is a loop nobody reads.
         const MAX_PRINTS: usize = 1000;
         if self.prints.len() < MAX_PRINTS {
+            evanalyzer_script::charge_memory(text.len());
             self.prints
                 .push((line, text.strip_suffix('\n').unwrap_or(text).to_string()));
         }
@@ -572,7 +573,7 @@ fn add_modules(m: &mut ModuleDef) {
             })?;
             let image = optional_image(bound.next().flatten())?;
             let mut settings = Vec::new();
-            if let Some(Value::Dict(given)) = bound.next().flatten() {
+            if let Some(Value::Dict(given)) = &bound.next().flatten() {
                 for (key, value) in given.borrow().map.values() {
                     let key = key.as_str().unwrap_or_default().to_string();
                     let value = setting_value(value).map_err(|e| {

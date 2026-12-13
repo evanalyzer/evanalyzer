@@ -98,9 +98,14 @@ struct Lexer<'a> {
     col: u32,
     blocks: bool,
     depth: usize,
+    /// Format specs around this place (`f"{x:{width}}"`: 1 at `width`).
+    specs: u32,
     indents: Vec<(usize, usize)>,
     tokens: Vec<Token>,
 }
+
+/// Format specs in format specs (CPython: 2).
+const MAX_SPECS: u32 = 8;
 
 impl<'a> Lexer<'a> {
     fn new(src: &'a str, base: usize, line: u32, col: u32, blocks: bool) -> Self {
@@ -112,6 +117,7 @@ impl<'a> Lexer<'a> {
             col,
             blocks,
             depth: 0,
+            specs: 0,
             indents: vec![(0, 0)],
             tokens: Vec::new(),
         }
@@ -728,7 +734,12 @@ impl<'a> Lexer<'a> {
         let mut spec = None;
         if self.peek() == Some(':') {
             self.bump();
+            if self.specs == MAX_SPECS {
+                return Err(self.err(start, "f-string: expressions nested too deeply"));
+            }
+            self.specs += 1;
             spec = Some(self.string_body(start, quote, triple, raw, true, true)?);
+            self.specs -= 1;
         }
         if self.peek() != Some('}') {
             return Err(self.err(start, "f-string: expecting '}'"));

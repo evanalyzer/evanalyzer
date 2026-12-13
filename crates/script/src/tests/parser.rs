@@ -167,3 +167,47 @@ fn deep_nesting_is_an_error_not_a_stack_overflow() {
     blocks.push_str(&format!("{}pass\n", " ".repeat(60)));
     assert!(error(&blocks).contains("too deeply nested"));
 }
+
+#[test]
+fn long_chains_are_an_error_not_a_stack_overflow() {
+    // Each nests in the tree without a bracket.
+    for (what, source) in [
+        ("sum", format!("x = 1{}", "+1".repeat(100_000))),
+        ("attributes", format!("x = y{}", ".a".repeat(100_000))),
+        ("calls", format!("x = y{}", "()".repeat(100_000))),
+        ("subscripts", format!("x = y{}", "[0]".repeat(100_000))),
+        ("power", format!("x = 2{}", "**2".repeat(100_000))),
+        ("signs", format!("x = 2{}", "**-2".repeat(100_000))),
+        ("for", format!("x = [0 {}]", "for a in b ".repeat(100_000))),
+        (
+            "elif",
+            format!("if a:\n    pass\n{}", "elif a:\n    pass\n".repeat(50_000)),
+        ),
+        (
+            "format specs",
+            format!("x = f'{}{}'", "{a:".repeat(50_000), "}".repeat(50_000)),
+        ),
+    ] {
+        let e = error(&source);
+        assert!(
+            e.contains("too long a chain")
+                || e.contains("too deeply nested")
+                || e.contains("nested too deeply"),
+            "{what}: {}",
+            &e[..e.len().min(200)]
+        );
+    }
+}
+
+#[test]
+fn long_scripts_and_lists_are_no_chain() {
+    parse(&"x = 1 + 2 + 3\nif x:\n    y.a.b(1)[2]\nelif x:\n    pass\n".repeat(2000));
+    parse(&format!(
+        "def f():\n{}",
+        "    x = a.b(1) + -1\n".repeat(2000)
+    ));
+    parse(&format!("x = [{}]", "-1 + a.b, ".repeat(2000)));
+    parse(&format!("x = 1{}", " or not a.b".repeat(2000)));
+    parse(&format!("x = f({})", "a.b(2 ** -1), ".repeat(2000)));
+    parse(&format!("x = 1{}", "+1".repeat(249)));
+}

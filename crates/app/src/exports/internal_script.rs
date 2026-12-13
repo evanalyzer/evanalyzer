@@ -12,7 +12,8 @@
 //! before it wrote) and writes only below `--output`; no network, no
 //! processes, no environment. Relative paths are relative to the project
 //! folder, as for a file script. No operation cap (Q4): only cancelling
-//! ends a long run.
+//! ends a long run. It may take the memory the computer has left, not more:
+//! the script ends with an error then, not the app.
 //!
 //! **Author:** Joachim Danmayr
 //! **Date:** 2026-12-11
@@ -25,6 +26,7 @@ use crate::exports::local::Output;
 use crate::exports::local::script::{LOG_LIMIT, tail, written_files};
 use crate::exports::types::{EntryReport, EntryStatus, ExportRun};
 use evanalyzer_cfg::core_types::InternalErrors;
+use evanalyzer_core::memory::SystemRam;
 use evanalyzer_script::{
     ExcKind, FatalKind, FileKind, Host, Limits, Modules, NativeError, RunOptions, ScriptErrorKind,
     StdlibOptions, Value, compile, register_matplotlib, register_pandas, register_scipy,
@@ -245,11 +247,18 @@ pub fn modules(argv: Vec<String>) -> Modules {
     m
 }
 
+/// What a script creates before the computer's memory is looked at again.
+const MEMORY_STEP: usize = 256 << 20;
+
 /// No operation cap (Q4), larger texts and lists than a pipeline script
 /// (a table of a whole experiment); the script is the program.
 pub fn options() -> RunOptions {
     RunOptions {
-        limits: Limits::unlimited_operations(),
+        limits: Limits {
+            max_memory: Some(MEMORY_STEP),
+            memory_from_host: true,
+            ..Limits::unlimited_operations()
+        },
         dunder_name: Some("__main__".into()),
         ..RunOptions::default()
     }
@@ -299,6 +308,20 @@ impl<'a> ExportHost<'a> {
                     if what == "writes" { "output" } else { "input" }
                 ),
             ))
+        }
+    }
+
+    /// Adds to the log. Of a script that prints without end only the last
+    /// part is kept (the report shows less than that).
+    fn log_text(&mut self, text: &str) {
+        const MAX_LOG: usize = 4 << 20;
+        self.log.push_str(text);
+        if self.log.len() > MAX_LOG {
+            let mut from = self.log.len() - MAX_LOG / 2;
+            while !self.log.is_char_boundary(from) {
+                from += 1;
+            }
+            self.log.replace_range(..from, "...\n");
         }
     }
 
@@ -367,7 +390,15 @@ fn os_error(e: std::io::Error, path: &str) -> NativeError {
 
 impl Host for ExportHost<'_> {
     fn print(&mut self, text: &str, _line: u32) {
-        self.log.push_str(text);
+        self.log_text(text);
+    }
+
+    fn more_memory(&mut self, created: usize) -> Option<usize> {
+        let ram = SystemRam::now();
+        // The rest of the app and the system go on. (0: unknown.)
+        let reserve = (ram.total / 10).min(1 << 30);
+        (ram.total == 0 || ram.available > reserve + MEMORY_STEP as u64)
+            .then(|| created.saturating_add(MEMORY_STEP))
     }
 
     fn cancelled(&mut self) -> bool {
@@ -375,8 +406,7 @@ impl Host for ExportHost<'_> {
     }
 
     fn warn(&mut self, text: &str, line: u32) {
-        self.log
-            .push_str(&format!("line {line}: UserWarning: {text}\n"));
+        self.log_text(&format!("line {line}: UserWarning: {text}\n"));
     }
 
     fn read_file(&mut self, path: &str) -> Result<Vec<u8>, NativeError> {

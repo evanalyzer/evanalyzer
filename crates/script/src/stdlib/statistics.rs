@@ -20,6 +20,9 @@ use super::{bind, doc, integer, real};
 use crate::host::{CallCtx, ModuleDef, NativeError, ParamSpec, Signature};
 use crate::value::Value;
 
+/// Quantiles `quantiles()` cuts data into at most.
+const MAX_QUANTILES: i64 = 1_000_000;
+
 fn stats_error(message: &str) -> NativeError {
     NativeError::value_error(message)
 }
@@ -320,6 +323,9 @@ pub(super) fn module() -> ModuleDef {
             };
             if n < 1 {
                 return Err(stats_error("n must be at least 1"));
+            }
+            if n > MAX_QUANTILES {
+                return Err(stats_error(&format!("n must be at most {MAX_QUANTILES}")));
             }
             let (xs, _) = numbers(ctx, &a[0])?;
             let data = sorted(xs);

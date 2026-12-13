@@ -250,6 +250,42 @@ pub enum Value {
     Unbound,
 }
 
+impl Value {
+    /// The last reference to something that holds other values.
+    fn holds_values_alone(&self) -> bool {
+        match self {
+            Value::List(x) => Rc::strong_count(x) == 1,
+            Value::Tuple(x) => Rc::strong_count(x) == 1,
+            Value::Dict(x) => Rc::strong_count(x) == 1,
+            Value::Set(x) => Rc::strong_count(x) == 1,
+            Value::Function(x) => Rc::strong_count(x) == 1,
+            Value::BoundMethod(x) => Rc::strong_count(x) == 1,
+            Value::Exception(x) => Rc::strong_count(x) == 1,
+            Value::Iterator(x) => Rc::strong_count(x) == 1,
+            Value::DictView(x) => Rc::strong_count(x) == 1,
+            Value::Object(x) => Rc::strong_count(x) == 1,
+            Value::Cell(x) => Rc::strong_count(x) == 1,
+            _ => false,
+        }
+    }
+}
+
+/// Values nested thousands deep would overflow the stack when dropped one
+/// inside the other.
+impl Drop for Value {
+    #[inline(always)]
+    fn drop(&mut self) {
+        // Numbers and texts are most of what is dropped: one comparison.
+        if !matches!(
+            self,
+            Value::None | Value::Bool(_) | Value::Int(_) | Value::Float(_) | Value::Str(_)
+        ) && self.holds_values_alone()
+        {
+            memory::drop_nested(self);
+        }
+    }
+}
+
 impl fmt::Debug for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&crate::format::repr(self))
@@ -440,6 +476,7 @@ impl Key {
             }
             Value::Str(s) => Key::Str(s.clone()),
             Value::Tuple(t) => {
+                let _nested = memory::nested()?;
                 let mut keys = Vec::with_capacity(t.len());
                 for item in t.iter() {
                     keys.push(Key::of(item)?);

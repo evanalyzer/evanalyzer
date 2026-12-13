@@ -14,6 +14,7 @@
 
 use super::{bind, doc, flag, integer, str_value};
 use crate::host::{ModuleDef, NativeError, ParamSpec, Signature};
+use crate::memory;
 use crate::value::{Dict, Key, Value};
 use std::fmt::Write;
 
@@ -87,6 +88,12 @@ fn dump(v: &Value, o: &Opts, level: usize, out: &mut String) -> Result<(), Nativ
             }
         }
     };
+    let Some(_nested) = memory::nested() else {
+        return Ok(());
+    };
+    if memory::would_exceed(out.len()) {
+        return Ok(());
+    }
     match v {
         Value::None => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
@@ -119,7 +126,7 @@ fn dump(v: &Value, o: &Opts, level: usize, out: &mut String) -> Result<(), Nativ
         Value::Dict(d) => {
             let mut items: Vec<(String, Value)> = Vec::new();
             for kv in d.borrow().items() {
-                if let Value::Tuple(t) = kv {
+                if let Value::Tuple(t) = &kv {
                     items.push((key_text(&t[0])?, t[1].clone()));
                 }
             }
@@ -197,7 +204,15 @@ pub(super) fn module() -> ModuleDef {
             let indent = match &a[1] {
                 Value::None => None,
                 Value::Str(s) => Some(s.to_string()),
-                v => Some(" ".repeat(integer(v, "")?.max(0) as usize)),
+                v => {
+                    let n = integer(v, "")?.max(0) as usize;
+                    if n > 1000 {
+                        return Err(NativeError::value_error(
+                            "indent is too large (at most 1000)",
+                        ));
+                    }
+                    Some(" ".repeat(n))
+                }
             };
             let (mut item_sep, mut key_sep) = if indent.is_some() {
                 (",".to_string(), ": ".to_string())

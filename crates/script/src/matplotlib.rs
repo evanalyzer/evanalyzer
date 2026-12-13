@@ -40,6 +40,9 @@ use objects::{
 use std::cell::RefCell;
 use std::rc::Rc;
 
+/// Plots one `subplots` makes at most.
+const MAX_SUBPLOTS: usize = 10_000;
+
 fn doc(summary: &str) -> Doc {
     Doc {
         summary: summary.to_string(),
@@ -243,6 +246,11 @@ fn pyplot(state: StateRef) -> ModuleDef {
         let b = Bound::new(args, &sub_sig(), "subplots")?;
         let rows = b.f64(&["nrows"])?.map_or(1, |v| v as usize).max(1);
         let cols = b.f64(&["ncols"])?.map_or(1, |v| v as usize).max(1);
+        if rows.saturating_mul(cols) > MAX_SUBPLOTS {
+            return Err(NativeError::value_error(format!(
+                "at most {MAX_SUBPLOTS} plots fit in one figure"
+            )));
+        }
         let size = figsize(ctx, &b)?;
         let fig = st.borrow_mut().new_figure(None, size, b.f64(&["dpi"])?);
         let rc = st.borrow().rc.clone();

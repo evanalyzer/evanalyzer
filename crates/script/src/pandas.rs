@@ -154,6 +154,7 @@ impl NativeObject for Refusal {
 pub(crate) struct NdArray(pub(crate) Col);
 
 pub(crate) fn ndarray_value(col: Col) -> Value {
+    crate::memory::cells(col.len());
     Value::Object(Rc::new(NdArray(col)))
 }
 

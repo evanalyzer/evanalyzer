@@ -670,6 +670,12 @@ pub trait Host {
         false
     }
 
+    /// The run created `created` bytes of values and reached its limit
+    /// ([`Limits::memory_from_host`]): the next limit, or `None` to end it.
+    fn more_memory(&mut self, _created: usize) -> Option<usize> {
+        None
+    }
+
     /// The run paused before a line (a breakpoint or a step).
     fn pause(&mut self, _pause: &Pause) -> DebugAction {
         DebugAction::Continue
@@ -772,6 +778,9 @@ pub struct Limits {
     /// Bytes of all the strings and collections the run creates, also those
     /// dropped again (`None`: no cap). The process needs no more for them.
     pub max_memory: Option<usize>,
+    /// Past `max_memory` the run goes on as long as the host gives more
+    /// ([`Host::more_memory`]).
+    pub memory_from_host: bool,
     /// How often (in operations) [`Host::cancelled`] is asked.
     pub cancel_check_every: u64,
 }
@@ -784,6 +793,7 @@ impl Default for Limits {
             max_string_len: 1 << 20,
             max_collection_len: 1_000_000,
             max_memory: Some(64 << 20),
+            memory_from_host: false,
             cancel_check_every: 256,
         }
     }
@@ -798,6 +808,7 @@ impl Limits {
             max_string_len: 64 << 20,
             max_collection_len: 50_000_000,
             max_memory: None,
+            memory_from_host: false,
             cancel_check_every: 256,
         }
     }

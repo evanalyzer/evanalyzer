@@ -1395,6 +1395,43 @@ fn an_internal_script_runs_in_the_app_on_the_tables_before_it() {
 /// Reading outside `--input` or writing outside `--output` is refused;
 /// an error names its line, the other entries are written.
 #[test]
+fn an_internal_script_fails_instead_of_the_app() {
+    use crate::exports::internal_script::{Outcome, execute};
+    let dir = tempfile::tempdir().unwrap();
+    let run = |code: &str| {
+        let out = dir.path().join("script");
+        let cancel = AtomicBool::new(false);
+        execute(dir.path(), code, "script", dir.path(), &out, &cancel, true).unwrap()
+    };
+    // Prints without end: the last part is kept.
+    let done = run("for i in range(60000):\n    print(str(i) + 'é' * 100)");
+    assert_eq!(done.outcome, Outcome::Done);
+    assert!(done.log.len() <= 4 << 20, "{}", done.log.len());
+    assert!(done.log.starts_with("...\n"));
+    assert!(
+        done.log
+            .trim_end()
+            .ends_with(&format!("59999{}", "é".repeat(100)))
+    );
+    // Lists in lists, also as a variable shown after the run.
+    let nest = "a = []\nfor i in range(100000):\n    a = [a]";
+    let done = run(nest);
+    assert_eq!(done.outcome, Outcome::Done);
+    assert!(done.variables.iter().any(|v| v.name == "a"));
+    let done = run(&format!("{nest}\nprint(a)"));
+    let Outcome::Failed(why) = done.outcome else {
+        panic!("{:?}", done.outcome)
+    };
+    assert!(
+        why.starts_with("line 4: ") && why.contains("nested too deeply"),
+        "{why}"
+    );
+    // More than one step of memory is fine while the computer has it.
+    let done = run("for i in range(30):\n    x = [0] * 1000000");
+    assert_eq!(done.outcome, Outcome::Done);
+}
+
+#[test]
 fn an_internal_script_stays_in_its_folders() {
     let dir = tempfile::tempdir().unwrap();
     let results = results(dir.path());
