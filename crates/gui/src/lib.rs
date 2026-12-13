@@ -2677,6 +2677,18 @@ mod ui_state_tests {
                 }
             }
         }
+        // The annotate tool bar's keys: `keys: ["W"]`.
+        let tools = read(&ui.join("shell/annotate_bar.slint"));
+        let mut tool_keys = 0;
+        for rest in tools.split("keys: [\"").skip(1) {
+            let key = &rest[..rest.find('"').unwrap()];
+            tool_keys += 1;
+            // "M/Escape"
+            if !help.iter().any(|combo| combo.split('/').any(|k| k == key)) {
+                missing.push(format!("annotate tool: {key}"));
+            }
+        }
+        assert!(tool_keys > 5, "only {tool_keys} tool keys found");
         assert!(found > 15, "only {found} shortcuts found");
         assert!(missing.is_empty(), "not in the help: {missing:#?}");
     }
