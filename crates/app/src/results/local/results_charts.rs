@@ -333,7 +333,7 @@ impl ResultCharts {
                     LIST(f.v) FILTER (WHERE f.v < s.q1 - 1.5 * (s.q3 - s.q1) OR f.v > s.q3 + 1.5 * (s.q3 - s.q1)) AS outliers,\n\
                     MIN(f.v) FILTER (WHERE f.v >= s.q1 - 1.5 * (s.q3 - s.q1)) AS w_lo,\n\
                     MAX(f.v) FILTER (WHERE f.v <= s.q3 + 1.5 * (s.q3 - s.q1)) AS w_hi,\n\
-                    LIST(f.v) AS all_v, s.mean_v, s.sd_v\n\
+                    LIST(f.v ORDER BY f.image_rel_path) AS all_v, s.mean_v, s.sd_v\n\
              FROM stats s JOIN filtered f ON f.g = s.g\n\
              GROUP BY s.g, s.min_v, s.q1, s.med, s.q3, s.max_v, s.images, s.objects, s.mean_v, s.sd_v\n\
              ORDER BY {order}",
@@ -1247,12 +1247,9 @@ mod tests {
             (a.label.as_str(), a.image_count, a.object_count),
             ("ClassA", 2, 3)
         );
-        let mut a_values = a.image_values.clone();
-        a_values.sort_by(f64::total_cmp);
-        assert_eq!(a_values, vec![1.0, 2.0]);
-        let mut b_values = b.image_values.clone();
-        b_values.sort_by(f64::total_cmp);
-        assert_eq!(b_values, vec![0.0, 1.0], "img1 has no B: 0");
+        // In the order of the images.
+        assert_eq!(a.image_values, vec![2.0, 1.0]);
+        assert_eq!(b.image_values, vec![0.0, 1.0], "img1 has no B: 0");
         // The mean area per image: images without objects have none.
         let means = boxplot(Column::AreaSizePx);
         let b = &means.boxes[1];
