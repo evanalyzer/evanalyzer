@@ -837,13 +837,18 @@ component EntrySettings inherits VerticalLayout {
             label: "Script (in the project's scripts folder)";
             InkSelect {
                 label: "Script";
-                placeholder: "No script in the scripts folder yet";
+                placeholder: ExportsState.script-files.length > 0 ? "Pick a script" : "No script in the scripts folder yet";
                 model: ExportsState.script-files;
                 value: ExportsState.script-file;
                 enabled: ExportsState.script-files.length > 0;
                 picked(i, file) => {
                     ExportsState.set-entry-field("script-file", file);
                 }
+            }
+            // The code stays in the project, unused: said, not hidden.
+            if ExportsState.script-code != "": InkHint {
+                text: "The script written in the app is kept - “In the app” brings it back.";
+                wrap: word-wrap;
             }
         }
         Setting {

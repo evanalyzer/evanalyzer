@@ -198,6 +198,40 @@ fn moving_and_removing_entries_keeps_the_pick() {
     assert!(!state.get_problems().is_empty());
 }
 
+/// Switching where a script runs loses neither its code nor its file; a
+/// template nobody changed is not kept.
+#[test]
+fn switching_the_runner_keeps_the_code_and_the_file() {
+    let (ui, ui_state, _controller) = setup(ProjectWithRuntime::default());
+    let state = ui.global::<ExportsState>();
+    state.invoke_new_export();
+    state.invoke_add_entry("SCRIPT".into());
+    let set = |key: &str, value: &str| state.invoke_set_entry_field(key.into(), value.into());
+
+    set("runner", "2");
+    assert_eq!(state.get_script_code(), "", "the untouched template");
+    set("runner", "0");
+    assert_eq!(state.get_script_code(), SCRIPT_TEMPLATE);
+
+    set("script-code", "print(1)\n");
+    set("runner", "1");
+    set("script-file", "scripts/stats.py");
+    assert_eq!(state.get_script_code(), "print(1)\n");
+    assert!(state.get_problems().is_empty(), "{}", state.get_problems());
+
+    set("runner", "0");
+    assert_eq!(state.get_script_code(), "print(1)\n");
+    assert_eq!(state.get_script_file(), "scripts/stats.py");
+    assert!(state.get_problems().is_empty(), "{}", state.get_problems());
+
+    set("runner", "1");
+    let ExportEntry::Script(script) = &exports(&ui_state)[0].entries[1] else {
+        panic!("a script");
+    };
+    assert_eq!(script.file, "scripts/stats.py");
+    assert_eq!(script.code, "print(1)\n");
+}
+
 /// A script picked by name: its language follows.
 #[test]
 fn a_python_script_is_python() {

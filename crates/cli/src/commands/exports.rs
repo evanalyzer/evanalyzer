@@ -281,7 +281,7 @@ fn entry_text(export: &ExportSettings, index: usize, entry: &ExportEntry) -> Str
         ExportEntry::DrawnImages(_) => format!("{} (PNG per image)", names.join(", ")),
         ExportEntry::Script(script) => format!(
             "script {}→ {}",
-            if script.file.is_empty() {
+            if script.runner == ScriptRunner::Internal || script.file.is_empty() {
                 String::new()
             } else {
                 format!("{} ", script.file)

@@ -169,8 +169,8 @@ Channel colours and display settings are the project's when the export runs.
 | Key | Type | Default | Meaning and rules |
 |---|---|---|---|
 | `runner` | `"INTERNAL"` \| `"PYTHON"` \| `"R"` | required | Where it runs: `INTERNAL` in the app itself, `PYTHON` / `R` by the installed interpreter. Where an interpreter is installed is a setting of the computer (or server), never of the project. |
-| `code` | text | - | `INTERNAL` only: the Python code, kept in the project file. |
-| `file` | text | - | `PYTHON` / `R` only: path relative to the project folder, inside `scripts/`. |
+| `code` | text | - | The Python code an `INTERNAL` script runs, kept in the project file. `PYTHON` / `R` ignore it: it stays for switching back. |
+| `file` | text | - | The file a `PYTHON` / `R` script runs: path relative to the project folder, inside `scripts/`. `INTERNAL` ignores it: it stays for switching back. |
 | `output` | text | `script`, `script_2`, … (internal); the file name without extension | Subfolder of the export's output folder the script writes into. |
 
 Every script gets the same call:

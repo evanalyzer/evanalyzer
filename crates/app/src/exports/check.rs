@@ -230,13 +230,6 @@ fn check_entry(
             );
             None
         }
-        ExportEntry::Script(script) if script_problem(script).is_some() => {
-            at(
-                Severity::Error,
-                script_problem(script).unwrap_or_default().to_string(),
-            );
-            None
-        }
         ExportEntry::Script(script) if script.runner == ScriptRunner::Internal => {
             if script.code.trim().is_empty() {
                 at(Severity::Error, "the script has no code yet".into());
@@ -257,7 +250,9 @@ fn check_entry(
         }
         ExportEntry::Script(script) => {
             let file = script.file.trim().replace('\\', "/");
-            if !is_contained_rel_path(&file) || !file.starts_with("scripts/") {
+            if file.is_empty() {
+                at(Severity::Error, "no script picked yet".into());
+            } else if !is_contained_rel_path(&file) || !file.starts_with("scripts/") {
                 at(
                     Severity::Error,
                     format!(
@@ -277,20 +272,6 @@ fn check_entry(
             Severity::Error,
             format!("the name “{name}” isn't usable in a file name"),
         );
-    }
-}
-
-/// What is wrong with a script's runner: `code` with a file runner,
-/// `file` with the internal one.
-pub fn script_problem(script: &ScriptExport) -> Option<&'static str> {
-    match script.runner {
-        ScriptRunner::Internal if !script.file.is_empty() => {
-            Some("an INTERNAL script has its code, no file")
-        }
-        ScriptRunner::Python | ScriptRunner::R if !script.code.is_empty() => {
-            Some("a PYTHON or R script is a file, it has no code")
-        }
-        _ => None,
     }
 }
 
@@ -711,33 +692,35 @@ mod tests {
             { "kind": "SCRIPT", "runner": "R", "file": "scripts/b.R", "output": "x/y" }
         ]}]));
         assert_eq!(errors(&project).len(), 3);
+
+        let none = self::project(json!([{ "id": 1, "name": "a", "entries": [
+            { "kind": "SCRIPT", "runner": "PYTHON" }
+        ]}]));
+        assert_eq!(errors(&none), ["no script picked yet"]);
     }
 
-    /// Its code is checked like in the editor; code and file go with
-    /// their runner only; two internal ones write into script, script_2.
+    /// Its code is checked like in the editor; what another runner would use
+    /// (kept for switching back) isn't looked at; two internal ones write into script, script_2.
     #[test]
     fn an_internal_script_is_checked_before_it_runs() {
         let fine = project(json!([{ "id": 1, "name": "a", "entries": [
             { "kind": "SCRIPT", "runner": "INTERNAL", "code": "import pandas as pd\nx = pd.read_csv('a.csv')\n" },
-            { "kind": "SCRIPT", "runner": "INTERNAL", "code": "print(1)\n" }
+            { "kind": "SCRIPT", "runner": "INTERNAL", "code": "print(1)\n", "file": "../a.py" },
+            { "kind": "SCRIPT", "runner": "R", "file": "scripts/a.R", "code": "import numpy\n" }
         ]}]));
         assert_eq!(errors(&fine), Vec::<String>::new());
 
         let wrong = project(json!([{ "id": 1, "name": "a", "entries": [
             { "kind": "SCRIPT", "runner": "INTERNAL", "code": "import numpy\n" },
-            { "kind": "SCRIPT", "runner": "INTERNAL", "code": "" },
-            { "kind": "SCRIPT", "runner": "INTERNAL", "code": "x = 1\n", "file": "scripts/a.py" },
-            { "kind": "SCRIPT", "runner": "R", "file": "scripts/a.R", "code": "x = 1\n" }
+            { "kind": "SCRIPT", "runner": "INTERNAL", "code": "" }
         ]}]));
         let found = errors(&wrong);
-        assert_eq!(found.len(), 4, "{found:?}");
+        assert_eq!(found.len(), 2, "{found:?}");
         assert!(
             found[0] == "script line 1, column 8: module 'numpy' is not supported internally",
             "{found:?}"
         );
         assert_eq!(found[1], "the script has no code yet");
-        assert_eq!(found[2], "an INTERNAL script has its code, no file");
-        assert_eq!(found[3], "a PYTHON or R script is a file, it has no code");
     }
 
     #[test]

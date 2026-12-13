@@ -546,11 +546,13 @@ pub struct ScriptExport {
     /// Where it runs - for a file, where the interpreter is installed is a
     /// setting of the computer (or server), never of the project.
     pub runner: ScriptRunner,
-    /// The Python code of an `INTERNAL` script (only there).
+    /// The Python code of an `INTERNAL` script. Another runner ignores it: it
+    /// is kept for switching back.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub code: String,
     /// A `PYTHON` or `R` script's file, relative to the project folder,
-    /// inside `scripts/` (only there).
+    /// inside `scripts/`. `INTERNAL` ignores it: it is kept for switching
+    /// back.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub file: String,
     /// The subfolder of the export's output folder the script writes into;

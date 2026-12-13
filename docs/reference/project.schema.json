@@ -7331,11 +7331,11 @@
       "type": "object",
       "properties": {
         "code": {
-          "description": "The Python code of an `INTERNAL` script (only there).",
+          "description": "The Python code of an `INTERNAL` script. Another runner ignores it: it\nis kept for switching back.",
           "type": "string"
         },
         "file": {
-          "description": "A `PYTHON` or `R` script's file, relative to the project folder,\ninside `scripts/` (only there).",
+          "description": "A `PYTHON` or `R` script's file, relative to the project folder,\ninside `scripts/`. `INTERNAL` ignores it: it is kept for switching\nback.",
           "type": "string"
         },
         "output": {

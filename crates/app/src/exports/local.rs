@@ -29,7 +29,7 @@ use crate::modules::Severity;
 use crate::results::ResultsSource;
 use evanalyzer_cfg::core_types::InternalErrors;
 use evanalyzer_cfg::settings::export_settings::{
-    ExportEntry, IfExists, OutputLocation, PlaneRange,
+    ExportEntry, IfExists, OutputLocation, PlaneRange, ScriptRunner,
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -203,7 +203,11 @@ fn entry_label(
     entry: &ExportEntry,
 ) -> String {
     match entry {
-        ExportEntry::Script(script) if script.file.is_empty() => "Script".to_string(),
+        ExportEntry::Script(script)
+            if script.runner == ScriptRunner::Internal || script.file.is_empty() =>
+        {
+            "Script".to_string()
+        }
         ExportEntry::Script(script) => format!("Script {}", script.file),
         other => naming::entry_names(other)
             .iter()

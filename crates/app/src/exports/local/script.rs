@@ -41,10 +41,6 @@ pub(super) fn run(
     report: &mut EntryReport,
     cancel: &AtomicBool,
 ) -> Result<(), InternalErrors> {
-    if let Some(problem) = crate::exports::check::script_problem(script) {
-        report.status = EntryStatus::Failed(problem.to_string());
-        return Ok(());
-    }
     let folder = naming::with_prefix(&run.export, &naming::script_output_at(&run.export, index));
     if script.runner == ScriptRunner::Internal {
         if matches!(run.scripts, ScriptPermission::Skip) {

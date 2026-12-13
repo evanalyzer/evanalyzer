@@ -37,8 +37,8 @@ use evanalyzer_cfg::settings::export_settings::TimeCourseOptions;
 use evanalyzer_cfg::settings::export_settings::{
     ChildLink, DataExport, DataOutput, DrawnBrightness, DrawnStyle, ExportAggregation, ExportEntry,
     ExportSettings, HeatmapColors, IfExists, ImageScope, LengthUnit, OutputLocation, PlaneRange,
-    Planes, ProfileContent, ProfileLineKind, ScriptRunner, SpeedUnit, SplitInto, TableFileFormat,
-    TableSplit, TimeCourseLineKind, TimeCourseTableLayout,
+    Planes, ProfileContent, ProfileLineKind, ScriptExport, ScriptRunner, SpeedUnit, SplitInto,
+    TableFileFormat, TableSplit, TimeCourseLineKind, TimeCourseTableLayout,
 };
 use evanalyzer_cfg::settings::project_settings::ResultsView;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
@@ -2977,6 +2977,14 @@ fn runner_index(runner: ScriptRunner) -> i32 {
 /// gets, and the objects table read - it runs as it is, also in Python.
 const SCRIPT_TEMPLATE: &str = include_str!("code_editor_controller/templates/export_read.py");
 
+/// The template is no script of the user's: not kept with a file runner
+/// (switching back puts it in again).
+fn drop_untouched_template(script: &mut ScriptExport) {
+    if script.code == SCRIPT_TEMPLATE {
+        script.code.clear();
+    }
+}
+
 fn new_export(id: u32, name: String) -> ExportSettings {
     let mut export: ExportSettings =
         serde_json::from_value(serde_json::json!({ "id": id, "name": "" }))
@@ -3145,8 +3153,7 @@ fn set_entry_field(entry: &mut ExportEntry, key: &str, value: &str, pickable: &P
         ExportEntry::Script(script) => match key {
             "script-file" => {
                 script.file = value.to_string();
-                // A file is no internal script: its code goes.
-                script.code.clear();
+                drop_untouched_template(script);
                 // A Python file is run by Python.
                 script.runner = if value.to_ascii_lowercase().ends_with(".py") {
                     ScriptRunner::Python
@@ -3154,20 +3161,20 @@ fn set_entry_field(entry: &mut ExportEntry, key: &str, value: &str, pickable: &P
                     ScriptRunner::R
                 };
             }
-            // Code or file go with the runner (an undo brings them back).
+            // The code and the file stay for switching back; only the runner's
+            // own is used.
             "runner" => {
                 if let Some(runner) = pick(&RUNNERS, value)
                     && runner != script.runner
                 {
                     script.runner = runner;
                     if runner == ScriptRunner::Internal {
-                        script.file.clear();
                         if script.code.trim().is_empty() {
                             script.code = SCRIPT_TEMPLATE.to_string();
                         }
                     } else {
-                        script.code.clear();
-                        // A file of the other language goes too.
+                        drop_untouched_template(script);
+                        // A file of the other language can't be run by it.
                         let is_py = script.file.to_ascii_lowercase().ends_with(".py");
                         if is_py != (runner == ScriptRunner::Python) {
                             script.file.clear();
