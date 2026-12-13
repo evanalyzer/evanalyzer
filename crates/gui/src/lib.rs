@@ -945,7 +945,7 @@ fn run(
 
     startup_phase("GUI start");
     let renderer_request = renderer::choose();
-    let ui = AppWindow::new()?;
+    let ui = AppWindow::new().inspect_err(renderer::failed)?;
     renderer::log_active(&ui, renderer_request);
     crate::helper::markdown::attach(&ui);
     let ui_handle = ui.as_weak();
@@ -985,7 +985,7 @@ fn run(
     let app = ui_state.app.clone();
     let _connection_watch = show_connection(&ui, move || app.backend(), editor.on_reconnected());
 
-    ui.run()
+    ui.run().inspect_err(renderer::failed)
 }
 
 /// Status bar › Slow drawing › Turn on Draw in software: the setting saved

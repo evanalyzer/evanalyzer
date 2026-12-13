@@ -23,6 +23,8 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+mod desktop_gpu;
+
 /// Why a renderer was asked for - part of the log line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Request {
@@ -63,6 +65,9 @@ pub(crate) fn choose() -> Request {
         if cfg!(target_os = "windows") {
             direct3d_only();
         }
+        if cfg!(target_os = "linux") {
+            desktop_gpu::skip_sleeping_nvidia();
+        }
         return Request::Default;
     }
     match slint::BackendSelector::new()
@@ -75,6 +80,12 @@ pub(crate) fn choose() -> Request {
             Request::Default
         }
     }
+}
+
+/// The window could not be opened or drawn (`error`): on a laptop whose
+/// NVIDIA card was left out, starts the app over with it and doesn't return.
+pub(crate) fn failed(error: &slint::PlatformError) {
+    desktop_gpu::restart_with_all_drivers(&error.to_string());
 }
 
 /// Windows: wgpu on Direct3D 12 only, never Vulkan. Slint's default also
@@ -144,6 +155,10 @@ pub(crate) fn log_active(ui: &AppWindow, request: Request) {
     let result = ui.window().set_rendering_notifier(move |state, api| {
         if matches!(state, RenderingState::RenderingSetup) && !seen.replace(true) {
             let (text, cpu) = describe(api);
+            if cpu {
+                desktop_gpu::restart_with_all_drivers("only the CPU could draw");
+            }
+            desktop_gpu::allow_all_drivers();
             log::info!("Renderer: GPU via {text} [{}]", request.reason());
             if cpu {
                 log::warn!("{SLOW_WARNING}");
@@ -171,6 +186,7 @@ pub(crate) fn log_active(ui: &AppWindow, request: Request) {
             });
         }
         Err(SetRenderingNotifierError::Unsupported) => {
+            desktop_gpu::restart_with_all_drivers("no other graphics card found");
             SOFTWARE.store(true, Ordering::Relaxed);
             let why = match request {
                 Request::Default => "fallback, no GPU renderer could start",
