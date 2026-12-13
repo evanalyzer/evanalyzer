@@ -23,7 +23,7 @@ evanalyzer_app = { path = "crates/app" }
 evanalyzer_gui    = { path = "crates/gui" }
 evanalyzer_cli    = { path = "crates/cli" }
 evanalyzer_server = { path = "crates/server" }
-scopeio = "0.1.0"
+scopeio = "0.2.0"
 postcard = { version = "1.2.0", default-features = false, features = ["use-std"] }
 tungstenite = "0.30.0"
 rustls = { version = "0.23.46", default-features = false, features = ["std", "ring", "logging"] }
