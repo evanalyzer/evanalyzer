@@ -1,0 +1,169 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 1141" width="1160" height="1141" role="img" aria-labelledby="t d"><title id="t">Steps and a Script step in one pipeline, today and planned</title><desc id="d">Planned, the commands of the script take the place of the Script step between the other steps and are sorted with them.</desc>
+<rect width="1160" height="1141" rx="12" fill="#f6f5f1"/>
+<rect x="32" y="32" width="114.5" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="89.25" y="50.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">tile command</text>
+<rect x="154.5" y="32" width="169.625" height="28" rx="6" fill="#ddf3ef" stroke="#a7dcd2"/>
+<text x="239.312" y="50.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#0b4f47" text-anchor="middle" xml:space="preserve">whole-image command</text>
+<rect x="332.125" y="32" width="138.125" height="28" rx="6" fill="#efe8fd" stroke="#d4c4f7"/>
+<text x="401.188" y="50.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#4c1d95" text-anchor="middle" xml:space="preserve">dataset command</text>
+<rect x="478.25" y="32" width="146" height="28" rx="6" fill="#fdf0d9" stroke="#e9be78"/>
+<text x="551.25" y="50.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#7a3e00" text-anchor="middle" xml:space="preserve">Python runs here</text>
+<rect x="632.25" y="32" width="75.125" height="28" rx="6" fill="#fde8e8" stroke="#f3b8b8"/>
+<text x="669.812" y="50.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#8f1d1d" text-anchor="middle" xml:space="preserve">refused</text>
+<text x="32" y="99.6" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="20" font-weight="700" fill="#1d1d1b" text-anchor="start" xml:space="preserve">Today</text>
+<rect x="32" y="122" width="532" height="235" rx="10" fill="#ffffff" stroke="#dcdad3"/>
+<text x="48" y="148.42" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="11.5" font-weight="600" fill="#5b5a55" text-anchor="start" xml:space="preserve">1 · IN THE PROJECT</text>
+<text x="48" y="181.5" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">1</text>
+<rect x="65.41" y="163" width="193.25" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="162.035" y="181.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Load Image Channel · 0</text>
+<text x="48" y="219.5" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">2</text>
+<rect x="65.41" y="201" width="67.25" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="99.035" y="219.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Script</text>
+<text x="140.66" y="219.5" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">blur loop, threshold</text>
+<text x="48" y="257.5" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">3</text>
+<rect x="65.41" y="239" width="146" height="28" rx="6" fill="#ddf3ef" stroke="#a7dcd2"/>
+<text x="138.41" y="257.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#0b4f47" text-anchor="middle" xml:space="preserve">Classify Objects</text>
+<text x="48" y="295.5" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">4</text>
+<rect x="65.41" y="277" width="201.125" height="28" rx="6" fill="#ddf3ef" stroke="#a7dcd2"/>
+<text x="165.972" y="295.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#0b4f47" text-anchor="middle" xml:space="preserve">Measure Image Intensity</text>
+<text x="48" y="333.5" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">5</text>
+<rect x="65.41" y="315" width="130.25" height="28" rx="6" fill="#efe8fd" stroke="#d4c4f7"/>
+<text x="130.535" y="333.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#4c1d95" text-anchor="middle" xml:space="preserve">a dataset step</text>
+<text x="32" y="385.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">↓ one command per step, the script as one</text>
+<rect x="32" y="405" width="532" height="159" rx="10" fill="#ffffff" stroke="#dcdad3"/>
+<text x="48" y="431.42" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="11.5" font-weight="600" fill="#5b5a55" text-anchor="start" xml:space="preserve">2 · JOB BUILD · ONCE PER JOB</text>
+<text x="48" y="465" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">tile list</text>
+<rect x="166" y="446" width="51.5" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="191.75" y="464.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Load</text>
+<rect x="225.5" y="446" width="67.25" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="259.125" y="464.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Script</text>
+<text x="48" y="503" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">whole-image list</text>
+<rect x="166" y="484" width="83" height="28" rx="6" fill="#ddf3ef" stroke="#a7dcd2"/>
+<text x="207.5" y="502.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#0b4f47" text-anchor="middle" xml:space="preserve">Classify</text>
+<rect x="257" y="484" width="153.875" height="28" rx="6" fill="#ddf3ef" stroke="#a7dcd2"/>
+<text x="333.938" y="502.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#0b4f47" text-anchor="middle" xml:space="preserve">Measure Intensity</text>
+<text x="48" y="541" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">dataset list</text>
+<rect x="166" y="522" width="114.5" height="28" rx="6" fill="#efe8fd" stroke="#d4c4f7"/>
+<text x="223.25" y="540.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#4c1d95" text-anchor="middle" xml:space="preserve">dataset step</text>
+<text x="32" y="592.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">↓ run</text>
+<rect x="32" y="612" width="532" height="287" rx="10" fill="#ffffff" stroke="#dcdad3"/>
+<text x="48" y="638.42" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="11.5" font-weight="600" fill="#5b5a55" text-anchor="start" xml:space="preserve">3 · RUN · PER IMAGE</text>
+<text x="48" y="667.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">for each tile</text>
+<rect x="48" y="683" width="51.5" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="73.75" y="701.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Load</text>
+<text x="107.5" y="701.5" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">→</text>
+<rect x="131.5" y="683" width="67.25" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="165.125" y="701.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Script</text>
+<text x="206.75" y="701.5" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">→</text>
+<rect x="230.75" y="683" width="177.5" height="28" rx="6" fill="#fdf0d9" stroke="#e9be78"/>
+<text x="319.5" y="701.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#7a3e00" text-anchor="middle" xml:space="preserve">Python, in this tile</text>
+<rect x="60" y="721" width="2" height="28" fill="#e9be78"/>
+<rect x="78" y="721" width="67.25" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="111.625" y="739.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Blur 5</text>
+<rect x="153.25" y="721" width="75.125" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="190.812" y="739.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Blur 15</text>
+<rect x="236.375" y="721" width="90.875" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="281.812" y="739.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Threshold</text>
+<text x="48" y="773.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">whole-image phase</text>
+<rect x="48" y="789" width="83" height="28" rx="6" fill="#ddf3ef" stroke="#a7dcd2"/>
+<text x="89.5" y="807.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#0b4f47" text-anchor="middle" xml:space="preserve">Classify</text>
+<text x="139" y="807.5" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">→</text>
+<rect x="163" y="789" width="153.875" height="28" rx="6" fill="#ddf3ef" stroke="#a7dcd2"/>
+<text x="239.938" y="807.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#0b4f47" text-anchor="middle" xml:space="preserve">Measure Intensity</text>
+<text x="48" y="841.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">after all images</text>
+<rect x="48" y="857" width="114.5" height="28" rx="6" fill="#efe8fd" stroke="#d4c4f7"/>
+<text x="105.25" y="875.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#4c1d95" text-anchor="middle" xml:space="preserve">dataset step</text>
+<text x="596" y="99.6" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="20" font-weight="700" fill="#1d1d1b" text-anchor="start" xml:space="preserve">Planned · recording</text>
+<rect x="596" y="122" width="532" height="235" rx="10" fill="#ffffff" stroke="#dcdad3"/>
+<text x="612" y="148.42" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="11.5" font-weight="600" fill="#5b5a55" text-anchor="start" xml:space="preserve">1 · IN THE PROJECT</text>
+<text x="612" y="181.5" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">1</text>
+<rect x="629.41" y="163" width="193.25" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="726.035" y="181.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Load Image Channel · 0</text>
+<text x="612" y="219.5" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">2</text>
+<rect x="629.41" y="201" width="67.25" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="663.035" y="219.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Script</text>
+<text x="704.66" y="219.5" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">blur loop, threshold, measure shape</text>
+<text x="612" y="257.5" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">3</text>
+<rect x="629.41" y="239" width="146" height="28" rx="6" fill="#ddf3ef" stroke="#a7dcd2"/>
+<text x="702.41" y="257.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#0b4f47" text-anchor="middle" xml:space="preserve">Classify Objects</text>
+<text x="612" y="295.5" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">4</text>
+<rect x="629.41" y="277" width="201.125" height="28" rx="6" fill="#ddf3ef" stroke="#a7dcd2"/>
+<text x="729.972" y="295.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#0b4f47" text-anchor="middle" xml:space="preserve">Measure Image Intensity</text>
+<text x="612" y="333.5" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">5</text>
+<rect x="629.41" y="315" width="130.25" height="28" rx="6" fill="#efe8fd" stroke="#d4c4f7"/>
+<text x="694.535" y="333.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#4c1d95" text-anchor="middle" xml:space="preserve">a dataset step</text>
+<text x="596" y="385.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">↓ the Script step through the recorder</text>
+<rect x="596" y="405" width="532" height="407" rx="10" fill="#ffffff" stroke="#e9be78"/>
+<text x="612" y="431.42" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="11.5" font-weight="600" fill="#5b5a55" text-anchor="start" xml:space="preserve">2 · JOB BUILD · ONCE PER JOB</text>
+<text x="612" y="464.5" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">1</text>
+<rect x="629.41" y="446" width="51.5" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="655.16" y="464.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Load</text>
+<rect x="612" y="484" width="500" height="94" rx="10" fill="#fffaf0" stroke="#e9be78"/>
+<text x="628" y="516.5" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">2</text>
+<rect x="645.41" y="498" width="83" height="28" rx="6" fill="#fdf0d9" stroke="#e9be78"/>
+<text x="686.91" y="516.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#7a3e00" text-anchor="middle" xml:space="preserve">recorder</text>
+<rect x="628" y="536" width="67.25" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="661.625" y="554.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Blur 5</text>
+<rect x="703.25" y="536" width="75.125" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="740.812" y="554.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Blur 15</text>
+<rect x="786.375" y="536" width="90.875" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="831.812" y="554.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Threshold</text>
+<rect x="885.25" y="536" width="122.375" height="28" rx="6" fill="#ddf3ef" stroke="#a7dcd2"/>
+<text x="946.438" y="554.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#0b4f47" text-anchor="middle" xml:space="preserve">Measure Shape</text>
+<text x="612" y="606.5" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">3</text>
+<rect x="629.41" y="588" width="83" height="28" rx="6" fill="#ddf3ef" stroke="#a7dcd2"/>
+<text x="670.91" y="606.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#0b4f47" text-anchor="middle" xml:space="preserve">Classify</text>
+<text x="720.41" y="606.5" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">4</text>
+<rect x="737.82" y="588" width="153.875" height="28" rx="6" fill="#ddf3ef" stroke="#a7dcd2"/>
+<text x="814.757" y="606.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#0b4f47" text-anchor="middle" xml:space="preserve">Measure Intensity</text>
+<text x="612" y="644.5" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">5</text>
+<rect x="629.41" y="626" width="114.5" height="28" rx="6" fill="#efe8fd" stroke="#d4c4f7"/>
+<text x="686.66" y="644.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#4c1d95" text-anchor="middle" xml:space="preserve">dataset step</text>
+<text x="612" y="678.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">then sorted like steps</text>
+<text x="612" y="713" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">tile list</text>
+<rect x="730" y="694" width="51.5" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="755.75" y="712.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Load</text>
+<rect x="789.5" y="694" width="67.25" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="823.125" y="712.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Blur 5</text>
+<rect x="864.75" y="694" width="75.125" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="902.312" y="712.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Blur 15</text>
+<rect x="947.875" y="694" width="90.875" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="993.312" y="712.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Threshold</text>
+<text x="612" y="751" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">whole-image list</text>
+<rect x="730" y="732" width="122.375" height="28" rx="6" fill="#ddf3ef" stroke="#a7dcd2"/>
+<text x="791.188" y="750.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#0b4f47" text-anchor="middle" xml:space="preserve">Measure Shape</text>
+<rect x="860.375" y="732" width="83" height="28" rx="6" fill="#ddf3ef" stroke="#a7dcd2"/>
+<text x="901.875" y="750.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#0b4f47" text-anchor="middle" xml:space="preserve">Classify</text>
+<rect x="951.375" y="732" width="153.875" height="28" rx="6" fill="#ddf3ef" stroke="#a7dcd2"/>
+<text x="1028.31" y="750.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#0b4f47" text-anchor="middle" xml:space="preserve">Measure Intensity</text>
+<text x="612" y="789" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">dataset list</text>
+<rect x="730" y="770" width="114.5" height="28" rx="6" fill="#efe8fd" stroke="#d4c4f7"/>
+<text x="787.25" y="788.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#4c1d95" text-anchor="middle" xml:space="preserve">dataset step</text>
+<text x="596" y="840.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">↓ run</text>
+<rect x="596" y="860" width="532" height="249" rx="10" fill="#ffffff" stroke="#dcdad3"/>
+<text x="612" y="886.42" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="11.5" font-weight="600" fill="#5b5a55" text-anchor="start" xml:space="preserve">3 · RUN · PER IMAGE · NO PYTHON</text>
+<text x="612" y="915.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">for each tile</text>
+<rect x="612" y="931" width="51.5" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="637.75" y="949.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Load</text>
+<text x="671.5" y="949.5" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">→</text>
+<rect x="695.5" y="931" width="67.25" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="729.125" y="949.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Blur 5</text>
+<text x="770.75" y="949.5" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">→</text>
+<rect x="794.75" y="931" width="75.125" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="832.312" y="949.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Blur 15</text>
+<text x="877.875" y="949.5" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">→</text>
+<rect x="901.875" y="931" width="90.875" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="947.312" y="949.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Threshold</text>
+<text x="612" y="983.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">whole-image phase</text>
+<rect x="612" y="999" width="122.375" height="28" rx="6" fill="#ddf3ef" stroke="#a7dcd2"/>
+<text x="673.188" y="1017.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#0b4f47" text-anchor="middle" xml:space="preserve">Measure Shape</text>
+<text x="742.375" y="1017.5" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">→</text>
+<rect x="766.375" y="999" width="83" height="28" rx="6" fill="#ddf3ef" stroke="#a7dcd2"/>
+<text x="807.875" y="1017.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#0b4f47" text-anchor="middle" xml:space="preserve">Classify</text>
+<text x="857.375" y="1017.5" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">→</text>
+<rect x="881.375" y="999" width="153.875" height="28" rx="6" fill="#ddf3ef" stroke="#a7dcd2"/>
+<text x="958.312" y="1017.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#0b4f47" text-anchor="middle" xml:space="preserve">Measure Intensity</text>
+<text x="612" y="1051.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">after all images</text>
+<rect x="612" y="1067" width="114.5" height="28" rx="6" fill="#efe8fd" stroke="#d4c4f7"/>
+<text x="669.25" y="1085.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#4c1d95" text-anchor="middle" xml:space="preserve">dataset step</text>
+</svg>

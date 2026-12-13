@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 178" width="1240" height="178" role="img" aria-labelledby="t d"><title id="t">The same recorder behind two interpreters</title><desc id="d">In the app our interpreter calls the recorder, in real Python CPython does. Both give the same command list to the engine.</desc>
+<rect width="1240" height="178" rx="12" fill="#f6f5f1"/>
+<rect x="32" y="32" width="578" height="114" rx="10" fill="#ffffff" stroke="#dcdad3"/>
+<text x="48" y="58.42" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="11.5" font-weight="600" fill="#5b5a55" text-anchor="start" xml:space="preserve">IN THE APP</text>
+<rect x="48" y="73" width="138.125" height="28" rx="6" fill="#fdf0d9" stroke="#e9be78"/>
+<text x="117.062" y="91.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#7a3e00" text-anchor="middle" xml:space="preserve">our interpreter</text>
+<text x="194.125" y="91.5" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">→</text>
+<rect x="218.125" y="73" width="114.5" height="28" rx="6" fill="#ffffff" stroke="#cfccc3"/>
+<text x="275.375" y="91.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#33322f" text-anchor="middle" xml:space="preserve">eva recorder</text>
+<text x="340.625" y="91.5" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">→</text>
+<rect x="364.625" y="73" width="114.5" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="421.875" y="91.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">command list</text>
+<text x="487.125" y="91.5" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">→</text>
+<rect x="511.125" y="73" width="67.25" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="544.75" y="91.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">engine</text>
+<text x="48" y="126.12" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="14" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">The app starts the engine when the script has ended.</text>
+<rect x="630" y="32" width="578" height="114" rx="10" fill="#ffffff" stroke="#dcdad3"/>
+<text x="646" y="58.42" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="11.5" font-weight="600" fill="#5b5a55" text-anchor="start" xml:space="preserve">IN REAL PYTHON · LATER</text>
+<rect x="646" y="73" width="75.125" height="28" rx="6" fill="#fdf0d9" stroke="#e9be78"/>
+<text x="683.562" y="91.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#7a3e00" text-anchor="middle" xml:space="preserve">CPython</text>
+<text x="729.125" y="91.5" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">→</text>
+<rect x="753.125" y="73" width="114.5" height="28" rx="6" fill="#ffffff" stroke="#cfccc3"/>
+<text x="810.375" y="91.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#33322f" text-anchor="middle" xml:space="preserve">eva recorder</text>
+<text x="875.625" y="91.5" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">→</text>
+<rect x="899.625" y="73" width="114.5" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="956.875" y="91.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">command list</text>
+<text x="1022.12" y="91.5" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">→</text>
+<rect x="1046.12" y="73" width="67.25" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="1079.75" y="91.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">engine</text>
+<text x="646" y="126.12" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="14" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">The last line starts the engine: eva.run_script_main().</text>
+</svg>

@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 822" width="1160" height="822" role="img" aria-labelledby="t d"><title id="t">What the interpreter does</title><desc id="d">Text is cut into words, parsed into a tree and checked; the interpreter then walks the tree. Calls of eva functions leave the interpreter for Rust code.</desc>
+<rect width="1160" height="822" rx="12" fill="#f6f5f1"/>
+<text x="32" y="53.6" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="20" font-weight="700" fill="#1d1d1b" text-anchor="start" xml:space="preserve">1 · Prepare once: from text to a tree</text>
+<rect x="32" y="80" width="259" height="172" rx="10" fill="#ffffff" stroke="#dcdad3"/>
+<text x="48" y="106.42" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="11.5" font-weight="600" fill="#5b5a55" text-anchor="start" xml:space="preserve">TEXT</text>
+<rect x="48" y="121" width="227" height="41" rx="8" fill="#1f2328" stroke="#1f2328"/>
+<text x="62" y="146" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="400" fill="#e8e6e3" text-anchor="start" xml:space="preserve">a = a - 1</text>
+<text x="48" y="187.12" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="14" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">What the user wrote.</text>
+<rect x="311" y="80" width="259" height="172" rx="10" fill="#ffffff" stroke="#dcdad3"/>
+<text x="327" y="106.42" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="11.5" font-weight="600" fill="#5b5a55" text-anchor="start" xml:space="preserve">LEXER · CUTS INTO WORDS</text>
+<rect x="327" y="121" width="27.875" height="28" rx="6" fill="#fdf0d9" stroke="#e9be78"/>
+<text x="340.938" y="139.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#7a3e00" text-anchor="middle" xml:space="preserve">a</text>
+<rect x="362.875" y="121" width="27.875" height="28" rx="6" fill="#fdf0d9" stroke="#e9be78"/>
+<text x="376.812" y="139.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#7a3e00" text-anchor="middle" xml:space="preserve">=</text>
+<rect x="398.75" y="121" width="27.875" height="28" rx="6" fill="#fdf0d9" stroke="#e9be78"/>
+<text x="412.688" y="139.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#7a3e00" text-anchor="middle" xml:space="preserve">a</text>
+<rect x="434.625" y="121" width="27.875" height="28" rx="6" fill="#fdf0d9" stroke="#e9be78"/>
+<text x="448.562" y="139.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#7a3e00" text-anchor="middle" xml:space="preserve">-</text>
+<rect x="470.5" y="121" width="27.875" height="28" rx="6" fill="#fdf0d9" stroke="#e9be78"/>
+<text x="484.438" y="139.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#7a3e00" text-anchor="middle" xml:space="preserve">1</text>
+<text x="327" y="174.12" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="14" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">Knows words, not yet their</text>
+<text x="327" y="195.12" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="14" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">meaning.</text>
+<rect x="590" y="80" width="259" height="172" rx="10" fill="#ffffff" stroke="#dcdad3"/>
+<text x="606" y="106.42" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="11.5" font-weight="600" fill="#5b5a55" text-anchor="start" xml:space="preserve">PARSER · BUILDS A TREE</text>
+<rect x="606" y="121" width="227" height="117" rx="8" fill="#1f2328" stroke="#1f2328"/>
+<text x="620" y="146" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="400" fill="#e8e6e3" text-anchor="start" xml:space="preserve">Assign</text>
+<text x="620" y="165" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="400" fill="#e8e6e3" text-anchor="start" xml:space="preserve">├─ target a</text>
+<text x="620" y="184" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="400" fill="#e8e6e3" text-anchor="start" xml:space="preserve">└─ Subtract</text>
+<text x="620" y="203" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="400" fill="#e8e6e3" text-anchor="start" xml:space="preserve">   ├─ a</text>
+<text x="620" y="222" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="400" fill="#e8e6e3" text-anchor="start" xml:space="preserve">   └─ 1</text>
+<rect x="869" y="80" width="259" height="172" rx="10" fill="#ffffff" stroke="#dcdad3"/>
+<text x="885" y="106.42" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="11.5" font-weight="600" fill="#5b5a55" text-anchor="start" xml:space="preserve">CHECK · RESOLVES NAMES</text>
+<rect x="885" y="121" width="169.625" height="28" rx="6" fill="#fde8e8" stroke="#f3b8b8"/>
+<text x="969.812" y="139.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#8f1d1d" text-anchor="middle" xml:space="preserve">my_fnc(a) ✗ unknown</text>
+<text x="885" y="174.12" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="14" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">Typos and unsupported Python</text>
+<text x="885" y="195.12" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="14" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">are reported before anything</text>
+<text x="885" y="216.12" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="14" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">runs.</text>
+<text x="32" y="291.6" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="20" font-weight="700" fill="#1d1d1b" text-anchor="start" xml:space="preserve">2 · Run: walk through the tree</text>
+<rect x="32" y="318" width="1096" height="250" rx="10" fill="#ffffff" stroke="#dcdad3"/>
+<text x="44" y="340" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="600" fill="#1d1d1b" text-anchor="start" xml:space="preserve">Statement</text>
+<text x="372.8" y="340" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="600" fill="#1d1d1b" text-anchor="start" xml:space="preserve">What the Rust code behind it does</text>
+<rect x="32" y="352" width="1096" height="1" fill="#e8e6df"/>
+<text x="44" y="374" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1d1d1b" text-anchor="start" xml:space="preserve">a = a - 1</text>
+<text x="372.8" y="374.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">Reads a (10) from its slot, subtracts 1, stores 9.</text>
+<rect x="32" y="388" width="1096" height="1" fill="#e8e6df"/>
+<text x="44" y="410" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1d1d1b" text-anchor="start" xml:space="preserve">for f in range(4):</text>
+<text x="372.8" y="410.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">Stores the next value in f, runs the body, repeats until no value is left.</text>
+<rect x="32" y="424" width="1096" height="1" fill="#e8e6df"/>
+<text x="44" y="446" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1d1d1b" text-anchor="start" xml:space="preserve">if a &lt; 5:</text>
+<text x="372.8" y="446.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">Calculates a &lt; 5, then runs one branch or the other.</text>
+<rect x="32" y="460" width="1096" height="1" fill="#e8e6df"/>
+<text x="44" y="482" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1d1d1b" text-anchor="start" xml:space="preserve">def my_func(k_size):</text>
+<text x="372.8" y="482.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">Stores the function. Runs nothing yet.</text>
+<rect x="32" y="496" width="1096" height="1" fill="#e8e6df"/>
+<text x="44" y="518" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1d1d1b" text-anchor="start" xml:space="preserve">my_func(a)</text>
+<text x="372.8" y="518.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">Makes a new frame of variables with k_size = 9, runs the function, throws the frame away.</text>
+<rect x="32" y="532" width="1096" height="1" fill="#e8e6df"/>
+<text x="44" y="554" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1d1d1b" text-anchor="start" xml:space="preserve">eva.blur(kernel_size=3)</text>
+<text x="372.8" y="554.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">Calls the Rust function registered under this name and goes on with what it returns.</text>
+<text x="32" y="607.6" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="20" font-weight="700" fill="#1d1d1b" text-anchor="start" xml:space="preserve">3 · The one door out: eva calls</text>
+<rect x="32" y="634" width="352" height="156" rx="10" fill="#ffffff" stroke="#dcdad3"/>
+<text x="48" y="660.42" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="11.5" font-weight="600" fill="#5b5a55" text-anchor="start" xml:space="preserve">INTERPRETER</text>
+<rect x="48" y="675" width="201.125" height="28" rx="6" fill="#fdf0d9" stroke="#e9be78"/>
+<text x="148.562" y="693.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#7a3e00" text-anchor="middle" xml:space="preserve">eva.blur(kernel_size=3)</text>
+<text x="48" y="728.12" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="14" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">Does not know what a blur is. Passes 3</text>
+<text x="48" y="749.12" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="14" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">to a Rust function and waits for the</text>
+<text x="48" y="770.12" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="14" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">answer.</text>
+<rect x="404" y="634" width="352" height="156" rx="10" fill="#ffffff" stroke="#dcdad3"/>
+<text x="420" y="660.42" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="11.5" font-weight="600" fill="#5b5a55" text-anchor="start" xml:space="preserve">BEHIND THE DOOR · TODAY</text>
+<rect x="420" y="675" width="209" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="524.5" y="693.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">runs Blur 3 on this tile</text>
+<text x="420" y="728.12" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="14" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">Returns the blurred image.</text>
+<rect x="776" y="634" width="352" height="156" rx="10" fill="#ffffff" stroke="#e9be78"/>
+<text x="792" y="660.42" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="11.5" font-weight="600" fill="#5b5a55" text-anchor="start" xml:space="preserve">BEHIND THE DOOR · PLANNED</text>
+<rect x="792" y="675" width="83" height="28" rx="6" fill="#fdf0d9" stroke="#e9be78"/>
+<text x="833.5" y="693.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#7a3e00" text-anchor="middle" xml:space="preserve">recorder</text>
+<text x="883" y="693.5" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">→</text>
+<rect x="907" y="675" width="161.75" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="987.875" y="693.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Blur 3 in the list</text>
+<text x="792" y="728.12" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="14" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">Returns a reference to the result image.</text>
+</svg>

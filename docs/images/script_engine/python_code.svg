@@ -1,0 +1,160 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 941" width="1160" height="941" role="img" aria-labelledby="t d"><title id="t">How the Python code itself runs</title><desc id="d">A loop of nine rounds traced line by line. It results in 13 commands: 9 Blur and 4 Rolling Ball.</desc>
+<rect width="1160" height="941" rx="12" fill="#f6f5f1"/>
+<rect x="32" y="32" width="352" height="191" rx="10" fill="#ffffff" stroke="#dcdad3"/>
+<text x="48" y="58.42" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="11.5" font-weight="600" fill="#5b5a55" text-anchor="start" xml:space="preserve">THE SCRIPT</text>
+<rect x="48" y="73" width="320" height="136" rx="8" fill="#1f2328" stroke="#1f2328"/>
+<text x="62" y="98" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="400" fill="#e8e6e3" text-anchor="start" xml:space="preserve">1  a = 10</text>
+<text x="62" y="117" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="400" fill="#e8e6e3" text-anchor="start" xml:space="preserve">2  for f in range(1, 10):</text>
+<text x="62" y="136" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="400" fill="#e8e6e3" text-anchor="start" xml:space="preserve">3      a = a - 1</text>
+<text x="62" y="155" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="400" fill="#e8e6e3" text-anchor="start" xml:space="preserve">4      eva.blur(kernel_size=3)</text>
+<text x="62" y="174" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="400" fill="#e8e6e3" text-anchor="start" xml:space="preserve">5      if a &lt; 5:</text>
+<text x="62" y="193" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="400" fill="#e8e6e3" text-anchor="start" xml:space="preserve">6          eva.rolling_ball(radius=20)</text>
+<rect x="404" y="32" width="352" height="191" rx="10" fill="#ffffff" stroke="#dcdad3"/>
+<text x="420" y="58.42" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="11.5" font-weight="600" fill="#5b5a55" text-anchor="start" xml:space="preserve">LINES 1, 2, 3, 5 · PLAIN PYTHON</text>
+<rect x="420" y="73" width="106.625" height="28" rx="6" fill="#fdf0d9" stroke="#e9be78"/>
+<text x="473.312" y="91.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#7a3e00" text-anchor="middle" xml:space="preserve">interpreter</text>
+<text x="420" y="126.12" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="14" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">a and f are ordinary numbers. No image</text>
+<text x="420" y="147.12" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="14" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">and no command is involved.</text>
+<text x="420" y="178.12" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="14" font-weight="600" fill="#33322f" text-anchor="start" xml:space="preserve">The same today and planned.</text>
+<rect x="776" y="32" width="352" height="191" rx="10" fill="#ffffff" stroke="#dcdad3"/>
+<text x="792" y="58.42" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="11.5" font-weight="600" fill="#5b5a55" text-anchor="start" xml:space="preserve">LINES 4, 6 · LEAVE PYTHON</text>
+<text x="792" y="88.12" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="14" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">Today: the command runs at once on the</text>
+<text x="792" y="109.12" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="14" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">current tile; the script waits for it.</text>
+<text x="792" y="140.12" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="14" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">Planned: the command is appended to a</text>
+<text x="792" y="161.12" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="14" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">list; the script goes on at once.</text>
+<rect x="32" y="241" width="1096" height="358" rx="10" fill="#ffffff" stroke="#dcdad3"/>
+<text x="44" y="263" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="600" fill="#1d1d1b" text-anchor="start" xml:space="preserve">f</text>
+<text x="107.845" y="263" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="600" fill="#1d1d1b" text-anchor="start" xml:space="preserve">a (line 3)</text>
+<text x="278.097" y="263" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="600" fill="#1d1d1b" text-anchor="start" xml:space="preserve">line 4</text>
+<text x="405.786" y="263" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="600" fill="#1d1d1b" text-anchor="start" xml:space="preserve">if (line 5)</text>
+<text x="565.398" y="263" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="600" fill="#1d1d1b" text-anchor="start" xml:space="preserve">line 6</text>
+<text x="756.932" y="263" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="600" fill="#1d1d1b" text-anchor="start" xml:space="preserve">Today, every tile</text>
+<text x="948.466" y="263" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="600" fill="#1d1d1b" text-anchor="start" xml:space="preserve">Planned, once</text>
+<rect x="32" y="275" width="1096" height="1" fill="#e8e6df"/>
+<text x="44" y="297.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">1</text>
+<text x="107.845" y="297.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">10 - 1 = 9</text>
+<rect x="278.097" y="278" width="51.5" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="303.847" y="296.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Blur</text>
+<text x="405.786" y="297.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">9 &lt; 5: False</text>
+<text x="565.398" y="297.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">skipped</text>
+<text x="756.932" y="297.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">runs Blur now</text>
+<text x="948.466" y="297.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">appends no. 1</text>
+<rect x="32" y="311" width="1096" height="1" fill="#e8e6df"/>
+<text x="44" y="333.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">2</text>
+<text x="107.845" y="333.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">9 - 1 = 8</text>
+<rect x="278.097" y="314" width="51.5" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="303.847" y="332.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Blur</text>
+<text x="405.786" y="333.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">8 &lt; 5: False</text>
+<text x="565.398" y="333.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">skipped</text>
+<text x="756.932" y="333.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">runs Blur now</text>
+<text x="948.466" y="333.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">appends no. 2</text>
+<rect x="32" y="347" width="1096" height="1" fill="#e8e6df"/>
+<text x="44" y="369.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">3</text>
+<text x="107.845" y="369.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">8 - 1 = 7</text>
+<rect x="278.097" y="350" width="51.5" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="303.847" y="368.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Blur</text>
+<text x="405.786" y="369.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">7 &lt; 5: False</text>
+<text x="565.398" y="369.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">skipped</text>
+<text x="756.932" y="369.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">runs Blur now</text>
+<text x="948.466" y="369.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">appends no. 3</text>
+<rect x="32" y="383" width="1096" height="1" fill="#e8e6df"/>
+<text x="44" y="405.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">4</text>
+<text x="107.845" y="405.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">7 - 1 = 6</text>
+<rect x="278.097" y="386" width="51.5" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="303.847" y="404.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Blur</text>
+<text x="405.786" y="405.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">6 &lt; 5: False</text>
+<text x="565.398" y="405.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">skipped</text>
+<text x="756.932" y="405.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">runs Blur now</text>
+<text x="948.466" y="405.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">appends no. 4</text>
+<rect x="32" y="419" width="1096" height="1" fill="#e8e6df"/>
+<text x="44" y="441.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">5</text>
+<text x="107.845" y="441.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">6 - 1 = 5</text>
+<rect x="278.097" y="422" width="51.5" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="303.847" y="440.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Blur</text>
+<text x="405.786" y="441.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">5 &lt; 5: False</text>
+<text x="565.398" y="441.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">skipped</text>
+<text x="756.932" y="441.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">runs Blur now</text>
+<text x="948.466" y="441.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">appends no. 5</text>
+<rect x="32" y="455" width="1096" height="1" fill="#e8e6df"/>
+<text x="44" y="477.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">6</text>
+<text x="107.845" y="477.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">5 - 1 = 4</text>
+<rect x="278.097" y="458" width="51.5" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="303.847" y="476.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Blur</text>
+<text x="405.786" y="477.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">4 &lt; 5: True</text>
+<rect x="565.398" y="458" width="114.5" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="622.648" y="476.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Rolling Ball</text>
+<text x="756.932" y="477.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">runs both now</text>
+<text x="948.466" y="477.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">appends no. 6, 7</text>
+<rect x="32" y="491" width="1096" height="1" fill="#e8e6df"/>
+<text x="44" y="513.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">7</text>
+<text x="107.845" y="513.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">4 - 1 = 3</text>
+<rect x="278.097" y="494" width="51.5" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="303.847" y="512.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Blur</text>
+<text x="405.786" y="513.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">3 &lt; 5: True</text>
+<rect x="565.398" y="494" width="114.5" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="622.648" y="512.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Rolling Ball</text>
+<text x="756.932" y="513.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">runs both now</text>
+<text x="948.466" y="513.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">appends no. 8, 9</text>
+<rect x="32" y="527" width="1096" height="1" fill="#e8e6df"/>
+<text x="44" y="549.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">8</text>
+<text x="107.845" y="549.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">3 - 1 = 2</text>
+<rect x="278.097" y="530" width="51.5" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="303.847" y="548.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Blur</text>
+<text x="405.786" y="549.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">2 &lt; 5: True</text>
+<rect x="565.398" y="530" width="114.5" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="622.648" y="548.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Rolling Ball</text>
+<text x="756.932" y="549.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">runs both now</text>
+<text x="948.466" y="549.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">appends no. 10, 11</text>
+<rect x="32" y="563" width="1096" height="1" fill="#e8e6df"/>
+<text x="44" y="585.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">9</text>
+<text x="107.845" y="585.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">2 - 1 = 1</text>
+<rect x="278.097" y="566" width="51.5" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="303.847" y="584.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Blur</text>
+<text x="405.786" y="585.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">1 &lt; 5: True</text>
+<rect x="565.398" y="566" width="114.5" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="622.648" y="584.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Rolling Ball</text>
+<text x="756.932" y="585.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">runs both now</text>
+<text x="948.466" y="585.04" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">appends no. 12, 13</text>
+<text x="32" y="638.6" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="20" font-weight="700" fill="#1d1d1b" text-anchor="start" xml:space="preserve">Today</text>
+<rect x="32" y="657" width="532" height="135" rx="10" fill="#ffffff" stroke="#dcdad3"/>
+<text x="48" y="683.42" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="11.5" font-weight="600" fill="#5b5a55" text-anchor="start" xml:space="preserve">RUN · FOR EACH TILE</text>
+<rect x="48" y="698" width="185.375" height="28" rx="6" fill="#fdf0d9" stroke="#e9be78"/>
+<text x="140.688" y="716.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#7a3e00" text-anchor="middle" xml:space="preserve">the whole table above</text>
+<text x="48" y="751.12" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="14" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">13 commands, started one by one by Python. 64 tiles: the loop</text>
+<text x="48" y="772.12" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="14" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">is worked through 64 times, always with the same outcome.</text>
+<text x="596" y="638.6" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="20" font-weight="700" fill="#1d1d1b" text-anchor="start" xml:space="preserve">Planned</text>
+<rect x="596" y="657" width="532" height="83" rx="10" fill="#ffffff" stroke="#e9be78"/>
+<text x="612" y="683.42" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="11.5" font-weight="600" fill="#5b5a55" text-anchor="start" xml:space="preserve">JOB BUILD · ONCE PER JOB</text>
+<rect x="612" y="698" width="185.375" height="28" rx="6" fill="#fdf0d9" stroke="#e9be78"/>
+<text x="704.688" y="716.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#7a3e00" text-anchor="middle" xml:space="preserve">the whole table above</text>
+<text x="805.375" y="716.5" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">→</text>
+<text x="829.375" y="716.5" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="13" font-weight="400" fill="#5b5a55" text-anchor="start" xml:space="preserve">a list of 13 commands</text>
+<rect x="596" y="750" width="532" height="159" rx="10" fill="#ffffff" stroke="#dcdad3"/>
+<text x="612" y="776.42" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="11.5" font-weight="600" fill="#5b5a55" text-anchor="start" xml:space="preserve">RUN · FOR EACH TILE · NO PYTHON</text>
+<rect x="612" y="791" width="51.5" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="637.75" y="809.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Blur</text>
+<rect x="671.5" y="791" width="51.5" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="697.25" y="809.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Blur</text>
+<rect x="731" y="791" width="51.5" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="756.75" y="809.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Blur</text>
+<rect x="790.5" y="791" width="51.5" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="816.25" y="809.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Blur</text>
+<rect x="850" y="791" width="51.5" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="875.75" y="809.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Blur</text>
+<rect x="612" y="829" width="51.5" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="637.75" y="847.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Blur</text>
+<rect x="671.5" y="829" width="114.5" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="728.75" y="847.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Rolling Ball</text>
+<rect x="794" y="829" width="51.5" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="819.75" y="847.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Blur</text>
+<rect x="853.5" y="829" width="114.5" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="910.75" y="847.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Rolling Ball</text>
+<rect x="612" y="867" width="51.5" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="637.75" y="885.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Blur</text>
+<rect x="671.5" y="867" width="114.5" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="728.75" y="885.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Rolling Ball</text>
+<rect x="794" y="867" width="51.5" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="819.75" y="885.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Blur</text>
+<rect x="853.5" y="867" width="114.5" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
+<text x="910.75" y="885.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Rolling Ball</text>
+</svg>
