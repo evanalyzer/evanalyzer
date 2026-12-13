@@ -532,16 +532,98 @@ fn stop_in_the_debugger_ends_the_run_like_a_cancel() {
     assert!(matches!(result, Err(InternalErrors::Cancelled)));
 }
 
-/// A line that calls a whole-image command isn't reached in the tile pass,
-/// and one after the last command acts there.
+/// Whole-image commands pause too, once every tile is done - so after the
+/// tile commands written below them.
 #[test]
-fn a_stop_where_no_tile_command_runs_acts_at_the_next_or_last_line() {
+fn whole_image_lines_pause_after_the_tiles() {
     let source = "eva.gaussian_blur()\neva.voronoi()\neva.threshold()\nx = 1";
-    let at = |line| {
-        let (seen, _) = pauses(source, &[line], |_, _| DebugStep::Continue);
+    let at = |stops: &[u32]| {
+        let (seen, result) = pauses(source, stops, |_, _| DebugStep::Continue);
+        result.unwrap();
         lines(&seen)
     };
-    assert_eq!(at(3), [4]);
-    assert_eq!(at(5), [4]);
-    assert_eq!(at(2), [2]);
+    assert_eq!(at(&[3]), [3]);
+    assert_eq!(at(&[2, 3, 4]), [2, 4, 3]);
+    assert_eq!(at(&[5]), [4], "a line after the last command acts there");
+    let (seen, _) = pauses(source, &[2], |session, _| {
+        session.set_stops(Vec::new());
+        DebugStep::StepOver
+    });
+    assert_eq!(lines(&seen), [2, 4, 3, 0], "then the step");
+}
+
+const CLASSIFIED: &str = "eva.threshold(id=\"t\", thresholds=[{\"method\": \"otsu\", \"segmentation_class\": 1}])
+eva.connected_components()
+eva.extract_objects(class_mapping=[{\"segmentation_class\": 1, \"object_class\": 1}])
+eva.classify_objects(input_classes=[1], output_class=2, match_handling=\"add_output_class_if_match\", min_size=0)
+eva.gaussian_blur()";
+
+/// A pause after a whole-image command has the objects as they are then,
+/// over the image of the tile - as a script's line and as a step.
+#[test]
+fn a_pause_after_a_whole_image_command_has_the_objects() {
+    let as_script = script(CLASSIFIED);
+    let as_steps = steps(
+        expand_step(&as_script[0], &[], &mut ScopeCounter::default())
+            .unwrap()
+            .into_iter()
+            .map(|c| c.command)
+            .collect(),
+    );
+    for (steps, place) in [
+        (as_script, at_line(5)),
+        (as_steps, BreakPlace::step(PipelineId(1), vec![StepId(4)])),
+    ] {
+        let seen: Arc<Mutex<Vec<Paused>>> = Arc::default();
+        let record = seen.clone();
+        let stops = vec![place.clone()];
+        let session = Arc::new_cyclic(|me: &Weak<DebugSession>| {
+            let me = me.clone();
+            DebugSession::new(stops, move |p: Paused| {
+                record.lock().unwrap().push(p);
+                me.upgrade().unwrap().answer(DebugStep::Continue);
+            })
+        });
+        let stop = |kind| Breakpoint {
+            place: place.clone(),
+            kind,
+        };
+        let mut built = build(project(steps.clone()), &[stop(BreakKind::Stop)]).unwrap();
+        built.job.script_debugger = Some(session);
+        run(&mut built).unwrap();
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        let paused = &seen[0];
+        assert_eq!(paused.place, place);
+        assert!(paused.at_breakpoint && paused.images.is_empty());
+        let objects = paused.objects.as_ref().unwrap();
+        assert!(!objects.is_empty());
+        assert!(
+            objects.iter().all(|o| o.object_class.len() == 2),
+            "classified"
+        );
+        assert_eq!((paused.tile_width, paused.tile_height), (439, 167));
+        assert_eq!(paused.image.size().width, 439);
+        assert!(paused.segmentation.is_some());
+
+        // A Show has that image too, and the run goes on.
+        let mut built = build(project(steps), &[stop(BreakKind::Show)]).unwrap();
+        let reached = run(&mut built)
+            .unwrap()
+            .into_iter()
+            .filter(|e| matches!(e, ProgressEvent::BreakpointReached { .. }))
+            .count();
+        assert_eq!(reached, 1);
+    }
+}
+
+/// While the tiles run a pause has no objects; without any object the
+/// whole-image commands still pause.
+#[test]
+fn a_whole_image_command_pauses_without_objects() {
+    let (seen, result) = pauses("eva.gaussian_blur()\neva.voronoi()", &[3], |_, _| {
+        DebugStep::Stop
+    });
+    assert_eq!(lines(&seen), [3]);
+    assert!(matches!(result, Err(InternalErrors::Cancelled)));
 }

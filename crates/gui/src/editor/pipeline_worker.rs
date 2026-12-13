@@ -45,7 +45,18 @@ macro_rules! with_progress {
     };
 }
 
+/// The preview running, for the objects shown meanwhile.
+#[derive(Default)]
+struct RunningPreview {
+    /// The image and series it is of.
+    of: (Option<PathBuf>, i32),
+    /// Paused after a whole-image command: its objects are shown, not those
+    /// of tiles still to be read from the job's events.
+    whole_image: bool,
+}
+
 pub struct PipelineWorker {
+    running_preview: Arc<Mutex<RunningPreview>>,
     pub(crate) app_state: Arc<UiState>,
     pub(crate) pipeline_controller: Arc<PipelinesController>,
     pub(crate) viewport_controller: Arc<ViewportController>,
@@ -63,7 +74,33 @@ impl PipelineWorker {
         classification_controller: Arc<ClassificationController>,
         results_list_controller: Arc<ResultsListController>,
     ) -> Self {
+        let running_preview: Arc<Mutex<RunningPreview>> = Arc::default();
+        {
+            let running = running_preview.clone();
+            let state = app_state.clone();
+            let objects_list = object_list_controller.clone();
+            let classification = classification_controller.clone();
+            let viewport = viewport_controller.clone();
+            let show = move |objects| {
+                let mut running = running.lock().unwrap();
+                if shown_image(&state) != running.of {
+                    return;
+                }
+                running.whole_image = true;
+                state
+                    .get_project_runtime_write()
+                    .tmp_settings
+                    .preview_objects = objects;
+                drop(running);
+                objects_list.sync_objects_to_slint();
+                classification.sync_classification_to_slint();
+                viewport.trigger_image_redraw_objects();
+            };
+            // Only the first worker's (there is one).
+            let _ = pipeline_controller.show_paused_objects.set(Box::new(show));
+        }
         Self {
+            running_preview,
             app_state,
             pipeline_controller,
             viewport_controller,
@@ -113,11 +150,7 @@ impl PipelineWorker {
 
     /// The image shown and its series - what a preview runs for.
     fn shown_image(&self) -> (Option<std::path::PathBuf>, i32) {
-        let project = self.app_state.get_project();
-        (
-            project.get_current_image_path_cloned(),
-            project.get_selected_series_idx(),
-        )
+        shown_image(&self.app_state)
     }
 
     /// A job that could not start (e.g. a pipeline reads a channel the images
@@ -307,6 +340,10 @@ impl PipelineWorker {
                         // Clear any stale preview ROIs so the incremental tile updates
                         // start from a clean slate.
                         if is_preview {
+                            *self_handle.running_preview.lock().unwrap() = RunningPreview {
+                                of: preview_of.clone(),
+                                whole_image: false,
+                            };
                             let mut project = self_handle.app_state.get_project_runtime_write();
                             project.tmp_settings.preview_objects.clear();
                             project.tmp_settings.preview_measurements.clear();
@@ -336,7 +373,9 @@ impl PipelineWorker {
                         objects,
                     } => {
                         log::debug!("Tile {tile_index}/{total_tiles} completed");
-                        if is_preview && self_handle.shown_image() == preview_of {
+                        let running = self_handle.running_preview.lock().unwrap();
+                        let streams = is_preview && !running.whole_image;
+                        if streams && self_handle.shown_image() == preview_of {
                             // Append the new ROIs and redraw so the user sees partial results.
                             self_handle
                                 .app_state
@@ -344,6 +383,7 @@ impl PipelineWorker {
                                 .tmp_settings
                                 .preview_objects
                                 .extend(objects);
+                            drop(running);
                             self_handle.object_list_controller.sync_objects_to_slint();
                             self_handle
                                 .classification_controller
@@ -635,6 +675,14 @@ impl PipelineWorker {
     }
 }
 
+fn shown_image(app_state: &UiState) -> (Option<PathBuf>, i32) {
+    let project = app_state.get_project();
+    (
+        project.get_current_image_path_cloned(),
+        project.get_selected_series_idx(),
+    )
+}
+
 /// Where a run failed, for people: "cellpose › #1 Blur" - the pipeline, and
 /// the step as its card shows it (its id and the command's or module's
 /// name). Empty if the project no longer has the step.
@@ -914,6 +962,33 @@ mod tests {
         fn running(&self) -> PipelineRunningState<'_> {
             self.ui.global::<PipelineRunningState>()
         }
+    }
+
+    /// Paused after a whole-image command: its objects replace those of the
+    /// tiles - not once another image is shown.
+    #[test]
+    fn the_objects_of_a_pause_are_shown_for_the_previewed_image_only() {
+        let f = fixture();
+        let worker = &f.worker;
+        let shown = || {
+            let project = worker.app_state.get_project_runtime_write();
+            project.tmp_settings.preview_objects.len()
+        };
+        let show = worker
+            .pipeline_controller
+            .show_paused_objects
+            .get()
+            .unwrap();
+        worker.running_preview.lock().unwrap().of = worker.shown_image();
+        show(vec![Default::default(), Default::default()]);
+        assert_eq!(shown(), 2);
+        assert!(worker.running_preview.lock().unwrap().whole_image);
+        show(vec![Default::default()]);
+        assert_eq!(shown(), 1, "replaced, not added");
+
+        worker.running_preview.lock().unwrap().of = (Some("other.tif".into()), 0);
+        show(Vec::new());
+        assert_eq!(shown(), 1);
     }
 
     #[test]

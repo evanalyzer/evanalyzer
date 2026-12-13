@@ -102,11 +102,13 @@ export struct CodeCard {
 }
 
 // When the commands of a script's line run: `phase` 0 on the tiles, 1 on
-// the whole image, 2 once after all images. `runs-before`: a line above
+// the whole image, 2 once after all images; `utility`: only utility
+// commands (grey, as in the step list). `runs-before`: a line above
 // that runs only after this one (0: none).
 export struct CodeLine {
     line: int,
     phase: int,
+    utility: bool,
     runs-before: int,
 }
 

@@ -868,7 +868,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
                         y: flick.content-y + root.pad + (l.line - 1) * root.lh;
                         width: 5px;
                         height: root.lh;
-                        property <color> c: l.phase == 0 ? Ink.cat-preprocess : l.phase == 1 ? Ink.cat-object : Ink.cat-dataset;
+                        property <color> c: l.utility ? Ink.cat-utility : l.phase == 0 ? Ink.cat-preprocess : l.phase == 1 ? Ink.cat-object : Ink.cat-dataset;
                         Rectangle {
                             x: 2px;
                             y: 0px;

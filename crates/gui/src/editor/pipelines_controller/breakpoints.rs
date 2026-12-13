@@ -720,6 +720,12 @@ fn show_pause(
                 .map_or(-1, |i| i as i32),
         })
         .collect();
+    if let Some(objects) = paused.objects
+        && let Some(me) = me.upgrade()
+        && let Some(show) = me.show_paused_objects.get()
+    {
+        show(objects);
+    }
     let line = paused.place.line;
     let place_note = if paused.function == "<script>" || paused.function.is_empty() {
         String::new()

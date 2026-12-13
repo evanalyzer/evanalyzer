@@ -92,6 +92,10 @@ thread_local! {
     static PREVIEW_DEBOUNCE: slint::Timer = slint::Timer::default();
 }
 
+/// Takes the objects to show in the viewport and the list.
+type ShowObjects =
+    Box<dyn Fn(Vec<evanalyzer_cfg::settings::object_settings::ObjectMetricSettings>) + Send + Sync>;
+
 pub struct PipelinesController {
     pub(crate) ui: slint::Weak<AppWindow>,
     pub(crate) app_state: Arc<UiState>,
@@ -110,6 +114,9 @@ pub struct PipelinesController {
     break_store: Mutex<breakpoints::BreakStore>,
     /// Where the preview's run waits now (`None` not paused).
     paused_place: Mutex<Option<evanalyzer_cfg::core_types::BreakPlace>>,
+    /// Shows the objects of a pause after a whole-image command - the
+    /// worker's, which shows those of the tiles.
+    pub(crate) show_paused_objects: std::sync::OnceLock<ShowObjects>,
     /// This controller, for what runs later (a pause on a worker thread).
     me: std::sync::OnceLock<std::sync::Weak<PipelinesController>>,
 
@@ -207,6 +214,7 @@ impl PipelinesController {
             analysis_running: Arc::default(),
             break_store: Mutex::default(),
             paused_place: Mutex::new(None),
+            show_paused_objects: Default::default(),
             me: std::sync::OnceLock::new(),
             auto_preview_enabled: Mutex::new(false),
             focus_controller,
@@ -3946,22 +3954,23 @@ impl PipelinesController {
         });
 
         let manager = self.clone();
-        panel.on_convert_to_script_step(move |idx| {
-            manager.convert_steps("Cannot convert to a Script step", |project, pipeline_id| {
-                let pipeline = project
-                    .pipelines
-                    .iter()
-                    .find(|p| p.id == pipeline_id)
-                    .ok_or("no such pipeline")?;
-                let range = usize::try_from(idx)
-                    .ok()
-                    .and_then(|i| evanalyzer_app::project::script_steps::convert_range(pipeline, i))
-                    .ok_or("no such step")?;
-                evanalyzer_app::project::script_steps::convert_to_script_step(
-                    project,
-                    pipeline_id,
-                    range,
-                )
+        panel.on_can_convert_pipeline(move |id| {
+            manager.app_state.get_project().pipelines.iter().any(|p| {
+                i64::from(p.id.0) == i64::from(id)
+                    && evanalyzer_app::project::script_steps::can_convert_pipeline(p)
+            })
+        });
+
+        let manager = self.clone();
+        panel.on_convert_pipeline_to_script(move |id| {
+            let Ok(id) = u32::try_from(id).map(PipelineId) else {
+                return;
+            };
+            // Shown then: what became of it.
+            manager.sync_steps_of_selected_pipeline_to_slint(id, true);
+            manager.convert_steps_of(id, "Cannot convert to a script", |project, id| {
+                evanalyzer_app::project::script_steps::convert_pipeline_to_script(project, id)
+                    .map(|()| 0)
             });
         });
 
@@ -4176,21 +4185,33 @@ impl PipelinesController {
             PipelineId,
         ) -> Result<usize, String>,
     ) {
+        if let Some(pipeline_id) = self.sections_pipeline() {
+            self.convert_steps_of(PipelineId(pipeline_id), title, edit);
+        }
+    }
+
+    /// [`Self::convert_steps`] of pipeline `pipeline_id`, the one shown.
+    fn convert_steps_of(
+        self: &Arc<Self>,
+        pipeline_id: PipelineId,
+        title: &str,
+        edit: impl FnOnce(
+            &mut evanalyzer_cfg::settings::project_settings::ProjectSettings,
+            PipelineId,
+        ) -> Result<usize, String>,
+    ) {
         let Some(ui) = self.ui.upgrade() else {
-            return;
-        };
-        let Some(pipeline_id) = self.sections_pipeline() else {
             return;
         };
         self.app_state.begin_undo_step();
         let result = {
             let mut project = self.app_state.get_project_write();
-            edit(&mut project, PipelineId(pipeline_id))
+            edit(&mut project, pipeline_id)
         };
         match result {
             Ok(at) => {
                 self.pipeline_settings_changed();
-                self.sync_steps_of_selected_pipeline_to_slint(PipelineId(pipeline_id), false);
+                self.sync_steps_of_selected_pipeline_to_slint(pipeline_id, false);
                 ui.global::<PipelinesPanelState>()
                     .set_selected_step_id(at as i32);
             }
@@ -10692,8 +10713,8 @@ pub(crate) mod tests {
         assert_eq!(card.name, "Smooth twice");
     }
 
-    /// Steps ↔ script (R20): the steps from one to the pipeline's end as
-    /// one Script step and back, each one undo step; "Copy as Python" with
+    /// Steps ↔ script (R20): a pipeline as one Script step and back, each
+    /// one undo step; "Copy as Python" with
     /// its note; a Script step with logic says why it can't.
     #[test]
     fn steps_become_a_script_step_and_back() {
@@ -10707,24 +10728,26 @@ pub(crate) mod tests {
             .collect();
         assert!(!panel.invoke_is_script_step(1));
 
-        panel.invoke_convert_to_script_step(1);
+        assert!(panel.invoke_can_convert_pipeline(1));
+        panel.invoke_convert_pipeline_to_script(1);
         drain_ui_queue();
+        assert!(!panel.invoke_can_convert_pipeline(1));
         assert_eq!(active_dialog(&ui), DialogType::None);
         {
             let project = ui_state.get_project();
             let steps = &project.pipelines[0].steps;
-            assert_eq!(steps.len(), 2);
-            let Some(PipelineCommand::Script(s)) = steps[1].command() else {
-                panic!("{:?}", steps[1]);
+            assert_eq!(steps.len(), 1);
+            let Some(PipelineCommand::Script(s)) = steps[0].command() else {
+                panic!("{:?}", steps[0]);
             };
             assert_eq!(s.source.matches("eva.blur(").count(), 2, "{}", s.source);
         }
-        assert!(panel.invoke_is_script_step(1));
-        let how = panel.invoke_script_to_steps(1);
+        assert!(panel.invoke_is_script_step(0));
+        let how = panel.invoke_script_to_steps(0);
         assert_eq!((how.problem.as_str(), how.recorded), ("", false));
-        assert_eq!(panel.get_selected_step_id(), 1);
+        assert_eq!(panel.get_selected_step_id(), 0);
 
-        panel.invoke_convert_script_to_steps(1);
+        panel.invoke_convert_script_to_steps(0);
         drain_ui_queue();
         let commands_after: Vec<serde_json::Value> = ui_state.get_project().pipelines[0]
             .steps
@@ -10735,7 +10758,7 @@ pub(crate) mod tests {
 
         // One undo each.
         ui_state.undo();
-        assert_eq!(ui_state.get_project().pipelines[0].steps.len(), 2);
+        assert_eq!(ui_state.get_project().pipelines[0].steps.len(), 1);
         ui_state.undo();
         assert_eq!(ui_state.get_project().pipelines[0].steps.len(), 3);
 

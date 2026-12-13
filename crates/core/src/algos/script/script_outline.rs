@@ -17,6 +17,7 @@ use crate::algos::script::script_module::KnownModules;
 use crate::algos::script::script_recorder::{CommandPhase, Recorder, Work, command_phase};
 use crate::pipeline::step_roles::module_commands;
 use evanalyzer_cfg::settings::modules::ModuleDefinition;
+use evanalyzer_cfg::settings::pipeline_command::CommandCategory;
 use evanalyzer_cfg::settings::pipeline_command_settings::ScriptSettings;
 use std::collections::BTreeMap;
 
@@ -27,6 +28,9 @@ pub struct ScriptLine {
     pub line: u32,
     /// Of its last command (a line can use a module with several).
     pub phase: CommandPhase,
+    /// Only utility commands (Image Cache, Save Image): grey, as in the
+    /// step list.
+    pub utility: bool,
     /// A line above whose commands run only after some of this one's: every
     /// tile command runs before the whole-image ones, as steps do.
     pub runs_before: Option<u32>,
@@ -82,8 +86,11 @@ fn of_recording(recorder: &Recorder, modules: &[ModuleDefinition]) -> ScriptOutl
         let entry = lines.entry(line).or_insert(ScriptLine {
             line,
             phase: *latest,
+            utility: true,
             runs_before: None,
         });
+        entry.utility &=
+            matches!(work, Some(Work::Command(c)) if *c.category() == CommandCategory::Utility);
         entry.phase = entry.phase.max(*latest);
         entry.runs_before = entry.runs_before.or(later);
         for (at, phase) in first
@@ -121,6 +128,7 @@ mod tests {
         ScriptLine {
             line,
             phase,
+            utility: false,
             runs_before,
         }
     }
@@ -159,6 +167,33 @@ eva.voronoi()
         let found = of("for _ in range(3):\n    eva.fill_holes()\n    eva.voronoi()\n");
         assert_eq!(found.commands, 6);
         assert!(found.lines.iter().all(|l| l.runs_before.is_none()));
+    }
+
+    /// Grey in the gutter - also below a whole-image command, where the gap
+    /// still says that it runs before.
+    #[test]
+    fn utility_commands_are_marked() {
+        let found = of("\
+eva.image_cache(mode=\"store\", address=\"memory:2\")
+eva.voronoi()
+eva.image_cache(mode=\"load\", address=\"memory:2\")
+eva.fill_holes()
+");
+        assert!(found.problems.is_empty(), "{:?}", found.problems);
+        let marks: Vec<_> = found
+            .lines
+            .iter()
+            .map(|l| (l.utility, l.runs_before))
+            .collect();
+        assert_eq!(
+            marks,
+            [
+                (true, None),
+                (false, None),
+                (true, Some(3)),
+                (false, Some(3))
+            ]
+        );
     }
 
     #[test]

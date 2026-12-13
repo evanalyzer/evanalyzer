@@ -555,9 +555,9 @@ fn the_memory_of_all_values_is_capped() {
 /// The next run starts from nothing, and export scripts have no cap.
 #[test]
 fn the_memory_is_counted_per_run() {
-    let source = "x = [[0] * 100000 for i in range(100)]\nprint(len(x))";
+    let source = "x = [[0] * 100000 for i in range(20)]\nprint(len(x))";
     for _ in 0..5 {
-        assert_eq!(run(source), "100\n");
+        assert_eq!(run(source), "20\n");
     }
     let mut o = RunOptions::default();
     o.limits.max_memory = Some(1 << 20);

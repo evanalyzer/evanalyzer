@@ -47,7 +47,7 @@ The two uses differ in what they register:
 | Modules | `evanalyzer`, `math`, `statistics` | standard library, pandas, matplotlib and SciPy subsets |
 | Files | none | reads below `--input`, writes below `--output` |
 | Operation limit | 1,000,000 per run | none |
-| Memory of its lists and texts | 256 MB per run, also those dropped again | none |
+| Memory of its lists and texts | 64 MB per run, also those dropped again | none |
 | Call depth | 64 | 200 |
 
 A script can only do what a registered module offers. There is no `open`, `eval`, network,
@@ -180,12 +180,15 @@ stages can allow more without changing what existing scripts do.
   project's modules (`script_outline`). So it reports exactly what a run would refuse, also
   inside functions and loops, and the head shows how many commands the script records.
 - **The gutter** has a colour per line for when its commands run: tile, whole image, or
-  once after all images. A gap in the colour marks a line that runs before one above it.
+  once after all images. Image Cache and Save Image lines are grey, as in the step list. A gap
+  in the colour marks a line that runs before one above it.
 - **Breakpoints** act in the preview's run, not while recording. A breakpoint on a line
   belongs to the commands recorded from it, and the run pauses **after** them. Lines without
   a command have no place in the run; a breakpoint there acts at the next line that has one.
-  Only tile commands can be paused at: on a line that also runs whole-image commands the
-  run pauses after its last tile command, on one with only those at the next line.
+  Whole-image commands (Classify, Measure, …) pause too: after the last tile, so after the
+  tile commands written below them. The viewport then shows the whole image's objects as
+  they are at that point, over the tile's last image. A line with both kinds pauses once,
+  after its last whole-image command. Commands that run once after all images never pause.
 - **Variables** shows the Python values as they were when the command was recorded, and the
   images that are still in memory.
 - **Convert to steps** writes the recorded commands as steps. Plain scripts keep their

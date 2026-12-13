@@ -3288,17 +3288,6 @@ component StepRow inherits Rectangle {
             }
 
             // Steps ↔ script (R20): the pipeline's own steps only.
-            if PipelinesPanelState.open-module-name == "" && !PipelinesPanelState.is-script-step(root.idx): InkMenuItem {
-                icon: InkIcons.edit;
-                // From this step to its section's end (outside one: to the
-                // next section).
-                text: "Convert to Script step";
-                enabled: root.editable;
-                clicked => {
-                    PipelinesPanelState.convert-to-script-step(root.idx);
-                }
-            }
-
             if PipelinesPanelState.open-module-name == "" && PipelinesPanelState.is-script-step(root.idx): InkMenuItem {
                 icon: InkIcons.steps;
                 text: "Convert to steps";
@@ -4480,6 +4469,16 @@ export component PipelinesPanel inherits Rectangle {
                     python-clip.clear-selection();
                     python-clip.text = "";
                     PipelinesPanelState.python-copied(root.menu-pipeline-id);
+                }
+            }
+
+            // Back: "Convert to steps" in the Script step's menu.
+            InkMenuItem {
+                icon: InkIcons.edit;
+                text: "Convert pipeline to script";
+                enabled: !PipelinesPanelState.steps-read-only && PipelinesPanelState.can-convert-pipeline(root.menu-pipeline-id);
+                clicked => {
+                    PipelinesPanelState.convert-pipeline-to-script(root.menu-pipeline-id);
                 }
             }
 

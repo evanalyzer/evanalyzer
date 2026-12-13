@@ -1,7 +1,7 @@
 //! # script_steps
 //!
 //! Steps ↔ script on a pipeline (R20, canvas B): "Copy as Python" of a
-//! whole pipeline, "Convert to Script step" of a run of steps and
+//! whole pipeline, "Convert pipeline to script", "Convert to Script step" of a section and
 //! "Convert to steps" of a Script step - each one change of the project
 //! (one undo step). The text rules are `evanalyzer_core::script_convert`'s.
 //!
@@ -80,19 +80,61 @@ fn step_block(step: &PipelineStepSettings) -> PyBlock {
     }
 }
 
-/// The steps "Convert to Script step" takes from the step at `index`: to
-/// the end of its section, or - outside sections - to the next section or
-/// the pipeline's end.
-pub fn convert_range(pipeline: &PipelineSettings, index: usize) -> Option<RangeInclusive<usize>> {
-    if index >= pipeline.steps.len() {
-        return None;
+/// Turns all of pipeline `pipeline_id` into one Script step - the code of
+/// [`pipeline_python`], its sections as comments ("Convert to steps" makes
+/// them sections again).
+///
+/// # Errors
+/// No such pipeline, one without steps or that is a script already, or a
+/// module or script in it that can't be used.
+pub fn convert_pipeline_to_script(
+    project: &mut ProjectSettings,
+    pipeline_id: PipelineId,
+) -> Result<(), String> {
+    let pipeline = project
+        .pipelines
+        .iter()
+        .find(|p| p.id == pipeline_id)
+        .ok_or("no such pipeline")?;
+    if !can_convert_pipeline(pipeline) {
+        return Err("the pipeline has no steps, or is a script already".into());
     }
-    let own = sections::section_at(pipeline, index);
-    let mut end = index;
-    while end + 1 < pipeline.steps.len() && sections::section_at(pipeline, end + 1) == own {
-        end += 1;
+    let code = pipeline_python(project, pipeline_id).ok_or("no such pipeline")?;
+    if let Some(problem) = code.warnings.first() {
+        return Err(problem.clone());
     }
-    Some(index..=end)
+    let pipeline = project
+        .pipelines
+        .iter_mut()
+        .find(|p| p.id == pipeline_id)
+        .ok_or("no such pipeline")?;
+    pipeline.sections.clear();
+    pipeline.steps = vec![script_step(code.text)];
+    crate::project::utils::assign_step_ids(&mut pipeline.steps);
+    Ok(())
+}
+
+/// Whether "Convert pipeline to script" has something to do: steps that
+/// aren't just one Script step.
+pub fn can_convert_pipeline(pipeline: &PipelineSettings) -> bool {
+    match pipeline.steps.as_slice() {
+        [] => false,
+        [only] => !matches!(only.command(), Some(PipelineCommand::Script(_))),
+        _ => true,
+    }
+}
+
+/// A new Script step with `source`.
+fn script_step(source: String) -> PipelineStepSettings {
+    PipelineStepSettings {
+        id: StepId::UNASSIGNED,
+        enabled: true,
+        content: StepContent::Command(PipelineCommand::Script(ScriptSettings {
+            source,
+            values: Default::default(),
+        })),
+        note: String::new(),
+    }
 }
 
 /// Turns steps `range` of pipeline `pipeline_id` into one Script step in
@@ -128,15 +170,7 @@ pub fn convert_to_script_step(
     let blocks: Vec<PyBlock> = taken.iter().map(step_block).collect();
     let code = blocks_to_python(&blocks, &project.modules);
     let section = sections::section_at(pipeline, *range.start());
-    let new_step = PipelineStepSettings {
-        id: StepId::UNASSIGNED,
-        enabled: true,
-        content: StepContent::Command(PipelineCommand::Script(ScriptSettings {
-            source: code.text,
-            values: Default::default(),
-        })),
-        note: String::new(),
-    };
+    let new_step = script_step(code.text);
     let pipeline = project
         .pipelines
         .iter_mut()
@@ -409,20 +443,40 @@ mod tests {
             out.text
         );
         assert_eq!(out.warnings.len(), 1, "{:?}", out.warnings);
-        let range = convert_range(pipeline(&p), 4).unwrap();
-        let why = convert_to_script_step(&mut p, PipelineId(1), range).unwrap_err();
+        let why = convert_pipeline_to_script(&mut p, PipelineId(1)).unwrap_err();
+        assert!(why.contains("missing"), "{why}");
+        let why = convert_to_script_step(&mut p, PipelineId(1), 4..=4).unwrap_err();
         assert!(why.starts_with("step 5: "), "{why}");
         assert_eq!(pipeline(&p).steps.len(), 5, "nothing changed");
     }
 
     #[test]
-    fn the_range_ends_with_the_section_or_before_the_next() {
-        let p = project();
-        assert_eq!(convert_range(pipeline(&p), 1), Some(1..=2));
-        assert_eq!(convert_range(pipeline(&p), 2), Some(2..=2));
-        assert_eq!(convert_range(pipeline(&p), 0), Some(0..=0));
-        assert_eq!(convert_range(pipeline(&p), 3), Some(3..=3));
-        assert_eq!(convert_range(pipeline(&p), 4), None);
+    fn a_whole_pipeline_becomes_a_script_and_comes_back() {
+        let mut p = project();
+        let before = pipeline(&p).clone();
+        convert_pipeline_to_script(&mut p, PipelineId(1)).unwrap();
+        let pl = pipeline(&p);
+        assert_eq!((pl.steps.len(), pl.sections.len()), (1, 0));
+        assert_ne!(pl.steps[0].id, StepId::UNASSIGNED);
+        assert!(!can_convert_pipeline(pl), "a script already");
+        assert!(convert_pipeline_to_script(&mut p, PipelineId(1)).is_err());
+
+        assert_eq!(
+            convert_script_to_steps(&mut p, PipelineId(1), 0),
+            Ok(before.steps.len())
+        );
+        let after = pipeline(&p);
+        assert_eq!(after.sections.len(), before.sections.len());
+        assert_eq!(after.sections[0].title, before.sections[0].title);
+        for (a, b) in after.steps.iter().zip(&before.steps) {
+            assert_eq!((a.enabled, &a.note), (b.enabled, &b.note));
+            assert_eq!(
+                serde_json::to_value(a.command().unwrap()).unwrap(),
+                serde_json::to_value(b.command().unwrap()).unwrap()
+            );
+        }
+        p.pipelines[0].steps.clear();
+        assert!(!can_convert_pipeline(pipeline(&p)));
     }
 
     #[test]

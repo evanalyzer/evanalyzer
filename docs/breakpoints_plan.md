@@ -97,6 +97,11 @@ and runs on. The old early-return Stop goes.
 - **Script lines:** the interpreter's `pause` hook asks the same session. Show lines are kept as
   today; Stop lines and stepping as today.
 - **Whole-image preview:** breakpoints are ignored.
+- **Whole-image commands** (added 2026-12-13; Classify, Voronoi, Measure, … - steps and script
+  lines): a Stop pauses after the command, when every tile is done. The pause has the objects
+  (`Paused::objects`) and the breakpoint tile's last image (`DebugView`). A step or line with both
+  kinds of commands ends after its last whole-image one; its Show stays at its last tile command,
+  as that has the image. A Show on a whole-image command alone has the tile's last image.
 - **Tiles:** only the first breakpoint tile (the visible one nearest the centre) pauses, as for
   scripts today. The other tiles run through and keep their Show images (as `breakpoint_tiles`
   says). Results and objects of a paused preview are not shown until it ends.

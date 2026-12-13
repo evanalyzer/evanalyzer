@@ -175,6 +175,7 @@ pub(super) fn to_slint(found: &Checked) -> CodeCheck {
                 CommandPhase::WholeImage => 1,
                 CommandPhase::Dataset => 2,
             },
+            utility: l.utility,
             runs_before: l.runs_before.unwrap_or(0) as i32,
         })
         .collect();
@@ -231,6 +232,7 @@ mod tests {
         let line = |line, phase, runs_before| ScriptLine {
             line,
             phase,
+            utility: false,
             runs_before,
         };
         let shown = to_slint(&Checked {

@@ -144,6 +144,9 @@ pub struct GlobalPipelineCache {
     /// The preview's script debugger (R49, Stop) - on the one tile that
     /// pauses; `None` everywhere else.
     pub script_debugger: Option<Arc<crate::algos::script::script_debug::DebugSession>>,
+    /// While a preview's whole-image commands run with a debugger: what a
+    /// pause shows of the pipeline running.
+    pub debug_view: Option<Arc<crate::pipeline::pipeline::DebugView>>,
 }
 
 mod tests {

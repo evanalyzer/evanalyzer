@@ -481,11 +481,12 @@ export global PipelinesPanelState {
         callback section-create-module(int);
         // Opens "Group into section" starting at this step (its index).
         callback group-into-section(int);
-        // Steps ↔ script (R20, canvas B): the steps from this one to its
-        // section's end (outside one: to the next section) as one Script
-        // step; a section's steps (its index) as one; a Script step's code
-        // as steps. Refused with a warning that says why.
-        callback convert-to-script-step(int);
+        // Steps ↔ script (R20): a whole pipeline (its id) as one Script
+        // step, and whether there is something to convert; a section's steps
+        // (its index) as one; a Script step's code as steps. Refused with a
+        // warning that says why.
+        callback convert-pipeline-to-script(int);
+        pure callback can-convert-pipeline(int) -> bool;
         callback section-convert-to-script-step(int);
         callback convert-script-to-steps(int);
         // Whether the step (its index) is a Script step.

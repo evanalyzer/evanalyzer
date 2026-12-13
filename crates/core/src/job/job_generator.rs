@@ -799,6 +799,10 @@ fn generate_job_from_project_settings_intenal(
                                 );
                                 place.kept = Some(id);
                             }
+                            if let Some(debug) = debug.take() {
+                                place.debug = Some(pipeline_post_process.debug.len() as u32);
+                                pipeline_post_process.debug.push(debug);
+                            }
                             pipeline_post_process.add_step(step_id, place, algo);
                             let index = pipeline_post_process.commands.len() - 1;
                             last_whole_image.extend(uses.iter().map(|id| (*id, index)));
@@ -934,8 +938,10 @@ fn end_uses(
 
 /// What each of `expanded` (the commands of pipeline step `step_id`) does
 /// about `breakpoints`: the places that end after it, deepest first, with
-/// whether the Show is there. Breakpoints act in the tile pass, so a place
-/// ends after its last tile command. `None` for a command that ends none.
+/// whether the Show is there. A place ends after its last command in the
+/// order they run: the tile commands, then the whole-image ones. The Show
+/// needs an image, so it is after the place's last tile command if it has
+/// one. `None` for a command that ends none; dataset commands never do.
 fn commands_debug(
     pipeline_id: PipelineId,
     step_id: StepId,
@@ -946,9 +952,13 @@ fn commands_debug(
         .iter()
         .find(|b| b.kind == BreakKind::Show && b.place.pipeline_id == pipeline_id)
         .map(|b| &b.place);
-    let in_tiles: Vec<bool> = expanded
+    let phases: Vec<Option<CommandPhase>> = expanded
         .iter()
-        .map(|c| command_phase(&c.command).is_ok_and(|p| p == CommandPhase::Tile))
+        .map(|c| {
+            command_phase(&c.command)
+                .ok()
+                .filter(|p| *p != CommandPhase::Dataset)
+        })
         .collect();
     let paths: Vec<Vec<StepId>> = expanded
         .iter()
@@ -958,28 +968,74 @@ fn commands_debug(
             path
         })
         .collect();
-    let mut ends: Vec<Vec<PlaceEnd>> = line_ends(expanded, &in_tiles, &paths);
-    for (i, path) in paths.iter().enumerate().filter(|(i, _)| in_tiles[*i]) {
-        // A step ends here when no later tile command is inside it.
-        for len in (1..=path.len()).rev() {
-            let prefix = &path[..len];
-            let later = paths[i + 1..].iter().zip(&in_tiles[i + 1..]);
-            if !later
-                .into_iter()
-                .any(|(p, tile)| *tile && p.starts_with(prefix))
-            {
-                ends[i].push(PlaceEnd::step(prefix.to_vec(), false));
+    let mut ends = place_ends(expanded, &phases, &paths);
+    if let Some(show) = show {
+        for end in ends.iter_mut().flatten() {
+            end.show = end.at(pipeline_id).has(show);
+        }
+        // Those that end with whole-image commands: the Show moves to their
+        // last tile command.
+        let late: Vec<(Vec<StepId>, Option<u32>)> = ends
+            .iter()
+            .zip(&phases)
+            .filter(|(_, phase)| **phase == Some(CommandPhase::WholeImage))
+            .flat_map(|(ends, _)| ends)
+            .filter(|end| end.show)
+            .map(|end| (end.path.clone(), end.line.as_ref().map(|l| l.line)))
+            .collect();
+        if !late.is_empty() {
+            let in_tiles: Vec<Option<CommandPhase>> = phases
+                .iter()
+                .map(|p| p.filter(|p| *p == CommandPhase::Tile))
+                .collect();
+            let is_late = |end: &PlaceEnd| {
+                late.iter().any(|(path, line)| {
+                    end.path == *path && end.line.as_ref().map(|l| l.line) == *line
+                })
+            };
+            let earlier = place_ends(expanded, &in_tiles, &paths);
+            if earlier.iter().flatten().any(is_late) {
+                for end in ends.iter_mut().flatten() {
+                    end.show = false;
+                }
+                for (ends, earlier) in ends.iter_mut().zip(earlier) {
+                    ends.extend(earlier.into_iter().filter(is_late).map(|end| PlaceEnd {
+                        show: true,
+                        show_only: true,
+                        ..end
+                    }));
+                }
             }
         }
     }
     ends.into_iter()
-        .map(|mut ends| {
-            for end in &mut ends {
-                end.show = show.is_some_and(|place| end.at(pipeline_id).has(place));
-            }
-            (!ends.is_empty()).then_some(CommandDebug { ends })
-        })
+        .map(|ends| (!ends.is_empty()).then_some(CommandDebug { ends }))
         .collect()
+}
+
+/// The places that end after each of `expanded`, deepest first. `phases`:
+/// when each runs (`None`: it ends nothing).
+fn place_ends(
+    expanded: &[ExpandedCommand],
+    phases: &[Option<CommandPhase>],
+    paths: &[Vec<StepId>],
+) -> Vec<Vec<PlaceEnd>> {
+    let mut ends = line_ends(expanded, phases, paths);
+    let mut order: Vec<usize> = (0..expanded.len())
+        .filter(|i| phases[*i].is_some())
+        .collect();
+    order.sort_by_key(|i| (phases[*i], *i));
+    for (n, i) in order.iter().enumerate() {
+        let path = &paths[*i];
+        // A step ends here when no command that runs later is inside it.
+        for len in (1..=path.len()).rev() {
+            let prefix = &path[..len];
+            if !order[n + 1..].iter().any(|k| paths[*k].starts_with(prefix)) {
+                ends[*i].push(PlaceEnd::step(prefix.to_vec(), false));
+            }
+        }
+    }
+    ends
 }
 
 /// Per command of `expanded` the lines of its script that end after it,
@@ -987,33 +1043,32 @@ fn commands_debug(
 /// calls are over.
 fn line_ends(
     expanded: &[ExpandedCommand],
-    in_tiles: &[bool],
+    phases: &[Option<CommandPhase>],
     paths: &[Vec<StepId>],
 ) -> Vec<Vec<PlaceEnd>> {
     let mut ends: Vec<Vec<PlaceEnd>> = expanded.iter().map(|_| Vec::new()).collect();
-    // Each call of a script and the tile command its line ends after: the
-    // command itself, else the last one that belongs to the call (a module's
-    // whose last command runs on the whole image).
+    // Each call of a script and the command its line ends after: of those
+    // that belong to the call (a module has several) the one that runs last.
     let mut calls: Vec<(usize, &ScriptOrigin)> = Vec::new();
     for (i, command) in expanded.iter().enumerate() {
         let Some(origin) = command.script.as_deref().filter(|s| s.is_call) else {
             continue;
         };
-        let at = if in_tiles[i] {
-            Some(i)
-        } else {
-            (0..i)
-                .rev()
-                .take_while(|k| {
-                    expanded[*k]
+        let at = (0..=i)
+            .rev()
+            .take_while(|k| {
+                *k == i
+                    || expanded[*k]
                         .script
                         .as_deref()
                         .is_some_and(|s| Arc::ptr_eq(&s.place, &origin.place))
-                })
-                .find(|k| in_tiles[*k])
-        };
+            })
+            .filter(|k| phases[*k].is_some())
+            .max_by_key(|k| (phases[*k], *k));
         calls.extend(at.map(|at| (at, origin)));
     }
+    // In the order they run.
+    calls.sort_by_key(|(at, _)| (phases[*at], *at));
     // The lines that end, per script: a breakpoint on another line acts at
     // the next of these, after the last one at that.
     let mut lines: BTreeMap<&[StepId], BTreeSet<u32>> = BTreeMap::new();
@@ -1060,6 +1115,7 @@ fn line_ends(
                     variables: origin.variables.get(level).cloned().unwrap_or_default(),
                 }),
                 show: false,
+                show_only: false,
             });
         }
     }

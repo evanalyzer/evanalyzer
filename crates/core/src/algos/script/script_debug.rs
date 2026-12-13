@@ -20,6 +20,7 @@
 use crate::image::ImageContainer;
 use crate::pipeline::pipeline_context::ShownImage;
 use evanalyzer_cfg::core_types::{BreakPlace, PipelineId, StepId};
+use evanalyzer_cfg::settings::object_settings::ObjectMetricSettings;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -73,6 +74,10 @@ pub struct Paused {
     /// The label maps after a step, if the pipeline made them by then.
     pub segmentation: Option<Arc<crate::image::Image<u32, 1>>>,
     pub instances: Option<Arc<crate::image::Image<u32, 1>>>,
+    /// After a whole-image command (every tile is done): the whole image's
+    /// objects as they are now. The image is then the breakpoint tile's
+    /// last one. `None` while the tiles run.
+    pub objects: Option<Vec<ObjectMetricSettings>>,
     /// The channel the paused pipeline starts from, if it is one.
     pub channel_idx: Option<i32>,
     pub tile_offset_x: usize,
@@ -315,6 +320,7 @@ mod tests {
             image: one_pixel(),
             segmentation: None,
             instances: None,
+            objects: None,
             channel_idx: None,
             tile_offset_x: 0,
             tile_offset_y: 0,

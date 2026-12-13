@@ -3333,6 +3333,6 @@ images it took one of two values, for steps and script alike: Measure Object Nei
 broke ties between equally near objects by their random ids. Since it goes by position
 the hash is the same in every run (10 runs on 8192², 4.65-5.41 s, 605-612 MB).
 
-A script's lists and texts may take 256 MB: 900 lists of 1,000,000 items end after
-0.4 s at a peak of 319 MB (before: aborted at 11.5 GB). Counting them costs nothing
+A script's lists and texts may take 64 MB. Measured with 256 MB: 900 lists of 1,000,000
+items end after 0.4 s at a peak of 319 MB (before: aborted at 11.5 GB). Counting them costs nothing
 measurable: building the job of 50,000 loop rounds takes 29-38 ms (32-43 ms before).

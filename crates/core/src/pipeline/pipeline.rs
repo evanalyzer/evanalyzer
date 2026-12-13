@@ -50,6 +50,20 @@ pub struct PipelineResult {
     /// Populated when the preview's Show was reached: the image plus
     /// segmentation/instance maps captured at that step.
     pub breakpoint_capture: Option<BreakpointCapture>,
+    /// With breakpoints: what is there after the last command - what a
+    /// pause after a whole-image command shows ([`DebugView`]).
+    pub end: Option<BreakpointCapture>,
+}
+
+/// What a pause after one of a pipeline's whole-image commands shows
+/// besides the objects: the breakpoint tile as the tile pass left it (a
+/// whole-image command has no image of its own).
+#[derive(Clone)]
+pub struct DebugView {
+    pub capture: BreakpointCapture,
+    pub tile: ImageTile,
+    /// The channel the pipeline starts from, if it is one.
+    pub channel_idx: Option<i32>,
 }
 
 /// What a command of a preview with breakpoints does about them
@@ -71,6 +85,9 @@ pub struct PlaceEnd {
     pub line: Option<LineEnd>,
     /// The preview's Show is here.
     pub show: bool,
+    /// Only for the Show: the place goes on with whole-image commands, a
+    /// Stop acts after those.
+    pub show_only: bool,
 }
 
 impl PlaceEnd {
@@ -80,6 +97,7 @@ impl PlaceEnd {
             path,
             line: None,
             show,
+            show_only: false,
         }
     }
 
@@ -256,7 +274,7 @@ impl Pipeline {
     /// full object set - `ExecutionScope::WholeImage` commands never run
     /// here, see `run_whole_image`.
     ///
-    /// `breakpoints`: this tile acts on the preview's breakpoints (see
+    /// `breakpoints`: this run acts on the preview's breakpoints (see
     /// `debug`): it captures the Show (returned in `breakpoint_capture`)
     /// and, with the cache's debugger (one tile), pauses at the Stops and
     /// where the debugger steps to. A Stop answered with Stop ends the run
@@ -341,6 +359,7 @@ impl Pipeline {
             }
         }
 
+        let end = breakpoints.then(|| Self::capture(&ctx, Vec::new()));
         cache.clear_pipeline_context();
         log::debug!(
             "Executed pipeline steps {} in {:?}",
@@ -351,6 +370,7 @@ impl Pipeline {
             image: ctx.image,
             cache,
             breakpoint_capture,
+            end,
         })
     }
 
@@ -373,6 +393,9 @@ impl Pipeline {
                 }
                 *capture = Some(Self::capture(ctx, shown));
             }
+            if end.show_only {
+                continue;
+            }
             let here = end.at(self.id);
             let Some(session) = cache
                 .script_debugger
@@ -381,8 +404,11 @@ impl Pipeline {
             else {
                 continue;
             };
-            let now = Self::capture(ctx, Vec::new());
-            let tile = ctx.image_meta.image_tile_info;
+            // After a whole-image command: the objects, over the tile as the
+            // tile pass left it - its images are gone.
+            let view = cache.debug_view.as_deref();
+            let now = view.map_or_else(|| Self::capture(ctx, Vec::new()), |v| v.capture.clone());
+            let tile = view.map_or(ctx.image_meta.image_tile_info, |v| v.tile);
             let line = end.line.as_ref();
             let paused = Paused {
                 at_breakpoint: session.stops_at(&here),
@@ -402,12 +428,24 @@ impl Pipeline {
                         })
                         .collect()
                 }),
-                images: line.map_or_else(Vec::new, |l| Self::line_images(l, ctx, cache)),
+                images: line
+                    .filter(|_| view.is_none())
+                    .map_or_else(Vec::new, |l| Self::line_images(l, ctx, cache)),
+                objects: view.map(|_| {
+                    cache
+                        .object_cache
+                        .values()
+                        // Modules' internal objects aren't shown.
+                        .filter(|o| o.scope() == Scope::Global)
+                        .map(|o| o.to_object_settings())
+                        .collect()
+                }),
                 image: now.image,
                 segmentation: now.segmentation,
                 instances: now.instances,
-                channel_idx: match self.settings.start_image {
-                    ImageAddress::Channel(idx) => Some(idx),
+                channel_idx: match (view, self.settings.start_image) {
+                    (Some(v), _) => v.channel_idx,
+                    (None, ImageAddress::Channel(idx)) => Some(idx),
                     _ => None,
                 },
                 tile_offset_x: tile.offset_x,

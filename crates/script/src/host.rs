@@ -783,7 +783,7 @@ impl Default for Limits {
             max_call_depth: 64,
             max_string_len: 1 << 20,
             max_collection_len: 1_000_000,
-            max_memory: Some(256 << 20),
+            max_memory: Some(64 << 20),
             cancel_check_every: 256,
         }
     }

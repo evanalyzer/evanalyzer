@@ -19,7 +19,7 @@ use crate::{
     pipeline::{
         image_cache::ImageCache,
         object_cache::ObjectCache,
-        pipeline::{Pipeline, PipelineImageMeta},
+        pipeline::{DebugView, Pipeline, PipelineImageMeta},
         pipeline_cache::{
             AnalysedPlane, CacheAddress, ChannelVariant, GlobalImageMeta, GlobalPipelineCache,
         },
@@ -870,6 +870,9 @@ impl JobExecutor {
             let variant_store: VariantStore = Mutex::new(HashMap::new());
             let reuse_variants = (z_stacks.len() > 1).then_some(&variant_store);
             for &z in &z_stacks {
+                // What a pause after a whole-image command shows, per
+                // pipeline: the pausing tile at the end of its tile pass.
+                let debug_views: Mutex<HashMap<PipelineId, Arc<DebugView>>> = Mutex::default();
                 let global_cache = match self.prepare_global_image_cache(
                     full_size,
                     is_rgb,
@@ -936,6 +939,7 @@ impl JobExecutor {
                     if breakpoint_targets.first() == Some(&(tile.offset_x, tile.offset_y)) {
                         cache.script_debugger.clone_from(&self.script_debugger);
                     }
+                    let cache_pauses = cache.script_debugger.is_some();
 
                     let mut snapshot_capture: Option<crate::pipeline::pipeline::BreakpointCapture> =
                         None;
@@ -951,6 +955,38 @@ impl JobExecutor {
                                 cache,
                                 is_bp_target,
                             )?;
+                            let whole_image = self
+                                .pipelines_post_process
+                                .get(pipe_id)
+                                .filter(|p| !p.debug.is_empty());
+                            if let Some((whole_image, end)) = whole_image.zip(result.end) {
+                                // A Show on a whole-image command: the
+                                // pipeline's image as it is by then.
+                                if whole_image
+                                    .debug
+                                    .iter()
+                                    .any(|d| d.ends.iter().any(|e| e.show))
+                                {
+                                    snapshot_capture = Some(end.clone());
+                                    if let ImageAddress::Channel(idx) = p.settings.start_image {
+                                        breakpoint_channel_idx = Some(idx);
+                                    }
+                                }
+                                if cache_pauses {
+                                    let view = DebugView {
+                                        capture: end,
+                                        tile,
+                                        channel_idx: match p.settings.start_image {
+                                            ImageAddress::Channel(idx) => Some(idx),
+                                            _ => None,
+                                        },
+                                    };
+                                    debug_views
+                                        .lock()
+                                        .expect("Poisoned")
+                                        .insert(*pipe_id, Arc::new(view));
+                                }
+                            }
                             if let Some(capture) = result.breakpoint_capture {
                                 snapshot_capture = Some(capture);
                                 if let ImageAddress::Channel(idx) = p.settings.start_image {
@@ -1124,7 +1160,9 @@ impl JobExecutor {
                     if no_tile
                         || (merged_cache.object_cache.is_empty()
                             && merged_cache.annotated_objects.is_empty()
-                            && !measures)
+                            && !measures
+                            // A Stop there pauses also without objects.
+                            && self.script_debugger.is_none())
                     {
                         // Object buffer is empty - no whole-image-scoped
                         // commands or export to run, but this stack's
@@ -1155,14 +1193,23 @@ impl JobExecutor {
                             continue;
                         }
                         let pipeline_start = Instant::now();
-                        // Breakpoints act in the tile pass only.
+                        // A preview's debugger pauses here too.
+                        let debug_view =
+                            debug_views.lock().expect("Poisoned").remove(pipe_id);
+                        let pauses = debug_view.is_some();
+                        if pauses {
+                            merged_cache.script_debugger.clone_from(&self.script_debugger);
+                            merged_cache.debug_view = debug_view;
+                        }
                         let result = p.run_commands(
                             self.output_path.clone(),
                             None,
                             merged_cache,
-                            false,
+                            pauses,
                         )?;
                         merged_cache = result.cache;
+                        merged_cache.script_debugger = None;
+                        merged_cache.debug_view = None;
                         debug!(
                             "{image_rel_path:?} t={t} z={z}: whole-image pipeline {pipe_id} in {:.2} s",
                             pipeline_start.elapsed().as_secs_f64()
@@ -1432,6 +1479,7 @@ impl JobExecutor {
             class_colors: Arc::clone(&self.class_colors),
             cancel: None,
             script_debugger: None,
+            debug_view: None,
         })
     }
 
@@ -5110,29 +5158,6 @@ mod full_run_integration_tests {
         (job, out_objects, counters)
     }
 
-    /// Breakpoints act in the tile pass only: a Stop on a whole-image step
-    /// neither pauses nor ends the whole-image phase.
-    #[test]
-    fn a_whole_image_step_ignores_breakpoints() {
-        use evanalyzer_cfg::core_types::{BreakKind, BreakPlace, StepId};
-        let (mut job, out_objects, [second, third]) = job_with_two_whole_image_pipelines();
-        job.breakpoints = vec![Breakpoint {
-            place: BreakPlace::step(PipelineId(2), vec![StepId(20)]),
-            kind: BreakKind::Stop,
-        }];
-        let (tx, _rx) = std::sync::mpsc::channel();
-        job.run(1, tx, Arc::new(AtomicBool::new(false))).unwrap();
-        // The default stack settings analyse one plane.
-        assert_eq!(
-            (
-                second.load(Ordering::Relaxed),
-                third.load(Ordering::Relaxed)
-            ),
-            (1, 1)
-        );
-        assert!(!out_objects.lock().unwrap().is_empty());
-    }
-
     /// A channel variant of a channel the image doesn't have (or a negative
     /// one) is skipped: nothing is read or stored for it.
     #[test]
@@ -5281,6 +5306,7 @@ mod tile_merge_end_to_end_tests {
             class_colors: Default::default(),
             cancel: None,
             script_debugger: None,
+            debug_view: None,
             image_meta: GlobalImageMeta {
                 full_image_width: ImageSize {
                     width: full_width,
