@@ -86,6 +86,7 @@ pub struct ObjectMath {
 
     /// Size unit for `min_overlap_size`
     #[cmdsmeta(default = SizeUnits::Pixels, visibility = Advanced)]
+    #[cmdsmeta(unit_of = "min_overlap_size")]
     pub size_unit: SizeUnits,
 
     /// Minimum overlap before an `other_class` object is treated as a partner

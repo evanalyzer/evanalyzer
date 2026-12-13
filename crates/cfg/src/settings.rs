@@ -26,4 +26,5 @@ pub mod pipeline_command_settings;
 pub mod pipeline_settings;
 pub mod plate_settings;
 pub mod project_settings;
+pub mod script_names;
 pub mod templates;

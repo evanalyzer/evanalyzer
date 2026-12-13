@@ -59,6 +59,7 @@ pub struct MeasureTrackMotion {
 
     /// Unit of the minimum step.
     #[cmdsmeta(default = SizeUnits::Pixels)]
+    #[cmdsmeta(unit_of = "min_step")]
     pub unit: SizeUnits,
 
     /// The average path (for VAP, STR, WOB, ALH, BCF): each position is

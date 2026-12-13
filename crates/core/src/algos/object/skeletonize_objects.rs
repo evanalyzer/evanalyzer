@@ -89,6 +89,7 @@ pub struct SkeletonizeObjects {
 
     /// Unit `min_branch_length` is expressed in.
     #[cmdsmeta(default = SizeUnits::Pixels)]
+    #[cmdsmeta(unit_of = "min_branch_length")]
     pub length_unit: SizeUnits,
 }
 
@@ -179,8 +180,7 @@ pub(crate) static GUO_HALL_1989: CitationMetadata = CitationMetadata {
 };
 
 impl SkeletonizeObjects {
-    /// `min_branch_length` in pixels; without a pixel size nanometres are
-    /// taken as pixels.
+    /// `min_branch_length` in pixels.
     fn min_length_px(&self, ctx: &PipelineContext) -> f32 {
         let sizes = ctx.pixel_sizes();
         let pixel_size_nm = (sizes.px_size_x + sizes.px_size_y) / 2.0;

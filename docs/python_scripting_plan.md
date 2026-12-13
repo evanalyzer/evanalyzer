@@ -589,7 +589,7 @@ on a whole slide only after its last tile.
   No name field (Q6): the code sits in the entry like a Script step's `source`; an
   empty `output` means the automatic name `script` (`script_2`, … when taken), and
   the entry card shows the output folder as its title.
-  `docs/exports.md` + `docs/project.schema.json` updated.
+  `docs/exports.md` + `docs/reference/project.schema.json` updated.
 - **R26** Pipeline Script step: the `source` setting holds Python; nothing else changes.
   An old Rhai text simply fails the check with its line (T2).
 

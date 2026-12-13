@@ -15,6 +15,7 @@ use crate::{
     algos::Connectivity,
     dataset::{DatasetAlgorithm, DatasetContext},
     image::{ImageReader, ImageTile, PixelSizes, ReadMode},
+    job::pixel_size::{self, NeedsPixelSize},
     memory::analysis::{MAX_TILE_SIZE, MergedCacheBudget},
     pipeline::{
         image_cache::ImageCache,
@@ -213,6 +214,9 @@ pub struct JobExecutor {
     pub global_image_settings: GlobalImageSettings,
     pub result_storage: Arc<dyn PipelineResultExporter>,
     pub override_pixel_sizes: Option<PixelSizes>,
+    /// The steps with a size in nm: an image without a pixel size fails
+    /// with the first of them.
+    pub(crate) needs_pixel_size: Vec<NeedsPixelSize>,
     /// When set, tile selection in single-image preview runs is guided by the
     /// viewport position.  `None` means process all tiles (normal full run).
     pub preview_tile_settings: Option<PreviewTileSettings>,
@@ -246,6 +250,7 @@ impl JobExecutor {
             pipelines_pre_process: IndexMap::new(),
             pipelines_post_process: IndexMap::new(),
             dataset_steps: Vec::new(),
+            needs_pixel_size: Vec::new(),
             skip_image_phase: false,
             project_path,
             output_path,
@@ -728,6 +733,8 @@ impl JobExecutor {
                     .map(f64::from),
             )
         };
+
+        pixel_size::check(&self.needs_pixel_size, &pixel_sizes)?;
 
         let tile_size = match &progress {
             Some(_) => self.preview_tile_size(full_size.width, full_size.height),

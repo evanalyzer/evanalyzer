@@ -89,6 +89,9 @@ these steps:
 4. The recorder (`script_recorder`) **appends it to the list** and returns a reference to
    the image it will make. No pixel is touched.
 
+All functions with their settings, defaults and ranges are in the generated
+[script reference](reference/script_reference.md).
+
 Settings of the script itself come from `eva.param(...)`, `param_class`, `param_channel`
 and `param_choice`. They must be at the top level with a plain default value, so the app can
 show them as settings of the step without running the script.

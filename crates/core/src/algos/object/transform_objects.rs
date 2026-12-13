@@ -51,6 +51,7 @@ pub enum TransformFunction {
         extra_size: f32,
         /// Unit `extra_size` is expressed in
         #[cmdsmeta(default = SizeUnits::NanoMeter)]
+        #[cmdsmeta(unit_of = "extra_size")]
         unit: SizeUnits,
     },
 
@@ -61,6 +62,7 @@ pub enum TransformFunction {
         min_diameter: f32,
         /// Unit `min_diameter` is expressed in
         #[cmdsmeta(default = SizeUnits::NanoMeter)]
+        #[cmdsmeta(unit_of = "min_diameter")]
         unit: SizeUnits,
     },
 
@@ -73,6 +75,7 @@ pub enum TransformFunction {
         diameter: f32,
         /// Unit `diameter` is expressed in
         #[cmdsmeta(default = SizeUnits::NanoMeter)]
+        #[cmdsmeta(unit_of = "diameter")]
         unit: SizeUnits,
     },
 
@@ -92,6 +95,7 @@ pub enum TransformFunction {
         margin: f32,
         /// Unit `margin` is expressed in
         #[cmdsmeta(default = SizeUnits::NanoMeter)]
+        #[cmdsmeta(unit_of = "margin")]
         unit: SizeUnits,
     },
 
@@ -105,6 +109,7 @@ pub enum TransformFunction {
         margin: f32,
         /// Unit `margin` is expressed in
         #[cmdsmeta(default = SizeUnits::NanoMeter)]
+        #[cmdsmeta(unit_of = "margin")]
         unit: SizeUnits,
     },
 
@@ -116,6 +121,7 @@ pub enum TransformFunction {
         margin: f32,
         /// Unit `margin` is expressed in
         #[cmdsmeta(default = SizeUnits::NanoMeter)]
+        #[cmdsmeta(unit_of = "margin")]
         unit: SizeUnits,
     },
 
@@ -127,6 +133,7 @@ pub enum TransformFunction {
         margin: f32,
         /// Unit `margin` is expressed in
         #[cmdsmeta(default = SizeUnits::NanoMeter)]
+        #[cmdsmeta(unit_of = "margin")]
         unit: SizeUnits,
     },
 
@@ -185,6 +192,7 @@ pub enum TransformFunction {
         margin: f32,
         /// Unit `gap` and `margin` are expressed in
         #[cmdsmeta(default = SizeUnits::NanoMeter)]
+        #[cmdsmeta(unit_of = "gap, margin")]
         unit: SizeUnits,
     },
 }
@@ -301,7 +309,11 @@ impl ImageAlgorithm for TransformObjects {
         }
 
         let image_size = ctx.full_image_size();
-        let px_sizes = ctx.pixel_sizes().clone();
+        let mut px_sizes = ctx.pixel_sizes().clone();
+        if !(px_sizes.px_size_x > 0.0 && px_sizes.px_size_y > 0.0) {
+            // Every length in nm is 0 then (`job/pixel_size.rs`): 0 px, not 0 / 0.
+            (px_sizes.px_size_x, px_sizes.px_size_y) = (1.0, 1.0);
+        }
 
         // Same decision for every matching object, so it's hoisted out of the loop.
         let replace_in_place =

@@ -17,3 +17,4 @@ pub mod modules;
 pub(crate) mod object_index;
 pub(crate) mod object_scratch;
 pub(crate) mod pipeline_step;
+pub(crate) mod pixel_size;

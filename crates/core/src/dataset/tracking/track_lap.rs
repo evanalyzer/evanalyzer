@@ -43,6 +43,7 @@ pub struct TrackLap {
     pub object_class: ObjectClass,
 
     /// Unit of the distances (e.g. pixels, nm).
+    #[cmdsmeta(unit_of = "max_distance, max_gap_distance")]
     pub unit: SizeUnits,
 
     /// How far an object may move from one frame to the next - also the

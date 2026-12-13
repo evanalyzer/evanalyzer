@@ -114,6 +114,7 @@ pub struct TraceFilaments {
 
     /// Unit of the widths, the reach and the branch length.
     #[cmdsmeta(default = SizeUnits::Pixels)]
+    #[cmdsmeta(unit_of = "min_width, max_width, max_reach, min_branch_length")]
     pub unit: SizeUnits,
 }
 
@@ -268,8 +269,7 @@ static FRANGI_1998: CitationMetadata = CitationMetadata {
 };
 
 impl TraceFilaments {
-    /// A length in this command's unit to pixels; without a pixel size
-    /// nanometres are taken as pixels.
+    /// A length in this command's unit to pixels.
     fn to_px(&self, ctx: &PipelineContext) -> impl Fn(f32) -> f32 + use<> {
         let sizes = ctx.pixel_sizes();
         let pixel_size_nm = (sizes.px_size_x + sizes.px_size_y) / 2.0;

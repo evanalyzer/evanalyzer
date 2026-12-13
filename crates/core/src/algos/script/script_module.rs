@@ -25,8 +25,7 @@
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
 use crate::algos::script::script_bridge::{
-    Setting, SettingValue, checked_value, command_from_settings, command_settings, entry_paths,
-    function_name, setting_value,
+    SettingValue, checked_value, command_from_settings, entry_paths, setting_value,
 };
 use crate::algos::script::script_debug::short_value;
 use crate::algos::script::script_params::{
@@ -41,6 +40,9 @@ use evanalyzer_cfg::settings::modules::{ModuleDefinition, ModuleInstance, ParamV
 use evanalyzer_cfg::settings::parameter_def::{ParamType, ParameterDef};
 use evanalyzer_cfg::settings::pipeline_command::PipelineCommand;
 use evanalyzer_cfg::settings::pipeline_command_settings::ScriptSettings;
+use evanalyzer_cfg::settings::script_names::{
+    Setting, command_settings, function_name, python_default,
+};
 use evanalyzer_script::{
     Args, Asked, BinOp, CallCtx, CmpOp, DebugAction, Doc, Host, ModuleDef, Modules, NativeError,
     NativeObject, ParamSpec, Pause, Signature, Value,
@@ -671,26 +673,6 @@ fn unknown_module_use(
         );
     }
     Ok(instance)
-}
-
-/// A setting's current value as Python source, for the signature.
-fn python_default(def: &ParameterDef) -> String {
-    match def.param_type {
-        ParamType::Toggle => if def.value == "true" { "True" } else { "False" }.into(),
-        ParamType::Number
-        | ParamType::Spinner
-        | ParamType::Slider
-        | ParamType::SegClass
-        | ParamType::ImageChannel
-            if def.value.parse::<f64>().is_ok() =>
-        {
-            def.value.clone()
-        }
-        ParamType::ObjClass if def.value.parse::<i64>().is_ok() => def.value.clone(),
-        ParamType::Group => "[]".into(),
-        ParamType::Dropdown => format!("{:?}", def.script_choice(&def.value)),
-        _ => format!("{:?}", def.value),
-    }
 }
 
 fn add_images(m: &mut ModuleDef) {

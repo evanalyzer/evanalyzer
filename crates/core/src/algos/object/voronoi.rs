@@ -66,6 +66,7 @@ pub struct Voronoi {
     pub output_class: ObjectClass,
 
     /// Unit in which `max_radius` is expressed (e.g. pixels, nm, µm).
+    #[cmdsmeta(default = SizeUnits::Pixels, unit_of = "max_radius")]
     pub unit: SizeUnits,
 
     /// Maximum expansion radius for a Voronoi region.

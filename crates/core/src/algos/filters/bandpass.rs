@@ -62,6 +62,7 @@ pub struct Bandpass {
 
     /// Unit both σ are expressed in.
     #[cmdsmeta(default = SizeUnits::Pixels)]
+    #[cmdsmeta(unit_of = "sigma_small, sigma_large")]
     pub unit: SizeUnits,
 }
 

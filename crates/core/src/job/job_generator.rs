@@ -22,6 +22,7 @@ use crate::{
         measurement_names::MeasurementNamer,
         modules::{ExpandedCommand, ScopeCounter, ScriptOrigin, UseId, expand_step},
         pipeline_step::PipelineStep,
+        pixel_size::NeedsPixelSize,
     },
     pipeline::pipeline::{
         CommandDebug, CorePipelineSettings, LineEnd, Pipeline, PlaceEnd, StepPlace,
@@ -117,6 +118,7 @@ pub fn generate_preview_job_with_breakpoints(
     // step over all images and frames, which would only show a misleading
     // result (e.g. a tracker with nothing to link).
     job.dataset_steps.clear();
+    job.needs_pixel_size.retain(|n| !n.dataset);
     Ok((job, output))
 }
 
@@ -736,12 +738,19 @@ fn generate_job_from_project_settings_intenal(
                     measurement_ids.push((name.to_string(), pipeline_setting.name.as_str()));
                 }
                 let loads = loads_image(&command);
+                let line = script.as_ref().map_or(0, |s| s.place.line);
+                job.needs_pixel_size.extend(NeedsPixelSize::of(
+                    &command,
+                    pipeline_setting.id,
+                    step_id,
+                    line,
+                ));
                 let mut place = StepPlace {
                     scope,
                     role: Some(roles.run(&command)),
                     kept: None,
                     debug: None,
-                    line: script.as_ref().map_or(0, |s| s.place.line),
+                    line,
                 };
                 match into_pipeline_step(command)? {
                     // Kept with its id: what a breakpoint targets.

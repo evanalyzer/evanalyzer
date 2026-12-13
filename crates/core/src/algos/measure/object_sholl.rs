@@ -75,6 +75,7 @@ pub struct MeasureObjectSholl {
 
     /// Unit of the radii and the step.
     #[cmdsmeta(default = SizeUnits::Pixels)]
+    #[cmdsmeta(unit_of = "ring_step, first_radius, last_radius")]
     pub unit: SizeUnits,
 }
 
@@ -256,8 +257,7 @@ static FERREIRA_2014: CitationMetadata = CitationMetadata {
 };
 
 impl MeasureObjectSholl {
-    /// The circles in pixels; without a pixel size nanometres are taken as
-    /// pixels.
+    /// The circles in pixels.
     fn rings(&self, ctx: &PipelineContext) -> Rings {
         let sizes = ctx.pixel_sizes();
         let pixel_size_nm = (sizes.px_size_x + sizes.px_size_y) / 2.0;

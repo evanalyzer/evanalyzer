@@ -776,7 +776,7 @@ Guiding principles:
       (run the pipeline on one image, print summary stats).
 - [ ] CLI: `evanalyzer template validate <file.evatemplate>` using the real serde types
       (reuse the logic from `check_templates`).
-- [ ] Keep `docs/project_template.schema.json` generated in CI so it never drifts from the code.
+- [ ] Keep `docs/reference/project_template.schema.json` generated in CI so it never drifts from the code.
 - [ ] Add documentation per pipeline command aimed at both humans and models:
       purpose, typical order, parameter ranges, common mistakes
       (e.g. "raise watershed tolerance if objects are over-split").

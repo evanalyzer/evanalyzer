@@ -124,6 +124,7 @@ pub struct GrowRegions {
 
     /// Unit of `max_distance`.
     #[cmdsmeta(default = SizeUnits::Pixels)]
+    #[cmdsmeta(unit_of = "max_distance")]
     pub distance_unit: SizeUnits,
 
     /// What happens where regions of different seeds meet.
@@ -165,6 +166,7 @@ pub enum Smoothing {
         sigma: f32,
         /// Unit of `sigma`.
         #[cmdsmeta(default = SizeUnits::Pixels)]
+        #[cmdsmeta(unit_of = "sigma")]
         unit: SizeUnits,
     },
 }

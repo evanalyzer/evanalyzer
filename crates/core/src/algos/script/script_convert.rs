@@ -39,10 +39,7 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
-use crate::algos::script::script_bridge::{
-    PYTHON_KEYWORDS, command_from_settings, command_key, command_settings, entry_paths,
-    function_name,
-};
+use crate::algos::script::script_bridge::{command_from_settings, entry_paths};
 use crate::algos::script::script_executor::{check_script, literal_settings, record_script};
 use crate::algos::script::script_module::{KnownModules, MODULE, USE_MODULE};
 use crate::algos::script::script_params::{self, PARAM_FUNCTIONS, to_value};
@@ -53,6 +50,9 @@ use evanalyzer_cfg::settings::modules::{ModuleDefinition, ModuleInstance};
 use evanalyzer_cfg::settings::parameter_def::{ParamType, ParameterDef};
 use evanalyzer_cfg::settings::pipeline_command::PipelineCommand;
 use evanalyzer_cfg::settings::pipeline_command_settings::ScriptSettings;
+use evanalyzer_cfg::settings::script_names::{
+    PYTHON_KEYWORDS, command_key, command_settings, function_name, keyword_name,
+};
 use evanalyzer_script::{Span, TopLevel};
 
 /// The indent of a call's settings.
@@ -221,15 +221,11 @@ pub fn command_call(command: &PipelineCommand, base: &str) -> String {
                     .collect();
                 args.push(format!(
                     "{}=[{}]",
-                    crate::algos::script::script_bridge::keyword_name(&p.name),
+                    keyword_name(&p.name),
                     entries.join(", ")
                 ));
             }
-            _ => args.push(format!(
-                "{}={}",
-                crate::algos::script::script_bridge::keyword_name(&p.name),
-                literal(&p)
-            )),
+            _ => args.push(format!("{}={}", keyword_name(&p.name), literal(&p))),
         }
     }
     call_text(function_name(command.key()), &args, base)

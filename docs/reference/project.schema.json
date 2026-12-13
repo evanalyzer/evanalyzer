@@ -1,71 +1,130 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "ModuleTemplate",
-  "description": "A module saved to a library file (`.evamodule`). Inserting it copies\nthe module into a project, where it lives on its own from then on.",
+  "title": "ProjectSettings",
   "type": "object",
   "properties": {
-    "classes": {
-      "description": "Local classes used by the module. These classes are scoped to the module only",
+    "classification": {
+      "$ref": "#/$defs/ClassificationSettings"
+    },
+    "editor": {
+      "description": "What the editor keeps with the project: the Tuning panel's pinned\nsettings, which images were previewed or analysed.",
+      "$ref": "#/$defs/EditorSettings",
+      "default": {
+        "analysedImages": [],
+        "pins": [],
+        "previewedImages": []
+      }
+    },
+    "exports": {
+      "description": "The project's exports: the tables, images and scripts written from\na run's results, where to and whether after analysis - see\n`docs/exports.md`. Absent in projects before schema 5.",
       "type": "array",
       "default": [],
       "items": {
-        "$ref": "#/$defs/Class"
+        "$ref": "#/$defs/ExportSettings"
       }
     },
-    "key": {
-      "description": "Unique module key, prefere SCREAMING_SNAKE_CASE",
-      "type": "string"
+    "grouping": {
+      "description": "How the images are grouped (wells, or groups by name) - for the\nimages list, the results and the exports.",
+      "$ref": "#/$defs/GroupingSettings",
+      "default": {
+        "mode": "AUTO",
+        "regex": ""
+      }
+    },
+    "images": {
+      "description": "The collection of images and their associated processing states.",
+      "$ref": "#/$defs/ImageSettings"
     },
     "meta": {
-      "description": "Metadata of this module",
+      "description": "Descriptive information about the project (name, version, etc.).",
       "$ref": "#/$defs/MetaData"
     },
-    "origin": {
-      "description": "The library file this definition was inserted from, if any. Not\nwritten when absent, so library files (`.evamodule`) never carry it.",
-      "anyOf": [
-        {
-          "$ref": "#/$defs/ModuleOrigin"
-        },
-        {
-          "type": "null"
-        }
-      ]
-    },
-    "parameters": {
-      "description": "The module's parameters, shown on the module card.",
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/ModuleParameterDef"
-      }
-    },
-    "schemaVersion": {
-      "description": "On-disk format version (`.evamodule`), see\n`CURRENT_MODULE_TEMPLATE_SCHEMA_VERSION`. Like the other templates, not\nmigrated.",
-      "type": "integer",
-      "format": "uint32",
-      "default": 0,
-      "minimum": 0
-    },
-    "steps": {
-      "description": "The steps which are executed in the given order",
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/PipelineStepSettings"
-      }
-    },
-    "uses": {
-      "description": "The modules it uses inside, so the file is complete on its own.",
+    "modules": {
+      "description": "The module definitions; pipelines use them as instances\n(by `key`). Absent in projects saved before modules existed.",
       "type": "array",
       "default": [],
       "items": {
         "$ref": "#/$defs/ModuleDefinition"
       }
+    },
+    "pipelines": {
+      "description": "Pipelines to execute",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PipelineSettings"
+      }
+    },
+    "plate": {
+      "$ref": "#/$defs/PlateSettings"
+    },
+    "resultsStorage": {
+      "description": "What the results store of each object.",
+      "$ref": "#/$defs/ResultsStorageSettings",
+      "default": {
+        "storeObjectMasks": true
+      }
+    },
+    "resultsViews": {
+      "description": "How the results of the project's analyses are shown: its views\n(List, Plate, Charts, Tracks with their settings), the same for\nevery analysis.",
+      "$ref": "#/$defs/ResultsViews",
+      "default": {
+        "active": 1,
+        "views": [
+          {
+            "id": 1,
+            "kind": "list",
+            "name": "List",
+            "settings": null,
+            "split": false
+          },
+          {
+            "id": 2,
+            "kind": "plate",
+            "name": "Plate",
+            "settings": null,
+            "split": false
+          },
+          {
+            "id": 3,
+            "kind": "charts",
+            "name": "Charts",
+            "settings": null,
+            "split": false
+          },
+          {
+            "id": 4,
+            "kind": "tracks",
+            "name": "Tracks",
+            "settings": null,
+            "split": false
+          }
+        ]
+      }
+    },
+    "schemaVersion": {
+      "description": "On-disk format version of this project file. Absent on files written\nbefore versioning was introduced, which `serde(default)` reads as `0`\n- see `CURRENT_PROJECT_SCHEMA_VERSION` and `load_project_settings` (the\ncrate root's `versioning` module, not `include!()`-d here since this\nfile also feeds `build.rs`'s schema generator).",
+      "type": "integer",
+      "format": "uint32",
+      "default": 0,
+      "minimum": 0
+    },
+    "tileMerge": {
+      "description": "Setting to reassemble objects split across an internal tile boundary",
+      "$ref": "#/$defs/TileMergeSettings",
+      "default": {
+        "classesToNotMerge": [],
+        "connectivity": "EIGHT_CONNECTED",
+        "enabled": true,
+        "maxFragmentsPerGroup": 10000
+      }
     }
   },
   "required": [
-    "key",
     "meta",
-    "steps",
-    "parameters"
+    "classification",
+    "plate",
+    "images",
+    "pipelines"
   ],
   "$defs": {
     "AiObjectClassifierSettings": {
@@ -405,6 +464,60 @@
         }
       }
     },
+    "ChannelSettings": {
+      "type": "object",
+      "properties": {
+        "emissionWaveLength": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "float"
+        },
+        "histogram": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HistogramSettings"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "visible": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "ChildLink": {
+      "description": "A link from a parent class to a child class (class ids).",
+      "type": "object",
+      "properties": {
+        "child": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "parent": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "parent",
+        "child"
+      ]
+    },
     "Class": {
       "type": "object",
       "properties": {
@@ -468,6 +581,20 @@
         "outputClass"
       ]
     },
+    "ClassificationSettings": {
+      "type": "object",
+      "properties": {
+        "classes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Class"
+          }
+        }
+      },
+      "required": [
+        "classes"
+      ]
+    },
     "ClassifyObjectsSettings": {
       "description": "Classifies ROIs based on morphological and intensity features.\n\nThis command applies rule-based classification logic to assign object classes\nto extracted ROIs. Classification is performed using configurable criteria\nincluding area, shape descriptors, and intensity statistics.",
       "type": "object",
@@ -523,7 +650,7 @@
           "minimum": 0
         },
         "maxFeret": {
-          "description": "Maximum feret diameter threshold in selected unit (px or nm)\n\nThe absolute longest distance across the object at any angle.\nUsed to measure elongation or the maximum length of a particle.\n\nIn image processing and particle size analysis, the Feret diameter (often called the caliper diameter) is a metric used to measure the size of an irregular object.\nIt mimics the action of a slide caliper, measuring the distance between two parallel tangential lines bounding the object at a specific angle.\nWhen analyzing objects or particles, applying Feret diameter thresholds allows you to filter out noise, classify objects by shape, or isolate specific structures based on their directional length rather than their total area.",
+          "description": "Maximum Feret diameter in the selected unit (px or nm)\n\nThe Feret diameter is the longest distance across the object at any\nangle, as a slide caliper measures it.",
           "type": "number",
           "format": "float",
           "default": 2147483648.0,
@@ -571,7 +698,7 @@
           "minimum": 0
         },
         "minFeret": {
-          "description": "Feret diameter threshold\n\nThe absolute shortest parallel distance across the object.\nThis represents the minimum sieve size a particle could pass through.\n\nIn image processing and particle size analysis, the Feret diameter (often called the caliper diameter) is a metric used to measure the size of an irregular object.\nIt mimics the action of a slide caliper, measuring the distance between two parallel tangential lines bounding the object at a specific angle.\nWhen analyzing objects or particles, applying Feret diameter thresholds allows you to filter out noise, classify objects by shape, or isolate specific structures based on their directional length rather than their total area.",
+          "description": "Minimum Feret diameter in the selected unit (px or nm)\n\nThe Feret diameter is the longest distance across the object at any\nangle, as a slide caliper measures it. Use it to filter out noise or\nto pick structures by their length rather than their area.",
           "type": "number",
           "format": "float",
           "default": 0.0,
@@ -623,7 +750,7 @@
         "sizeUnit": {
           "description": "Unit to use for object extraction",
           "$ref": "#/$defs/SizeUnits",
-          "default": "NANO_METER"
+          "default": "PIXELS"
         }
       }
     },
@@ -756,6 +883,254 @@
         }
       }
     },
+    "DataExport": {
+      "description": "Data of the results - tables and heatmaps - with one filter: each\noutput in `outputs` is written with the same columns, values, classes,\nplanes and images (an output that can't take one of them leaves it out,\nsaid in the report). Different filters: a second data export.",
+      "type": "object",
+      "properties": {
+        "aggregations": {
+          "description": "How values are summed up where rows group objects (per image, well,\nfolder, track, time point, heatmap cell).",
+          "type": "array",
+          "default": [
+            "AVG"
+          ],
+          "items": {
+            "$ref": "#/$defs/ExportAggregation"
+          }
+        },
+        "childAggregations": {
+          "description": "How the children's values are summed up (besides their count).",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ExportAggregation"
+          }
+        },
+        "children": {
+          "description": "The children linked to each object (Relate Objects), as the Results\nList shows them.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ChildLink"
+          }
+        },
+        "classes": {
+          "description": "The classes (class ids); `None`: all classes.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "columns": {
+          "description": "The value columns by column key (`count`, `area_nm2`,\n`intensity_mean_gray_ch1`, `measurement:<key>`, ...); `None`: each\noutput's default columns.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        },
+        "emptyClasses": {
+          "description": "Rows per image, well and folder: a row also for classes without\nobjects.",
+          "type": "boolean",
+          "default": false
+        },
+        "format": {
+          "description": "The tables' file format (heatmaps are always `xlsx`).",
+          "$ref": "#/$defs/TableFileFormat",
+          "default": "CSV"
+        },
+        "groupRegex": {
+          "description": "Where the images' wells come from (rows per well, a time course's\nwell lines, the tracks' well): the first capture group of this\nregex on the image name; `None`: the results' plate grouping.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "heatmap": {
+          "description": "The heatmaps' colours and the image heatmap's squares.",
+          "$ref": "#/$defs/HeatmapOptions",
+          "default": {
+            "colors": "EXCEL",
+            "squareSize": null
+          }
+        },
+        "images": {
+          "description": "Which images of the run.",
+          "$ref": "#/$defs/ImageScope",
+          "default": "INCLUDED"
+        },
+        "name": {
+          "description": "A name part in front of the files' automatic names\n(`ctrl_objects.csv`); `\"\"`: the automatic names alone.",
+          "type": "string",
+          "default": ""
+        },
+        "onlyImages": {
+          "description": "Of `images`, only these (relative paths, `/` separated); `None`:\nall of them.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "outputs": {
+          "description": "What it writes - at least one.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/DataOutput"
+          }
+        },
+        "parents": {
+          "description": "The linked objects (parents) by class id.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "planes": {
+          "description": "Which z-planes and time points (not for tracks and profiles).",
+          "$ref": "#/$defs/Planes",
+          "default": {
+            "t": null,
+            "z": null
+          }
+        },
+        "profile": {
+          "description": "The `Profile` output: which profile, what a line is.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProfileOptions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "split": {
+          "description": "One file (or sheet) per image, well, folder or class - for the tables.",
+          "$ref": "#/$defs/TableSplit",
+          "default": "NONE"
+        },
+        "splitInto": {
+          "description": "The split parts as files or as sheets of one workbook (`Xlsx` only).",
+          "$ref": "#/$defs/SplitInto",
+          "default": "FILES"
+        },
+        "timeCourse": {
+          "description": "The `TimeCourse` output: what a line is, the layout.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TimeCourseOptions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "tracks": {
+          "description": "The `Tracks` output's tracks and speed unit.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TrackOptions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "transposed": {
+          "description": "Objects and per image: the classes side by side.",
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "DataOutput": {
+      "description": "What a data export writes - the old export dialog's ticks.",
+      "oneOf": [
+        {
+          "description": "A row per object: `objects`.",
+          "type": "string",
+          "const": "OBJECTS"
+        },
+        {
+          "description": "A row per image and class: `images`.",
+          "type": "string",
+          "const": "IMAGES"
+        },
+        {
+          "description": "A row per group of images (`GroupingSettings`) and class: `groups`.",
+          "type": "string",
+          "const": "GROUPS"
+        },
+        {
+          "description": "A row per image folder and class: `folders`.",
+          "type": "string",
+          "const": "FOLDERS"
+        },
+        {
+          "description": "A row per pair of overlapping objects: `coloc_pairs`.",
+          "type": "string",
+          "const": "COLOC_PAIRS"
+        },
+        {
+          "description": "A row per measurement value: `measurements`.",
+          "type": "string",
+          "const": "MEASUREMENTS"
+        },
+        {
+          "description": "A row per track: `tracks`.",
+          "type": "string",
+          "const": "TRACKS"
+        },
+        {
+          "description": "A row per time point and line: `time_course`.",
+          "type": "string",
+          "const": "TIME_COURSE"
+        },
+        {
+          "description": "A row per position of a profile: `profile`.",
+          "type": "string",
+          "const": "PROFILE"
+        },
+        {
+          "description": "The plate as a heatmap, a cell per well: `plate.xlsx`.",
+          "type": "string",
+          "const": "PLATE"
+        },
+        {
+          "description": "The wells as a heatmap, a cell per image position: `well.xlsx`.",
+          "type": "string",
+          "const": "WELL_GRID"
+        },
+        {
+          "description": "The wells as a list, a row per image position: `well_list.xlsx`.",
+          "type": "string",
+          "const": "WELL_LIST"
+        },
+        {
+          "description": "A heatmap per image, its area as squares: `heatmap_<image>.xlsx`.",
+          "type": "string",
+          "const": "IMAGE_HEATMAP"
+        }
+      ]
+    },
     "DifferenceOfGaussiansSettings": {
       "description": "Enhances spots of one size with a band-pass: a slightly blurred minus a\nmore blurred copy of the image keeps the details of a spot's size and\nremoves finer noise and coarser background and structures.\n\n[Difference of Gaussians] -> [Find Maxima] -> [Extract Objects]\n\nBright spots become positive peaks, dark spots negative ones, flat\nbackground 0. Measure intensities on the original channel, not on this\nimage.",
       "type": "object",
@@ -792,6 +1167,91 @@
       "required": [
         "threshold",
         "edgesAreBackground"
+      ]
+    },
+    "DrawnBrightness": {
+      "description": "Where each channel's display range comes from.",
+      "oneOf": [
+        {
+          "description": "As set in the viewer.",
+          "type": "string",
+          "const": "VIEWER"
+        },
+        {
+          "description": "Automatic per image.",
+          "type": "string",
+          "const": "AUTO"
+        }
+      ]
+    },
+    "DrawnImagesExport": {
+      "description": "A PNG per image (and plane) with the objects drawn on it.",
+      "type": "object",
+      "properties": {
+        "brightness": {
+          "$ref": "#/$defs/DrawnBrightness",
+          "default": "VIEWER"
+        },
+        "classes": {
+          "description": "The classes drawn (class ids); `None`: all classes.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "images": {
+          "$ref": "#/$defs/ImageScope",
+          "default": "INCLUDED"
+        },
+        "maxSide": {
+          "description": "The longer side at most, in pixels.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 2048,
+          "minimum": 0
+        },
+        "name": {
+          "description": "Replaces the automatic file name (`drawn_images`); `\"\"`: the automatic one.",
+          "type": "string",
+          "default": ""
+        },
+        "planes": {
+          "$ref": "#/$defs/Planes",
+          "default": {
+            "t": null,
+            "z": null
+          }
+        },
+        "style": {
+          "$ref": "#/$defs/DrawnStyle",
+          "default": "OUTLINE"
+        }
+      }
+    },
+    "DrawnStyle": {
+      "description": "How an object is drawn.",
+      "oneOf": [
+        {
+          "description": "Its contour, in its class's colour.",
+          "type": "string",
+          "const": "OUTLINE"
+        },
+        {
+          "description": "Filled half transparent, its contour opaque.",
+          "type": "string",
+          "const": "FILLED"
+        },
+        {
+          "description": "Its bounding box.",
+          "type": "string",
+          "const": "BOX"
+        }
       ]
     },
     "EdgeDetectionCannySettings": {
@@ -835,6 +1295,48 @@
       "required": [
         "kernelSize"
       ]
+    },
+    "EditorSettings": {
+      "description": "See `ProjectSettings::editor`.",
+      "type": "object",
+      "properties": {
+        "analysedImages": {
+          "description": "Images (relative to the image folder) of the analysis last opened in\nResults.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "hiddenClasses": {
+          "description": "Classes whose objects the viewer doesn't draw (their eye is off).\nOnly how the image is shown - no effect on an analysis; changing it\nmarks the project unsaved but takes no undo step. Never holds the\npipeline focus's view, only the user's own.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ObjectClass"
+          },
+          "uniqueItems": true
+        },
+        "pins": {
+          "description": "Settings pinned into the Tuning panel.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/PinnedSetting"
+          }
+        },
+        "previewedImages": {
+          "description": "Images (relative to the image folder) a preview ran on.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "showUnclassifiedObjects": {
+          "description": "Objects without any class drawn (shown in red as \"Unclassified\") -\noff by default. Kept like `hidden_classes`.",
+          "type": "boolean"
+        }
+      }
     },
     "EnhanceContrastSettings": {
       "description": "Configuration for contrast enhancement and histogram manipulation.\n\nThis algorithm can perform linear contrast stretching, normalization,\nor histogram equalization to improve the dynamic range of an image.",
@@ -903,6 +1405,152 @@
         "measurement",
         "comparison",
         "value"
+      ]
+    },
+    "ExportAggregation": {
+      "description": "How grouped rows sum up their objects' values.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "AVG",
+            "MEDIAN",
+            "STDDEV",
+            "SUM",
+            "MIN",
+            "MAX",
+            "SKEWNESS",
+            "Q3"
+          ]
+        },
+        {
+          "description": "The first and third quartile - time courses and tracks only.",
+          "type": "string",
+          "const": "Q1"
+        }
+      ]
+    },
+    "ExportEntry": {
+      "description": "One thing an export writes (`\"kind\"` says which).",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "DATA"
+            }
+          },
+          "$ref": "#/$defs/DataExport",
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "DRAWN_IMAGES"
+            }
+          },
+          "$ref": "#/$defs/DrawnImagesExport",
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "SCRIPT"
+            }
+          },
+          "$ref": "#/$defs/ScriptExport",
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    },
+    "ExportOutput": {
+      "description": "Where an export's files go.",
+      "type": "object",
+      "properties": {
+        "folder": {
+          "description": "`ResultsFolder`: a subfolder inside it, `\"\"` = the results folder\nitself. `FixedFolder`: a path relative to the project folder (an\nabsolute one works but isn't portable). `/` as separator, never `..`.",
+          "type": "string",
+          "default": ""
+        },
+        "ifExists": {
+          "description": "What happens to a file that is already there.",
+          "$ref": "#/$defs/IfExists",
+          "default": "OVERWRITE"
+        },
+        "location": {
+          "$ref": "#/$defs/OutputLocation",
+          "default": "RESULTS_FOLDER"
+        }
+      }
+    },
+    "ExportSettings": {
+      "description": "One export: what it writes (`entries`, in this order), where to\n(`output`) and whether after analysis.",
+      "type": "object",
+      "properties": {
+        "entries": {
+          "description": "What to write, in this order: a script sees everything written by\nthe entries before it.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ExportEntry"
+          }
+        },
+        "id": {
+          "description": "Stable while the export exists, unique among the exports.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "lengthUnit": {
+          "description": "The unit of lengths, areas and volumes in the tables - also in their\ncolumn names (`area_um2`, `area_nm2`).",
+          "$ref": "#/$defs/LengthUnit",
+          "default": "UM"
+        },
+        "name": {
+          "description": "Shown in the app, `evanalyzer cli export run <name>`. Not empty,\nunique ignoring case.",
+          "type": "string"
+        },
+        "output": {
+          "description": "Where the files go.",
+          "$ref": "#/$defs/ExportOutput",
+          "default": {
+            "folder": "",
+            "ifExists": "OVERWRITE",
+            "location": "RESULTS_FOLDER"
+          }
+        },
+        "prefix": {
+          "description": "Put in front of every file and folder the export writes\n(`{prefix}_{name}`); `\"\"`: none.",
+          "type": "string",
+          "default": ""
+        },
+        "runAfterAnalysis": {
+          "description": "Run the export as the last step of every analysis (\"Run after\nanalysis\"); the run dialog can switch it off for one run.",
+          "type": "boolean",
+          "default": false
+        },
+        "tableFormat": {
+          "description": "The table format the files are written in - pinned, so a newer app\nkeeps writing it until the user changes it.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 2,
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "name"
       ]
     },
     "ExtractClassMappingSettings": {
@@ -1459,6 +2107,111 @@
         }
       }
     },
+    "GlobalImageSettings": {
+      "type": "object",
+      "properties": {
+        "channels": {
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^-?\\d+$": {
+              "$ref": "#/$defs/ChannelSettings"
+            }
+          }
+        },
+        "grayscale": {
+          "type": "boolean",
+          "default": false
+        },
+        "pixelSizes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PixelSizeSettings"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rgbUnlinked": {
+          "type": "boolean"
+        },
+        "selectedChannel": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "selectedSeries": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "tStack": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TStackSettings"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "zStack": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ZStackSettings"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "channels"
+      ]
+    },
+    "GroupingMode": {
+      "description": "How images are grouped.",
+      "oneOf": [
+        {
+          "description": "The name pattern is detected from the image names (e.g.\n`A01_01.tif`, `Exp_B3_s2.tif`, else `sample_01.tif`).",
+          "type": "string",
+          "const": "AUTO"
+        },
+        {
+          "description": "`GroupingSettings::regex` on the image name.",
+          "type": "string",
+          "const": "CUSTOM"
+        },
+        {
+          "description": "One group per image folder - placed on the plate when the folder is\nnamed like a well (`B03/`).",
+          "type": "string",
+          "const": "FOLDER"
+        }
+      ]
+    },
+    "GroupingSettings": {
+      "description": "The project's grouping of its images.",
+      "type": "object",
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/GroupingMode"
+        },
+        "regex": {
+          "description": "The regex for `GroupingMode::Custom`, kept while another mode is\nselected. Its groups: 1 the group (`B03`, `sample`), 2 the plate row\n(`B`), 3 the plate column (`03`) - both empty for a group that isn't\na well - and 4 the image number in the group (`01`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "mode",
+        "regex"
+      ]
+    },
     "GrowRegionsSettings": {
       "description": "Grows a region from each seed object through an image, like a magic\nwand: e.g. a spot's outline from its maximum, or a nucleus from a point\ninside it.\n\n[Find Maxima] -> [Extract Objects] -> [Grow Regions]\n\nEvery seed gets its own stop level (relative to its own peak and\nbackground, so dim and bright objects keep the same shape); touching\nregions are split on the darkest line between them, may overlap, or are\nmerged. Each region keeps its seed's pixels; Relate Objects links it to\nits seed. Seeds 1024 px across or more (a tissue-sized object) don't\ngrow: their region is the seed.",
       "type": "object",
@@ -1535,6 +2288,51 @@
         }
       }
     },
+    "HeatmapColors": {
+      "description": "The colours of a plate layout's heatmap, low to high.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "VIRIDIS",
+            "PLASMA",
+            "INFERNO",
+            "CIVIDIS",
+            "COOLWARM",
+            "RED_BLUE",
+            "YL_GN_BU",
+            "HALINE",
+            "ALGAE",
+            "THERMAL"
+          ]
+        },
+        {
+          "description": "Excel's red - yellow - green.",
+          "type": "string",
+          "const": "EXCEL"
+        }
+      ]
+    },
+    "HeatmapOptions": {
+      "description": "The heatmaps of a data export.",
+      "type": "object",
+      "properties": {
+        "colors": {
+          "$ref": "#/$defs/HeatmapColors",
+          "default": "EXCEL"
+        },
+        "squareSize": {
+          "description": "The image heatmap's square side in pixels (`None`: 64).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "default": null,
+          "minimum": 0
+        }
+      }
+    },
     "HessianSettings": {
       "description": "Extracts continuous structural ridges, tubular vessels, and blobs using second-order spatial derivatives.\n\nThis algorithm constructs a localized Hessian matrix for each pixel to analyze local curvature\nand intensity topography. By evaluating the eigenvalues of this matrix, it differentiates\nbetween directional ridges (like blood vessels or filaments), distinct intensity peaks (blobs),\nand flat regions, making it highly effective for curvilinear feature extraction.",
       "type": "object",
@@ -1546,6 +2344,33 @@
       },
       "required": [
         "mode"
+      ]
+    },
+    "HistogramSettings": {
+      "type": "object",
+      "properties": {
+        "max": {
+          "type": "number",
+          "format": "float"
+        },
+        "maxLimit": {
+          "type": "number",
+          "format": "float"
+        },
+        "min": {
+          "type": "number",
+          "format": "float"
+        },
+        "minLimit": {
+          "type": "number",
+          "format": "float"
+        }
+      },
+      "required": [
+        "min",
+        "max",
+        "minLimit",
+        "maxLimit"
       ]
     },
     "HsvRangeSettings": {
@@ -1601,6 +2426,21 @@
           "minimum": 0
         }
       }
+    },
+    "IfExists": {
+      "description": "See [`ExportOutput::if_exists`] - per file.",
+      "oneOf": [
+        {
+          "description": "Replace it.",
+          "type": "string",
+          "const": "OVERWRITE"
+        },
+        {
+          "description": "Keep it, write the new one as `name_2.csv`, `name_3.csv`, ...",
+          "type": "string",
+          "const": "RENAME"
+        }
+      ]
     },
     "IlluminationCorrectionSettings": {
       "description": "Use this when your images are brighter in the middle and dimmer toward\nthe edges/corners (vignetting), or show any other smooth shading pattern\nthat repeats the same way across every tile or every image from the same\nmicroscope/camera setup - a consequence of the optics or illumination,\nnot the sample. Left uncorrected, that shading makes intensity\ncomparisons between regions of an image (or between images/wells)\nunreliable, even though it rarely stops segmentation from finding\nobjects on its own.\n\nUse **Rolling Ball** instead when the problem is a\n*local* background glow or halo under/around individual objects (e.g.\nout-of-focus light, autofluorescence, uneven staining) that differs from\nimage to image rather than being tied to the acquisition setup -\nRollingBall strips that local floor so thresholding/segmentation works\ncleanly. The two solve different problems: RollingBall won't fix a\nglobal brightness gradient, and this filter won't remove a local halo.\n\n### How it works\n\nFlat-field (\"illumination\") correction: estimates a smooth, slowly-varying\ngain/offset field caused by uneven illumination (vignetting, dust on the\ncondenser, uneven excitation) and removes it in a single calculate+apply\nstep, so the field never has to be stored as an intermediate image\nand re-read.\n\nUnlike `RollingBall`, which estimates a *local* per-object background\nbaseline via a rolling structural element, this estimates one *global*,\nlow-frequency field for the whole image/channel.",
@@ -1702,6 +2542,87 @@
       "format": "uint32",
       "minimum": 0
     },
+    "ImageDimensionality": {
+      "description": "Whether an image (or an object in it) is one plane or a volume - 2D or 3D,\nspelled out at every match. A volume's planes are stored one after the\nother (z-major), starting at its [`ImagePlane::z`].",
+      "oneOf": [
+        {
+          "description": "One plane (2D).",
+          "type": "string",
+          "const": "PLANAR"
+        },
+        {
+          "description": "A volume (3D) of `depth` planes.",
+          "type": "object",
+          "properties": {
+            "VOLUME": {
+              "type": "object",
+              "properties": {
+                "depth": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "depth"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "VOLUME"
+          ]
+        }
+      ]
+    },
+    "ImageEntry": {
+      "type": "object",
+      "properties": {
+        "fileSize": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "relPath": {
+          "type": "string"
+        },
+        "review": {
+          "description": "What the user noted about the image: note, marker, left out. Copied\ninto the results at a run - the results keep their own copy.",
+          "$ref": "#/$defs/ImageReview"
+        },
+        "selectedSeries": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "series": {
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^-?\\d+$": {
+              "$ref": "#/$defs/SeriesSettings"
+            }
+          }
+        }
+      },
+      "required": [
+        "relPath",
+        "fileSize",
+        "selectedSeries",
+        "series"
+      ]
+    },
+    "ImageMarker": {
+      "description": "The colours an image can be marked with.",
+      "type": "string",
+      "enum": [
+        "RED",
+        "ORANGE",
+        "YELLOW",
+        "GREEN",
+        "BLUE",
+        "PURPLE"
+      ]
+    },
     "ImageMathSettings": {
       "description": "A filter that performs pixel-wise mathematical operations between the current\npipeline image and a secondary image stored in the cache.\n\nThis command allows for complex image blending, masking, and comparison.",
       "type": "object",
@@ -1723,6 +2644,120 @@
         "operand",
         "secondImageAddress",
         "swapOperands"
+      ]
+    },
+    "ImageReview": {
+      "description": "The user's review of one image. One record for everything the user says\nabout an image, so later options (checked, tags…) get a place here.",
+      "type": "object",
+      "properties": {
+        "leaveOut": {
+          "description": "Kept out of the results: still analysed, but not in the numbers\n(the results show it disabled, with the reason).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LeaveOut"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "marker": {
+          "description": "A colour to find the image again.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ImageMarker"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "note": {
+          "description": "Free text, e.g. \"bubble in the lower left\".",
+          "type": "string"
+        },
+        "training": {
+          "description": "What every training (classifiers, networks) uses it for; `None`: not\nused. Only images with a role are trained on. Not copied into the\nresults.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TrainingRole"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "ImageScope": {
+      "description": "Which images of a run.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "ALL",
+            "LEFT_OUT"
+          ]
+        },
+        {
+          "description": "The ones not left out.",
+          "type": "string",
+          "const": "INCLUDED"
+        }
+      ]
+    },
+    "ImageSettings": {
+      "type": "object",
+      "properties": {
+        "collapsedFolders": {
+          "description": "Folders (relative to `root`) folded in the app's images list. Only\nhow the list shows them - no effect on an analysis; folding marks the\nproject unsaved but takes no undo step.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        },
+        "list": {
+          "description": "Map of images where the key is the path relative to `root`.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/ImageEntry"
+          }
+        },
+        "root": {
+          "description": "The absolute base path for all image resources.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "settings": {
+          "description": "Project-wide render and display settings.",
+          "$ref": "#/$defs/GlobalImageSettings"
+        },
+        "skippedFolders": {
+          "description": "Folders (relative to `root`) whose images an analysis leaves out:\nthe images right in one, not those in its subfolders. They stay in\n`list` - viewable, previewable. Saved with the project so every run\nof it (app, CLI, server) analyses the same images.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        },
+        "skippedFormats": {
+          "description": "File extensions (lower case, no dot) the folder scan leaves out, as\nthe user chose them. `None`: not chosen - plain images (PNG, JPEG …)\nare left out when the folder holds a microscopy format, else nothing.\nA new image folder starts at `None` again.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "list",
+        "settings"
       ]
     },
     "IntensityFilterSettings": {
@@ -1758,6 +2793,73 @@
           "default": "BIT"
         }
       }
+    },
+    "IntensitySettings": {
+      "type": "object",
+      "properties": {
+        "avgIntensity": {
+          "description": "Average pixel intensity in the object",
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "lowerQuartileIntensity": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "madIntensity": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "maxIntensity": {
+          "description": "Maximum pixel intensity in the object",
+          "type": "number",
+          "format": "double"
+        },
+        "medianIntensity": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "minIntensity": {
+          "description": "Minimum pixel intensity in the object",
+          "type": "number",
+          "format": "double"
+        },
+        "stdIntensity": {
+          "description": "How the pixel values spread (standard deviation) -\nnone where not measured (an annotation stored before 2026-10-24).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "sumIntensity": {
+          "description": "Sum of all pixel intensities in the object",
+          "type": "number",
+          "format": "double"
+        },
+        "upperQuartileIntensity": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "required": [
+        "sumIntensity",
+        "minIntensity",
+        "maxIntensity"
+      ]
     },
     "IntensityTransformationSettings": {
       "description": "Configuration for adjusting image contrast and brightness.\n\nThis transformation applies a linear mapping to pixel values.\nIn manual mode, the output is typically calculated as:\n`output = input * contrast + brightness`.",
@@ -1816,6 +2918,47 @@
           "minimum": 3
         }
       }
+    },
+    "LeaveOut": {
+      "description": "Why an image is left out of the results.",
+      "type": "object",
+      "properties": {
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LeaveOutReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "LeaveOutReason": {
+      "type": "string",
+      "enum": [
+        "OUT_OF_FOCUS",
+        "ARTEFACT",
+        "EMPTY",
+        "STAINING",
+        "OTHER"
+      ]
+    },
+    "LengthUnit": {
+      "description": "See [`ExportSettings::length_unit`].",
+      "oneOf": [
+        {
+          "description": "Micrometres (µm, µm², µm³).",
+          "type": "string",
+          "const": "UM"
+        },
+        {
+          "description": "Nanometres (nm, nm², nm³).",
+          "type": "string",
+          "const": "NM"
+        }
+      ]
     },
     "LibsLinkingMergeSplitAmountSettings": {
       "description": "What a merge adds up and a split divides - telling a true merge or\nsplit from objects that only pass close by.",
@@ -3857,6 +5000,10 @@
         }
       ]
     },
+    "ObjectId": {
+      "description": "An object's id - a UUIDv7. Stored in JSON as the UUID string (as in the\nresults database), in binary formats as the number: project files are loaded through `serde_json::Value`, which\nkeeps numbers above 2^64 only as `f64`, so as a number the id came back\nwrong. Numbers are still read - from files written before; a rounded one\nrounds the same way everywhere in the file, so references between\nobjects (parent, children, coloc partners) still match.",
+      "type": "string"
+    },
     "ObjectLoadAnnotaedObjectsAnnotationUseSettings": {
       "description": "On which planes an annotation is used.",
       "oneOf": [
@@ -3926,6 +5073,173 @@
           "default": "PIXELS"
         }
       }
+    },
+    "ObjectMetricSettings": {
+      "type": "object",
+      "properties": {
+        "area": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "bbox": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 4,
+          "minItems": 4
+        },
+        "cStack": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "colocalizedWith": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/ObjectId"
+            }
+          }
+        },
+        "dimensionality": {
+          "description": "One plane (`z_stack`) or a volume of `depth` planes from `z_stack` on -\nthen `bbox` is the box of every plane and `mask_data` covers them one\nafter the other (z-major).",
+          "$ref": "#/$defs/ImageDimensionality",
+          "default": "PLANAR"
+        },
+        "excludeFromTraining": {
+          "type": "boolean",
+          "default": false
+        },
+        "id": {
+          "$ref": "#/$defs/ObjectId"
+        },
+        "intensities": {
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^-?\\d+$": {
+              "$ref": "#/$defs/IntensitySettings"
+            }
+          }
+        },
+        "maskData": {
+          "type": "array",
+          "items": {
+            "type": "boolean"
+          }
+        },
+        "objectClass": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ObjectClass"
+          },
+          "uniqueItems": true
+        },
+        "parents": {
+          "description": "The objects this one belongs to, at most one per class: parent\nclass -> parent object (set by Relate Objects).",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/ObjectId"
+          },
+          "default": {}
+        },
+        "perimeter": {
+          "type": "number",
+          "format": "float",
+          "default": 0.0
+        },
+        "segmentationClass": {
+          "$ref": "#/$defs/SegmentationClass"
+        },
+        "sumX": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "sumX2": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "sumXy": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "sumXz": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "sumY": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "sumY2": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "sumYz": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "sumZ": {
+          "description": "z moments of a volume, z counted from `z_stack` (0 for one plane).",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "sumZ2": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "tStack": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "touchesEdge": {
+          "type": "boolean"
+        },
+        "track": {
+          "$ref": "#/$defs/TrackSettings"
+        },
+        "zProjection": {
+          "description": "The z-projection it was drawn on (a Max, Avg, ... view), measured on\nit - `None`: of plane `z_stack`. One drawn on a projection belongs to\nthe projections of frame `t_stack` (`z_stack` is 0 and not used): it\nis shown in projection views and used by analyses on a z-projection\nonly. An object of one plane is shown on that plane and in projection\nviews, and used by analyses of that plane and on a z-projection.",
+          "$ref": "#/$defs/ZProjection"
+        },
+        "zStack": {
+          "type": "integer",
+          "format": "int32"
+        }
+      },
+      "required": [
+        "id",
+        "segmentationClass",
+        "objectClass",
+        "colocalizedWith",
+        "track",
+        "area",
+        "bbox",
+        "maskData",
+        "touchesEdge",
+        "sumX",
+        "sumY",
+        "sumX2",
+        "sumY2",
+        "sumXy",
+        "intensities",
+        "zStack",
+        "cStack",
+        "tStack"
+      ]
     },
     "ObjectObjectMathObjectSetOperationSettings": {
       "description": "Boolean set operation applied between an `input_class` object (\"A\") and the union of\nits overlapping `other_class` ROIs (\"B\").\n\nAny operation whose result has no pixels left (e.g. `Subtract` where B covers A,\n`Xor` of identical masks) yields no object: nothing is created, measured or stored,\nregardless of `keep_unmatched`. In place, the input object is removed.",
@@ -4416,6 +5730,21 @@
         }
       ]
     },
+    "OutputLocation": {
+      "description": "See [`ExportOutput::location`].",
+      "oneOf": [
+        {
+          "description": "The folder of the results database (`.evadb`) the export runs for.",
+          "type": "string",
+          "const": "RESULTS_FOLDER"
+        },
+        {
+          "description": "The same folder for every run.",
+          "type": "string",
+          "const": "FIXED_FOLDER"
+        }
+      ]
+    },
     "ParamBinding": {
       "description": "An inner parameter a module parameter sets.",
       "type": "object",
@@ -4459,6 +5788,28 @@
             "$ref": "#/$defs/ParamValue"
           }
         }
+      ]
+    },
+    "PinnedSetting": {
+      "description": "A setting pinned into the Tuning panel: in which pipeline, which step\n(its id, so it stays when steps move), which setting (`name`, or\n`list.entry.field` for a list entry's).",
+      "type": "object",
+      "properties": {
+        "pipeline": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "setting": {
+          "type": "string"
+        },
+        "step": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "pipeline",
+        "step",
+        "setting"
       ]
     },
     "PipelineCommand": {
@@ -5427,6 +6778,85 @@
         }
       ]
     },
+    "PipelineId": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "PipelineSection": {
+      "description": "A titled run of a pipeline's steps (see `PipelineSettings::sections`).\nIts steps follow each other in the pipeline; a step is in one section\nat most.",
+      "type": "object",
+      "properties": {
+        "note": {
+          "description": "What a reader should know about them; empty for none.",
+          "type": "string"
+        },
+        "steps": {
+          "description": "Its steps, by id.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StepId"
+          }
+        },
+        "title": {
+          "description": "What the steps make, e.g. \"Ladder image\".",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "steps"
+      ]
+    },
+    "PipelineSettings": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "description": "Description on the pipeline",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "enabled": {
+          "description": "Pipelines which are enabled are executed, pipelines, which are disabled are skipt during analysis.",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "Unique pipeline ID",
+          "$ref": "#/$defs/PipelineId"
+        },
+        "imageSource": {
+          "description": "This is the image which is used as initial image for this pipeline.\nUse Scratchpad if this is just a object manipulation pipeline",
+          "$ref": "#/$defs/ImageAddress"
+        },
+        "name": {
+          "description": "Display name of the pipeline",
+          "type": "string"
+        },
+        "sections": {
+          "description": "Titled runs of the steps, for reading the pipeline: \"Ladder image\"\nover steps 5-10. A run doesn't see them. Not written when empty.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PipelineSection"
+          }
+        },
+        "steps": {
+          "description": "The steps which are execute in the given order when the pipeline runs",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PipelineStepSettings"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "imageSource",
+        "enabled",
+        "steps"
+      ]
+    },
     "PipelineStepSettings": {
       "description": "What a pipeline step runs. In JSON the variant name is the key, next to\n`id` and `enabled`: `\"command\": {...}` (as in files written before\nmodules existed) or `\"module\": {...}`.",
       "type": "object",
@@ -5499,6 +6929,32 @@
         }
       }
     },
+    "PixelSizeSettings": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "number",
+          "format": "float"
+        },
+        "y": {
+          "type": "number",
+          "format": "float"
+        },
+        "z": {
+          "description": "The distance between two z-planes - `None` if unknown (the image\ndoesn't say and nobody entered it). Never guessed: a volume's\nanisotropy (z / xy) depends on it.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "float",
+          "default": null
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ]
+    },
     "PixelUnits": {
       "type": "string",
       "enum": [
@@ -5506,6 +6962,148 @@
         "PERCENT",
         "RELATIVE"
       ]
+    },
+    "PlaneRange": {
+      "description": "Planes `from` to `to`, both included, counted from 0.",
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "to": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ]
+    },
+    "Planes": {
+      "description": "Which z-planes and time points an entry writes: each a range;\n`None`: all of them.",
+      "type": "object",
+      "properties": {
+        "t": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlaneRange"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "z": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlaneRange"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      }
+    },
+    "PlateSettings": {
+      "type": "object",
+      "properties": {
+        "plateSize": {
+          "$ref": "#/$defs/PlateSize"
+        },
+        "wellImageOrder": {
+          "description": "For `WellLayout::Fixed`: the image number shown at each grid\nposition, row by row (`[1, 2, 3, 4]` = in number order). Positions\nwithout an entry stay empty.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "wellLayout": {
+          "$ref": "#/$defs/WellLayout"
+        }
+      },
+      "required": [
+        "plateSize",
+        "wellLayout",
+        "wellImageOrder"
+      ]
+    },
+    "PlateSize": {
+      "description": "The plate format: detected from the wells found (`Auto`) or a fixed\nsize. One list for the project settings and the results window.",
+      "type": "string",
+      "enum": [
+        "AUTO",
+        "PLATE1X1",
+        "PLATE2X3",
+        "PLATE2X4",
+        "PLATE2X6",
+        "PLATE3X4",
+        "PLATE3X5",
+        "PLATE3X6",
+        "PLATE4X6",
+        "PLATE6X8",
+        "PLATE8X12",
+        "PLATE16X24",
+        "PLATE32X48",
+        "PLATE48X72"
+      ]
+    },
+    "ProfileContent": {
+      "description": "A profile's lines (n, mean, SD, median, quartiles per position) or each\nobject's values.",
+      "type": "string",
+      "enum": [
+        "LINES",
+        "OBJECTS"
+      ]
+    },
+    "ProfileLineKind": {
+      "description": "What a line of a profile is.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "CLASS",
+            "IMAGE"
+          ]
+        },
+        {
+          "description": "The images of a group.",
+          "type": "string",
+          "const": "GROUP"
+        },
+        {
+          "description": "All objects one line.",
+          "type": "string",
+          "const": "ALL"
+        }
+      ]
+    },
+    "ProfileOptions": {
+      "description": "A profile (the `Profile` output): which, and of what.",
+      "type": "object",
+      "properties": {
+        "content": {
+          "$ref": "#/$defs/ProfileContent",
+          "default": "LINES"
+        },
+        "key": {
+          "description": "The profile measurement's key (\"sholl_01/intersections\").",
+          "type": "string",
+          "default": ""
+        },
+        "lines": {
+          "$ref": "#/$defs/ProfileLineKind",
+          "default": "CLASS"
+        }
+      }
     },
     "PropagationSettings": {
       "description": "Grows a region around each seed object through a channel.\n\nE.g. a cell around its nucleus through the cell stain: every pixel goes\nto the seed it is reached from at the lowest cost, a step costing more\nthe more the stain's brightness changes - so neighbouring cells meet\nwhere the stain is dim, not halfway between their nuclei. Each region\nkeeps its seed's pixels (Relate Objects links it to its seed).",
@@ -5544,6 +7142,23 @@
           "default": "UNSET"
         }
       }
+    },
+    "Range_of_int32": {
+      "type": "object",
+      "properties": {
+        "end": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "start": {
+          "type": "integer",
+          "format": "int32"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ]
     },
     "RankFilterSettings": {
       "description": "A filter that transforms pixels based on the statistical rank of their neighbors.\n\nRank filters are non-linear operators used for noise reduction,\nmorphological operations, and feature enhancement.\n\nThis algorithm sorts (ranks) all pixel values within a local neighborhood\nwindow and assigns a specific percentile value to the center pixel. By selecting\ndifferent ranks, it acts as a configurable operator: the minimum rank performs\nerosion, the maximum rank performs dilation, and the median rank (50th percentile)\nprovides highly effective impulse noise suppression while preserving sharp structural edges.",
@@ -5596,6 +7211,82 @@
         }
       }
     },
+    "ResultsStorageSettings": {
+      "description": "What the results store of each object.",
+      "type": "object",
+      "properties": {
+        "storeObjectMasks": {
+          "description": "Each object's mask (its outline in the results' split view, for\nexport) - off: smaller results, the objects drawn as ellipses.",
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "ResultsView": {
+      "description": "One view of the results: what it is (`kind`), whether the image is\nshown beside it, and its settings - classes, columns, aggregations, the\nplate's value, the chart's axes, ... The settings are the Results\nview's own (the GUI reads and writes them); `null` until first shown.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Stable while the view exists (also when renamed or moved).",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "kind": {
+          "$ref": "#/$defs/ResultsViewKind"
+        },
+        "name": {
+          "type": "string"
+        },
+        "settings": {
+          "default": null
+        },
+        "split": {
+          "description": "\"Split with image\".",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind"
+      ]
+    },
+    "ResultsViewKind": {
+      "description": "What a results view shows.",
+      "type": "string",
+      "enum": [
+        "list",
+        "plate",
+        "charts",
+        "tracks",
+        "paths",
+        "trees"
+      ]
+    },
+    "ResultsViews": {
+      "description": "See `ProjectSettings::results_views`.",
+      "type": "object",
+      "properties": {
+        "active": {
+          "description": "The view shown (its `id`).",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "views": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ResultsView"
+          }
+        }
+      },
+      "required": [
+        "views",
+        "active"
+      ]
+    },
     "RollingBallSettings": {
       "description": "Removes non-uniform background illumination by calculating a local intensity baseline.\n\nThis algorithm models the image as a 3D intensity landscape and conceptually rolls\na sphere of a user-defined radius underneath it. The ball cannot penetrate narrow\nintensity peaks (true signal objects) but follows the sweeping, lower-frequency\ncurves of background variations. The path traced by the ball establishes a local\nbaseline map that is subtracted from the original image to isolate foreground features.",
       "type": "object",
@@ -5634,6 +7325,52 @@
           "default": "IMAGE"
         }
       }
+    },
+    "ScriptExport": {
+      "description": "A script run after the entries before it, on their files: called as\n`<script> --input <output folder> --output <output folder>/<output>`.\nAn internal one runs in the app (sandboxed: reads only below\n`--input`, writes only below `--output`); a file one with its\ninterpreter, in the project folder.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "description": "The Python code of an `INTERNAL` script (only there).",
+          "type": "string"
+        },
+        "file": {
+          "description": "A `PYTHON` or `R` script's file, relative to the project folder,\ninside `scripts/` (only there).",
+          "type": "string"
+        },
+        "output": {
+          "description": "The subfolder of the export's output folder the script writes into;\n`\"\"`: the file name without its extension (`script`, `script_2`, …\nfor internal ones).",
+          "type": "string",
+          "default": ""
+        },
+        "runner": {
+          "description": "Where it runs - for a file, where the interpreter is installed is a\nsetting of the computer (or server), never of the project.",
+          "$ref": "#/$defs/ScriptRunner"
+        }
+      },
+      "required": [
+        "runner"
+      ]
+    },
+    "ScriptRunner": {
+      "description": "See [`ScriptExport::runner`].",
+      "oneOf": [
+        {
+          "description": "Python code stored in the project, run by the app itself.",
+          "type": "string",
+          "const": "INTERNAL"
+        },
+        {
+          "description": "A Python file, run by the installed Python.",
+          "type": "string",
+          "const": "PYTHON"
+        },
+        {
+          "description": "An R file, run by the installed `Rscript`.",
+          "type": "string",
+          "const": "R"
+        }
+      ]
     },
     "ScriptSettings": {
       "description": "Builds a part of the pipeline with a Python script.\n\nThe script runs once, before any image is opened, and its commands\n(`eva.gaussian_blur(kernel_size=5)`) take the step's place in the\npipeline - with the loops, conditions and calculations of Python around\nthem, and the step's own settings (`size = eva.param(5)`). They run as\nfast as the same steps. An image stands for what a command makes of it;\nits pixels and what is measured on it aren't known to the script.\n\n# Examples\n\n```python\nimport evanalyzer as eva\n\nsize = eva.param(3)\nimg = eva.gaussian_blur(kernel_size=size)\nbackground = eva.gaussian_blur(kernel_size=size * 5)\nimg - background\n```",
@@ -6074,6 +7811,76 @@
         "INTENSITY"
       ]
     },
+    "SeriesSettings": {
+      "type": "object",
+      "properties": {
+        "channels": {
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^-?\\d+$": {
+              "$ref": "#/$defs/ChannelSettings"
+            }
+          }
+        },
+        "imageHeight": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "imageWidth": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "objects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ObjectMetricSettings"
+          }
+        },
+        "pixelSizes": {
+          "$ref": "#/$defs/PixelSizeSettings"
+        },
+        "rgb": {
+          "type": "boolean"
+        },
+        "selectedChannel": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "tStack": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TStackSettings"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "zStack": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ZStackSettings"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "channels",
+        "imageWidth",
+        "imageHeight",
+        "pixelSizes",
+        "objects"
+      ]
+    },
     "SizeUnits": {
       "type": "string",
       "enum": [
@@ -6165,6 +7972,42 @@
           "description": "A fixed value (`pad_value`).",
           "type": "string",
           "const": "CONSTANT"
+        }
+      ]
+    },
+    "SpeedUnit": {
+      "description": "The unit of a track's speed.",
+      "oneOf": [
+        {
+          "description": "Pixels per time point (results without a pixel size or interval).",
+          "type": "string",
+          "const": "PX_FRAME"
+        },
+        {
+          "description": "Micrometres per minute.",
+          "type": "string",
+          "const": "UM_MIN"
+        },
+        {
+          "description": "Micrometres per second.",
+          "type": "string",
+          "const": "UM_S"
+        }
+      ]
+    },
+    "SplitInto": {
+      "description": "See [`DataExport::split_into`].",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "FILES"
+          ]
+        },
+        {
+          "description": "One workbook, a sheet each (`Xlsx` only).",
+          "type": "string",
+          "const": "SHEETS"
         }
       ]
     },
@@ -6434,6 +8277,70 @@
         }
       }
     },
+    "TStackHandling": {
+      "type": "string",
+      "enum": [
+        "SINGLE_STACK",
+        "ALL_STACKS"
+      ]
+    },
+    "TStackSettings": {
+      "type": "object",
+      "properties": {
+        "frameInterval": {
+          "description": "Time between two frames in seconds, set for the project",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "float",
+          "default": null
+        },
+        "playbackSpeed": {
+          "type": "number",
+          "format": "float"
+        },
+        "stackHandling": {
+          "$ref": "#/$defs/TStackHandling"
+        },
+        "tStack": {
+          "type": "integer",
+          "format": "int32"
+        }
+      },
+      "required": [
+        "stackHandling",
+        "playbackSpeed",
+        "tStack"
+      ]
+    },
+    "TableFileFormat": {
+      "description": "The file format of a table.",
+      "type": "string",
+      "enum": [
+        "CSV",
+        "XLSX"
+      ]
+    },
+    "TableSplit": {
+      "description": "See [`DataExport::split`].",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "NONE",
+            "IMAGE",
+            "FOLDER",
+            "CLASS"
+          ]
+        },
+        {
+          "description": "A file per group of images.",
+          "type": "string",
+          "const": "GROUP"
+        }
+      ]
+    },
     "ThresholdEntrySettings": {
       "description": "Configuration for a single thresholding operation within a multi-threshold stack.",
       "type": "object",
@@ -6497,6 +8404,104 @@
       },
       "required": [
         "thresholds"
+      ]
+    },
+    "TileMergeConnectivity": {
+      "description": "How close two tile-edge object fragments must be, in pixel connectivity\nterms, to be considered the same real-world object - see [`TileMergeSettings`].\n\n`ConnectedComponents` (the usual source of the instance labels tile-merge\nfragments come from) always uses 8-connectivity, so `EightConnected` is\nthe default: it's what reproduces an untiled run's result exactly for the\ncommon case. `FourConnected` is available for segmentation sources that\nuse plain 4-connectivity instead.",
+      "type": "string",
+      "enum": [
+        "FOUR_CONNECTED",
+        "EIGHT_CONNECTED"
+      ]
+    },
+    "TileMergeSettings": {
+      "description": "Project-level setting to reassemble objects that a tiled analysis run\nsplit across an internal tile boundary (e.g. a whole organ/tissue region\non a whole-slide image) back into one correct object after every tile\nfinishes - see `docs/tile_merge_plan.md`.\n\n`enabled: true` (the default) - a user has no reason to know or care\nabout tiles, they just expect their objects to be detected correctly,\nwhich for a tiled run means split fragments merged back together. Every\nclass merges by default too (see `classes_to_not_merge`), so this is a\nworking, correct-by-default setup with nothing to configure. Set\n`enabled: false` to fully restore the old per-tile-only export path (a\ncomplete no-op, zero behavior change) - e.g. for a pipeline that only\never runs single-tile, where the extra buffering/matching pass is pure\noverhead.",
+      "type": "object",
+      "properties": {
+        "classesToNotMerge": {
+          "description": "Opt-out deny-list: objects carrying any of these classes are excluded\nfrom tile-edge merging. Empty (the default) means every class is\nmerge-eligible once `enabled` - a non-expert user turning this on has\nno reason to know about tiles at all and just expects objects to be\ndetected correctly, not to configure a class list first.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ObjectClass"
+          }
+        },
+        "connectivity": {
+          "description": "4- or 8-connected boundary adjacency used to decide whether two\nfragments from different tiles are actually touching.",
+          "$ref": "#/$defs/TileMergeConnectivity",
+          "default": "EIGHT_CONNECTED"
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "maxFragmentsPerGroup": {
+          "description": "Safety cap on how many tile-edge fragments a single merge group (one\nreal-world object's worth of fragments, before matching) may contain\nbefore the run fails loudly instead of building a pathological merge\n- mirrors `ExtractObjects.max_objects_before_fail`. Since every class\nis merge-eligible by default, this is the guard against a class that\nturns out to match thousands of small tile-edge-touching objects\n(add it to `classes_to_not_merge` instead), not just a misconfigured\nallow-list.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 10000,
+          "minimum": 0
+        }
+      }
+    },
+    "TimeCourseLineKind": {
+      "description": "What a line of a time course follows.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "IMAGE",
+            "TRACK"
+          ]
+        },
+        {
+          "description": "The objects of a class.",
+          "type": "string",
+          "const": "CLASS"
+        },
+        {
+          "description": "The images of a group - see [`DataExport::group_regex`].",
+          "type": "string",
+          "const": "GROUP"
+        },
+        {
+          "description": "The images of a folder.",
+          "type": "string",
+          "const": "FOLDER"
+        }
+      ]
+    },
+    "TimeCourseOptions": {
+      "description": "A time course (the `TimeCourse` output): what a line is, and how it is\nlaid out.",
+      "type": "object",
+      "properties": {
+        "layout": {
+          "$ref": "#/$defs/TimeCourseTableLayout",
+          "default": "LONG"
+        },
+        "lines": {
+          "$ref": "#/$defs/TimeCourseLineKind",
+          "default": "CLASS"
+        },
+        "relative": {
+          "description": "The values in % of the line's first time point with objects.",
+          "type": "boolean",
+          "default": false
+        },
+        "withParents": {
+          "description": "Track lines: each track with its parents' history (divisions,\nfusions), else each track on its own.",
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "TimeCourseTableLayout": {
+      "description": "A time course as rows (long: a row per time point and line - for\nscripts) and/or as a table per value (wide: a row per time point, a\ncolumn per line).",
+      "type": "string",
+      "enum": [
+        "LONG",
+        "WIDE",
+        "BOTH"
       ]
     },
     "TraceFilamentsSettings": {
@@ -6566,6 +8571,11 @@
           "default": "PIXELS"
         }
       }
+    },
+    "TrackId": {
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
     },
     "TrackKalmanSettings": {
       "description": "Links objects into tracks by the globally best assignment, predicting\neach track's next position from its velocity (directed motion).\n\nObjects of `object_class` in two consecutive frames of the same image and\nz-plane are linked so that the sum of the squared distances to the\npredicted positions is smallest, each object once. Each track's velocity\nis followed by a Kalman filter. Then track ends are linked to starts up\nto `max_gap_frames` later, and - if switched on - track ends into other\ntracks (merge) and starts out of them (split), as in Track LAP.",
@@ -6727,6 +8737,33 @@
         }
       }
     },
+    "TrackOptions": {
+      "description": "Which tracks the `Tracks` output has, and the unit of their speed.",
+      "type": "object",
+      "properties": {
+        "fromStart": {
+          "description": "Only tracks there from the first time point.",
+          "type": "boolean",
+          "default": false
+        },
+        "minPoints": {
+          "description": "Only tracks with at least this many time points.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 1,
+          "minimum": 0
+        },
+        "noEdge": {
+          "description": "Leave out tracks with an object touching the image edge.",
+          "type": "boolean",
+          "default": false
+        },
+        "speedUnit": {
+          "$ref": "#/$defs/SpeedUnit",
+          "default": "UM_MIN"
+        }
+      }
+    },
     "TrackOverlapSettings": {
       "description": "Links objects into tracks by the globally best assignment of\noverlapping masks.\n\nObjects of `object_class` in two consecutive frames of the same image and\nz-plane are linked so that they overlap the most in total, each object\nonce - two objects can be linked if their intersection over union is\nat least `min_overlap`. Then track ends are linked to starts up to\n`max_gap_frames` later, and - if switched on - track ends into other\ntracks (merge) and starts out of them (split). A merge or split starts\nnew tracks, with the old ones as parents.",
       "type": "object",
@@ -6773,6 +8810,49 @@
           "default": false
         }
       }
+    },
+    "TrackSettings": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/TrackId"
+        },
+        "objectIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ObjectId"
+          }
+        },
+        "parentTrack": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TrackId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "objectIds"
+      ]
+    },
+    "TrainingRole": {
+      "description": "What a training uses an image for.",
+      "oneOf": [
+        {
+          "description": "Learned from.",
+          "type": "string",
+          "const": "TRAINING"
+        },
+        {
+          "description": "Never learned from: a training checks itself on it (networks; the\nclassifiers don't check themselves and leave it out).",
+          "type": "string",
+          "const": "VALIDATION"
+        }
+      ]
     },
     "TransformObjectsSettings": {
       "description": "Transforms given ROIs and either replaces the old ones or creates new ones.\n\nThis command applies a geometric transform (scale, circle, fitted ellipse) to every object\ncarrying `input_class`. The transformed shape keeps the original object's bounding-box center.\nIf `output_class` is unset (or equal to `input_class`) the input object is replaced in place;\notherwise a new object carrying `output_class` is created alongside the untouched input object.\n\nA transformed shape with no pixels left (e.g. `Shrink` by more than the object's own\nsize) is not an object: no new object is created, and in place the input object is removed.",
@@ -6968,29 +9048,35 @@
         "centerFilterClasses": {
           "description": "Additional label filters applied to center objects before tessellation.\n\nOnly center objects that carry all listed classes pass the filter.\nLeave empty to include all objects of `centers`.",
           "type": "array",
+          "default": [],
           "items": {
             "$ref": "#/$defs/ObjectClass"
           }
         },
         "centers": {
           "description": "Object class whose instances act as Voronoi seed points.",
-          "$ref": "#/$defs/ObjectClass"
+          "$ref": "#/$defs/ObjectClass",
+          "default": "UNSET"
         },
         "excludeAreasAtTheEdges": {
           "description": "Discard Voronoi regions that touch the image border.",
-          "type": "boolean"
+          "type": "boolean",
+          "default": false
         },
         "excludeAreasWithNoCenter": {
           "description": "Discard Voronoi regions whose originating center object was filtered out or missing.",
-          "type": "boolean"
+          "type": "boolean",
+          "default": false
         },
         "mask": {
           "description": "Object class used to spatially constrain the Voronoi areas.\n\nEach computed Voronoi region is intersected with the union of all mask objects,\ndiscarding pixels that fall outside the mask. Set to `Unset` to expand\nto the full image boundary instead.",
-          "$ref": "#/$defs/ObjectClass"
+          "$ref": "#/$defs/ObjectClass",
+          "default": "UNSET"
         },
         "maskFilterClasses": {
           "description": "Additional label filters applied to mask objects.\n\nOnly mask objects that carry all listed classes pass the filter.\nLeave empty to include all objects of `mask`.",
           "type": "array",
+          "default": [],
           "items": {
             "$ref": "#/$defs/ObjectClass"
           }
@@ -6998,28 +9084,20 @@
         "maxRadius": {
           "description": "Maximum expansion radius for a Voronoi region.\n\nPixels farther than this distance from the nearest seed center are excluded\nfrom the region. Use `0` or a negative value to disable the limit.",
           "type": "number",
-          "format": "float"
+          "format": "float",
+          "default": 0.0
         },
         "outputClass": {
           "description": "Object class assigned to the resulting Voronoi region ROIs.",
-          "$ref": "#/$defs/ObjectClass"
+          "$ref": "#/$defs/ObjectClass",
+          "default": "UNSET"
         },
         "unit": {
           "description": "Unit in which `max_radius` is expressed (e.g. pixels, nm, µm).",
-          "$ref": "#/$defs/SizeUnits"
+          "$ref": "#/$defs/SizeUnits",
+          "default": "PIXELS"
         }
-      },
-      "required": [
-        "centers",
-        "centerFilterClasses",
-        "mask",
-        "maskFilterClasses",
-        "outputClass",
-        "unit",
-        "maxRadius",
-        "excludeAreasAtTheEdges",
-        "excludeAreasWithNoCenter"
-      ]
+      }
     },
     "WatershedSettings": {
       "description": "A morphological segmentation algorithm that splits touching objects using distance topography.\n\n[Preprocessing] -> [Segment/Threshold] -> [Fill Holes] -> [Connected Components] -> [Watershed] -> [Extract Objects]\n\nThis is a faithful port of ImageJ's `Process > Binary > Watershed`\n(`MaximumFinder` applied to the Euclidean distance map). Touching objects that\n`ConnectedComponents` merged into a single blob are split at their \"necks\":\nthe distance map's local maxima are the seeds, maxima protruding less than\n`maximum_finder_tolerance` above the ridge connecting them to a higher maximum\nare merged, and a constrained flood draws 1-pixel watershed lines between the\nsurviving basins. The split blob is then re-labeled into separate instances.",
@@ -7115,6 +9193,99 @@
       "required": [
         "kernelSize",
         "sigma"
+      ]
+    },
+    "WellLayout": {
+      "description": "The grid of images (fields) inside a well.",
+      "oneOf": [
+        {
+          "description": "The smallest square-ish grid that holds the highest image number of\nthe well, images placed in number order.",
+          "type": "string",
+          "const": "AUTO"
+        },
+        {
+          "description": "A fixed grid; `PlateSettings::well_image_order` says which image goes\nwhere.",
+          "type": "object",
+          "properties": {
+            "FIXED": {
+              "type": "object",
+              "properties": {
+                "cols": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "rows": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "rows",
+                "cols"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "FIXED"
+          ]
+        }
+      ]
+    },
+    "ZProjection": {
+      "description": "How the planes of a z-stack are combined into one image - `None`: they\naren't, one plane is read.",
+      "type": "string",
+      "enum": [
+        "None",
+        "MaxIntensity",
+        "MinIntensity",
+        "AvgIntensity",
+        "SumIntensity",
+        "TakeTheMiddle"
+      ]
+    },
+    "ZStackHandling": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "SINGLE_STACK",
+            "ALL_STACKS",
+            "MAX_INTENSITY",
+            "MIN_INTENSITY",
+            "AVG_INTENSITY",
+            "SUM_INTENSITY",
+            "TAKE_THE_MIDDLE"
+          ]
+        },
+        {
+          "description": "The planes as one volume (3D). Not supported yet: module checks\nreject it until the commands can run on volumes.",
+          "type": "string",
+          "const": "VOLUME3D"
+        }
+      ]
+    },
+    "ZStackSettings": {
+      "type": "object",
+      "properties": {
+        "zProjection": {
+          "$ref": "#/$defs/ZStackHandling"
+        },
+        "zRange": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Range_of_int32"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "zProjection"
       ]
     }
   }

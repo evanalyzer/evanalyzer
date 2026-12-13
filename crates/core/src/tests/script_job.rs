@@ -42,7 +42,7 @@ fn step(id: u32, content: StepContent) -> PipelineStepSettings {
     }
 }
 
-fn command(key: &str, settings: &[(&str, &str)]) -> PipelineCommand {
+pub(super) fn command(key: &str, settings: &[(&str, &str)]) -> PipelineCommand {
     let mut command = PipelineCommand::default_for_key(key).unwrap();
     for (name, value) in settings {
         command.apply_param_change(name, value);
@@ -50,7 +50,7 @@ fn command(key: &str, settings: &[(&str, &str)]) -> PipelineCommand {
     command
 }
 
-fn steps(commands: Vec<PipelineCommand>) -> Vec<PipelineStepSettings> {
+pub(super) fn steps(commands: Vec<PipelineCommand>) -> Vec<PipelineStepSettings> {
     (1..)
         .zip(commands)
         .map(|(id, c)| step(id, StepContent::Command(c)))
@@ -58,7 +58,7 @@ fn steps(commands: Vec<PipelineCommand>) -> Vec<PipelineStepSettings> {
 }
 
 /// One Script step (id 1) with `source` after the import line.
-fn script(source: &str) -> Vec<PipelineStepSettings> {
+pub(super) fn script(source: &str) -> Vec<PipelineStepSettings> {
     steps(vec![PipelineCommand::Script(ScriptSettings {
         source: format!("{IMPORT}{source}"),
         values: Default::default(),
@@ -66,7 +66,7 @@ fn script(source: &str) -> Vec<PipelineStepSettings> {
 }
 
 /// A project with one small image and one pipeline of `steps`.
-fn project(steps: Vec<PipelineStepSettings>) -> ProjectSettings {
+pub(super) fn project(steps: Vec<PipelineStepSettings>) -> ProjectSettings {
     let mut project = ProjectSettings::default();
     project.images.root = Some(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/tests")));
     let path = PathBuf::from("slice_Z0_C0_T0.tif");
@@ -90,14 +90,17 @@ fn project(steps: Vec<PipelineStepSettings>) -> ProjectSettings {
     project
 }
 
-struct Built {
-    job: JobExecutor,
+pub(super) struct Built {
+    pub(super) job: JobExecutor,
     output: PreviewOutput,
     /// Where the job writes; deleted with it.
     _dir: tempfile::TempDir,
 }
 
-fn build(project: ProjectSettings, breakpoints: &[Breakpoint]) -> Result<Built, InternalErrors> {
+pub(super) fn build(
+    project: ProjectSettings,
+    breakpoints: &[Breakpoint],
+) -> Result<Built, InternalErrors> {
     let dir = tempfile::tempdir().unwrap();
     let (job, output) =
         generate_preview_job_with_breakpoints(project, dir.path().into(), breakpoints)?;
@@ -191,7 +194,7 @@ fn objects(steps: Vec<PipelineStepSettings>) -> Vec<String> {
     out
 }
 
-fn run(built: &mut Built) -> Result<Vec<ProgressEvent>, InternalErrors> {
+pub(super) fn run(built: &mut Built) -> Result<Vec<ProgressEvent>, InternalErrors> {
     let (tx, rx) = std::sync::mpsc::channel();
     built.job.run(1, tx, Arc::new(AtomicBool::new(false)))?;
     let events: Vec<ProgressEvent> = rx.into_iter().collect();

@@ -130,6 +130,7 @@ pub struct ColocalizeObjects {
 
     /// Size unit for the minimum coloc size
     #[cmdsmeta(default = SizeUnitsRel::Pixels)]
+    #[cmdsmeta(unit_of = "min_coloc_size")]
     pub size_unit: SizeUnitsRel,
 
     /// Which overlapping objects count as partners.

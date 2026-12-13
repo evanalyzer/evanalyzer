@@ -19,6 +19,10 @@
 //! `apply_param_change` silently ignores unknown names and values it can't
 //! parse, which in a script would hide typos.
 //!
+//! The names scripts use - of the functions, settings and defaults - are in
+//! `evanalyzer_cfg::settings::script_names`, shared with the reference
+//! (`docs/reference/script_reference.md`).
+//!
 //! **Author:** Joachim Danmayr
 //! **Date:** 2026-10-10
 //!
@@ -30,112 +34,10 @@ use crate::job::algos_from_config::into_pipeline_step;
 use evanalyzer_cfg::core_types::{CitationMetadata, ImageAddress, ObjectClass};
 use evanalyzer_cfg::settings::parameter_def::{ParamType, ParameterDef};
 use evanalyzer_cfg::settings::pipeline_command::PipelineCommand;
+use evanalyzer_cfg::settings::script_names::command_settings;
 use evanalyzer_script::{Lit, Value, charge_memory};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
-
-/// Command keys that are a Python keyword or built-in, with the function
-/// name they get instead (R17a) - none so far; a test checks every key.
-const RENAMED_KEYS: &[(&str, &str)] = &[];
-
-/// The Python function of command `key`.
-pub(crate) fn function_name(key: &'static str) -> &'static str {
-    RENAMED_KEYS
-        .iter()
-        .find(|(k, _)| *k == key)
-        .map_or(key, |(_, name)| name)
-}
-
-/// The command a Python function runs (`None`: no command function).
-pub(crate) fn command_key(function: &str) -> Option<&'static str> {
-    PipelineCommand::KEYS
-        .iter()
-        .copied()
-        .filter(|k| *k != "script")
-        .find(|k| function_name(k) == function)
-}
-
-/// Python's keywords: no setting's keyword argument may be one.
-pub(crate) const PYTHON_KEYWORDS: [&str; 35] = [
-    "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue",
-    "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import",
-    "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while",
-    "with", "yield",
-];
-
-/// The keyword argument of setting `path`: dots become `_`, `class` is
-/// `object_class` (R18), another Python keyword gets a `_` appended.
-pub fn keyword_name(path: &str) -> String {
-    let name = path.replace('.', "_");
-    match name.as_str() {
-        "class" => "object_class".into(),
-        n if PYTHON_KEYWORDS.contains(&n) => format!("{n}_"),
-        _ => name,
-    }
-}
-
-/// One keyword argument of a command function.
-#[derive(Debug, Clone)]
-pub(crate) struct Setting {
-    pub(crate) keyword: String,
-    /// The setting's name as the GUI sends it.
-    pub(crate) path: String,
-    pub(crate) def: ParameterDef,
-}
-
-/// Every setting a script may pass to `command`: its top-level settings and
-/// those that appear once a choice among them is made (`size.width` after
-/// `size="Box"`), at any depth (`function.placement.channel` after
-/// `function="Split"` and `function_placement="Fit To Channel"`), in the
-/// GUI's order.
-pub(crate) fn command_settings(command: &PipelineCommand) -> Vec<Setting> {
-    let mut out: Vec<Setting> = Vec::new();
-    let add = |out: &mut Vec<Setting>, def: &ParameterDef| -> bool {
-        if matches!(def.param_type, ParamType::Label | ParamType::Script)
-            || out.iter().any(|s| s.path == def.name)
-        {
-            return false;
-        }
-        out.push(Setting {
-            keyword: keyword_name(&def.name),
-            path: def.name.clone(),
-            def: def.clone(),
-        });
-        true
-    };
-    // Each choice's options; a variant's choices are expanded only where
-    // they are new to it (one more level down), so each choice once.
-    let mut new_choices = Vec::new();
-    for def in command.to_parameters() {
-        if add(&mut out, &def) {
-            new_choices.push(def);
-        }
-    }
-    let mut variants = std::collections::VecDeque::from([(command.clone(), new_choices)]);
-    while let Some((base, choices)) = variants.pop_front() {
-        for def in choices {
-            let options: Vec<String> = match def.param_type {
-                ParamType::Dropdown => def.options.clone(),
-                ParamType::Toggle => vec!["true".into(), "false".into()],
-                _ => continue,
-            };
-            for option in options {
-                let mut variant = base.clone();
-                variant.apply_param_change(&def.name, &option);
-                let mut new = Vec::new();
-                for dependent in variant.to_parameters() {
-                    if add(&mut out, &dependent) {
-                        new.push(dependent);
-                    }
-                }
-                if !new.is_empty() {
-                    variants.push_back((variant, new));
-                }
-            }
-        }
-    }
-    out
-}
 
 /// Setting `keyword` of command function `key` (`function_placement_channel`
 /// of `transform_objects`), at any depth of its choices - what the editor's

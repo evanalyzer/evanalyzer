@@ -8,7 +8,7 @@
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
 use crate::algos::script::script_bridge::{
-    citations, command_from_settings, command_key, command_settings, entry_paths, literal_setting,
+    citations, command_from_settings, entry_paths, literal_setting,
 };
 use crate::algos::script::script_module::{
     self, KnownModules, MODULE, REFUSED, RecordHost, USE_MODULE,
@@ -20,6 +20,7 @@ use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors, MemoryId, Obj
 use evanalyzer_cfg::settings::modules::{ModuleDefinition, ParamValue};
 use evanalyzer_cfg::settings::pipeline_command::PipelineCommand;
 use evanalyzer_cfg::settings::pipeline_command_settings::ScriptSettings;
+use evanalyzer_cfg::settings::script_names::{command_key, command_settings};
 use evanalyzer_script::{
     CallSite, FatalKind, Lit, Modules, Program, Reference, RunOptions, ScriptErrorKind,
 };

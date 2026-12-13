@@ -4037,24 +4037,17 @@ pub struct ClassifyObjectsSettings {
     /// It is calculated with `sqrt(1-(b/a)^2)`
     #[schemars(range(min = 0, max = 1))]
     pub max_eccentricity: f32,
-    /// Feret diameter threshold
+    /// Minimum Feret diameter in the selected unit (px or nm)
     ///
-    /// The absolute shortest parallel distance across the object.
-    /// This represents the minimum sieve size a particle could pass through.
-    ///
-    /// In image processing and particle size analysis, the Feret diameter (often called the caliper diameter) is a metric used to measure the size of an irregular object.
-    /// It mimics the action of a slide caliper, measuring the distance between two parallel tangential lines bounding the object at a specific angle.
-    /// When analyzing objects or particles, applying Feret diameter thresholds allows you to filter out noise, classify objects by shape, or isolate specific structures based on their directional length rather than their total area.
+    /// The Feret diameter is the longest distance across the object at any
+    /// angle, as a slide caliper measures it. Use it to filter out noise or
+    /// to pick structures by their length rather than their area.
     #[schemars(range(min = 0, max = 2147483600))]
     pub min_feret: f32,
-    /// Maximum feret diameter threshold in selected unit (px or nm)
+    /// Maximum Feret diameter in the selected unit (px or nm)
     ///
-    /// The absolute longest distance across the object at any angle.
-    /// Used to measure elongation or the maximum length of a particle.
-    ///
-    /// In image processing and particle size analysis, the Feret diameter (often called the caliper diameter) is a metric used to measure the size of an irregular object.
-    /// It mimics the action of a slide caliper, measuring the distance between two parallel tangential lines bounding the object at a specific angle.
-    /// When analyzing objects or particles, applying Feret diameter thresholds allows you to filter out noise, classify objects by shape, or isolate specific structures based on their directional length rather than their total area.
+    /// The Feret diameter is the longest distance across the object at any
+    /// angle, as a slide caliper measures it.
     #[schemars(range(min = 0, max = 2147483600))]
     pub max_feret: f32,
     /// Whether object can touch image edge
@@ -4079,7 +4072,7 @@ impl Default for ClassifyObjectsSettings {
             output_class: ObjectClass::Unset,
             overlapping_with: ObjectClass::Unset,
             min_intersection_size: 0.0f32,
-            size_unit: SizeUnits::NanoMeter,
+            size_unit: SizeUnits::Pixels,
             min_size: 0.0f32,
             max_size: 2147483648.0f32,
             min_circularity: 0.0f32,
@@ -4663,7 +4656,8 @@ impl Default for TransformObjectsSettings {
 /// Each seed center expands outward until it reaches another region, the optional mask
 /// boundary, or the maximum radius. The resulting areas are stored as new ROIs labeled
 /// with `output_class` and linked to their originating center object.
-#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone)]
+#[serde(default)]
 #[serde(rename_all = "camelCase")]
 pub struct VoronoiSettings {
     /// Object class whose instances act as Voronoi seed points.
@@ -4697,6 +4691,22 @@ pub struct VoronoiSettings {
     pub exclude_areas_at_the_edges: bool,
     /// Discard Voronoi regions whose originating center object was filtered out or missing.
     pub exclude_areas_with_no_center: bool,
+}
+
+impl Default for VoronoiSettings {
+    fn default() -> Self {
+        Self {
+            centers: ObjectClass::default(),
+            center_filter_classes: vec![],
+            mask: ObjectClass::default(),
+            mask_filter_classes: vec![],
+            output_class: ObjectClass::default(),
+            unit: SizeUnits::Pixels,
+            max_radius: f32::default(),
+            exclude_areas_at_the_edges: bool::default(),
+            exclude_areas_with_no_center: bool::default(),
+        }
+    }
 }
 
 // ============ MEASURE ============

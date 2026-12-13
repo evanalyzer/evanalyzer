@@ -128,7 +128,6 @@ pub use self::object::transform_objects::{
     SpanMissingSide, SplitCount, SplitDirection, SplitPlacement, SplitShape, TransformFunction,
 };
 pub use self::object::voronoi::Voronoi;
-pub use self::script::script_bridge::keyword_name as script_keyword_name;
 pub use self::script::script_bridge::script_setting;
 pub use self::script::script_executor::{
     Script, ScriptFunctionDoc, ScriptProblem, apply_command_param, command_classes,
@@ -151,6 +150,7 @@ pub use self::segmentation::watershed::SeedSource;
 pub use self::segmentation::watershed::Watershed;
 pub use self::spartial_transform::edm::DistanceTransform;
 pub use self::spartial_transform::translate_image::{Interpolation, Padding, TranslateImage};
+pub use evanalyzer_cfg::settings::script_names::keyword_name as script_keyword_name;
 
 use crate::pipeline::pipeline_cache::GlobalPipelineCache;
 use crate::pipeline::pipeline_context::PipelineContext;

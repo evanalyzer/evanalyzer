@@ -15,6 +15,9 @@ use crate::algos::script::script_bridge::*;
 use crate::job::algos_from_config::into_algorithm;
 use evanalyzer_cfg::settings::parameter_def::{ParamType, ParameterDef};
 use evanalyzer_cfg::settings::pipeline_command::PipelineCommand;
+use evanalyzer_cfg::settings::script_names::{
+    PYTHON_KEYWORDS, command_key, command_settings, function_name,
+};
 use evanalyzer_script::{Lit, Value};
 use std::cmp::Ordering;
 
@@ -313,7 +316,7 @@ fn command_functions_and_settings_are_valid_python_names() {
         );
         assert!(
             !builtins.contains(&name),
-            "`{key}` is a Python built-in: add it to RENAMED_KEYS"
+            "`{key}` is a Python built-in: add it to RENAMED_KEYS (script_names.rs)"
         );
         assert_eq!(command_key(name), Some(key));
         let settings = command_settings(&PipelineCommand::default_for_key(key).unwrap());
@@ -332,32 +335,11 @@ fn command_functions_and_settings_are_valid_python_names() {
             );
         }
     }
-    assert_eq!(keyword_name("class"), "object_class");
-    assert_eq!(keyword_name("size.width"), "size_width");
-    assert_eq!(keyword_name("from"), "from_");
-}
-
-/// Settings that appear once a choice is made are keyword arguments too.
-#[test]
-fn dependent_settings_are_keyword_arguments() {
-    let settings = command_settings(&PipelineCommand::default_for_key("threshold").unwrap());
-    assert!(settings.iter().any(|s| s.keyword == "thresholds"));
-    let all: Vec<String> = PipelineCommand::KEYS
-        .iter()
-        .filter(|k| **k != "script")
-        .flat_map(|k| command_settings(&PipelineCommand::default_for_key(k).unwrap()))
-        .map(|s| s.path)
-        .collect();
-    assert!(
-        all.iter().any(|p| p.contains('.')),
-        "some dependent setting is found"
-    );
 }
 
 #[test]
 fn scripts_cannot_nest() {
     assert!(command_from_settings("script", vec![]).is_err());
-    assert_eq!(command_key("script"), None);
 }
 
 #[test]
@@ -402,6 +384,7 @@ fn def(param_type: ParamType) -> ParameterDef {
         advanced: false,
         option_advanced: vec![],
         option_keys: &[],
+        unit_of: &[],
         section: String::new(),
     }
 }

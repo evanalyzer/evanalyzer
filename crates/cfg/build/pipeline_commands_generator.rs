@@ -30,6 +30,8 @@ pub fn generate_mappings() -> Result<(), Box<dyn std::error::Error>> {
     commands.sort_by(|a, b| a.struct_name.cmp(&b.struct_name));
     enums.sort_by(|a, b| a.enum_name.cmp(&b.enum_name));
 
+    check_size_units(&commands, &enums);
+
     // --- Generate two separate files ---
     let config_code = generate_config_code(&commands, &enums);
     let from_code = generate_from_impls(&commands, &enums);
@@ -96,6 +98,51 @@ fn write_if_changed(path: &Path, content: &str) {
     let existing = fs::read_to_string(path).unwrap_or_default();
     if formatted != existing {
         fs::write(path, &formatted).expect("Failed to write file");
+    }
+}
+
+/// Every size unit must say which fields are given in it: a size in nm can't
+/// be used on an image without a pixel size, and job generation finds those
+/// by this (`job/pixel_size.rs` in core). A command without it doesn't build,
+/// so no new one can forget it.
+fn check_size_units(commands: &[CommandInfo], enums: &[EnumInfo]) {
+    let check = |owner: &str, fields: &[FieldInfo]| {
+        for field in fields {
+            let is_size_unit = matches!(field.ty.as_str(), "SizeUnits" | "SizeUnitsRel");
+            let unit_of = &field.meta.unit_of;
+            if is_size_unit == unit_of.is_empty() {
+                panic!(
+                    "cmdsmeta: {owner}: `{}` is a {}",
+                    field.name,
+                    if is_size_unit {
+                        "size unit - name the fields given in it: \
+                         `#[cmdsmeta(unit_of = \"min_size, max_size\")]`"
+                    } else {
+                        "field with `unit_of`, which is only for `SizeUnits` and `SizeUnitsRel`"
+                    }
+                );
+            }
+            for name in unit_of {
+                if !fields.iter().any(|f| f.name == *name && f.ty == "f32") {
+                    panic!(
+                        "cmdsmeta: {owner}: `{}` is the unit of `{name}`, but there is no such \
+                         `f32` field beside it",
+                        field.name
+                    );
+                }
+            }
+        }
+    };
+    for command in commands {
+        check(&command.struct_name, &command.fields);
+    }
+    for e in enums {
+        for variant in &e.variants {
+            check(
+                &format!("{}::{}", e.enum_name, variant.name),
+                &variant.named_fields,
+            );
+        }
     }
 }
 
@@ -854,6 +901,10 @@ struct FieldMetadata {
     /// the Rust field can be renamed without breaking saved projects/scripts.
     key: Option<String>,
     unit: Option<String>,
+    /// `#[cmdsmeta(unit_of = "min_size, max_size")]` on a `SizeUnits` field:
+    /// the fields beside it that are given in this unit. Required there
+    /// (see [`check_size_units`]).
+    unit_of: Vec<String>,
     display_name: Option<String>,
     summary: bool,
     optional: bool,
@@ -924,6 +975,7 @@ impl Default for FieldMetadata {
             step: None,
             key: None,
             unit: None,
+            unit_of: Vec::new(),
             display_name: None,
             summary: false,
             optional: false,
@@ -1552,6 +1604,13 @@ fn parse_custom_meta(field: &syn::Field) -> FieldMetadata {
                 } else if meta.path.is_ident("unit") {
                     let value: syn::LitStr = meta.value()?.parse()?;
                     metadata.unit = Some(value.value());
+                } else if meta.path.is_ident("unit_of") {
+                    let value: syn::LitStr = meta.value()?.parse()?;
+                    metadata.unit_of = value
+                        .value()
+                        .split(',')
+                        .map(|name| name.trim().to_string())
+                        .collect();
                 } else if meta.path.is_ident("display_name") {
                     let value: syn::LitStr = meta.value()?.parse()?;
                     metadata.display_name = Some(value.value());
@@ -2079,8 +2138,9 @@ fn leaf_param_def_literal(
     // want another name.
     let advanced = meta.visibility.is_advanced() || meta.measurement_id.is_some();
     let option_keys_expr = option_keys_expr(ty, param_type, enums);
+    let unit_of = &meta.unit_of;
     Some(format!(
-        "ParameterDef {{ name: \"{routing_name}\".to_string(), display_name: \"{display_label}\".to_string(), description: \"{description}\".to_string(), value: {value_expr}, param_type: {param_type}, options: {options_expr}, min: {min:.1}f32, max: {max:.1}f32, step: {step:.4}f32, groups: vec![], default_value: {default_expr}, advanced: {advanced}, option_advanced: {option_advanced_expr}, option_keys: {option_keys_expr}, section: String::new() }}",
+        "ParameterDef {{ name: \"{routing_name}\".to_string(), display_name: \"{display_label}\".to_string(), description: \"{description}\".to_string(), value: {value_expr}, param_type: {param_type}, options: {options_expr}, min: {min:.1}f32, max: {max:.1}f32, step: {step:.4}f32, groups: vec![], default_value: {default_expr}, advanced: {advanced}, option_advanced: {option_advanced_expr}, option_keys: {option_keys_expr}, unit_of: &{unit_of:?}, section: String::new() }}",
     ))
 }
 
@@ -2577,7 +2637,7 @@ fn tuple_variant_param_def_literal(
             "(0u32..33u32).map(|__idx| if {access}.iter().any(|c| c.to_u32() == Some(__idx)) {{ \"1\".to_string() }} else {{ \"0\".to_string() }}).collect::<Vec<_>>()"
         );
         return Some(format!(
-            "ParameterDef {{ name: \"{routing_name}\".to_string(), display_name: \"{display_label}\".to_string(), description: \"{description}\".to_string(), value: {value_expr}, param_type: ParamType::MultiObjClass, options: {flags_expr}, min: 0.0f32, max: 0.0f32, step: 1.0000f32, groups: vec![], default_value: {default_expr}, advanced: {advanced}, option_advanced: vec![], option_keys: &[], section: String::new() }}"
+            "ParameterDef {{ name: \"{routing_name}\".to_string(), display_name: \"{display_label}\".to_string(), description: \"{description}\".to_string(), value: {value_expr}, param_type: ParamType::MultiObjClass, options: {flags_expr}, min: 0.0f32, max: 0.0f32, step: 1.0000f32, groups: vec![], default_value: {default_expr}, advanced: {advanced}, option_advanced: vec![], option_keys: &[], unit_of: &[], section: String::new() }}"
         ));
     }
     if ty == "Vec<SegmentationClass>" {
@@ -2588,7 +2648,7 @@ fn tuple_variant_param_def_literal(
             "(0u32..33u32).map(|__idx| if {access}.iter().any(|c| c.as_u32() == __idx) {{ \"1\".to_string() }} else {{ \"0\".to_string() }}).collect::<Vec<_>>()"
         );
         return Some(format!(
-            "ParameterDef {{ name: \"{routing_name}\".to_string(), display_name: \"{display_label}\".to_string(), description: \"{description}\".to_string(), value: {value_expr}, param_type: ParamType::MultiSegClass, options: {flags_expr}, min: 0.0f32, max: 0.0f32, step: 1.0000f32, groups: vec![], default_value: {default_expr}, advanced: {advanced}, option_advanced: vec![], option_keys: &[], section: String::new() }}"
+            "ParameterDef {{ name: \"{routing_name}\".to_string(), display_name: \"{display_label}\".to_string(), description: \"{description}\".to_string(), value: {value_expr}, param_type: ParamType::MultiSegClass, options: {flags_expr}, min: 0.0f32, max: 0.0f32, step: 1.0000f32, groups: vec![], default_value: {default_expr}, advanced: {advanced}, option_advanced: vec![], option_keys: &[], unit_of: &[], section: String::new() }}"
         ));
     }
     let meta = FieldMetadata::default();
@@ -2675,7 +2735,7 @@ fn field_param_defs(
                 .collect();
             let inner_expr = concat_param_vecs(&inner_parts);
             return vec![format!(
-                "vec![ParameterDef {{ name: \"{routing_name}\".to_string(), display_name: \"{display_label}\".to_string(), description: \"{description}\".to_string(), value: String::new(), param_type: ParamType::Group, options: vec![], min: 0.0f32, max: 0.0f32, step: 1.0000f32, groups: {access}.iter().map(|__item| {inner_expr}).collect(), default_value: String::new(), advanced: {advanced}, option_advanced: vec![], option_keys: &[], section: String::new() }}]"
+                "vec![ParameterDef {{ name: \"{routing_name}\".to_string(), display_name: \"{display_label}\".to_string(), description: \"{description}\".to_string(), value: String::new(), param_type: ParamType::Group, options: vec![], min: 0.0f32, max: 0.0f32, step: 1.0000f32, groups: {access}.iter().map(|__item| {inner_expr}).collect(), default_value: String::new(), advanced: {advanced}, option_advanced: vec![], option_keys: &[], unit_of: &[], section: String::new() }}]"
             )];
         }
         // Vec<ObjectClass> / Vec<SegmentationClass> → multi-select class picker.
@@ -2690,7 +2750,7 @@ fn field_param_defs(
                 "(0u32..33u32).map(|__idx| if {access}.iter().any(|c| c.to_u32() == Some(__idx)) {{ \"1\".to_string() }} else {{ \"0\".to_string() }}).collect::<Vec<_>>()"
             );
             return vec![format!(
-                "vec![ParameterDef {{ name: \"{routing_name}\".to_string(), display_name: \"{display_label}\".to_string(), description: \"{description}\".to_string(), value: {value_expr}, param_type: ParamType::MultiObjClass, options: {flags_expr}, min: 0.0f32, max: 0.0f32, step: 1.0000f32, groups: vec![], default_value: {default_expr}, advanced: {advanced}, option_advanced: vec![], option_keys: &[], section: String::new() }}]"
+                "vec![ParameterDef {{ name: \"{routing_name}\".to_string(), display_name: \"{display_label}\".to_string(), description: \"{description}\".to_string(), value: {value_expr}, param_type: ParamType::MultiObjClass, options: {flags_expr}, min: 0.0f32, max: 0.0f32, step: 1.0000f32, groups: vec![], default_value: {default_expr}, advanced: {advanced}, option_advanced: vec![], option_keys: &[], unit_of: &[], section: String::new() }}]"
             )];
         }
         if inner_ty == "SegmentationClass" {
@@ -2702,7 +2762,7 @@ fn field_param_defs(
                 "(0u32..33u32).map(|__idx| if {access}.iter().any(|c| c.as_u32() == __idx) {{ \"1\".to_string() }} else {{ \"0\".to_string() }}).collect::<Vec<_>>()"
             );
             return vec![format!(
-                "vec![ParameterDef {{ name: \"{routing_name}\".to_string(), display_name: \"{display_label}\".to_string(), description: \"{description}\".to_string(), value: {value_expr}, param_type: ParamType::MultiSegClass, options: {flags_expr}, min: 0.0f32, max: 0.0f32, step: 1.0000f32, groups: vec![], default_value: {default_expr}, advanced: {advanced}, option_advanced: vec![], option_keys: &[], section: String::new() }}]"
+                "vec![ParameterDef {{ name: \"{routing_name}\".to_string(), display_name: \"{display_label}\".to_string(), description: \"{description}\".to_string(), value: {value_expr}, param_type: ParamType::MultiSegClass, options: {flags_expr}, min: 0.0f32, max: 0.0f32, step: 1.0000f32, groups: vec![], default_value: {default_expr}, advanced: {advanced}, option_advanced: vec![], option_keys: &[], unit_of: &[], section: String::new() }}]"
             )];
         }
 

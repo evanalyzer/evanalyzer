@@ -65,6 +65,9 @@ pub struct TrackKalman {
     pub object_class: ObjectClass,
 
     /// Unit of the distances (e.g. pixels, nm).
+    #[cmdsmeta(
+        unit_of = "initial_max_distance, max_distance, max_gap_distance, position_noise, velocity_noise"
+    )]
     pub unit: SizeUnits,
 
     /// How far a new track's second object may be from its first - the

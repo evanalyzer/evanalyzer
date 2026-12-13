@@ -45,8 +45,8 @@ pub(crate) static MARR_HILDRETH_1980: CitationMetadata = CitationMetadata {
 pub(crate) type Tap = (usize, f32);
 
 /// The scale-space parameter `t = σ²` (Lindeberg 1998, eq. 2-3) in pixels²
-/// for `sigma` given in `unit`. Without a pixel size, nanometres are taken
-/// as pixels.
+/// for `sigma` given in `unit`. (nm without a pixel size never
+/// get here from a job, see `job/pixel_size.rs`; they count as pixels.)
 pub(crate) fn scale_of_sigma(sigma: f32, unit: SizeUnits, pixel_size_nm: f32) -> f64 {
     let sigma_px = match unit {
         SizeUnits::NanoMeter if pixel_size_nm > 0.0 => sigma / pixel_size_nm,

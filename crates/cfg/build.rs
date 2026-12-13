@@ -161,6 +161,14 @@ mod settings {
             "/src/settings/project_settings.rs"
         ));
     }
+    // `command_key` is only used by the interpreter.
+    #[allow(dead_code)]
+    pub mod script_names {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src/settings/script_names.rs"
+        ));
+    }
     // Only the types are needed for the schema, not their helpers.
     #[allow(dead_code)]
     pub mod ai_learning_object_settings {
@@ -189,10 +197,15 @@ mod pipeline_commands_generator_old;
 #[path = "build/json_schema_builder.rs"]
 mod schema_generator;
 
+#[path = "build/script_reference_builder.rs"]
+mod script_reference_builder;
+
 fn main() {
     // Build script sources
     println!("cargo:rerun-if-changed=build/pipeline_commands_generator.rs");
     println!("cargo:rerun-if-changed=build/json_schema_builder.rs");
+    println!("cargo:rerun-if-changed=build/script_reference_builder.rs");
+    println!("cargo:rerun-if-changed=build/script_reference_intro.md");
     // Input: type definitions included by the build script
     println!("cargo:rerun-if-changed=src/utils/hex_colors.rs");
     println!("cargo:rerun-if-changed=src/types/classes.rs");
@@ -208,6 +221,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/settings/grouping_settings.rs");
     println!("cargo:rerun-if-changed=src/settings/plate_settings.rs");
     println!("cargo:rerun-if-changed=src/settings/project_settings.rs");
+    println!("cargo:rerun-if-changed=src/settings/script_names.rs");
     println!("cargo:rerun-if-changed=src/settings/meta_data.rs");
     println!("cargo:rerun-if-changed=src/settings/templates.rs");
     println!("cargo:rerun-if-changed=src/settings/ai_learning_object_settings.rs");
@@ -234,6 +248,11 @@ fn main() {
 
     if let Err(e) = schema_generator::generate_ai_learning_settings_schema() {
         eprintln!("AI learning settings schema generator Error: {}", e);
+        std::process::exit(1);
+    }
+
+    if let Err(e) = script_reference_builder::generate_script_reference() {
+        eprintln!("Script reference generator Error: {}", e);
         std::process::exit(1);
     }
 }

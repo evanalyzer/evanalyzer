@@ -37,6 +37,7 @@ pub struct TrackNearestNeighbor {
     pub object_class: ObjectClass,
 
     /// Unit in which `max_distance` is expressed (e.g. pixels, nm).
+    #[cmdsmeta(unit_of = "max_distance")]
     pub unit: SizeUnits,
 
     /// How far an object may move from one frame to the next.

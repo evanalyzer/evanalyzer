@@ -83,6 +83,9 @@ pub struct ParameterDef {
     /// name in snake_case (the project file's spelling, lower case) - what
     /// scripts write (`op="white_top_hat"`). Empty for other dropdowns.
     pub option_keys: &'static [&'static str],
+    /// Of a size unit (nm, px): the settings beside it that are given in this
+    /// unit, by their last name (`margin` for `function.margin`).
+    pub unit_of: &'static [&'static str],
     /// Section the setting is shown in (`#[cmdsmeta(section = "...")]`, or a
     /// module parameter's section); empty: the unnamed first section.
     pub section: String,
@@ -137,6 +140,7 @@ mod tests {
             advanced: false,
             option_advanced: vec![],
             option_keys: &[],
+            unit_of: &[],
             section: "Old".into(),
         };
         let defs = ParameterDef::in_section(vec![def("a"), def("b")], "Detection");

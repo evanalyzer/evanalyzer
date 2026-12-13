@@ -1,56 +1,71 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "ProjectTemplate",
+  "title": "ModuleTemplate",
+  "description": "A module saved to a library file (`.evamodule`). Inserting it copies\nthe module into a project, where it lives on its own from then on.",
   "type": "object",
   "properties": {
-    "classification": {
-      "description": "Defined classes, labels, names and measurements",
-      "$ref": "#/$defs/ClassificationSettings"
-    },
-    "grouping": {
-      "description": "How the images are grouped.",
-      "$ref": "#/$defs/GroupingSettings",
-      "default": {
-        "mode": "AUTO",
-        "regex": ""
+    "classes": {
+      "description": "Local classes used by the module. These classes are scoped to the module only",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Class"
       }
     },
+    "key": {
+      "description": "Unique module key, prefere SCREAMING_SNAKE_CASE",
+      "type": "string"
+    },
     "meta": {
-      "description": "Metadata of this project template",
+      "description": "Metadata of this module",
       "$ref": "#/$defs/MetaData"
     },
-    "modules": {
-      "description": "The module definitions the pipelines use. Absent in templates\nsaved before modules existed.",
+    "origin": {
+      "description": "The library file this definition was inserted from, if any. Not\nwritten when absent, so library files (`.evamodule`) never carry it.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ModuleOrigin"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "parameters": {
+      "description": "The module's parameters, shown on the module card.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ModuleParameterDef"
+      }
+    },
+    "schemaVersion": {
+      "description": "On-disk format version (`.evamodule`), see\n`CURRENT_MODULE_TEMPLATE_SCHEMA_VERSION`. Like the other templates, not\nmigrated.",
+      "type": "integer",
+      "format": "uint32",
+      "default": 0,
+      "minimum": 0
+    },
+    "steps": {
+      "description": "The steps which are executed in the given order",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PipelineStepSettings"
+      }
+    },
+    "uses": {
+      "description": "The modules it uses inside, so the file is complete on its own.",
       "type": "array",
       "default": [],
       "items": {
         "$ref": "#/$defs/ModuleDefinition"
       }
-    },
-    "pipelines": {
-      "description": "Pipelines to execute",
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/PipelineSettings"
-      }
-    },
-    "plate": {
-      "description": "Plate settings",
-      "$ref": "#/$defs/PlateSettings"
-    },
-    "schemaVersion": {
-      "description": "On-disk format version of this project template (`.evatemplate`). Absent on\nfiles written before versioning was introduced, which `serde(default)`\nreads as `0` - see `CURRENT_PROJECT_TEMPLATE_SCHEMA_VERSION`. Unlike\n`ProjectSettings.schema_version`, nothing currently rejects a too-new\nversion or migrates an old one forward on load - this field only\nreserves the seam for that.",
-      "type": "integer",
-      "format": "uint32",
-      "default": 0,
-      "minimum": 0
     }
   },
   "required": [
+    "key",
     "meta",
-    "classification",
-    "plate",
-    "pipelines"
+    "steps",
+    "parameters"
   ],
   "$defs": {
     "AiObjectClassifierSettings": {
@@ -453,20 +468,6 @@
         "outputClass"
       ]
     },
-    "ClassificationSettings": {
-      "type": "object",
-      "properties": {
-        "classes": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/Class"
-          }
-        }
-      },
-      "required": [
-        "classes"
-      ]
-    },
     "ClassifyObjectsSettings": {
       "description": "Classifies ROIs based on morphological and intensity features.\n\nThis command applies rule-based classification logic to assign object classes\nto extracted ROIs. Classification is performed using configurable criteria\nincluding area, shape descriptors, and intensity statistics.",
       "type": "object",
@@ -522,7 +523,7 @@
           "minimum": 0
         },
         "maxFeret": {
-          "description": "Maximum feret diameter threshold in selected unit (px or nm)\n\nThe absolute longest distance across the object at any angle.\nUsed to measure elongation or the maximum length of a particle.\n\nIn image processing and particle size analysis, the Feret diameter (often called the caliper diameter) is a metric used to measure the size of an irregular object.\nIt mimics the action of a slide caliper, measuring the distance between two parallel tangential lines bounding the object at a specific angle.\nWhen analyzing objects or particles, applying Feret diameter thresholds allows you to filter out noise, classify objects by shape, or isolate specific structures based on their directional length rather than their total area.",
+          "description": "Maximum Feret diameter in the selected unit (px or nm)\n\nThe Feret diameter is the longest distance across the object at any\nangle, as a slide caliper measures it.",
           "type": "number",
           "format": "float",
           "default": 2147483648.0,
@@ -570,7 +571,7 @@
           "minimum": 0
         },
         "minFeret": {
-          "description": "Feret diameter threshold\n\nThe absolute shortest parallel distance across the object.\nThis represents the minimum sieve size a particle could pass through.\n\nIn image processing and particle size analysis, the Feret diameter (often called the caliper diameter) is a metric used to measure the size of an irregular object.\nIt mimics the action of a slide caliper, measuring the distance between two parallel tangential lines bounding the object at a specific angle.\nWhen analyzing objects or particles, applying Feret diameter thresholds allows you to filter out noise, classify objects by shape, or isolate specific structures based on their directional length rather than their total area.",
+          "description": "Minimum Feret diameter in the selected unit (px or nm)\n\nThe Feret diameter is the longest distance across the object at any\nangle, as a slide caliper measures it. Use it to filter out noise or\nto pick structures by their length rather than their area.",
           "type": "number",
           "format": "float",
           "default": 0.0,
@@ -622,7 +623,7 @@
         "sizeUnit": {
           "description": "Unit to use for object extraction",
           "$ref": "#/$defs/SizeUnits",
-          "default": "NANO_METER"
+          "default": "PIXELS"
         }
       }
     },
@@ -1457,43 +1458,6 @@
           "minimum": 0.1
         }
       }
-    },
-    "GroupingMode": {
-      "description": "How images are grouped.",
-      "oneOf": [
-        {
-          "description": "The name pattern is detected from the image names (e.g.\n`A01_01.tif`, `Exp_B3_s2.tif`, else `sample_01.tif`).",
-          "type": "string",
-          "const": "AUTO"
-        },
-        {
-          "description": "`GroupingSettings::regex` on the image name.",
-          "type": "string",
-          "const": "CUSTOM"
-        },
-        {
-          "description": "One group per image folder - placed on the plate when the folder is\nnamed like a well (`B03/`).",
-          "type": "string",
-          "const": "FOLDER"
-        }
-      ]
-    },
-    "GroupingSettings": {
-      "description": "The project's grouping of its images.",
-      "type": "object",
-      "properties": {
-        "mode": {
-          "$ref": "#/$defs/GroupingMode"
-        },
-        "regex": {
-          "description": "The regex for `GroupingMode::Custom`, kept while another mode is\nselected. Its groups: 1 the group (`B03`, `sample`), 2 the plate row\n(`B`), 3 the plate column (`03`) - both empty for a group that isn't\na well - and 4 the image number in the group (`01`).",
-          "type": "string"
-        }
-      },
-      "required": [
-        "mode",
-        "regex"
-      ]
     },
     "GrowRegionsSettings": {
       "description": "Grows a region from each seed object through an image, like a magic\nwand: e.g. a spot's outline from its maximum, or a nucleus from a point\ninside it.\n\n[Find Maxima] -> [Extract Objects] -> [Grow Regions]\n\nEvery seed gets its own stop level (relative to its own peak and\nbackground, so dim and bright objects keep the same shape); touching\nregions are split on the darkest line between them, may overlap, or are\nmerged. Each region keeps its seed's pixels; Relate Objects links it to\nits seed. Seeds 1024 px across or more (a tissue-sized object) don't\ngrow: their region is the seed.",
@@ -5463,85 +5427,6 @@
         }
       ]
     },
-    "PipelineId": {
-      "type": "integer",
-      "format": "uint32",
-      "minimum": 0
-    },
-    "PipelineSection": {
-      "description": "A titled run of a pipeline's steps (see `PipelineSettings::sections`).\nIts steps follow each other in the pipeline; a step is in one section\nat most.",
-      "type": "object",
-      "properties": {
-        "note": {
-          "description": "What a reader should know about them; empty for none.",
-          "type": "string"
-        },
-        "steps": {
-          "description": "Its steps, by id.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/StepId"
-          }
-        },
-        "title": {
-          "description": "What the steps make, e.g. \"Ladder image\".",
-          "type": "string"
-        }
-      },
-      "required": [
-        "title",
-        "steps"
-      ]
-    },
-    "PipelineSettings": {
-      "type": "object",
-      "properties": {
-        "description": {
-          "description": "Description on the pipeline",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Pipelines which are enabled are executed, pipelines, which are disabled are skipt during analysis.",
-          "type": "boolean"
-        },
-        "id": {
-          "description": "Unique pipeline ID",
-          "$ref": "#/$defs/PipelineId"
-        },
-        "imageSource": {
-          "description": "This is the image which is used as initial image for this pipeline.\nUse Scratchpad if this is just a object manipulation pipeline",
-          "$ref": "#/$defs/ImageAddress"
-        },
-        "name": {
-          "description": "Display name of the pipeline",
-          "type": "string"
-        },
-        "sections": {
-          "description": "Titled runs of the steps, for reading the pipeline: \"Ladder image\"\nover steps 5-10. A run doesn't see them. Not written when empty.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/PipelineSection"
-          }
-        },
-        "steps": {
-          "description": "The steps which are execute in the given order when the pipeline runs",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/PipelineStepSettings"
-          }
-        }
-      },
-      "required": [
-        "id",
-        "name",
-        "imageSource",
-        "enabled",
-        "steps"
-      ]
-    },
     "PipelineStepSettings": {
       "description": "What a pipeline step runs. In JSON the variant name is the key, next to\n`id` and `enabled`: `\"command\": {...}` (as in files written before\nmodules existed) or `\"module\": {...}`.",
       "type": "object",
@@ -5620,51 +5505,6 @@
         "BIT",
         "PERCENT",
         "RELATIVE"
-      ]
-    },
-    "PlateSettings": {
-      "type": "object",
-      "properties": {
-        "plateSize": {
-          "$ref": "#/$defs/PlateSize"
-        },
-        "wellImageOrder": {
-          "description": "For `WellLayout::Fixed`: the image number shown at each grid\nposition, row by row (`[1, 2, 3, 4]` = in number order). Positions\nwithout an entry stay empty.",
-          "type": "array",
-          "items": {
-            "type": "integer",
-            "format": "uint32",
-            "minimum": 0
-          }
-        },
-        "wellLayout": {
-          "$ref": "#/$defs/WellLayout"
-        }
-      },
-      "required": [
-        "plateSize",
-        "wellLayout",
-        "wellImageOrder"
-      ]
-    },
-    "PlateSize": {
-      "description": "The plate format: detected from the wells found (`Auto`) or a fixed\nsize. One list for the project settings and the results window.",
-      "type": "string",
-      "enum": [
-        "AUTO",
-        "PLATE1X1",
-        "PLATE2X3",
-        "PLATE2X4",
-        "PLATE2X6",
-        "PLATE3X4",
-        "PLATE3X5",
-        "PLATE3X6",
-        "PLATE4X6",
-        "PLATE6X8",
-        "PLATE8X12",
-        "PLATE16X24",
-        "PLATE32X48",
-        "PLATE48X72"
       ]
     },
     "PropagationSettings": {
@@ -7128,29 +6968,35 @@
         "centerFilterClasses": {
           "description": "Additional label filters applied to center objects before tessellation.\n\nOnly center objects that carry all listed classes pass the filter.\nLeave empty to include all objects of `centers`.",
           "type": "array",
+          "default": [],
           "items": {
             "$ref": "#/$defs/ObjectClass"
           }
         },
         "centers": {
           "description": "Object class whose instances act as Voronoi seed points.",
-          "$ref": "#/$defs/ObjectClass"
+          "$ref": "#/$defs/ObjectClass",
+          "default": "UNSET"
         },
         "excludeAreasAtTheEdges": {
           "description": "Discard Voronoi regions that touch the image border.",
-          "type": "boolean"
+          "type": "boolean",
+          "default": false
         },
         "excludeAreasWithNoCenter": {
           "description": "Discard Voronoi regions whose originating center object was filtered out or missing.",
-          "type": "boolean"
+          "type": "boolean",
+          "default": false
         },
         "mask": {
           "description": "Object class used to spatially constrain the Voronoi areas.\n\nEach computed Voronoi region is intersected with the union of all mask objects,\ndiscarding pixels that fall outside the mask. Set to `Unset` to expand\nto the full image boundary instead.",
-          "$ref": "#/$defs/ObjectClass"
+          "$ref": "#/$defs/ObjectClass",
+          "default": "UNSET"
         },
         "maskFilterClasses": {
           "description": "Additional label filters applied to mask objects.\n\nOnly mask objects that carry all listed classes pass the filter.\nLeave empty to include all objects of `mask`.",
           "type": "array",
+          "default": [],
           "items": {
             "$ref": "#/$defs/ObjectClass"
           }
@@ -7158,28 +7004,20 @@
         "maxRadius": {
           "description": "Maximum expansion radius for a Voronoi region.\n\nPixels farther than this distance from the nearest seed center are excluded\nfrom the region. Use `0` or a negative value to disable the limit.",
           "type": "number",
-          "format": "float"
+          "format": "float",
+          "default": 0.0
         },
         "outputClass": {
           "description": "Object class assigned to the resulting Voronoi region ROIs.",
-          "$ref": "#/$defs/ObjectClass"
+          "$ref": "#/$defs/ObjectClass",
+          "default": "UNSET"
         },
         "unit": {
           "description": "Unit in which `max_radius` is expressed (e.g. pixels, nm, µm).",
-          "$ref": "#/$defs/SizeUnits"
+          "$ref": "#/$defs/SizeUnits",
+          "default": "PIXELS"
         }
-      },
-      "required": [
-        "centers",
-        "centerFilterClasses",
-        "mask",
-        "maskFilterClasses",
-        "outputClass",
-        "unit",
-        "maxRadius",
-        "excludeAreasAtTheEdges",
-        "excludeAreasWithNoCenter"
-      ]
+      }
     },
     "WatershedSettings": {
       "description": "A morphological segmentation algorithm that splits touching objects using distance topography.\n\n[Preprocessing] -> [Segment/Threshold] -> [Fill Holes] -> [Connected Components] -> [Watershed] -> [Extract Objects]\n\nThis is a faithful port of ImageJ's `Process > Binary > Watershed`\n(`MaximumFinder` applied to the Euclidean distance map). Touching objects that\n`ConnectedComponents` merged into a single blob are split at their \"necks\":\nthe distance map's local maxima are the seeds, maxima protruding less than\n`maximum_finder_tolerance` above the ridge connecting them to a higher maximum\nare merged, and a constrained flood draws 1-pixel watershed lines between the\nsurviving basins. The split blob is then re-labeled into separate instances.",
@@ -7275,45 +7113,6 @@
       "required": [
         "kernelSize",
         "sigma"
-      ]
-    },
-    "WellLayout": {
-      "description": "The grid of images (fields) inside a well.",
-      "oneOf": [
-        {
-          "description": "The smallest square-ish grid that holds the highest image number of\nthe well, images placed in number order.",
-          "type": "string",
-          "const": "AUTO"
-        },
-        {
-          "description": "A fixed grid; `PlateSettings::well_image_order` says which image goes\nwhere.",
-          "type": "object",
-          "properties": {
-            "FIXED": {
-              "type": "object",
-              "properties": {
-                "cols": {
-                  "type": "integer",
-                  "format": "uint32",
-                  "minimum": 0
-                },
-                "rows": {
-                  "type": "integer",
-                  "format": "uint32",
-                  "minimum": 0
-                }
-              },
-              "required": [
-                "rows",
-                "cols"
-              ]
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "FIXED"
-          ]
-        }
       ]
     }
   }

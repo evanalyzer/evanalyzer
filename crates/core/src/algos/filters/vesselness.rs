@@ -59,6 +59,7 @@ pub struct Vesselness {
 
     /// Unit the widths are expressed in.
     #[cmdsmeta(default = SizeUnits::Pixels)]
+    #[cmdsmeta(unit_of = "min_width, max_width")]
     pub width_unit: SizeUnits,
 
     /// Bright lines on a dark background (fluorescence) or dark lines on a

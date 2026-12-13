@@ -54,6 +54,7 @@ pub struct FindMaxima {
 
     /// Unit `radius` is expressed in.
     #[cmdsmeta(default = SizeUnits::Pixels)]
+    #[cmdsmeta(unit_of = "radius")]
     pub radius_unit: SizeUnits,
 
     /// How the quality cut-off is chosen. A maximum's quality is the image's
@@ -264,8 +265,7 @@ static HAMPEL_1974: CitationMetadata = CitationMetadata {
 
 impl FindMaxima {
     /// `radius` in pixels (fractional: 2.5 px reaches the pixels within
-    /// 2.5). Without a pixel size, nanometres are taken as pixels. At least
-    /// 1, so the 4 direct neighbours always count.
+    /// 2.5). At least 1, so the 4 direct neighbours always count.
     fn radius_px(&self, ctx: &PipelineContext) -> f32 {
         let sizes = ctx.pixel_sizes();
         let pixel_size_nm = (sizes.px_size_x + sizes.px_size_y) / 2.0;

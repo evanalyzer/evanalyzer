@@ -50,6 +50,7 @@ pub struct DifferenceOfGaussians {
 
     /// Unit `sigma` is expressed in.
     #[cmdsmeta(default = SizeUnits::Pixels)]
+    #[cmdsmeta(unit_of = "sigma")]
     pub unit: SizeUnits,
 }
 

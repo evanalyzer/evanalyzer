@@ -286,6 +286,7 @@ pub fn script_parameters(
             advanced: false,
             option_advanced: vec![],
             option_keys: &[],
+            unit_of: &[],
             section: String::new(),
         })
         .collect()

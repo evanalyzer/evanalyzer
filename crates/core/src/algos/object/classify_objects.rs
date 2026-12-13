@@ -226,9 +226,8 @@ pub struct ClassifyObjects {
     pub min_intersection_size: f32,
 
     /// Unit to use for object extraction
-    #[cmdsmeta(
-        default = SizeUnits::NanoMeter,
-    )]
+    #[cmdsmeta(default = SizeUnits::Pixels)]
+    #[cmdsmeta(unit_of = "min_intersection_size, min_size, max_size, min_feret, max_feret")]
     pub size_unit: SizeUnits,
 
     /// Minimum size
@@ -320,25 +319,18 @@ pub struct ClassifyObjects {
     #[cmdsmeta(default = 1.0, min = 0.0, max = 1.0, step = 0.1, summary = true, visibility = Advanced)]
     pub max_eccentricity: f32,
 
-    /// Feret diameter threshold
+    /// Minimum Feret diameter in the selected unit (px or nm)
     ///
-    /// The absolute shortest parallel distance across the object.
-    /// This represents the minimum sieve size a particle could pass through.
-    ///
-    /// In image processing and particle size analysis, the Feret diameter (often called the caliper diameter) is a metric used to measure the size of an irregular object.
-    /// It mimics the action of a slide caliper, measuring the distance between two parallel tangential lines bounding the object at a specific angle.
-    /// When analyzing objects or particles, applying Feret diameter thresholds allows you to filter out noise, classify objects by shape, or isolate specific structures based on their directional length rather than their total area.
+    /// The Feret diameter is the longest distance across the object at any
+    /// angle, as a slide caliper measures it. Use it to filter out noise or
+    /// to pick structures by their length rather than their area.
     #[cmdsmeta(default = 0, min = 0.0, max = 2147483648.0, summary = false, step = 1, visibility = Advanced)]
     pub min_feret: f32,
 
-    /// Maximum feret diameter threshold in selected unit (px or nm)
+    /// Maximum Feret diameter in the selected unit (px or nm)
     ///
-    /// The absolute longest distance across the object at any angle.
-    /// Used to measure elongation or the maximum length of a particle.
-    ///
-    /// In image processing and particle size analysis, the Feret diameter (often called the caliper diameter) is a metric used to measure the size of an irregular object.
-    /// It mimics the action of a slide caliper, measuring the distance between two parallel tangential lines bounding the object at a specific angle.
-    /// When analyzing objects or particles, applying Feret diameter thresholds allows you to filter out noise, classify objects by shape, or isolate specific structures based on their directional length rather than their total area.
+    /// The Feret diameter is the longest distance across the object at any
+    /// angle, as a slide caliper measures it.
     #[cmdsmeta(
         default = 2147483648.0,
         min = 0.0,
@@ -380,7 +372,7 @@ impl Default for ClassifyObjects {
             min_feret: 0.0,
             max_feret: 2147483648.0,
             allow_edge_touching: true,
-            size_unit: SizeUnits::NanoMeter,
+            size_unit: SizeUnits::Pixels,
             origin_segmentation: vec![],
             output_class: Unset,
             overlapping_with: Unset,
@@ -658,7 +650,11 @@ impl ClassifyObjects {
 
         // Check Feret diameter
         if self.min_feret != open.min_feret || self.max_feret != open.max_feret {
-            let feret = object.get_feret_diameter();
+            let mut feret = object.get_feret_diameter();
+            if self.size_unit == SizeUnits::NanoMeter {
+                // A length: the mean of the pixel's two sides.
+                feret *= (pixel_sizes.px_size_x + pixel_sizes.px_size_y) / 2.0;
+            }
             if feret < self.min_feret || feret > self.max_feret {
                 return false;
             }
@@ -783,6 +779,36 @@ mod tests {
 
     fn run(cmd: &ClassifyObjects, cache: &mut GlobalPipelineCache) {
         cmd.execute(&mut make_ctx(), cache).unwrap();
+    }
+
+    /// The Feret limits are lengths in `size_unit`. A 5 x 1 object is 4 px
+    /// long (between its outermost pixel centres), at 100 nm per pixel
+    /// 400 nm.
+    #[test]
+    fn the_feret_range_is_in_the_selected_unit() {
+        let object = make_filled_object(ID_A, [0, 0, 4, 0], CLASS_A);
+        let sizes = PixelSizes {
+            px_size_x: 100.0,
+            px_size_y: 100.0,
+            px_size_z: 0.0,
+        };
+        let matches = |size_unit, min_feret, max_feret| {
+            ClassifyObjects {
+                size_unit,
+                min_feret,
+                max_feret,
+                ..Default::default()
+            }
+            .matches_criteria(&object, &sizes)
+        };
+        let no_limit = ClassifyObjects::default().max_feret;
+        use SizeUnits::{NanoMeter, Pixels};
+        assert!(matches(Pixels, 3.5, 4.5));
+        assert!(!matches(Pixels, 350.0, 450.0));
+        assert!(matches(NanoMeter, 350.0, 450.0));
+        assert!(matches(NanoMeter, 350.0, no_limit));
+        assert!(!matches(NanoMeter, 3.5, 4.5));
+        assert!(!matches(NanoMeter, 450.0, no_limit));
     }
 
     #[test]
