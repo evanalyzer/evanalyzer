@@ -21,9 +21,9 @@ use crate::host::{Args, CallCtx, NativeError, NativeObject};
 use crate::stdlib::{bind, flag, integer, str_value};
 use crate::value::Key;
 use crate::value::{ExcKind, Value};
+use rustc_hash::FxHashMap;
 use std::any::Any;
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 
 pub(crate) struct GroupBy {
@@ -93,16 +93,19 @@ fn groups_of(
         .iter()
         .map(|k| frame.column(k))
         .collect::<Result<_, _>>()?;
-    let mut map: HashMap<Vec<Key>, usize> = HashMap::new();
+    let mut map: FxHashMap<Vec<Key>, usize> = FxHashMap::default();
     let mut groups: Vec<Group> = Vec::new();
     for i in 0..frame.nrows() {
-        // A missing key is NaN, also where the column has None.
-        let key: Vec<Value> = cols
-            .iter()
-            .map(|c| if c.is_na(i) { nan() } else { c.get(i) })
-            .collect();
-        if dropna && key.iter().any(is_missing) {
+        let missing = cols.iter().any(|c| c.is_na(i));
+        if dropna && missing {
             continue;
+        }
+        let mut key: Vec<Value> = cols.iter().map(|c| c.get(i)).collect();
+        if missing {
+            // A missing key is NaN, also where the column has None.
+            for k in key.iter_mut().filter(|k| is_missing(k)) {
+                *k = nan();
+            }
         }
         let hk = group_key(&key).ok_or_else(|| NativeError::type_error("unhashable group key"))?;
         match map.get(&hk) {

@@ -21,7 +21,7 @@ use super::{bind, doc, integer, str_value};
 use crate::host::{Args, CallCtx, ModuleDef, NativeError, NativeObject, ParamSpec, Signature};
 use crate::value::{Dict, Key, Value};
 use std::any::Any;
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 
 const IGNORECASE: i64 = 2;
@@ -36,6 +36,8 @@ pub(crate) struct Pattern {
     re: regex::Regex,
     /// [`Translated::dollar`].
     dollar: bool,
+    /// The name of every group (0: the whole match), shared by the matches.
+    names: Rc<[Option<Rc<str>>]>,
     /// Anchored at the start (`match`) and at both ends (`fullmatch`).
     at_start: OnceCell<regex::Regex>,
     whole: OnceCell<regex::Regex>,
@@ -329,6 +331,7 @@ impl Pattern {
         Ok(Pattern {
             source: Rc::from(source),
             flags,
+            names: re.capture_names().map(|n| n.map(Rc::from)).collect(),
             re,
             dollar: t.dollar,
             at_start: OnceCell::new(),
@@ -384,10 +387,6 @@ impl Pattern {
         }
     }
 
-    fn group_names(&self) -> Vec<Option<Rc<str>>> {
-        self.re.capture_names().map(|n| n.map(Rc::from)).collect()
-    }
-
     /// Every match, CPython-style (an empty match may follow a
     /// non-empty one, never another empty one at the same place), as
     /// capture spans in bytes; `limit` 0: all.
@@ -421,7 +420,7 @@ impl Pattern {
 pub(crate) struct Match {
     text: Rc<str>,
     spans: Vec<Option<(usize, usize)>>,
-    names: Vec<Option<Rc<str>>>,
+    names: Rc<[Option<Rc<str>>]>,
     /// The pattern and its flags, compiled again where `.re` is asked for.
     source: (Rc<str>, i64),
 }
@@ -592,7 +591,7 @@ impl Pattern {
         Value::Object(Rc::new(Match {
             text: text.clone(),
             spans,
-            names: self.group_names(),
+            names: self.names.clone(),
             source: (self.source.clone(), self.flags),
         }))
     }
@@ -637,7 +636,7 @@ impl Pattern {
         count: usize,
     ) -> Result<(String, usize), NativeError> {
         let template = match repl {
-            Value::Str(s) => Some(parse_template(s, &self.group_names())?),
+            Value::Str(s) => Some(parse_template(s, &self.names)?),
             _ => None,
         };
         let mut out = String::with_capacity(text.len());
@@ -907,8 +906,39 @@ fn string_arg(v: &Value) -> Result<Rc<str>, NativeError> {
     }
 }
 
+/// The patterns last used as a text, the latest first: `re.search("a+", t)`
+/// in a loop compiles `a+` once, as CPython does. Gone with the script's
+/// modules.
+#[derive(Default)]
+struct Recent(RefCell<Vec<Rc<Pattern>>>);
+
+impl Recent {
+    /// Few: a script has a handful, and patterns built in a loop must not
+    /// pile up (a compiled one can take some 100 KB).
+    const MOST: usize = 32;
+
+    fn get(&self, source: &str, flags: i64) -> Result<Rc<Pattern>, NativeError> {
+        let mut recent = self.0.borrow_mut();
+        let found = recent
+            .iter()
+            .position(|p| p.flags == flags && *p.source == *source);
+        if let Some(i) = found {
+            recent[..=i].rotate_right(1);
+        } else {
+            let new = Rc::new(Pattern::new(source, flags)?);
+            recent.truncate(Self::MOST - 1);
+            recent.insert(0, new);
+        }
+        Ok(recent[0].clone())
+    }
+}
+
 /// The pattern argument: a text or a compiled pattern.
-fn pattern_of(v: &Value, flags: &Value) -> Result<Rc<dyn NativeObject>, NativeError> {
+fn pattern_of(
+    v: &Value,
+    flags: &Value,
+    recent: &Recent,
+) -> Result<Rc<dyn NativeObject>, NativeError> {
     let flags = if matches!(flags, Value::None) {
         0
     } else {
@@ -923,7 +953,7 @@ fn pattern_of(v: &Value, flags: &Value) -> Result<Rc<dyn NativeObject>, NativeEr
             }
             Ok(o.clone())
         }
-        Value::Str(s) => Ok(Rc::new(Pattern::new(s, flags)?)),
+        Value::Str(s) => Ok(recent.get(s, flags)?),
         other => Err(NativeError::type_error(format!(
             "first argument must be string or compiled pattern, not {}",
             other.type_name()
@@ -934,6 +964,7 @@ fn pattern_of(v: &Value, flags: &Value) -> Result<Rc<dyn NativeObject>, NativeEr
 pub(super) fn module() -> ModuleDef {
     let mut m = ModuleDef::new("re");
     m.doc = "Regular expressions.".into();
+    let recent = Rc::new(Recent::default());
     for (name, v) in [
         ("IGNORECASE", IGNORECASE),
         ("I", IGNORECASE),
@@ -953,9 +984,12 @@ pub(super) fn module() -> ModuleDef {
             ParamSpec::optional("flags", "0"),
         ]),
         doc("A compiled pattern, to use many times.", "re"),
-        |_, args| {
-            let a = bind(args, "compile", &["pattern", "flags"], 1)?;
-            Ok(Value::Object(pattern_of(&a[0], &a[1])?))
+        {
+            let recent = Rc::clone(&recent);
+            move |_, args| {
+                let a = bind(args, "compile", &["pattern", "flags"], 1)?;
+                Ok(Value::Object(pattern_of(&a[0], &a[1], &recent)?))
+            }
         },
     );
     let funcs: [(&'static str, &'static [&'static str], &str); 8] = [
@@ -1015,10 +1049,11 @@ pub(super) fn module() -> ModuleDef {
                 })
                 .collect(),
         );
+        let recent = Rc::clone(&recent);
         m.function(name, sig, doc(summary, "re"), move |ctx, args| {
             let a = bind(args, name, params, required)?;
             let flags = a.last().cloned().unwrap_or_default();
-            let p = pattern_of(&a[0], &flags)?;
+            let p = pattern_of(&a[0], &flags, &recent)?;
             let Some(p) = p.as_any().downcast_ref::<Pattern>() else {
                 return Err(NativeError::type_error("not a pattern"));
             };
@@ -1085,4 +1120,31 @@ pub(crate) fn repl_to_rust(repl: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pattern_given_as_text_is_compiled_once_per_flags() {
+        let recent = Recent::default();
+        let a = recent.get("a+", 0).unwrap();
+        let ignoring_case = recent.get("a+", IGNORECASE).unwrap();
+        assert!(!Rc::ptr_eq(&a, &ignoring_case));
+        assert!(Rc::ptr_eq(&a, &recent.get("a+", 0).unwrap()));
+        assert!(recent.get("a(", 0).is_err());
+        assert_eq!(recent.0.borrow().len(), 2, "a broken one isn't kept");
+
+        // Patterns built in a loop push out the oldest, not the one in use.
+        for i in 0..3 * Recent::MOST {
+            recent.get(&format!("x{i}"), 0).unwrap();
+            assert!(Rc::ptr_eq(&a, &recent.get("a+", 0).unwrap()));
+        }
+        assert_eq!(recent.0.borrow().len(), Recent::MOST);
+        assert!(!Rc::ptr_eq(
+            &ignoring_case,
+            &recent.get("a+", IGNORECASE).unwrap()
+        ));
+    }
 }

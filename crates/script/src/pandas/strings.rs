@@ -29,20 +29,21 @@ impl StrAccessor {
         mut f: impl FnMut(&str) -> Result<Value, NativeError>,
     ) -> Result<Value, NativeError> {
         let mut out = Vec::with_capacity(self.0.len());
-        for v in self.0.col.values() {
-            out.push(match &v {
+        let Col::Obj(texts) = &self.0.col else {
+            // No texts at all.
+            let col = Col::from_values(vec![nan(); self.0.len()]);
+            return Ok(series_value(col, self.0.index.clone(), self.0.name.clone()));
+        };
+        for v in texts {
+            out.push(match v {
                 Value::Str(s) => f(s)?,
                 // pandas keeps None as None; NaN and non-texts give NaN.
                 Value::None => Value::None,
                 _ => nan(),
             });
         }
-        let col = Col::from_values(out.clone());
-        // A bool result with a missing value is an object column.
-        let col = match col {
-            Col::Float(_) if out.iter().any(|v| matches!(v, Value::Bool(_))) => Col::Obj(out),
-            c => c,
-        };
+        // (A bool result with a missing value is an object column.)
+        let col = Col::from_values(out);
         Ok(series_value(col, self.0.index.clone(), self.0.name.clone()))
     }
 }

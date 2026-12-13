@@ -276,6 +276,14 @@ fn cmp_cols(op: CmpOp, a: &Col, b: &Col) -> Result<Vec<bool>, NativeError> {
 }
 
 fn cmp_each(op: CmpOp, a: &Col, b: &Col) -> Result<Vec<bool>, NativeError> {
+    // Texts and mixed values: compared in place.
+    if let (Col::Obj(x), Col::Obj(y)) = (a, b) {
+        let mut out = Vec::with_capacity(x.len());
+        for (p, q) in x.iter().zip(y) {
+            out.push(cmp_values(op, p, q)?);
+        }
+        return Ok(out);
+    }
     let mut out = Vec::with_capacity(a.len());
     for i in 0..a.len() {
         out.push(cmp_values(op, &a.get(i), &b.get(i))?);

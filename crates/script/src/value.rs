@@ -15,6 +15,7 @@ use crate::ast::FuncDef;
 use crate::host::{ModuleDef, NativeFunction, NativeObject};
 use crate::memory;
 use indexmap::IndexMap;
+use rustc_hash::FxBuildHasher;
 use std::cell::RefCell;
 use std::fmt;
 use std::rc::Rc;
@@ -503,7 +504,7 @@ impl Key {
 /// An insertion-ordered dict: key → (the key as first inserted, value).
 #[derive(Default, Clone)]
 pub struct Dict {
-    pub map: IndexMap<Key, (Value, Value)>,
+    pub map: IndexMap<Key, (Value, Value), FxBuildHasher>,
 }
 
 impl Dict {
@@ -552,7 +553,7 @@ impl Dict {
 /// An insertion-ordered set: key → the element as first inserted.
 #[derive(Default, Clone)]
 pub struct Set {
-    pub map: IndexMap<Key, Value>,
+    pub map: IndexMap<Key, Value, FxBuildHasher>,
 }
 
 impl Set {

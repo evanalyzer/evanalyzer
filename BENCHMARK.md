@@ -3387,3 +3387,47 @@ subtraction. CPU of the whole process; "after" = the 12 s after the last key. On
   zoomed out beyond the tile limit Auto preview turns itself off.
 - With pauses every change of the code starts a preview, also one that records the same
   commands (here `a = 0.12…`, used nowhere).
+
+## Scripts faster, and everything else since the crash protection (2026-12-13)
+
+Release builds, old = `41f89f8b` (before the crash protection and the script fixes), new =
+all of that plus: text patterns compiled once per run, a faster hasher for dicts, sets and
+groupby, number columns calculated and compared without a check per value, arguments
+bound straight into a function's slots. Order alternated, medians.
+
+Scripts alone (RAM equal):
+
+| Script | new against old |
+|---|---|
+| `re` with the pattern given as text, in a loop | 2,742-2,900 → 142-153 ms |
+| pandas: arithmetic on columns | -51 % |
+| pandas: comparing / filtering | -25 % / -19 % |
+| pandas: text columns | -21 % |
+| pandas: apply / pivot / groupby | -14 % / -13 % / -10 % |
+| function calls | -5 to -8 % |
+| loops of integer maths | ±1 % |
+| small pandas scripts (1-6 ms in total) | +2 to +5 % |
+
+The app, 2-4 rounds, the last three 10-14:
+
+| | time old → new | CPU old → new | peak RAM old → new |
+|---|---|---|---|
+| 64 images 1024², 8 threads | 1.06 → 1.04 s | 3.64 → 3.67 s | 360 → 362 MB |
+| 64 images 2048², 8 threads | 2.69 → 2.63 s | 12.70 → 12.85 s | 901 → 900 MB |
+| 1 image 8192², 1 thread | 1.27 → 1.26 s | 1.31 → 1.31 s | 517 → 519 MB |
+| whole slide (`tests/haut`), 8 threads | 24.45 → 23.69 s | 150.3 → 150.2 s | 7123 → 7092 MB |
+| export grouped, CSV | 0.29 → 0.27 s | 2.22 → 2.13 s | 455 → 455 MB |
+| export plate | 0.61 → 0.61 s | 5.78 → 5.78 s | 398 → 404 MB |
+| export list, CSV | 24.85 → 24.12 s | 115.0 → 114.2 s | 1023 → 1030 MB |
+| viewer, whole slide | 2.75 → 2.71 s | 16.76 → 16.43 s | 626 → 584 MB |
+| results views, 14 rounds | - | 2.09 → 2.03 s | 501 → 487 MB |
+| 32 images 1024² with a script step, 1 thread, 10 rounds | - | 1.56 → 1.57 s | 110 → 110 MB |
+| 24 box charts, 10 rounds | 1.67 → 1.71 s | 17.33 → 17.74 s | 824 → 815 MB |
+
+- Results views: an earlier 10 rounds said +4 % CPU and +24 MB, the 14 after it the
+  opposite: noise.
+- Script step: +0.4 to +3.3 % CPU over four series of rounds, also without a loop in the
+  script; not told apart from noise.
+- A box chart takes about 1.2 ms longer (30 → 31 ms): its values per image are now sorted
+  by image, before they came in a different order each time.
+- Not measured: writing an analysis' exports (`bench_export`) and time courses.

@@ -373,8 +373,11 @@ pub(super) fn module() -> ModuleDef {
 }
 
 fn multimode(items: &[Value]) -> Result<Vec<Value>, NativeError> {
-    let mut counts: indexmap::IndexMap<crate::value::Key, (Value, usize)> =
-        indexmap::IndexMap::new();
+    let mut counts: indexmap::IndexMap<
+        crate::value::Key,
+        (Value, usize),
+        rustc_hash::FxBuildHasher,
+    > = indexmap::IndexMap::default();
     for v in items {
         let k = crate::ops::key_of(v)?;
         counts.entry(k).or_insert_with(|| (v.clone(), 0)).1 += 1;

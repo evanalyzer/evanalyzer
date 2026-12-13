@@ -207,6 +207,13 @@ impl Frame {
         }
     }
 
+    fn is_unbound(&self, slot: u32) -> bool {
+        match &self.slots[slot as usize] {
+            Value::Cell(c) => matches!(*c.borrow(), Value::Unbound),
+            v => matches!(v, Value::Unbound),
+        }
+    }
+
     fn set(&mut self, slot: u32, v: Value) {
         match &self.slots[slot as usize] {
             Value::Cell(c) => *c.borrow_mut() = v,
@@ -2351,21 +2358,18 @@ fn param_slot(p: &Param) -> u32 {
     }
 }
 
-/// Puts the call's arguments into the parameters' slots.
+/// Puts a call's arguments straight into the slots of their parameters.
 fn bind_params(frame: &mut Frame, func: &Function, args: Args) -> R<()> {
     let def = &func.def;
     let p = &def.params;
     let fname = &def.name;
     let n_args = p.args.len();
-    let mut bound: Vec<Option<Value>> = vec![None; n_args];
-    let mut kwonly: Vec<Option<Value>> = vec![None; p.kwonly.len()];
     let n_pos = args.positional.len();
     let mut extra = Vec::new();
     for (i, v) in args.positional.into_iter().enumerate() {
-        if i < n_args {
-            bound[i] = Some(v);
-        } else {
-            extra.push(v);
+        match p.args.get(i) {
+            Some(param) => frame.set(param_slot(param), v),
+            None => extra.push(v),
         }
     }
     if !extra.is_empty() && p.vararg.is_none() {
@@ -2383,15 +2387,15 @@ fn bind_params(frame: &mut Frame, func: &Function, args: Args) -> R<()> {
     }
     let mut kwextra = Dict::default();
     for (k, v) in args.keywords {
-        if let Some(i) = p.args.iter().position(|a| a.name.id == k) {
-            if bound[i].is_some() {
+        if let Some(param) = p.args.iter().find(|a| a.name.id == k) {
+            if !frame.is_unbound(param_slot(param)) {
                 return Err(type_error(format!(
                     "{fname}() got multiple values for argument '{k}'"
                 )));
             }
-            bound[i] = Some(v);
-        } else if let Some(i) = p.kwonly.iter().position(|a| a.name.id == k) {
-            kwonly[i] = Some(v);
+            frame.set(param_slot(param), v);
+        } else if let Some(param) = p.kwonly.iter().find(|a| a.name.id == k) {
+            frame.set(param_slot(param), v);
         } else if p.kwarg.is_some() {
             kwextra.insert(crate::value::Key::Str(k.clone()), Value::Str(k), v);
         } else {
@@ -2402,12 +2406,12 @@ fn bind_params(frame: &mut Frame, func: &Function, args: Args) -> R<()> {
     }
     let first_default = n_args - func.defaults.len();
     let mut missing = Vec::new();
-    for (i, b) in bound.iter_mut().enumerate() {
-        if b.is_none() {
+    for (i, param) in p.args.iter().enumerate().skip(n_pos) {
+        if frame.is_unbound(param_slot(param)) {
             if i >= first_default {
-                *b = Some(func.defaults[i - first_default].clone());
+                frame.set(param_slot(param), func.defaults[i - first_default].clone());
             } else {
-                missing.push(p.args[i].name.id.clone());
+                missing.push(param.name.id.clone());
             }
         }
     }
@@ -2419,11 +2423,11 @@ fn bind_params(frame: &mut Frame, func: &Function, args: Args) -> R<()> {
             name_list(&missing)
         )));
     }
-    for (i, k) in kwonly.iter_mut().enumerate() {
-        if k.is_none() {
-            match &func.kwdefaults[i] {
-                Some(d) => *k = Some(d.clone()),
-                None => missing.push(p.kwonly[i].name.id.clone()),
+    for (param, default) in p.kwonly.iter().zip(&func.kwdefaults) {
+        if frame.is_unbound(param_slot(param)) {
+            match default {
+                Some(d) => frame.set(param_slot(param), d.clone()),
+                None => missing.push(param.name.id.clone()),
             }
         }
     }
@@ -2435,14 +2439,8 @@ fn bind_params(frame: &mut Frame, func: &Function, args: Args) -> R<()> {
             name_list(&missing)
         )));
     }
-    for (param, v) in p.args.iter().zip(bound) {
-        frame.set(param_slot(param), v.expect("bound above"));
-    }
     if let Some(va) = &p.vararg {
         frame.set(param_slot(va), Value::tuple(extra));
-    }
-    for (param, v) in p.kwonly.iter().zip(kwonly) {
-        frame.set(param_slot(param), v.expect("bound above"));
     }
     if let Some(kw) = &p.kwarg {
         frame.set(param_slot(kw), Value::dict(kwextra));
