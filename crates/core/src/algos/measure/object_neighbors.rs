@@ -132,7 +132,9 @@ impl ImageAlgorithm for MeasureObjectNeighbors {
                     .iter()
                     .filter(|(_, object)| object.is_of(&class, ctx.scope))
                     .collect();
-                list.sort_by(|a, b| a.0.cmp(b.0));
+                // By position, not by the random ids: they decide between
+                // equally near objects, the same way in every run.
+                list.sort_by(|a, b| a.1.position_cmp(b.1));
                 list
             };
             let same = self.neighbors == ObjectClass::Unset || self.neighbors == self.objects;
@@ -992,15 +994,42 @@ mod tests {
         }
     }
 
+    /// Equally near objects: their position decides which one is the second
+    /// closest (and so the angle), not their random ids.
+    #[test]
+    fn ties_do_not_depend_on_the_ids() {
+        // Around (5, 5): one object 1 px away, then two 3 px away.
+        let boxes = [[5, 5], [5, 4], [2, 5], [8, 5]];
+        let mut seen = Vec::new();
+        for ids in [[1, 2, 3, 4], [1, 2, 4, 3], [4, 3, 2, 1], [9, 1, 7, 5]] {
+            let objects = ids
+                .iter()
+                .zip(boxes)
+                .map(|(id, [x, y])| filled(*id, [x, y, x, y]))
+                .collect();
+            let values = measure(&adjacent_step(), objects);
+            let second = values["second_closest_distance"]
+                .iter()
+                .find(|v| v.object == ObjectId(ids[0]))
+                .unwrap()
+                .related
+                .clone()
+                .unwrap();
+            seen.push(ids.iter().position(|id| ObjectId(*id) == second).unwrap());
+        }
+        assert_eq!(seen, [2, 2, 2, 2], "always the left one");
+    }
+
     /// An object painted over completely by a later one (as a label image
     /// would hold them) has no pixel of its own left: no neighbours, 0 %
     /// touching - and the one covering it doesn't see it as a neighbour.
     #[test]
     fn an_object_painted_over_has_no_neighbors() {
-        // Object 1: the pixel (5, 5); object 2 (later): the 3 × 3 box around it.
+        // Object 1: the pixel (4, 4); object 2 (later, as it ends further
+        // down): the 3 × 3 box from there.
         let values = measure(
             &adjacent_step(),
-            vec![filled(1, [5, 5, 5, 5]), filled(2, [4, 4, 6, 6])],
+            vec![filled(1, [4, 4, 4, 4]), filled(2, [4, 4, 6, 6])],
         );
         let of = |id: &str, object: u128| {
             values[id]
@@ -1013,8 +1042,8 @@ mod tests {
         assert_eq!(of("percent_touching", 1).value, 0.0);
         assert_eq!(of("number_of_neighbors", 2).value, 0.0);
         assert_eq!(of("percent_touching", 2).value, 0.0);
-        // Centre to centre both are at (5, 5).
-        assert_eq!(of("first_closest_distance", 1).value, 0.0);
+        // Centre to centre: (4, 4) to (5, 5).
+        assert_eq!(of("first_closest_distance", 1).value, 2f64.sqrt());
         assert_eq!(of("first_closest_distance", 1).related, Some(ObjectId(2)));
     }
 
