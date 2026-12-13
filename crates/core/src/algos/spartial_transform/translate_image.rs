@@ -594,7 +594,6 @@ mod tests {
 
         let mut ctx = context(grid());
         Script {
-            classes: vec![],
             source: r#"
 import evanalyzer as eva
 raw = eva.image()

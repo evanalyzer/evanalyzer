@@ -112,9 +112,9 @@ pub fn plan_module(
         match &step.content {
             StepContent::Command(command) => {
                 // The outer module's own classes too, inside a module.
-                let mut classes = command.object_classes();
+                let mut classes = evanalyzer_core::command_classes(command);
                 if matches!(list, StepList::Module(_)) {
-                    classes.extend(command.local_classes());
+                    classes.extend(evanalyzer_core::command_local_classes(command));
                 }
                 for class in classes {
                     let paths = class_paths(command, class);
@@ -142,7 +142,7 @@ pub fn plan_module(
         .iter()
         .filter(|s| matches!(s.content, StepContent::Module(_)))
         .flat_map(|s| commands_of(project, s))
-        .flat_map(|c| c.object_classes())
+        .flat_map(|c| evanalyzer_core::command_classes(&c))
         .collect();
 
     // The outer module's classes its other steps use too: handed to the new
@@ -166,7 +166,9 @@ pub fn plan_module(
             .filter(|(index, _)| !range.contains(index))
         {
             match &step.content {
-                StepContent::Command(command) => used_by_others.extend(command.local_classes()),
+                StepContent::Command(command) => {
+                    used_by_others.extend(evanalyzer_core::command_local_classes(command))
+                }
                 StepContent::Module(instance) => {
                     used_by_others.extend(instance.values.values().filter_map(local_class_of))
                 }
@@ -2302,7 +2304,7 @@ fn classes_used_elsewhere(
                 continue;
             }
             for command in commands_with(definitions, step) {
-                classes.extend(command.object_classes());
+                classes.extend(evanalyzer_core::command_classes(&command));
             }
         }
     }

@@ -12,7 +12,6 @@
 
 use crate::algos::script::script_convert::*;
 use crate::algos::script::script_executor::script_problems;
-use evanalyzer_cfg::core_types::ObjectClass;
 use evanalyzer_cfg::settings::modules::ParamValue;
 use evanalyzer_cfg::settings::pipeline_command::PipelineCommand;
 use evanalyzer_cfg::settings::pipeline_command_settings::ScriptSettings;
@@ -201,7 +200,6 @@ fn a_script_step_is_copied_in_with_its_params_at_their_values() {
     let mut values = std::collections::BTreeMap::new();
     values.insert("rounds".to_string(), ParamValue::Int(12));
     let script = PipelineCommand::Script(ScriptSettings {
-        classes: vec![],
         source: "import evanalyzer as eva\nrounds = eva.param(10)\nfor _ in range(rounds):\n    eva.gaussian_blur()\n".into(),
         values,
     });
@@ -252,24 +250,6 @@ fn what_is_not_a_straight_line_of_commands_is_refused_with_its_line() {
     assert!(p.message.starts_with("the step that is off"), "{p}");
     // Nothing but imports and comments: no steps, no problem.
     assert!(steps(&python_to_blocks("import evanalyzer as eva\n# hello\n").unwrap()).is_empty());
-}
-
-#[test]
-fn the_classes_of_the_commands_are_collected_once() {
-    let mut a = command("extract_objects", &[]);
-    a.add_group_item("class_mapping");
-    a.apply_param_change("class_mapping.0.object_class", "3");
-    let b = command("fill_holes", &[]);
-    let c = a.clone();
-    let classes = used_classes([&a, &b, &c]);
-    assert_eq!(
-        classes
-            .iter()
-            .filter(|c| **c == ObjectClass::Global(3))
-            .count(),
-        1,
-        "{classes:?}"
-    );
 }
 
 #[test]

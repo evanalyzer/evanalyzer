@@ -609,18 +609,3 @@ fn group_len(command: &PipelineCommand, path: &str) -> usize {
         .find(|p| p.name == path)
         .map_or(0, |p| p.groups.len())
 }
-
-/// The classes `commands` use - a Script step running them must have them.
-pub fn used_classes<'a>(
-    commands: impl IntoIterator<Item = &'a PipelineCommand>,
-) -> Vec<ObjectClass> {
-    let mut classes: Vec<ObjectClass> = Vec::new();
-    for command in commands {
-        for class in command.object_classes() {
-            if class != ObjectClass::Unset && !classes.contains(&class) {
-                classes.push(class);
-            }
-        }
-    }
-    classes
-}

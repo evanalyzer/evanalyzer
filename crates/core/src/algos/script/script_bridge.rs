@@ -336,7 +336,11 @@ pub(crate) fn citations(command: PipelineCommand) -> Vec<&'static CitationMetada
 /// Applies one parameter after checking that the command has it and that
 /// the value fits its type. Writing to the next index of a list parameter
 /// (`thresholds.1.method` on a one-entry list) adds an entry first.
-fn apply_checked(cmd: &mut PipelineCommand, name: &str, value: &str) -> Result<(), String> {
+pub(crate) fn apply_checked(
+    cmd: &mut PipelineCommand,
+    name: &str,
+    value: &str,
+) -> Result<(), String> {
     let mut params = flatten(&cmd.to_parameters());
     if !params.contains_key(name) && grow_list_for(cmd, &params, name)? {
         params = flatten(&cmd.to_parameters());

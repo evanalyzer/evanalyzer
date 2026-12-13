@@ -27,7 +27,6 @@ fn context(width: usize, height: usize, values: Vec<f32>) -> PipelineContext {
 
 fn script(source: &str) -> Script {
     Script {
-        classes: vec![],
         source: source.into(),
         values: Default::default(),
     }
@@ -45,7 +44,6 @@ fn run_with(source: &str, values: Vec<(String, ParamValue)>) -> Result<(), Inter
     let mut ctx = context(4, 3, vec![0.0; 12]);
     let mut cache = GlobalPipelineCache::default();
     Script {
-        classes: vec![],
         source: source.into(),
         values: values.into_iter().collect(),
     }
@@ -204,7 +202,6 @@ fn a_class_param_is_a_number_or_a_modules_class_and_may_be_used_by_commands() {
         vec![param("cell", ParamValue::Text("L1".into()))],
     )
     .unwrap();
-    // Not in `classes`, yet allowed: it's a param.
     run("import evanalyzer as eva\nseg = eva.param_class(4)\neva.threshold(thresholds=[{'segmentation_class': seg}])\n")
         .expect("a class param counts as declared");
 }
@@ -500,4 +497,101 @@ fn context_is_restored_after_a_failing_script() {
 #[test]
 fn print_goes_to_the_log_and_the_run_block_is_skipped() {
     run("print('to the log')\nif __name__ == '__main__':\n    raise ValueError('ran the run block')\n").unwrap();
+}
+
+fn settings(source: &str) -> evanalyzer_cfg::settings::pipeline_command::PipelineCommand {
+    evanalyzer_cfg::settings::pipeline_command::PipelineCommand::Script(
+        evanalyzer_cfg::settings::pipeline_command_settings::ScriptSettings {
+            source: format!("import evanalyzer as eva\n{source}"),
+            values: Default::default(),
+        },
+    )
+}
+
+fn classes(source: &str) -> Vec<u32> {
+    let mut ids: Vec<u32> = crate::command_classes(&settings(source))
+        .iter()
+        .filter_map(|c| c.to_u32())
+        .collect();
+    ids.sort_unstable();
+    ids
+}
+
+#[test]
+fn the_classes_are_read_from_the_code() {
+    assert!(classes("eva.gaussian_blur(kernel_size=3)").is_empty());
+    let map = |class: &str| {
+        format!(
+            "eva.extract_objects(class_mapping=[{{'segmentation_class': 0, 'object_class': {class}}}])\n"
+        )
+    };
+    assert_eq!(classes(&map("3")), [3]);
+    assert_eq!(classes(&format!("NUCLEI = 5\n{}", map("NUCLEI"))), [5]);
+    assert_eq!(
+        classes(&format!("cells = eva.param_class(7)\n{}", map("cells"))),
+        [7]
+    );
+    // Two calls, each class once.
+    assert_eq!(classes(&format!("{0}{0}{1}", map("3"), map("4"))), [3, 4]);
+    // Another computed setting hides no class.
+    assert_eq!(
+        classes(
+            "for k in (3, 5):\n    eva.gaussian_blur(kernel_size=k)\neva.threshold(thresholds=[{'segmentation_class': 4}])"
+        ),
+        [4]
+    );
+}
+
+#[test]
+fn a_class_params_value_in_the_step_counts_not_its_default() {
+    let mut command = settings(
+        "cells = eva.param_class(7)\neva.threshold(thresholds=[{'segmentation_class': cells}])",
+    );
+    crate::apply_command_param(&mut command, "values.cells", "2");
+    assert_eq!(crate::command_classes(&command), [ObjectClass::Global(2)]);
+    crate::apply_command_param(&mut command, "values.cells", "L1");
+    assert!(crate::command_classes(&command).is_empty());
+    assert_eq!(
+        crate::command_local_classes(&command),
+        [ObjectClass::from_text("L1").unwrap()]
+    );
+}
+
+#[test]
+fn a_computed_class_is_marked_at_its_setting() {
+    let source = "import evanalyzer as eva\nfor c in (1, 2):\n    eva.threshold(thresholds=[{'segmentation_class': c}])\n";
+    let problems = crate::script_problems(source);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0].line, 3);
+    assert!(problems[0].message.contains("param_class"), "{problems:?}");
+    assert_eq!(&source[problems[0].start..problems[0].end], "thresholds");
+    // A constant changed later is no constant.
+    assert_eq!(
+        crate::script_problems("import evanalyzer as eva\nc = 1\nc = 2\neva.threshold(thresholds=[{'segmentation_class': c}])\n").len(),
+        1
+    );
+}
+
+#[test]
+fn a_text_given_as_the_image_is_marked() {
+    let source = "import evanalyzer as eva\neva.blur(img=\"None\", kernel_size=3)\n";
+    let problems = crate::script_problems(source);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].message.contains("not a text"), "{problems:?}");
+    assert!(crate::script_problems("import evanalyzer as eva\neva.blur(img=None)\n").is_empty());
+    assert_eq!(
+        crate::script_problems("import evanalyzer as eva\neva.blur(5)\n").len(),
+        1
+    );
+}
+
+#[test]
+fn a_class_the_check_cannot_see_is_refused_when_the_call_runs() {
+    let err = run("import evanalyzer as eva\nmore = {'thresholds': [{'segmentation_class': 4}]}\neva.threshold(**more)\n")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("class 4") && err.contains("param_class"),
+        "{err}"
+    );
 }

@@ -31,6 +31,12 @@
 
 - [ ] Later (2026-12-11, docs/python_scripting_plan.md R52): Python scripts - script libraries: own functions shared between scripts (`from lib.spots import find_spots`), stored in the project file (T11: one file to send). Managed like modules: insert from the two templates folders (bundled `templates/` next to the app, the user's templates folder) as a copy that remembers its origin (file, version, fingerprint) - a newer file shows as an update that knows whether the project changed the copy; "Save to templates" writes a `.py` to the user's folder. Libraries obey the pipeline-script rules (T10, only commands) and join the static check (commands, citations, planning, tile check) of every script importing them; "Export to .py" writes them next to the script.
 
+- [ ] Later, only with a real use case (2026-12-12, documented as a restriction of scripts): Python scripts - per-pixel and per-object Python. Scripts build pipelines, they are no image processing language: a script can do exactly what commands can do (plus loops, branches, arithmetic on settings). Pixel logic belongs in a Rust command; per-object logic (loop over objects, read/write own measurement columns) likewise. If ever needed: a per-image block that gets the image's objects/measurements as a table and declares its new columns up front.
+
+- [ ] Later (2026-12-13, docs/python_scripting_plan.md R56, after recording scripts R55): Python scripts stage 2 - measured values in `if` and as number settings (`min_size=eva.median("nuclei/area") * 0.5`), decided and calculated per image by the engine, for whole-image commands only (no extra pass, no extra RAM); the same condition / formula for steps in the pipeline editor. Until then refused ("line N uses a measured value").
+
+- [ ] Later, only with a real use case (2026-12-13, docs/python_scripting_plan.md R57): Python scripts stage 3 - tile commands and `while` loops after a measured value. Small image: the image held longer; whole slide: another pass over the tiles per value. Brightness values (mean, automatic threshold) from a small pyramid level instead: known before the first tile, no extra pass.
+
 - [ ] Nice to have (2026-12-11, not needed, docs/python_scripting_plan.md R50): Python scripts - time per line: a faint column beside the line numbers with how long each line took in the last preview run (only while the editor is open, nothing measured in an analysis).
 
 ## Next (decided 2026-10-18)

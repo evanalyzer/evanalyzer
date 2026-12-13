@@ -18,6 +18,7 @@
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
 mod assist;
+mod card;
 mod check;
 mod commands;
 mod editing;
@@ -65,6 +66,7 @@ impl CodeEditorController {
         };
         let state = ui.global::<CodeEditorState>();
         state.on_highlight(|text| highlight::highlight(&text).into());
+        state.on_card(|text| card::card(&text));
         state.on_check(|text, use_| check::to_slint(&check::problems(&text, use_)));
         state.on_structure(|text, cursor| {
             structure::structure(&text, to_offset(&text, cursor)).into()

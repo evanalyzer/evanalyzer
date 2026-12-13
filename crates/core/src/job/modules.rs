@@ -144,7 +144,7 @@ pub fn expand_step(
 ) -> Result<Vec<ExpandedCommand>, InternalErrors> {
     match &step.content {
         StepContent::Command(command) => {
-            if let Some(class) = command.local_classes().first() {
+            if let Some(class) = crate::command_local_classes(command).first() {
                 return Err(only_inside_class(*class));
             }
             if let Some(slot) = module_memory_slots(command).first() {
@@ -279,7 +279,7 @@ fn expand_instance(
         match &step.content {
             StepContent::Command(command) => {
                 if matches!(command.category(), CommandCategory::Dataset)
-                    && let Some(class) = command.local_classes().first()
+                    && let Some(class) = crate::command_local_classes(command).first()
                 {
                     return Err(module_error(
                         &definition.key,
@@ -374,7 +374,7 @@ fn check_own_classes(definition: &ModuleDefinition) -> Result<(), InternalErrors
     let defined = |class: &ObjectClass| definition.classes.iter().any(|c| c.local() == *class);
     for step in &definition.steps {
         let used: Vec<ObjectClass> = match &step.content {
-            StepContent::Command(command) => command.local_classes(),
+            StepContent::Command(command) => crate::command_local_classes(command),
             StepContent::Module(inner) => {
                 inner.values.values().filter_map(local_class_in).collect()
             }

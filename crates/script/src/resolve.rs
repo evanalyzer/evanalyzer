@@ -179,6 +179,27 @@ struct Resolver<'m> {
 pub struct Resolved {
     pub code: ModuleCode,
     pub references: Vec<Reference>,
+    /// See [`crate::Program::constants`].
+    pub constants: HashMap<Rc<str>, Lit>,
+}
+
+/// The names `body` assigns a fully known value at its top level and
+/// nothing else binds at module level (`binds`: every binding).
+fn constants(body: &[Stmt], binds: &[(Rc<str>, Alias)]) -> HashMap<Rc<str>, Lit> {
+    let mut out = HashMap::new();
+    for stmt in body {
+        if let StmtKind::Assign { targets, value } = &stmt.kind
+            && let [target] = targets.as_slice()
+            && let ExprKind::Name(name) = &target.kind
+            && binds.iter().filter(|(n, _)| *n == name.id).count() == 1
+        {
+            let value = Lit::of(value);
+            if value.is_known() {
+                out.insert(name.id.clone(), value);
+            }
+        }
+    }
+    out
 }
 
 /// Resolves `body`; all problems found, in source order.
@@ -197,6 +218,7 @@ pub fn resolve(mut body: Vec<Stmt>, modules: &Modules) -> Result<Resolved, Vec<D
     r.globals.insert(Rc::from("__name__"), 0);
     let mut binds = Vec::new();
     collect_bindings(&body, modules, &mut binds);
+    let constants = constants(&body, &binds);
     for (name, alias) in binds {
         let n = r.globals.len() as u32;
         r.globals.entry(name.clone()).or_insert(n);
@@ -235,6 +257,7 @@ pub fn resolve(mut body: Vec<Stmt>, modules: &Modules) -> Result<Resolved, Vec<D
             globals: r.globals.keys().cloned().collect(),
         },
         references: r.refs,
+        constants,
     })
 }
 

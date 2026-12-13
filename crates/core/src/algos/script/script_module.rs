@@ -212,8 +212,8 @@ fn image_of(value: &Value, what: &str) -> Result<Arc<ImageContainer>, NativeErro
 pub(crate) struct StepHost {
     pub(crate) ctx: PipelineContext,
     pub(crate) cache: GlobalPipelineCache,
-    /// The script step's declared classes and those of its class params;
-    /// commands may use only these.
+    /// The classes read from the script and its class params before the run
+    /// (the pipeline plans with them); commands may use only these.
     pub(crate) classes: Vec<ObjectClass>,
     /// The step's values of the script's params, by name.
     pub(crate) values: BTreeMap<String, ParamValue>,
@@ -387,8 +387,8 @@ impl StepHost {
             .find(|c| !self.classes.contains(c))
         {
             return Err(format!(
-                "{function} uses class {}, which is not in this script step's classes - \
-                 add it to the step's settings",
+                "{function} uses class {}, which couldn't be read from the script before the \
+                 run - write its number in the call, or assign it from eva.param_class(...)",
                 class.to_text()
             ));
         }
@@ -424,12 +424,6 @@ impl StepHost {
                 decl.name,
                 decl.options.join(", ")
             )));
-        }
-        if let ScriptValue::Class(class) = &value
-            && *class != ObjectClass::Unset
-            && !self.classes.contains(class)
-        {
-            self.classes.push(*class);
         }
         Ok(to_value(&value))
     }

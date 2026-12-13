@@ -426,7 +426,7 @@ pub fn pipeline_classes(
         .filter(|s| s.enabled)
         .filter_map(|step| expand_step(step, modules, &mut ScopeCounter::default()).ok())
         .flatten()
-        .flat_map(|ExpandedCommand { command, .. }| command.object_classes())
+        .flat_map(|ExpandedCommand { command, .. }| crate::command_classes(&command))
         .collect()
 }
 

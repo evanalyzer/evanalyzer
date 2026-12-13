@@ -80,12 +80,20 @@ pub enum TopLevel {
 pub struct Program {
     code: ast::ModuleCode,
     references: Vec<Reference>,
+    constants: std::collections::HashMap<std::rc::Rc<str>, Lit>,
 }
 
 impl Program {
     /// Every use of a module member (`eva.gaussian_blur`), in source order.
     pub fn references(&self) -> &[Reference] {
         &self.references
+    }
+
+    /// The value of the constant `name` (`NUCLEI = 1`): assigned once, at
+    /// the top level, a value written as a literal. A function's own variable
+    /// of the same name isn't told apart.
+    pub fn constant(&self, name: &str) -> Option<&Lit> {
+        self.constants.get(name)
     }
 
     /// What each statement at the script's top level is, in order - to
@@ -123,6 +131,7 @@ pub fn compile(source: &str, modules: &Modules) -> Result<Program, Vec<Diagnosti
     Ok(Program {
         code: r.code,
         references: r.references,
+        constants: r.constants,
     })
 }
 

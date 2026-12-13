@@ -32,6 +32,7 @@ same result" is far easier to keep. The indentation risk is handled by the edito
 | T9 | (2026-12-11) **One Python function per command** (`eva.gaussian_blur(img, kernel_size=5)`), generated from the command list - no `run("key", …)`. The same names are the API of later Python bindings, so a pipeline script exported to `.py` runs unchanged in real Python once they exist. |
 | T10 | (2026-12-11) **Scripts orchestrate commands, they are not an image library.** A pipeline script gets the power of loops, branches and conditions over the existing `algos` commands, at their speed - the gap between image libraries (OpenCV, scikit-image) and no-code tools. No pixel access, no object manipulation from Python: what a script needs beyond the commands becomes a new Rust command. |
 | T11 | (2026-12-11) **The project file stays self-contained**: internal scripts and the script libraries they import live in the project file, so one file can be sent to others. No pipeline script lives as an outside `.py` file (no "edit in VS Code" link); only the Python / R file export runners use files, by their nature. |
+| T12 | (2026-12-12) **A script is a second way to write a pipeline, 1:1.** Every command (tile, whole-image, dataset, module uses) works in a script exactly as a step; the user picks the editor or a script (a pipeline whose only step is a Script step). A script *records* its pipeline (R55): Python runs once when the job is built, never per tile, so a script runs at the speed of the same steps and gives the same results. Python only adds what steps can't write: loops, branches, functions and arithmetic over settings. No per-pixel or per-object Python (TODO, only with a real use case). Measured values in conditions and settings: stage 2 (R56, whole-image commands) and stage 3 (R57, tile commands), later. |
 
 ## Non-goals
 
@@ -240,6 +241,11 @@ The same comfort as with step settings: change the code, the preview follows.
   (`op="white_top_hat"`, `metric="avg"`; decided 2026-12-11); reading also takes the
   dropdown's label in any case ("White Top Hat"). A renamed command is
   rewritten in stored scripts by the project migration (as for every renamed setting).
+  (2026-12-13) The Script step's classes setting is gone: its classes are read from the
+  code - a number, a top-level constant (`NUCLEI = 1`) or a variable from
+  `eva.param_class(…)` (the step's value). A computed class is marked in the editor until
+  scripts are recorded (R55b); one the check can't see (`**settings`) is refused when the
+  call runs.
 - **R19 Same speed and RAM as steps**: compiled once per thread and source (today's
   cache); images freed after their last use (liveness from the parse tree), so a command
   can write in place instead of copy-on-write. Acceptance: see "Benchmarks".
@@ -253,6 +259,16 @@ The same comfort as with step settings: change the code, the preview follows.
   the Rust crates (pyo3/maturin, permissive) exposing the same functions with the same
   signatures, plus a `.pyi` stub generated from the command list so VS Code / PyCharm
   complete them. Until then a pipeline script runs only in the app.
+  - **Recording (R55) stays**: the bindings wrap the same recorder the app uses - CPython
+    runs the loops and branches, `eva.<command>(…)` appends to the same list, and
+    `eva.run_script_main()` (R45) at the end of the file runs the list on the image of
+    the command line. Same list, same results and speed as in the app; what needs
+    pixels is refused there too, so a script behaves the same in both.
+  - Not guaranteed in CPython: the same list every time - a script may use `random`,
+    the clock or files there, which the app's sandbox doesn't have.
+  - **Immediate mode (later option)**: for notebooks, every call runs at once and
+    returns real pixels (`img.mean()`, NumPy). Switched on explicitly; recording is the
+    default, as such a script doesn't run in the app.
 - **R47 Run to cursor** (low priority): Ctrl+Enter on a line runs the draft up to that
   line and shows the image there, without `show()`; a Variables panel for pipeline
   scripts lists the image variables (a click shows one in the viewport).
@@ -301,8 +317,8 @@ The same comfort as with step settings: change the code, the preview follows.
   is off; a module is its steps under `# Module "Name"`; a Script step in the range is
   copied in with its params at their set values. Straight-line = imports, `eva.<command>(…)`
   calls with plain values (no image argument, nothing computed), comments.
-- **R53 Whole-image commands in straight-line scripts** (proposed 2026-12-11, not
-  decided): a Script step whose code is straight-line (R20's rule, after its params are
+- **R53 Whole-image commands in straight-line scripts** (proposed 2026-12-11, *superseded
+  2026-12-12 by R55*, which records every script, not only straight-line ones): a Script step whose code is straight-line (R20's rule, after its params are
   put in at their set values - `kernel_size=eva.param(9, name="Size")` stays
   straight, `size = eva.param(...)` on its own line doesn't) may call whole-image
   commands. The job never runs such a step as Python: `expand_step` turns it into its
@@ -323,6 +339,204 @@ The same comfort as with step settings: change the code, the preview follows.
     step's classes are those of the commands (as R20's conversion sets them).
   - No cost: no Python at run time, one parse when the job is made (the step is
     compiled today anyway); no RAM.
+
+### Pipeline scripts: recording (stage 1, decided 2026-12-12, T12)
+
+- **R55 A script records its pipeline.** The Script step's Python runs **once when the
+  job is built** (analysis and preview), not per tile. Every `eva.<command>(…)` call
+  appends the command to a list instead of running it; `expand_step` turns the Script
+  step into that list as it turns a module use into its commands, and the job generator
+  sorts them into the tile phase, kept images, the whole-image phase and the dataset
+  steps like any steps. At run time no Python runs.
+  ```python
+  import evanalyzer as eva
+
+  size = eva.param(5, name="Blur size")
+  eva.load_channel(channel=0)
+  for factor in (1, 3):                    # runs while recording
+      eva.gaussian_blur(kernel_size=size * factor)
+  eva.threshold(id="nuclei", …)
+  eva.measure_object_shape(…)              # whole-image command: recorded like the rest
+  ```
+  records `Load Image Channel → Blur 5 → Blur 15 → Threshold → Measure Object Shape`.
+  - **Every command**: tile, whole-image and dataset commands, and module uses
+    (`eva.use_module("Nuclei", channel=0, …)`, its settings as keywords; expanded with
+    its own scope as a module step is). `script` itself is refused ("a script can't
+    contain a Script step").
+  - **Same speed and results as steps, by construction**: the recorded list *is* a
+    pipeline. Recording costs one Python run per job build (µs-ms; the preview builds a
+    job per run). Acceptance: the job of a script equals the job of the same steps
+    (commands, settings, phases, kept images, RAM plan), checked by test for every
+    command; results equal on small images and on a whole slide.
+  - **What Python may branch on**: params, constants, its own variables - everything
+    known before an image is opened. The recording is deterministic (sandbox: no time,
+    random, files), so the editor, the job generator, the server and the CLI record the
+    same list. `import random` / `time` / `datetime`
+    are refused by the check in stage 1.
+  - **Random numbers and the clock (possible later, 2026-12-13)**: a new value on every
+    run is what a user of `random` expects, and the recorder could take it as it is (the
+    value is known while recording). Not in stage 1 (no use case yet). Conditions:
+    - the recorded command list is saved with the analysis' results, so it can be looked
+      up what ran (the project only holds `randint(1, 5)`, not the 3 that was drawn);
+    - one recording per analysis: all images and everything in the job use the same list;
+    - classes and measurement IDs must not depend on it - the editor, later steps and
+      exports know them from another recording; the job check reports one that differs.
+  - **The recorder doesn't depend on our interpreter** (decided 2026-12-13): a plain Rust
+    type that takes a command, its settings, the images it refers to and the call's line
+    stack, and returns a reference. No interpreter types (`Value`, `CallCtx`) in its
+    API; the `evanalyzer` module of `script_module` is a thin layer on it, the Python
+    bindings (R46) will be the second one.
+  - **Refused with the line and reason**: anything that needs pixels or results -
+    `img.mean()/min()/max()`, `.width/.height`, `dot`, `instance_count()`, a
+    measurement value, a comparison of images (`img > 10`), arithmetic between an
+    image and a number. Message: "line 7 needs the image's pixels - a script builds
+    the pipeline; put the condition into a command (e.g. Exclude Image, Classify
+    Objects)". Documented as a restriction in the user docs (see TODO for per-pixel /
+    per-object Python and stage 2).
+  - **Limits**: today's operation cap counts per recording instead of per tile; at
+    most 10 000 recorded commands per Script step (a runaway loop says so at its line).
+
+- **R55a Images as values.** A command returns a reference to its result image
+  ("the image after line 4"), not pixels. The pipeline's model stays: commands work on
+  the current image; `img=` picks another one.
+  - The recorder turns references into memory slots itself: an image used later while
+    another one is current gets an internal Store after the command that made it and a
+    Load before the command that uses it; Image Math's second image (`a - b`, `a + b`,
+    `a * b`, `a / b` between two images → Image Math with the second in a slot).
+  - Internal slots live in the Script step's own scope (like a module use's slots,
+    never clashing with the user's `image_cache` slots) and are freed right after their
+    last Load - the recorded list is straight, so the last use is exact. RAM: never
+    more than the same steps with Image Cache steps.
+  - `eva.image()` (the current image), `set_image(img)` (records a Load) stay;
+    `channel(i)` goes - `eva.load_channel(channel=i)` is the one way (it returns the
+    reference too).
+  - Whole-image commands with an image input (Grow Regions) take `img=` as their kept
+    image (`KeptSource::Memory` of its slot, `PipelineStep` when it is the current one).
+    Whole-image commands without an image input refuse `img=`.
+
+- **R55b What follows from recording**:
+  - **Classes, measurement IDs, channels, citations, step roles** come from the
+    recorded commands. Computed values are fine (`id=f"int_{ch}"` in a loop) - R18's
+    "literal only" rule falls away except for the function names themselves. The
+    Script step's own classes setting is gone (2026-12-13, read from the code, see R18);
+    with the recording its classes are those of its commands
+    (scripts were never released: no migration).
+  - **Pipeline checks see the commands**: a pipeline with Input image *None* whose
+    script starts with `eva.load_channel(...)` passes `loads_image` (the special case
+    for Script steps added 2026-12-12 goes again); `pipeline_channels` /
+    `check_pipeline_channels` record scripts as they expand modules.
+  - **Order rule as for steps** (from R53): whole-image commands run after every tile
+    command of the pipeline. A tile call recorded after a whole-image call is marked in
+    the editor ("runs before line N, like a step after a measurement").
+  - **The per-tile Script runtime goes**: `ScriptAlgorithm`, the per-thread compiled
+    script cache, `check_tile_scope` (R51's tile hint becomes the phase marks below).
+    `PipelineCommand::Script` never reaches `into_pipeline_step`.
+  - **`print()`** (R48) runs once per recording - into the job's log, not per image;
+    in the preview into the editor's Output.
+  - **R20**: "Copy as Python" unchanged (now also whole-image and dataset commands and
+    module uses as `eva.use_module`). "Convert to steps" works for every script: the
+    recording is the step list (loops unrolled, params replaced by their values - the
+    dialog says so); straight-line scripts stay the lossless case.
+
+- **R55c Editor**:
+  - The live check (R10) records the draft after parsing; a refusal or error is marked
+    at its line. The recording also drives the gutter: each line gets the colour of the
+    phase its commands run in (step role colours: tile / whole-image / dataset), and
+    the head says "Records N commands" instead of R51's tile hint.
+  - Command table (R11): every command, by category as in the Add-step list, plus
+    `use_module` with the project's modules; the Images section shrinks to `image`,
+    `set_image`, `show`.
+  - `show(img, "label")` (R40) is recorded as a Show breakpoint at that place: in the
+    preview it keeps that image (in a loop the last one, as today); nothing in an
+    analysis.
+  - **Debugger (R49, breakpoints plan C)**: each recorded command keeps the line stack
+    of its call (line, and the lines of the own functions it was called from). A Stop
+    or Show on a line is a breakpoint on every command recorded from it (in a loop: each
+    time); the existing command breakpoints of plan C do the rest. Step over = to the
+    next command of another line at the same depth, Step into = next command, Step out
+    = next command outside the current function. The Variables panel shows the image
+    references alive there (their images, from the slots) and the Python values as they
+    were when that command was recorded (kept only while breakpoints are set).
+  - Run to cursor (R47) = a one-off Stop on the cursor line's first command.
+
+- **R55d Build order** (each step: narrow tests, user commits):
+  1. Recorder in `core::algos::script`, without interpreter types: command functions record (references, internal
+     slots + frees, Image Math for image operators), refusals with line, limits; unit
+     tests: script → expected command list.
+  2. Job integration: `expand_step` records Script steps (line stack on
+     `ExpandedCommand`); classes / IDs / channels / citations / roles from the
+     recording; per-tile runtime removed; tests: script job == steps job for every
+     command, results equal (small images + whole slide).
+  3. `eva.use_module`.
+  4. Editor: check by recording, phase gutter + order mark, command table, `show` as Show.
+  5. Debugger: line → command breakpoints, stepping, Variables.
+  6. R20 for every script; user docs (restrictions); benchmark: recording time in the
+     preview, analysis wall / CPU / peak RAM script vs. steps (small images + whole
+     slide), idle RAM unchanged.
+
+### Pipeline scripts: measured values (stages 2 and 3, later)
+
+The recorder resolves every condition and loop whose values can be calculated without an
+image. A measured value (`eva.count("nuclei")`) isn't one of them: it exists per image, and
+on a whole slide only after its last tile.
+
+- **R56 Stage 2: measured values for whole-image commands** (decided 2026-12-13; after
+  stage 1). While recording, a measured value is a *known later* marker; the engine fills it
+  in per image. No extra pass over the tiles, no image kept, no Python at run time.
+  - **Conditions**: a plain Python `if`. The interpreter walks **both** branches when the
+    condition is *known later* and records each command with its condition; `elif`,
+    `else`, `and`/`or`/`not`, comparisons and nesting work. The engine decides in the
+    whole-image phase, in order.
+    ```python
+    if eva.count("nuclei") > 50:
+        eva.classify_objects(…)          # recorded: only if count > 50
+    ```
+  - **Formulas**: arithmetic with a *known later* value gives a formula, and a variable
+    set differently in both branches becomes one (`count > 50 ? 100 : 200`). A number
+    setting of a whole-image command takes it; the engine calculates it just before the
+    command starts.
+    ```python
+    size = 100 if eva.count("nuclei") > 50 else 200
+    eva.classify_objects(…, min_size=size)
+    eva.classify_objects(…, min_size=eva.median("nuclei/area") * 0.5)
+    ```
+  - **Refused, with line and reason**: a tile command in such a branch or with such a
+    setting (stage 3); classes, channels and measurement IDs from a measured value (the
+    job needs them beforehand); dataset commands (tracking: they run once after all images,
+    the value is per image); `while`, `range()` and other loops over one; `break`,
+    `continue`, `return` and changes to lists or dicts of outside in such a branch.
+  - **Checks at run time**: a formula's result outside the setting's range, or a
+    measurement without a value, is an error of that image that names the line.
+  - **Results**: the values used (conditions taken, calculated settings) are saved per
+    image. A measurement in a branch not taken is empty for that image.
+  - **Editor**: such lines are marked "decided per image".
+  - **Pipeline editor**: the same for steps (T12, 1:1) - a condition on a step and a formula
+    in a number field; needs its own design.
+  - **Python bindings (R46)**: CPython's `if` takes one branch only, so the bindings have
+    to rewrite the script before it runs (as TensorFlow's AutoGraph does); until then
+    such an `if` is an error with that reason.
+  - Acceptance: projects without measured values as fast and small as before, small
+    images and whole slide.
+
+- **R57 Stage 3: tile commands after a measured value** (possible later, only with a real use
+  case). `if eva.count("nuclei") > 50: eva.watershed(…)`, `eva.threshold(…)` with a
+  calculated value. Allowed for every image size or not at all, so a script doesn't work
+  on one image and fail on the next; the editor warns about the cost:
+  - **Small image (one tile)**: no second pass, but the image is held past the tile phase,
+    where it is freed today - 16 MB for a gray 2048² image, per thread; to be measured.
+  - **Whole slide**: the pixels are gone when the value exists, so the commands after it
+    need **another pass over the tiles** per value (chosen 2026-12-13). Not every tile kept
+    in RAM: only the time goes up, the RAM stays low. Only such scripts pay; tools whose
+    commands each read the image themselves pay a pass for every pixel command.
+  - **Values from a small pyramid level**: whole-image brightness values (mean,
+    percentiles, an automatic threshold) calculated on a low-resolution level are known
+    before the first tile, so tile commands can use them without another pass
+    (`eva.threshold(…)` adapted to the slide's brightness). Approximate, so asked for
+    explicitly, with a fixed level rule: the level must not depend on the computer. A
+    small image uses its full resolution. Not for object counts or areas: small objects
+    are gone at that level.
+  - Loops over measured values (`while`) belong here: the script would have to wait for
+    the value (run the list so far, continue with the real number), recorded per image.
 
 ### Export scripts
 
@@ -465,6 +679,7 @@ Release build (`cargo build-linux`), old/new alternated, one thread per image:
 | P7 | `scipy.stats` subset (R24) | matches SciPy within tolerance - *built 2026-12-11*: `register_scipy` in the script crate (`scipy/special.rs`: Lanczos log-gamma, incomplete beta and gamma by DLMF continued fractions/series; `scipy/stats.rs`: the nine tests with SciPy 1.18's statistics, exact Mann-Whitney (Gaussian binomial counts) and signed-rank distributions, Wilcoxon permutation test over all sign patterns with ties or zeros (≤ 13 values), tie and continuity corrections, `alternative`, `nan_policy`, `method`); results unpack and show like SciPy's (`TtestResult(statistic=np.float64(…), …)`); `zero_method` other than `wilcox`, `axis`, permutations refused. Checked against an independent plain-Python reference (numeric integration, enumeration) within 1e-9; `tests/conformance_scipy/` (3 scripts, 39 printed lines) matches CPython + SciPy 1.18.1 to the 10 printed digits |
 | P8 (later) | steps ↔ script conversion (R20), seaborn subset, time per line (R50), script libraries (R52) | - *R20 built 2026-12-11* (pulled forward; canvas B): every tile command round-trips steps → Python → steps with the same settings (`tests/script_convert.rs`); seaborn not planned (decided 2026-12-11: random bootstrap intervals, little over matplotlib); R50 not needed, nice-to-have in TODO (2026-12-11) |
 | P9 (later, own project) | Python bindings (R46): pip package, `.pyi` stubs, `run_script_main` (R45) | an exported pipeline script gives the same objects in CPython as in the app |
+| P10 | Recording scripts (R55, stage 1): build order R55d | script job == steps job for every command, same results on small images and a whole slide, benchmark gate met |
 
 The user reviews and commits each phase.
 

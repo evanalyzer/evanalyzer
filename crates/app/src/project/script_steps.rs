@@ -22,7 +22,7 @@ use evanalyzer_cfg::settings::pipeline_settings::{
 };
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
 use evanalyzer_core::script_convert::{
-    PyBlock, PythonText, blocks_to_python, not_in_script, python_to_blocks, used_classes,
+    PyBlock, PythonText, blocks_to_python, not_in_script, python_to_blocks,
 };
 
 use crate::project::sections;
@@ -164,9 +164,8 @@ pub fn script_step_problem(
 }
 
 /// Turns steps `range` of pipeline `pipeline_id` into one Script step in
-/// their place (in their section): the code every setting written out,
-/// the step's classes those its commands use. Returns the new step's
-/// index.
+/// their place (in their section): the code every setting written out.
+/// Returns the new step's index.
 ///
 /// # Errors
 /// No such pipeline or steps, or [`script_step_problem`].
@@ -203,22 +202,11 @@ pub fn convert_to_script_step(
         })
         .collect();
     let code = blocks_to_python(&blocks);
-    let mut classes = used_classes(taken.iter().filter_map(PipelineStepSettings::command));
-    for step in taken {
-        if let Some(PipelineCommand::Script(s)) = step.command() {
-            for class in &s.classes {
-                if !classes.contains(class) {
-                    classes.push(*class);
-                }
-            }
-        }
-    }
     let section = sections::section_at(pipeline, *range.start());
     let new_step = PipelineStepSettings {
         id: StepId::UNASSIGNED,
         enabled: true,
         content: StepContent::Command(PipelineCommand::Script(ScriptSettings {
-            classes,
             source: code.text,
             values: Default::default(),
         })),
@@ -510,7 +498,6 @@ mod tests {
         pl.steps = vec![step(
             1,
             PipelineCommand::Script(ScriptSettings {
-                classes: vec![],
                 source,
                 values: Default::default(),
             }),
@@ -540,14 +527,12 @@ mod tests {
         assert_eq!(pipeline(&p).steps.len(), 5, "nothing changed");
 
         let logic = PipelineCommand::Script(ScriptSettings {
-            classes: vec![],
             source: "import evanalyzer as eva\nfor _ in range(2):\n    eva.fill_holes()\n".into(),
             values: Default::default(),
         });
         let why = script_to_steps_problem(&logic).unwrap();
         assert!(why.starts_with("line 2: "), "{why}");
         let empty = PipelineCommand::Script(ScriptSettings {
-            classes: vec![],
             source: "import evanalyzer as eva\n".into(),
             values: Default::default(),
         });
@@ -569,7 +554,10 @@ mod tests {
         let Some(PipelineCommand::Script(s)) = pipeline(&p).steps[at].command() else {
             panic!()
         };
-        assert_eq!(s.classes, vec![ObjectClass::Global(3)]);
+        assert_eq!(
+            evanalyzer_core::command_classes(pipeline(&p).steps[at].command().unwrap()),
+            [ObjectClass::Global(3)]
+        );
         assert!(
             s.source
                 .contains("class_mapping=[{\"segmentation_class\": 0, \"object_class\": 3}]"),

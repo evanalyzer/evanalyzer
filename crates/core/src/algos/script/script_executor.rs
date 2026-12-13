@@ -8,22 +8,24 @@
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
 use crate::algos::script::script_bridge::{
-    check_command, citations, command_from_settings, command_key, command_settings, entry_paths,
-    literal_setting,
+    Setting, apply_checked, check_command, citations, command_from_settings, command_key,
+    command_settings, compare_param_names, entry_paths, literal_setting,
 };
 use crate::algos::script::script_module::{self, MODULE, StepHost};
-use crate::algos::script::script_params::{self, PARAM_FUNCTIONS, ParamDecl};
+use crate::algos::script::script_params::{self, PARAM_FUNCTIONS, ParamDecl, ScriptValue};
 use crate::algos::{ExecutionScope, GlobalPipelineCache, ImageAlgorithm, PipelineContext};
 use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors, ObjectClass};
 use evanalyzer_cfg::settings::modules::ParamValue;
+use evanalyzer_cfg::settings::parameter_def::ParamType;
 use evanalyzer_cfg::settings::pipeline_command::PipelineCommand;
+use evanalyzer_cfg::settings::pipeline_command_settings::ScriptSettings;
 use evanalyzer_script::{
-    CallSite, FatalKind, Modules, Program, Reference, RunOptions, ScriptErrorKind,
+    CallSite, FatalKind, Lit, Modules, Program, Reference, RunOptions, ScriptErrorKind,
 };
 use log::debug;
 use macros::CommandsMeta;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 /// Runs a user-written Python script as a pipeline step.
@@ -47,12 +49,6 @@ use std::rc::Rc;
 #[derive(CommandsMeta)]
 #[cmdsmeta(category = "utility")]
 pub struct Script {
-    /// Object classes the script creates or uses. Commands the script runs
-    /// may only use these classes, so the pipeline knows them without
-    /// running the script.
-    #[cmdsmeta(optional)]
-    pub classes: Vec<ObjectClass>,
-
     /// Script source code
     #[cmdsmeta(
         script,
@@ -93,7 +89,7 @@ impl ImageAlgorithm for Script {
         let mut lent = LentHost::lend(
             ctx,
             cache,
-            self.classes.clone(),
+            compiled.object_classes(&self.values),
             self.values.clone(),
             compiled.params.clone(),
         );
@@ -392,6 +388,57 @@ pub(crate) struct Compiled {
     /// The params by where their call is.
     pub(crate) params: Rc<HashMap<u32, ParamDecl>>,
     pub(crate) cites: Vec<&'static CitationMetadata>,
+    /// The classes the commands use as the script writes them - without
+    /// those of its class params (a step's value decides them).
+    classes: Vec<ObjectClass>,
+}
+
+impl Compiled {
+    /// Every class the script of a step with `values` uses, its module's
+    /// own (from class params) too; none is `Unset` or listed twice.
+    fn object_classes(&self, values: &BTreeMap<String, ParamValue>) -> Vec<ObjectClass> {
+        let mut classes = self.classes.clone();
+        for decl in &self.decls {
+            if let ScriptValue::Class(class) = script_params::current(decl, values)
+                && class != ObjectClass::Unset
+                && !classes.contains(&class)
+            {
+                classes.push(class);
+            }
+        }
+        classes
+    }
+}
+
+/// The classes a Script step uses; none while its script has problems.
+fn script_classes(settings: &ScriptSettings) -> Vec<ObjectClass> {
+    compiled(&settings.source)
+        .map(|c| c.object_classes(&settings.values))
+        .unwrap_or_default()
+}
+
+/// The project classes `command` uses, as
+/// [`PipelineCommand::object_classes`] - for a Script step those its script
+/// uses.
+pub fn command_classes(command: &PipelineCommand) -> Vec<ObjectClass> {
+    let PipelineCommand::Script(settings) = command else {
+        return command.object_classes();
+    };
+    let mut classes = script_classes(settings);
+    classes.retain(|c| !matches!(c, ObjectClass::Local(_)) && *c != ObjectClass::BACKGROUND);
+    classes
+}
+
+/// The module's own classes `command` uses, as
+/// [`PipelineCommand::local_classes`] - for a Script step those its class
+/// params are set to.
+pub fn command_local_classes(command: &PipelineCommand) -> Vec<ObjectClass> {
+    let PipelineCommand::Script(settings) = command else {
+        return command.local_classes();
+    };
+    let mut classes = script_classes(settings);
+    classes.retain(|c| matches!(c, ObjectClass::Local(_)));
+    classes
 }
 
 fn compiled(source: &str) -> Result<Rc<Compiled>, InternalErrors> {
@@ -427,6 +474,7 @@ pub(crate) fn check_script(source: &str) -> Result<Compiled, Problems> {
     let mut decls: Vec<ParamDecl> = Vec::new();
     let mut params = HashMap::new();
     let mut cites: Vec<&'static CitationMetadata> = Vec::new();
+    let mut calls: Vec<(&str, &Reference)> = Vec::new();
     for r in program.references().iter().filter(|r| &*r.module == MODULE) {
         let at = |msg: String| ScriptProblem::at(r.span, msg);
         if PARAM_FUNCTIONS.contains(&&*r.member) {
@@ -454,6 +502,11 @@ pub(crate) fn check_script(source: &str) -> Result<Compiled, Problems> {
                     continue;
                 }
             };
+            if let Some(problem) = image_problem(r) {
+                problems.push(problem);
+                continue;
+            }
+            calls.push((key, r));
             for cite in citations(command) {
                 if !cites.iter().any(|c| std::ptr::eq(*c, cite)) {
                     cites.push(cite);
@@ -461,7 +514,28 @@ pub(crate) fn check_script(source: &str) -> Result<Compiled, Problems> {
             }
         }
     }
+    // Once every class param is known - one may be declared further down.
+    let class_params: HashSet<&str> = program
+        .references()
+        .iter()
+        .filter(|r| &*r.module == MODULE && &*r.member == "param_class")
+        .filter_map(|r| r.call.as_ref()?.target.as_deref())
+        .collect();
+    let mut classes: Vec<ObjectClass> = Vec::new();
+    for (key, r) in calls {
+        match call_classes(key, r, &program, &class_params) {
+            Ok(used) => {
+                for class in used {
+                    if !classes.contains(&class) {
+                        classes.push(class);
+                    }
+                }
+            }
+            Err(problem) => problems.push(problem),
+        }
+    }
     if !problems.is_empty() {
+        problems.sort_by_key(|p| p.start);
         return Err(problems);
     }
     Ok(Compiled {
@@ -469,7 +543,131 @@ pub(crate) fn check_script(source: &str) -> Result<Compiled, Problems> {
         decls,
         params: Rc::new(params),
         cites,
+        classes,
     })
+}
+
+/// A call given something that is no image as its image (`img="None"`).
+fn image_problem(r: &Reference) -> Option<ScriptProblem> {
+    let call = r.call.as_ref()?;
+    let (given, span) = match call.keywords.iter().find(|k| &*k.0 == "img") {
+        Some((_, lit, span)) => (lit, *span),
+        None => (call.args.first()?, r.span),
+    };
+    let what = match given {
+        // `None`: the current image.
+        Lit::None | Lit::Name(_) | Lit::Other => return None,
+        Lit::Str(_) => "a text",
+        Lit::Bool(_) | Lit::Int(_) | Lit::Float(_) => "a number",
+        Lit::List(_) | Lit::Tuple(_) | Lit::Dict(_) => "a list",
+    };
+    Some(ScriptProblem::at(
+        span,
+        format!(
+            "{}: img must be an image, not {what} - leave it out for the current image",
+            r.member
+        ),
+    ))
+}
+
+/// Stand-ins for a class only known when the script runs, and for one a
+/// class param gives: set like any class, then found (or not) among those
+/// the command uses - so a computed setting that is no class is no problem.
+const COMPUTED_CLASS: i64 = 3_999_999_999;
+const PARAM_CLASS: i64 = 3_999_999_998;
+
+/// The classes the call `r` of command `key` uses, without those of class
+/// params. What isn't seen here (settings from a `**dict`, a class behind
+/// a computed choice) is refused when the call runs.
+///
+/// # Errors
+/// A class that is computed: the pipeline has to know it before it runs.
+fn call_classes(
+    key: &str,
+    r: &Reference,
+    program: &Program,
+    class_params: &HashSet<&str>,
+) -> Result<Vec<ObjectClass>, ScriptProblem> {
+    let Some(mut command) = PipelineCommand::default_for_key(key) else {
+        return Ok(Vec::new());
+    };
+    let Some(call) = &r.call else {
+        return Ok(command.object_classes());
+    };
+    // Most commands have no class at all.
+    let settings = command_settings(&command);
+    let has_class = |s: &Setting| {
+        matches!(
+            s.def.param_type,
+            ParamType::ObjClass
+                | ParamType::SegClass
+                | ParamType::MultiObjClass
+                | ParamType::MultiSegClass
+                | ParamType::Group
+        )
+    };
+    if !settings.iter().any(has_class) {
+        return Ok(Vec::new());
+    }
+    let mut paths = Vec::new();
+    for (keyword, lit, _) in &call.keywords {
+        if let Some(s) = settings.iter().find(|s| *s.keyword == **keyword)
+            && let Some(Ok(value)) = literal_setting(&with_stand_ins(lit, program, class_params))
+        {
+            entry_paths(&s.path, value, &mut paths);
+        }
+    }
+    paths.sort_by(|a, b| compare_param_names(&a.0, &b.0));
+    for (path, value) in &paths {
+        // A wrong value is `literal_command`'s to report.
+        let _ = apply_checked(&mut command, path, value);
+    }
+    let mut classes = command.object_classes();
+    if classes.contains(&ObjectClass::Global(COMPUTED_CLASS as u32)) {
+        let computed = call.keywords.iter().find(|(keyword, lit, _)| {
+            settings
+                .iter()
+                .any(|s| *s.keyword == **keyword && has_class(s))
+                && holds_computed(&with_stand_ins(lit, program, class_params))
+        });
+        return Err(ScriptProblem::at(
+            computed.map_or(r.span, |k| k.2),
+            format!(
+                "{}: the class must be known before the script runs - write its number, or \
+                 assign it from a param (`cells = eva.param_class(1)`)",
+                r.member
+            ),
+        ));
+    }
+    classes.retain(|c| *c != ObjectClass::Global(PARAM_CLASS as u32));
+    Ok(classes)
+}
+
+/// `lit` with its names replaced by what they stand for: a constant's value,
+/// [`PARAM_CLASS`], else [`COMPUTED_CLASS`].
+fn with_stand_ins(lit: &Lit, program: &Program, class_params: &HashSet<&str>) -> Lit {
+    let inner = |l: &Lit| with_stand_ins(l, program, class_params);
+    match lit {
+        Lit::Name(n) if class_params.contains(&**n) => Lit::Int(PARAM_CLASS),
+        Lit::Name(n) => program
+            .constant(n)
+            .cloned()
+            .unwrap_or(Lit::Int(COMPUTED_CLASS)),
+        Lit::Other => Lit::Int(COMPUTED_CLASS),
+        Lit::List(items) => Lit::List(items.iter().map(inner).collect()),
+        Lit::Tuple(items) => Lit::Tuple(items.iter().map(inner).collect()),
+        Lit::Dict(items) => Lit::Dict(items.iter().map(|(k, v)| (inner(k), inner(v))).collect()),
+        known => known.clone(),
+    }
+}
+
+fn holds_computed(lit: &Lit) -> bool {
+    match lit {
+        Lit::Int(n) => *n == COMPUTED_CLASS,
+        Lit::List(items) | Lit::Tuple(items) => items.iter().any(holds_computed),
+        Lit::Dict(items) => items.iter().any(|(_, v)| holds_computed(v)),
+        _ => false,
+    }
 }
 
 /// Command `key` with the settings a call writes literally - with its
@@ -485,7 +683,10 @@ fn literal_command(
     let Some(call) = r.call.as_deref().filter(|c| !c.has_splat) else {
         return default();
     };
-    let Some(literal) = literal_settings(call) else {
+    // The image is no setting: `img=img` hides no wrong setting.
+    let mut call = call.clone();
+    call.keywords.retain(|(keyword, ..)| &**keyword != "img");
+    let Some(literal) = literal_settings(&call) else {
         return default();
     };
     let settings = command_settings(&default()?);

@@ -124,7 +124,8 @@ use std::sync::Arc;
 // 83: `BreakpointSettings::lines` (a Script step's line breakpoints, R49).
 // 84: `PreviewRequest::breakpoints` (`Breakpoint` place + Stop | Show)
 // replaces `breakpoint: Option<BreakpointSettings>`.
-pub const PROTOCOL_VERSION: u32 = 84;
+// 85: `ScriptSettings::classes` removed (read from the script).
+pub const PROTOCOL_VERSION: u32 = 85;
 
 pub(crate) const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 

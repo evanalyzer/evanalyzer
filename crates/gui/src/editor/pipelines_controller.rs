@@ -2489,6 +2489,7 @@ impl PipelinesController {
                         let Some(command) = step.command_mut() else {
                             return;
                         };
+                        let classes_before = script_classes(command);
                         let value_str = evanalyzer_app::modules::measurement_setting_text(
                             command,
                             &param_name,
@@ -2535,6 +2536,11 @@ impl PipelinesController {
                                 }
                                 _ => {}
                             }
+                        }
+
+                        // A class param: the script's card names its classes.
+                        if classes_before != script_classes(command) {
+                            needs_full_resync = true;
                         }
 
                         // A new script: its `param`s are the step's settings now.
@@ -6122,6 +6128,7 @@ impl PipelinesController {
                                     parameters: {
                                         let mut parameters =
                                             evanalyzer_app::modules::command_parameters(command);
+                                        show_script_classes(command, &mut parameters);
                                         // Measurement settings: the project's
                                         // measurements, by label.
                                         evanalyzer_app::modules::show_measurement_choices(
@@ -7694,6 +7701,29 @@ fn map_cfg_param_type(t: CfgParamType) -> ParamType {
         // Shown as a dropdown of the project's measurements (see
         // `show_measurement_choices`) - reached only unconverted.
         CfgParamType::Measurement => ParamType::Dropdown,
+    }
+}
+
+/// The classes a Script step uses, as texts ("3", "L1"); none for another
+/// command.
+fn script_classes(command: &PipelineCommand) -> Vec<String> {
+    if !matches!(command, PipelineCommand::Script(_)) {
+        return Vec::new();
+    }
+    evanalyzer_app::modules::command_classes(command)
+        .into_iter()
+        .chain(evanalyzer_app::modules::command_local_classes(command))
+        .map(|class| class.to_text())
+        .collect()
+}
+
+/// Gives a Script step's `source` its classes as options, for its card
+/// (`ScriptCard`).
+fn show_script_classes(command: &PipelineCommand, parameters: &mut [ParameterDef]) {
+    for p in parameters {
+        if p.param_type == CfgParamType::Script {
+            p.options = script_classes(command);
+        }
     }
 }
 
@@ -10713,7 +10743,6 @@ pub(crate) mod tests {
             let mut project = ui_state.get_project_write();
             project.pipelines[0].steps[0].content = StepContent::Command(PipelineCommand::Script(
                 evanalyzer_cfg::settings::pipeline_command_settings::ScriptSettings {
-                    classes: vec![],
                     source: "import evanalyzer as eva\nfor _ in range(2):\n    eva.fill_holes()\n"
                         .into(),
                     values: Default::default(),
@@ -10729,6 +10758,39 @@ pub(crate) mod tests {
         drain_ui_queue();
         assert_eq!(active_dialog(&ui), DialogType::Warning);
         assert_eq!(ui_state.get_project().pipelines[0].steps.len(), 3);
+    }
+
+    /// A Script step's card names the classes its script uses - a class param
+    /// with its value in the step, also after it changed.
+    #[test]
+    fn a_script_steps_card_has_the_classes_of_its_script() {
+        let source = "import evanalyzer as eva\ncells = eva.param_class(3)\neva.extract_objects(class_mapping=[{\"segmentation_class\": 0, \"object_class\": cells}, {\"segmentation_class\": 0, \"object_class\": 5}])\n";
+        let (ui, _ui_state, _controller) = selected(vec![PipelineStepSettings {
+            id: StepId(1),
+            enabled: true,
+            content: StepContent::Command(PipelineCommand::Script(
+                evanalyzer_cfg::settings::pipeline_command_settings::ScriptSettings {
+                    source: source.into(),
+                    values: Default::default(),
+                },
+            )),
+            note: String::new(),
+        }]);
+        let classes = || -> Vec<String> {
+            ui_param(&ui, 0, "source")
+                .options
+                .iter()
+                .map(|s| s.to_string())
+                .collect()
+        };
+        assert_eq!(classes(), ["5", "3"]);
+        ui.global::<PipelinesPanelState>().invoke_param_changed(
+            0,
+            "values.cells".into(),
+            "2".into(),
+        );
+        drain_ui_queue();
+        assert_eq!(classes(), ["5", "2"]);
     }
 
     /// A pipeline whose steps 2-3 (two blurs) are made the module "Smooth".

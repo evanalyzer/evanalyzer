@@ -59,7 +59,6 @@ fn run_at(
     }
     let mut cache = GlobalPipelineCache::default();
     let result = Script {
-        classes: vec![],
         source: source.into(),
         values: Default::default(),
     }
@@ -185,7 +184,6 @@ fn debug_run_to(
         ..Default::default()
     };
     let result = Script {
-        classes: vec![],
         source: source.into(),
         values: Default::default(),
     }
@@ -225,7 +223,6 @@ fn stepping_into_a_script_pauses_before_its_first_line() {
         ..Default::default()
     };
     Script {
-        classes: vec![],
         source: DEBUGGED.into(),
         values: Default::default(),
     }

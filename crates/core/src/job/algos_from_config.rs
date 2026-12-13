@@ -1714,7 +1714,6 @@ impl From<SaveImageSettings> for SaveImage {
 impl From<ScriptSettings> for Script {
     fn from(_s: ScriptSettings) -> Self {
         Script {
-            classes: _s.classes,
             source: _s.source,
             values: _s.values,
         }

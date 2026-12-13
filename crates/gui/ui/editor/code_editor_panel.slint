@@ -31,7 +31,16 @@ import { Ink } from "../ink/palette.slint";
 // only line up with the text when every character has the same width.
 import "../fonts/DejaVuSansMono.ttf";
 
-component HighlightLayer inherits Text {
+// Syntax colors, readable on both themes.
+export global CodeColors {
+    out property <color> keyword: Ink.dark ? #C586C0 : #AF00DB;
+    out property <color> function: Ink.dark ? #DCDCAA : #795E26;
+    out property <color> string: Ink.dark ? #CE9178 : #A31515;
+    out property <color> number: Ink.dark ? #B5CEA8 : #098658;
+    out property <color> comment: Ink.dark ? #6A9955 : #008000;
+}
+
+export component HighlightLayer inherits Text {
     font-family: CodeFont.family;
     wrap: no-wrap;
     overflow: clip;
@@ -80,12 +89,11 @@ export component CodeEditorPanel inherits InkPanelSurface {
             editor.clear-focus();
         }
     }
-    // Syntax colors, readable on both themes.
-    property <color> c-keyword: Ink.dark ? #C586C0 : #AF00DB;
-    property <color> c-function: Ink.dark ? #DCDCAA : #795E26;
-    property <color> c-string: Ink.dark ? #CE9178 : #A31515;
-    property <color> c-number: Ink.dark ? #B5CEA8 : #098658;
-    property <color> c-comment: Ink.dark ? #6A9955 : #008000;
+    property <color> c-keyword: CodeColors.keyword;
+    property <color> c-function: CodeColors.function;
+    property <color> c-string: CodeColors.string;
+    property <color> c-number: CodeColors.number;
+    property <color> c-comment: CodeColors.comment;
     property <color> c-match: Ink.dark ? #E2C08D59 : #F5C04A66;
     // Ctrl+wheel changes it (a user setting); Ctrl+0 back to the body size.
     property <length> code-font-size: CodeEditorState.font-size > 0 ? CodeEditorState.font-size * 1px : Ink.fs-body;
@@ -491,6 +499,19 @@ export component CodeEditorPanel inherits InkPanelSurface {
     property <int> mouse-line: Math.floor((hover-ta.mouse-y - flick.content-y - root.pad) / root.lh);
     property <int> mouse-col: Math.floor((hover-ta.mouse-x - flick.content-x - root.pad) / root.cw);
     property <bool> on-word: root.hover-shown && hover-ta.has-hover && root.mouse-line == root.hov.line && root.mouse-col >= root.hov.col-start && root.mouse-col < root.hov.col-end;
+    // Opened from a line of the step's card: the cursor goes there, once the
+    // text is laid out.
+    Timer {
+        interval: 30ms;
+        running: !root.export && CodeEditorState.start-line > 0;
+        triggered => {
+            let at = CodeEditorState.go-to-line(editor.text, CodeEditorState.start-line);
+            root.reveal-line(CodeEditorState.start-line);
+            root.select-range(at, at);
+            CodeEditorState.start-line = 0;
+        }
+    }
+
     hover-wait := Timer {
         interval: 400ms;
         running: false;

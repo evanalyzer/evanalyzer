@@ -1,0 +1,1105 @@
+{
+  "schemaVersion": 6,
+  "meta": {
+    "name": "Western blot lanes",
+    "shortDescription": "Band areas, ladder-to-ladder lanes and reference lanes on western blots, tilted blots included; band density per lane",
+    "description": "",
+    "authors": [],
+    "creationTime": "2026-12-10T16:54:35.559594817Z",
+    "category": "",
+    "tags": [],
+    "appVersion": "0.0.0-dev"
+  },
+  "classification": {
+    "classes": [
+      {
+        "id": 1,
+        "color": "#ffff0000",
+        "name": "Band area",
+        "notes": "",
+        "results": "intermediate"
+      },
+      {
+        "id": 2,
+        "color": "#ff00c000",
+        "name": "Ladder span",
+        "notes": "",
+        "results": "intermediate"
+      },
+      {
+        "id": 3,
+        "color": "#0080ff",
+        "name": "Lane",
+        "notes": "",
+        "results": "objects"
+      },
+      {
+        "id": 4,
+        "color": "#ffff8000",
+        "name": "Reference band area",
+        "notes": "",
+        "results": "intermediate"
+      },
+      {
+        "id": 5,
+        "color": "#ffc000c0",
+        "name": "Reference lane",
+        "notes": "",
+        "results": "objects"
+      },
+      {
+        "id": 6,
+        "color": "#ff808080",
+        "name": "Ladder",
+        "notes": "",
+        "results": "intermediate"
+      },
+      {
+        "id": 7,
+        "color": "#ffc08000",
+        "name": "Reference span",
+        "notes": "",
+        "results": "intermediate"
+      }
+    ]
+  },
+  "grouping": {
+    "mode": "AUTO",
+    "regex": ""
+  },
+  "plate": {
+    "plateSize": "AUTO",
+    "wellLayout": "AUTO",
+    "wellImageOrder": []
+  },
+  "tileMerge": {
+    "enabled": true,
+    "classesToNotMerge": [],
+    "connectivity": "EIGHT_CONNECTED",
+    "maxFragmentsPerGroup": 10000
+  },
+  "resultsStorage": {
+    "storeObjectMasks": true
+  },
+  "images": {
+    "root": "/home/joachim-danmayr/Documents/uni/uni sbg/western_plot/lea_spitzberger",
+    "list": {
+      "20260915_Rab5 G1 lr.png": {
+        "relPath": "20260915_Rab5 G1 lr.png",
+        "fileSize": 6753240,
+        "selectedSeries": 0,
+        "series": {
+          "0": {
+            "selectedChannel": null,
+            "channels": {
+              "0": {
+                "name": "Red",
+                "emissionWaveLength": 635.0,
+                "visible": null,
+                "histogram": {
+                  "min": 0.0,
+                  "max": 1.0,
+                  "minLimit": 0.0,
+                  "maxLimit": 1.0
+                }
+              },
+              "1": {
+                "name": "Green",
+                "emissionWaveLength": 532.0,
+                "visible": null,
+                "histogram": {
+                  "min": 0.0,
+                  "max": 1.0,
+                  "minLimit": 0.0,
+                  "maxLimit": 1.0
+                }
+              },
+              "2": {
+                "name": "Blue",
+                "emissionWaveLength": 450.0,
+                "visible": null,
+                "histogram": {
+                  "min": 0.0,
+                  "max": 1.0,
+                  "minLimit": 0.0,
+                  "maxLimit": 1.0
+                }
+              }
+            },
+            "imageWidth": 845,
+            "imageHeight": 999,
+            "pixelSizes": {
+              "x": 169319.34,
+              "y": 169319.34,
+              "z": null
+            },
+            "zStack": null,
+            "tStack": null,
+            "objects": [],
+            "rgb": true
+          }
+        }
+      },
+      "20260915_S6 G1.png": {
+        "relPath": "20260915_S6 G1.png",
+        "fileSize": 6753240,
+        "selectedSeries": 0,
+        "series": {
+          "0": {
+            "selectedChannel": null,
+            "channels": {
+              "0": {
+                "name": "Red",
+                "emissionWaveLength": 635.0,
+                "visible": null,
+                "histogram": {
+                  "min": 0.0,
+                  "max": 1.0,
+                  "minLimit": 0.0,
+                  "maxLimit": 1.0
+                }
+              },
+              "1": {
+                "name": "Green",
+                "emissionWaveLength": 532.0,
+                "visible": null,
+                "histogram": {
+                  "min": 0.0,
+                  "max": 1.0,
+                  "minLimit": 0.0,
+                  "maxLimit": 1.0
+                }
+              },
+              "2": {
+                "name": "Blue",
+                "emissionWaveLength": 450.0,
+                "visible": null,
+                "histogram": {
+                  "min": 0.0,
+                  "max": 1.0,
+                  "minLimit": 0.0,
+                  "maxLimit": 1.0
+                }
+              }
+            },
+            "imageWidth": 845,
+            "imageHeight": 999,
+            "pixelSizes": {
+              "x": 169319.34,
+              "y": 169319.34,
+              "z": null
+            },
+            "zStack": null,
+            "tStack": null,
+            "objects": [],
+            "rgb": true
+          }
+        }
+      },
+      "20261126_Dot blot RPs6 hr.png": {
+        "relPath": "20261126_Dot blot RPs6 hr.png",
+        "fileSize": 6753240,
+        "selectedSeries": 0,
+        "series": {
+          "0": {
+            "selectedChannel": null,
+            "channels": {
+              "0": {
+                "name": "Red",
+                "emissionWaveLength": 635.0,
+                "visible": null,
+                "histogram": {
+                  "min": 0.0,
+                  "max": 1.0,
+                  "minLimit": 0.0,
+                  "maxLimit": 1.0
+                }
+              },
+              "1": {
+                "name": "Green",
+                "emissionWaveLength": 532.0,
+                "visible": null,
+                "histogram": {
+                  "min": 0.0,
+                  "max": 1.0,
+                  "minLimit": 0.0,
+                  "maxLimit": 1.0
+                }
+              },
+              "2": {
+                "name": "Blue",
+                "emissionWaveLength": 450.0,
+                "visible": null,
+                "histogram": {
+                  "min": 0.0,
+                  "max": 1.0,
+                  "minLimit": 0.0,
+                  "maxLimit": 1.0
+                }
+              }
+            },
+            "imageWidth": 999,
+            "imageHeight": 845,
+            "pixelSizes": {
+              "x": 169319.34,
+              "y": 169319.34,
+              "z": null
+            },
+            "zStack": null,
+            "tStack": null,
+            "objects": [],
+            "rgb": true
+          }
+        }
+      },
+      "20261126_Dot blot Rab5 lr.png": {
+        "relPath": "20261126_Dot blot Rab5 lr.png",
+        "fileSize": 6753240,
+        "selectedSeries": 0,
+        "series": {
+          "0": {
+            "selectedChannel": null,
+            "channels": {
+              "0": {
+                "name": "Red",
+                "emissionWaveLength": 635.0,
+                "visible": null,
+                "histogram": {
+                  "min": 0.0,
+                  "max": 1.0,
+                  "minLimit": 0.0,
+                  "maxLimit": 1.0
+                }
+              },
+              "1": {
+                "name": "Green",
+                "emissionWaveLength": 532.0,
+                "visible": null,
+                "histogram": {
+                  "min": 0.0,
+                  "max": 1.0,
+                  "minLimit": 0.0,
+                  "maxLimit": 1.0
+                }
+              },
+              "2": {
+                "name": "Blue",
+                "emissionWaveLength": 450.0,
+                "visible": null,
+                "histogram": {
+                  "min": 0.0,
+                  "max": 1.0,
+                  "minLimit": 0.0,
+                  "maxLimit": 1.0
+                }
+              }
+            },
+            "imageWidth": 999,
+            "imageHeight": 845,
+            "pixelSizes": {
+              "x": 169319.34,
+              "y": 169319.34,
+              "z": null
+            },
+            "zStack": null,
+            "tStack": null,
+            "objects": [],
+            "rgb": true
+          }
+        }
+      }
+    },
+    "settings": {
+      "selectedSeries": null,
+      "grayscale": false,
+      "selectedChannel": null,
+      "channels": {},
+      "pixelSizes": null,
+      "zStack": {
+        "zProjection": "SINGLE_STACK",
+        "zRange": {
+          "start": 0,
+          "end": 0
+        }
+      },
+      "tStack": {
+        "stackHandling": "ALL_STACKS",
+        "playbackSpeed": 1.0,
+        "tStack": 0,
+        "frameInterval": null
+      }
+    }
+  },
+  "pipelines": [
+    {
+      "id": 1,
+      "name": "Western blot",
+      "description": null,
+      "imageSource": {
+        "channel": 0
+      },
+      "enabled": false,
+      "steps": [
+        {
+          "id": 1,
+          "enabled": true,
+          "command": {
+            "type": "COLOR_TO_GRAYSCALE",
+            "method": "RED"
+          }
+        },
+        {
+          "id": 2,
+          "enabled": true,
+          "command": {
+            "type": "IMAGE_MATH",
+            "operand": "INVERT",
+            "secondImageAddress": "NONE",
+            "swapOperands": false
+          }
+        },
+        {
+          "id": 3,
+          "enabled": true,
+          "command": {
+            "type": "MORPHOLOGICAL_COMMAND",
+            "op": "WHITE_TOP_HAT",
+            "kernelShape": "SQUARE",
+            "size": {
+              "type": "RADIUS",
+              "radius": 60
+            }
+          }
+        },
+        {
+          "id": 4,
+          "enabled": true,
+          "command": {
+            "type": "IMAGE_CACHE",
+            "mode": "STORE",
+            "address": {
+              "channel": 0
+            }
+          }
+        },
+        {
+          "id": 5,
+          "enabled": true,
+          "command": {
+            "type": "BLUR",
+            "kernelSize": 9
+          }
+        },
+        {
+          "id": 6,
+          "enabled": true,
+          "command": {
+            "type": "IMAGE_CACHE",
+            "mode": "STORE",
+            "address": {
+              "memory": {
+                "pipelineContext": 1
+              }
+            }
+          }
+        },
+        {
+          "id": 7,
+          "enabled": true,
+          "command": {
+            "type": "MORPHOLOGICAL_COMMAND",
+            "op": "CLOSE",
+            "kernelShape": "RECTANGLE",
+            "size": {
+              "type": "KERNEL_SIZE",
+              "width": 3,
+              "height": 61
+            }
+          }
+        },
+        {
+          "id": 8,
+          "enabled": true,
+          "command": {
+            "type": "MORPHOLOGICAL_COMMAND",
+            "op": "OPEN",
+            "kernelShape": "RECTANGLE",
+            "size": {
+              "type": "KERNEL_SIZE",
+              "width": 3,
+              "height": 151
+            }
+          }
+        },
+        {
+          "id": 9,
+          "enabled": true,
+          "command": {
+            "type": "MORPHOLOGICAL_COMMAND",
+            "op": "DILATE",
+            "kernelShape": "RECTANGLE",
+            "size": {
+              "type": "KERNEL_SIZE",
+              "width": 5,
+              "height": 5
+            }
+          }
+        },
+        {
+          "id": 10,
+          "enabled": true,
+          "command": {
+            "type": "IMAGE_CACHE",
+            "mode": "STORE",
+            "address": {
+              "memory": {
+                "pipelineContext": 2
+              }
+            }
+          }
+        },
+        {
+          "id": 11,
+          "enabled": true,
+          "command": {
+            "type": "IMAGE_CACHE",
+            "mode": "LOAD",
+            "address": {
+              "memory": {
+                "pipelineContext": 1
+              }
+            }
+          }
+        },
+        {
+          "id": 12,
+          "enabled": true,
+          "command": {
+            "type": "IMAGE_MATH",
+            "operand": "SUBTRACT",
+            "secondImageAddress": {
+              "memory": {
+                "pipelineContext": 2
+              }
+            },
+            "swapOperands": false
+          }
+        },
+        {
+          "id": 13,
+          "enabled": true,
+          "command": {
+            "type": "MORPHOLOGICAL_COMMAND",
+            "op": "CLOSE",
+            "kernelShape": "RECTANGLE",
+            "size": {
+              "type": "KERNEL_SIZE",
+              "width": 51,
+              "height": 13
+            }
+          }
+        },
+        {
+          "id": 14,
+          "enabled": true,
+          "command": {
+            "type": "IMAGE_MATH",
+            "operand": "SUBTRACT",
+            "secondImageAddress": {
+              "memory": {
+                "pipelineContext": 2
+              }
+            },
+            "swapOperands": false
+          }
+        },
+        {
+          "id": 15,
+          "enabled": true,
+          "command": {
+            "type": "THRESHOLD",
+            "id": "bands",
+            "thresholds": [
+              {
+                "method": {
+                  "type": "MANUAL"
+                },
+                "minThreshold": 4.0,
+                "maxThreshold": 65535.0,
+                "unit": "BIT",
+                "segmentationClass": 1,
+                "valueSource": "ACTUAL_IMAGE"
+              }
+            ]
+          }
+        },
+        {
+          "id": 16,
+          "enabled": true,
+          "command": {
+            "type": "MORPHOLOGICAL_COMMAND",
+            "op": "OPEN",
+            "kernelShape": "RECTANGLE",
+            "size": {
+              "type": "KERNEL_SIZE",
+              "width": 13,
+              "height": 7
+            }
+          }
+        },
+        {
+          "id": 17,
+          "enabled": true,
+          "command": {
+            "type": "CONNECTED_COMPONENTS",
+            "minSize": 0
+          }
+        },
+        {
+          "id": 18,
+          "enabled": true,
+          "command": {
+            "type": "EXTRACT_OBJECTS",
+            "maxObjectsBeforeFail": 100000,
+            "classMapping": []
+          }
+        },
+        {
+          "id": 19,
+          "enabled": true,
+          "command": {
+            "type": "CLASSIFY_OBJECTS",
+            "originSegmentation": [],
+            "inputClasses": [
+              {
+                "GLOBAL": 1
+              }
+            ],
+            "matchHandling": "REMOVE_ALL_CLASSES_IF_NOT_MATCH",
+            "outputClass": "UNSET",
+            "overlappingWith": "UNSET",
+            "minIntersectionSize": 0.0,
+            "sizeUnit": "PIXELS",
+            "minSize": 1500.0,
+            "maxSize": 2147483600.0,
+            "minCircularity": 0.0,
+            "maxCircularity": 1.0,
+            "minSolidity": 0.0,
+            "maxSolidity": 1.0,
+            "minAspectRatio": 2.0,
+            "maxAspectRatio": 2147483600.0,
+            "minEccentricity": 0.0,
+            "maxEccentricity": 1.0,
+            "minFeret": 0.0,
+            "maxFeret": 2147483600.0,
+            "allowEdgeTouching": true,
+            "intensityFilters": []
+          }
+        },
+        {
+          "id": 20,
+          "enabled": true,
+          "command": {
+            "type": "IMAGE_CACHE",
+            "mode": "LOAD",
+            "address": {
+              "memory": {
+                "pipelineContext": 2
+              }
+            }
+          }
+        },
+        {
+          "id": 21,
+          "enabled": true,
+          "command": {
+            "type": "THRESHOLD",
+            "id": "ladders",
+            "thresholds": [
+              {
+                "method": {
+                  "type": "MANUAL"
+                },
+                "minThreshold": 20.0,
+                "maxThreshold": 65535.0,
+                "unit": "BIT",
+                "segmentationClass": 6,
+                "valueSource": "ACTUAL_IMAGE"
+              }
+            ]
+          }
+        },
+        {
+          "id": 22,
+          "enabled": true,
+          "command": {
+            "type": "CONNECTED_COMPONENTS",
+            "minSize": 0
+          }
+        },
+        {
+          "id": 23,
+          "enabled": true,
+          "command": {
+            "type": "EXTRACT_OBJECTS",
+            "maxObjectsBeforeFail": 100000,
+            "classMapping": []
+          }
+        },
+        {
+          "id": 24,
+          "enabled": true,
+          "command": {
+            "type": "CLASSIFY_OBJECTS",
+            "originSegmentation": [],
+            "inputClasses": [
+              {
+                "GLOBAL": 6
+              }
+            ],
+            "matchHandling": "REMOVE_ALL_CLASSES_IF_NOT_MATCH",
+            "outputClass": "UNSET",
+            "overlappingWith": "UNSET",
+            "minIntersectionSize": 0.0,
+            "sizeUnit": "PIXELS",
+            "minSize": 2000.0,
+            "maxSize": 2147483600.0,
+            "minCircularity": 0.0,
+            "maxCircularity": 1.0,
+            "minSolidity": 0.0,
+            "maxSolidity": 1.0,
+            "minAspectRatio": 0.0,
+            "maxAspectRatio": 2147483600.0,
+            "minEccentricity": 0.0,
+            "maxEccentricity": 1.0,
+            "minFeret": 0.0,
+            "maxFeret": 2147483600.0,
+            "allowEdgeTouching": true,
+            "intensityFilters": []
+          }
+        },
+        {
+          "id": 25,
+          "enabled": true,
+          "command": {
+            "type": "TRANSFORM_OBJECTS",
+            "function": {
+              "type": "SPAN",
+              "direction": "COLUMNS",
+              "reachClass": {
+                "GLOBAL": 6
+              },
+              "missingSide": "REMOVE",
+              "gap": 3.0,
+              "margin": 8.0,
+              "unit": "PIXELS"
+            },
+            "inputClass": {
+              "GLOBAL": 1
+            },
+            "outputClass": {
+              "GLOBAL": 2
+            }
+          }
+        },
+        {
+          "id": 26,
+          "enabled": true,
+          "command": {
+            "type": "CLASSIFY_OBJECTS",
+            "originSegmentation": [],
+            "inputClasses": [
+              {
+                "GLOBAL": 1
+              }
+            ],
+            "matchHandling": "ADD_OUTPUT_CLASS_IF_NOT_MATCH",
+            "outputClass": {
+              "GLOBAL": 4
+            },
+            "overlappingWith": {
+              "GLOBAL": 2
+            },
+            "minIntersectionSize": 1.0,
+            "sizeUnit": "PIXELS",
+            "minSize": 0.0,
+            "maxSize": 2147483600.0,
+            "minCircularity": 0.0,
+            "maxCircularity": 1.0,
+            "minSolidity": 0.0,
+            "maxSolidity": 1.0,
+            "minAspectRatio": 0.0,
+            "maxAspectRatio": 2147483600.0,
+            "minEccentricity": 0.0,
+            "maxEccentricity": 1.0,
+            "minFeret": 0.0,
+            "maxFeret": 2147483600.0,
+            "allowEdgeTouching": true,
+            "intensityFilters": []
+          }
+        },
+        {
+          "id": 27,
+          "enabled": true,
+          "command": {
+            "type": "TRANSFORM_OBJECTS",
+            "function": {
+              "type": "SPAN",
+              "direction": "COLUMNS",
+              "reachClass": {
+                "GLOBAL": 6
+              },
+              "missingSide": "OWN_EDGE",
+              "gap": 3.0,
+              "margin": 8.0,
+              "unit": "PIXELS"
+            },
+            "inputClass": {
+              "GLOBAL": 4
+            },
+            "outputClass": {
+              "GLOBAL": 7
+            }
+          }
+        },
+        {
+          "id": 28,
+          "enabled": true,
+          "command": {
+            "type": "TRANSFORM_OBJECTS",
+            "function": {
+              "type": "SPLIT",
+              "direction": "COLUMNS",
+              "shape": "FOUR_CORNERS",
+              "count": {
+                "type": "MANUAL",
+                "parts": 2
+              },
+              "placement": {
+                "type": "EVEN"
+              }
+            },
+            "inputClass": {
+              "GLOBAL": 7
+            },
+            "outputClass": {
+              "GLOBAL": 5
+            }
+          }
+        },
+        {
+          "id": 29,
+          "enabled": true,
+          "command": {
+            "type": "TRANSFORM_OBJECTS",
+            "function": {
+              "type": "SPLIT",
+              "direction": "COLUMNS",
+              "shape": "FOUR_CORNERS",
+              "count": {
+                "type": "MANUAL",
+                "parts": 9
+              },
+              "placement": {
+                "type": "FIT_TO_CHANNEL",
+                "channel": 0
+              }
+            },
+            "inputClass": {
+              "GLOBAL": 2
+            },
+            "outputClass": {
+              "GLOBAL": 3
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Pipeline 2",
+      "description": null,
+      "imageSource": {
+        "channel": 0
+      },
+      "enabled": true,
+      "steps": [
+        {
+          "id": 1,
+          "enabled": true,
+          "command": {
+            "type": "SCRIPT",
+            "classes": [],
+            "source": "import evanalyzer as eva\n\nimg = eva.image()\nprint(f\"Hello world from a {img.width}x{img.height} tile\")\n",
+            "values": {}
+          }
+        }
+      ]
+    }
+  ],
+  "modules": [],
+  "editor": {
+    "pins": [],
+    "previewedImages": [
+      "20260915_S6 G1.png",
+      "20260915_Rab5 G1 lr.png",
+      "20261126_Dot blot RPs6 hr.png",
+      "20261126_Dot blot Rab5 lr.png"
+    ],
+    "analysedImages": [
+      "20260915_Rab5 G1 lr.png",
+      "20260915_S6 G1.png",
+      "20261126_Dot blot RPs6 hr.png",
+      "20261126_Dot blot Rab5 lr.png"
+    ],
+    "hiddenClasses": [
+      {
+        "GLOBAL": 1
+      },
+      {
+        "GLOBAL": 2
+      }
+    ]
+  },
+  "resultsViews": {
+    "views": [
+      {
+        "id": 1,
+        "name": "List",
+        "kind": "list",
+        "split": false,
+        "settings": {
+          "list": {
+            "classes": null,
+            "columns": [
+              "image_name",
+              "object_id",
+              "object_class_name",
+              "area_px",
+              "area_nm2",
+              "circularity",
+              "intensity_mean_gray_ch0",
+              "intensity_sum_gray_ch0",
+              "centroid_x_px",
+              "centroid_y_px"
+            ],
+            "aggregations": [
+              "Avg"
+            ],
+            "rowsPerImage": false,
+            "rowsPerGroup": "",
+            "emptyClasses": false,
+            "transposed": false,
+            "colocDetails": false,
+            "images": "all",
+            "children": [],
+            "childAggregations": [
+              "Avg"
+            ],
+            "parents": []
+          },
+          "plate": {
+            "class": null,
+            "column": "count",
+            "aggregation": "Avg",
+            "colorSchema": "Excel",
+            "colorScale": null,
+            "squareSize": null
+          },
+          "chart": {
+            "kind": "histogram",
+            "column": "area_px",
+            "yColumn": "area_px",
+            "class": null,
+            "groupBy": "Class",
+            "perImage": false,
+            "boxLook": {
+              "log": false,
+              "grid": true,
+              "dots": true,
+              "mean": false,
+              "showN": true,
+              "relative": false,
+              "minMax": false,
+              "colors": 0,
+              "error": 0,
+              "logX": false,
+              "logY": false,
+              "boxColors": {},
+              "hiddenBoxes": []
+            },
+            "bins": 24,
+            "logCounts": false,
+            "fullRange": false,
+            "points": 1,
+            "timeLines": "Class",
+            "timeMedian": false,
+            "timeRelative": false,
+            "timeTracks": false,
+            "timeHistory": "Own",
+            "profileKey": null,
+            "profileLines": "Class",
+            "profileCurve": true,
+            "profileMark": true
+          },
+          "tracks": {
+            "columns": null
+          },
+          "paths": {
+            "class": null,
+            "image": null,
+            "minPoints": 10,
+            "fromStart": false,
+            "noEdge": true,
+            "colorBy": "track",
+            "yAxis": "turning"
+          },
+          "trees": {
+            "byStrahler": false
+          },
+          "split": {}
+        }
+      },
+      {
+        "id": 2,
+        "name": "Plate",
+        "kind": "plate",
+        "split": false,
+        "settings": null
+      },
+      {
+        "id": 3,
+        "name": "Charts",
+        "kind": "charts",
+        "split": false,
+        "settings": null
+      },
+      {
+        "id": 4,
+        "name": "Tracks",
+        "kind": "tracks",
+        "split": false,
+        "settings": null
+      }
+    ],
+    "active": 1
+  },
+  "exports": [
+    {
+      "id": 1,
+      "name": "drawn",
+      "prefix": "",
+      "lengthUnit": "UM",
+      "output": {
+        "location": "RESULTS_FOLDER",
+        "folder": "",
+        "ifExists": "OVERWRITE"
+      },
+      "runAfterAnalysis": true,
+      "tableFormat": 2,
+      "entries": [
+        {
+          "kind": "DRAWN_IMAGES",
+          "name": "areas",
+          "classes": [
+            1,
+            2,
+            6,
+            7
+          ],
+          "style": "OUTLINE",
+          "brightness": "VIEWER",
+          "maxSide": 2048,
+          "images": "INCLUDED",
+          "planes": {
+            "z": null,
+            "t": null
+          }
+        },
+        {
+          "kind": "DRAWN_IMAGES",
+          "name": "lanes",
+          "classes": [
+            1,
+            3,
+            5
+          ],
+          "style": "OUTLINE",
+          "brightness": "VIEWER",
+          "maxSide": 2048,
+          "images": "INCLUDED",
+          "planes": {
+            "z": null,
+            "t": null
+          }
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "analyse",
+      "prefix": "",
+      "lengthUnit": "UM",
+      "output": {
+        "location": "RESULTS_FOLDER",
+        "folder": "",
+        "ifExists": "OVERWRITE"
+      },
+      "runAfterAnalysis": true,
+      "tableFormat": 2,
+      "entries": [
+        {
+          "kind": "DATA",
+          "name": "",
+          "outputs": [
+            "OBJECTS"
+          ],
+          "format": "CSV",
+          "classes": null,
+          "columns": [
+            "image_name",
+            "object_id",
+            "object_class_name",
+            "area_px",
+            "area_nm2",
+            "circularity",
+            "intensity_mean_gray_ch0",
+            "intensity_sum_gray_ch0",
+            "centroid_x_px",
+            "centroid_y_px"
+          ],
+          "aggregations": [
+            "AVG"
+          ],
+          "images": "ALL",
+          "planes": {
+            "z": null,
+            "t": null
+          },
+          "emptyClasses": false,
+          "transposed": false,
+          "children": [],
+          "childAggregations": [
+            "AVG"
+          ],
+          "parents": [],
+          "split": "NONE",
+          "splitInto": "FILES",
+          "tracks": null,
+          "timeCourse": null,
+          "profile": null,
+          "heatmap": {
+            "colors": "EXCEL",
+            "squareSize": null
+          }
+        },
+        {
+          "kind": "SCRIPT",
+          "language": "R",
+          "file": "scripts/plot_lane_intensities.R",
+          "output": ""
+        }
+      ]
+    }
+  ]
+}

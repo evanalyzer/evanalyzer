@@ -309,7 +309,7 @@ fn check_dataset_classes(project: &ProjectSettings) -> Vec<ModuleProblem> {
                 if !matches!(command.command.category(), CommandCategory::Dataset) {
                     continue;
                 }
-                for class in command.command.object_classes() {
+                for class in evanalyzer_core::command_classes(&command.command) {
                     let ObjectClass::Global(n) = class else {
                         continue;
                     };

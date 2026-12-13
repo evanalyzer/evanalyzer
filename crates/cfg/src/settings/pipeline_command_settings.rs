@@ -5398,9 +5398,6 @@ impl Default for SaveImageSettings {
     }
 }
 
-fn _serde_default_script_classes() -> Vec<ObjectClass> {
-    vec![]
-}
 fn _serde_default_script_values() -> BTreeMap<String, ParamValue> {
     <BTreeMap<String, ParamValue>>::default()
 }
@@ -5426,11 +5423,6 @@ fn _serde_default_script_values() -> BTreeMap<String, ParamValue> {
 #[serde(default)]
 #[serde(rename_all = "camelCase")]
 pub struct ScriptSettings {
-    /// Object classes the script creates or uses. Commands the script runs
-    /// may only use these classes, so the pipeline knows them without
-    /// running the script.
-    #[serde(default = "_serde_default_script_classes")]
-    pub classes: Vec<ObjectClass>,
     /// Script source code
     pub source: String,
     /// The values set for the script's params, by name - only those that
@@ -5444,7 +5436,6 @@ pub struct ScriptSettings {
 impl Default for ScriptSettings {
     fn default() -> Self {
         Self {
-            classes: vec![],
             source: String::from(
                 "import evanalyzer as eva\n\nimg = eva.image()\nprint(f\"Hello world from a {img.width}x{img.height} tile\")\n",
             ),

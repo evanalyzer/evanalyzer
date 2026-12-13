@@ -7376,14 +7376,6 @@
       "description": "Runs a user-written Python script as a pipeline step.\n\nThe script imports the `evanalyzer` module: one function per pipeline\ncommand (`eva.gaussian_blur(img, kernel_size=5)`), the current image\n(`eva.image()`, `eva.set_image(img)`), the image's channels\n(`eva.channel(0)`), the object count (`eva.instance_count()`) and the\nstep's own settings (`rounds = eva.param(10)`). `print(...)` writes to\nthe log.\n\n# Examples\n\n```python\nimport evanalyzer as eva\n\nimg = eva.image()\nprint(f\"Hello world from a {img.width}x{img.height} tile\")\nimg = eva.gaussian_blur(img, kernel_size=5)\n```",
       "type": "object",
       "properties": {
-        "classes": {
-          "description": "Object classes the script creates or uses. Commands the script runs\nmay only use these classes, so the pipeline knows them without\nrunning the script.",
-          "type": "array",
-          "default": [],
-          "items": {
-            "$ref": "#/$defs/ObjectClass"
-          }
-        },
         "source": {
           "description": "Script source code",
           "type": "string",

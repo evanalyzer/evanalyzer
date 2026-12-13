@@ -173,7 +173,10 @@ pub fn assigned_classes(command: &PipelineCommand) -> (Vec<ObjectClass>, bool) {
         PipelineCommand::AiObjectClassifier(s) => {
             assigned.extend(s.segmentation_mapping.iter().map(|m| m.output_class))
         }
-        PipelineCommand::Script(s) => assigned.extend(s.classes.iter().copied()),
+        PipelineCommand::Script(_) => {
+            assigned.extend(evanalyzer_core::command_classes(command));
+            assigned.extend(evanalyzer_core::command_local_classes(command));
+        }
         PipelineCommand::LoadAnnotatedObjects(s) => any = s.keep_annotated_classes,
         // Without a mapping, each segmentation class's objects get the
         // project class with the same number: any class.
