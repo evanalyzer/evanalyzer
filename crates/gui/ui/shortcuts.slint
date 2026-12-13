@@ -48,6 +48,11 @@ import { ProjectTemplateState } from "api/project_template.slint";
 import { ShortcutsDoc } from "api/shortcuts.slint";
 import { Appearance } from "api/appearance.slint";
 import { ResultsState } from "api/results.slint";
+import { FileBrowserState } from "api/file_browser.slint";
+import { QuickExportState } from "api/quick_export.slint";
+import { ExportsState } from "api/exports.slint";
+import { ScriptTrustState } from "api/script_trust.slint";
+import { ImageMetaData } from "api/image_meta.slint";
 
 export component GlobalShortcuts inherits FocusScope {
     // A step line is selected (and still there).
@@ -86,6 +91,21 @@ export component GlobalShortcuts inherits FocusScope {
     property <DialogType> dialog-mirror: GlobalAppState.active_dialog;
     changed dialog-mirror => {
         if self.dialog-mirror == DialogType.none {
+            self.focus();
+        }
+    }
+
+    // The overlays that are no `active_dialog` take the keyboard along in the
+    // same way. Closed over a dialog that was there before (the training
+    // dialog's file browser): the focus comes back too, so its Esc works. Not
+    // if the overlay opened the dialog: that has the focus already.
+    property <bool> overlay-open: CommandPaletteState.open || FileBrowserState.visible || QuickExportState.shown
+        || ExportsState.delete-asked >= 0 || ScriptTrustState.shown || ImageMetaData.format_meta_open;
+    property <DialogType> dialog-below-overlay: DialogType.none;
+    changed overlay-open => {
+        if self.overlay-open {
+            self.dialog-below-overlay = GlobalAppState.active_dialog;
+        } else if GlobalAppState.active_dialog == DialogType.none || GlobalAppState.active_dialog == self.dialog-below-overlay {
             self.focus();
         }
     }

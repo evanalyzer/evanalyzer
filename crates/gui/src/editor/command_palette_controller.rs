@@ -370,6 +370,60 @@ mod tests {
             ])));
     }
 
+    /// An overlay that closes gives the keyboard back to the window: Ctrl+K
+    /// and the others were dead after it until a click.
+    #[test]
+    fn the_shortcuts_work_after_an_overlay_closes() {
+        use slint::platform::{Key, WindowEvent};
+        let overlays: [(&str, fn(&AppWindow, bool)); 6] = [
+            ("command palette", |ui, on| {
+                ui.global::<CommandPaletteState>().set_open(on)
+            }),
+            ("file browser", |ui, on| {
+                ui.global::<crate::FileBrowserState>().set_visible(on)
+            }),
+            ("quick export", |ui, on| {
+                ui.global::<crate::QuickExportState>().set_shown(on)
+            }),
+            ("delete export", |ui, on| {
+                ui.global::<crate::ExportsState>()
+                    .set_delete_asked(if on { 0 } else { -1 })
+            }),
+            ("script trust", |ui, on| {
+                ui.global::<crate::ScriptTrustState>().set_shown(on)
+            }),
+            ("format metadata", |ui, on| {
+                ui.global::<crate::ImageMetaData>().set_format_meta_open(on)
+            }),
+        ];
+        for (name, show) in overlays {
+            let ui = test_ui_window();
+            ui.show().unwrap();
+            ui.global::<crate::StartState>().set_active(true);
+            let settle =
+                || i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(50));
+            let ctrl_plus = || {
+                for text in [Key::Control.into(), slint::SharedString::from("+")] {
+                    ui.window().dispatch_event(WindowEvent::KeyPressed { text });
+                }
+                for text in [slint::SharedString::from("+"), Key::Control.into()] {
+                    ui.window()
+                        .dispatch_event(WindowEvent::KeyReleased { text });
+                }
+            };
+            settle();
+            ctrl_plus();
+            assert_eq!(ui.global::<Appearance>().get_size_index(), 1, "{name}");
+
+            show(&ui, true);
+            settle();
+            show(&ui, false);
+            settle();
+            ctrl_plus();
+            assert_eq!(ui.global::<Appearance>().get_size_index(), 2, "{name}");
+        }
+    }
+
     #[test]
     fn every_typed_word_must_be_found_ignoring_case() {
         assert!(matches("Save project", "save"));
