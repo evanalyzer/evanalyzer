@@ -16,11 +16,14 @@
 use super::check::Problem;
 use super::editing::string_closed;
 use super::lexer::{Token, TokenKind, tokenize};
-use evanalyzer_app::modules::{BUILTIN_DOCS, SCRIPT_IMAGE_MEMBERS, ScriptFunctionDoc};
-use evanalyzer_cfg::settings::parameter_def::ParamType;
+use evanalyzer_app::modules::{BUILTIN_DOCS, CommandPhase, ScriptFunctionDoc, command_phase};
+use evanalyzer_cfg::settings::parameter_def::{ParamType, ParameterDef};
+use evanalyzer_cfg::settings::pipeline_command::PipelineCommand;
 
 /// The module scripts import.
 const MODULE: &str = "evanalyzer";
+/// Its function that runs one of the project's modules.
+const USE_MODULE: &str = "use_module";
 /// At most this many completions are offered.
 const MAX_ITEMS: usize = 50;
 /// Parameters shown before / after the current one in the signature.
@@ -204,8 +207,8 @@ impl<'a> Code<'a> {
 
 /// The names the script defines (assignment targets, loop variables,
 /// functions and their parameters, `as` names), and which of them hold an
-/// image: assigned from a command, `image()` or `channel()`, or from an
-/// expression on an image.
+/// image: assigned from a command that makes one, `use_module()` or
+/// `image()`, or from an expression on an image.
 #[derive(Debug, Default)]
 struct Names {
     all: Vec<String>,
@@ -220,7 +223,13 @@ fn names(code: &Code, imports: &Imports, functions: &[ScriptFunctionDoc]) -> Nam
         }
     };
     let returns_image = |d: &ScriptFunctionDoc| {
-        d.module == MODULE && (d.command_key.is_some() || d.name == "image" || d.name == "channel")
+        d.module == MODULE
+            && match d.command_key {
+                // Whole-image and dataset commands make none.
+                Some(key) => PipelineCommand::default_for_key(key)
+                    .is_some_and(|c| command_phase(&c) == Ok(CommandPhase::Tile)),
+                None => d.name == "image" || d.name == USE_MODULE,
+            }
     };
     let n = code.tokens.len();
     let mut depth = 0usize;
@@ -272,7 +281,7 @@ fn names(code: &Code, imports: &Imports, functions: &[ScriptFunctionDoc]) -> Nam
                     if called(k) && imported.is_some_and(returns_image) {
                         image = true;
                     }
-                    // An image in an expression (not `img.mean()`).
+                    // An image in an expression.
                     if !code.is(k + 1, ".") && out.images.iter().any(|n| n == name) {
                         image = true;
                     }
@@ -379,14 +388,16 @@ fn parse_signature(signature: &str) -> Vec<Param> {
 /// A function the cursor's call goes to.
 #[derive(Debug, Clone)]
 struct Callable {
-    /// As called: `eva.gaussian_blur`, `len`, `img.dot`.
+    /// As called: `eva.gaussian_blur`, `len`.
     label: String,
     params: Vec<Param>,
     /// Docs per parameter name.
     docs: Vec<(String, String)>,
     /// The module function it calls (a command's settings); `None` for a
-    /// built-in or an image's member.
+    /// built-in.
     function: Option<ScriptFunctionDoc>,
+    /// The first argument of the call, when it's a text.
+    first_text: Option<String>,
 }
 
 /// Everything known about the script: imports, names, the module.
@@ -435,6 +446,7 @@ impl<'a> Scope<'a> {
                 })
                 .collect(),
             function: Some(f.clone()),
+            first_text: None,
         }
     }
 
@@ -446,15 +458,6 @@ impl<'a> Scope<'a> {
                 .module_of(obj)
                 .and_then(|m| self.function(m, name))
                 .map(|f| self.module_callable(format!("{obj}.{name}"), f)),
-            Some(obj) if self.names.images.iter().any(|n| n == obj) => SCRIPT_IMAGE_MEMBERS
-                .iter()
-                .find(|(n, sig, _)| *n == name && !sig.is_empty())
-                .map(|(_, sig, _)| Callable {
-                    label: format!("{obj}.{name}"),
-                    params: parse_signature(sig),
-                    docs: Vec::new(),
-                    function: None,
-                }),
             Some(_) => None,
             None => {
                 if let Some(f) = self.imported(name) {
@@ -468,6 +471,7 @@ impl<'a> Scope<'a> {
                         params: parse_signature(d.signature),
                         docs: Vec::new(),
                         function: None,
+                        first_text: None,
                     })
             }
         }
@@ -525,7 +529,15 @@ impl<'a> Scope<'a> {
         let object =
             (frame.open >= 3 && code.is(frame.open - 2, ".") && code.is_name(frame.open - 3))
                 .then(|| code.text(frame.open - 3));
-        let callable = self.callable(object, name)?;
+        let mut callable = self.callable(object, name)?;
+        let first = frame.open + 1;
+        callable.first_text = (first < code.tokens.len()
+            && code.tokens[first].kind == TokenKind::String)
+            .then(|| {
+                code.text(first)
+                    .trim_matches(|c| c == '"' || c == '\'')
+                    .to_string()
+            });
         Some((callable, frame.commas, frame.keyword, frame.given))
     }
 }
@@ -564,11 +576,35 @@ fn short(text: &str) -> String {
 /// What the project offers as a setting's value: its classes, the selected
 /// image's channels and the memory slots its pipelines use - each as
 /// (value as the script writes it, what it is).
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 pub(super) struct ValueSources {
     pub classes: Vec<(String, String)>,
     pub channels: Vec<(String, String)>,
     pub slots: Vec<(String, String)>,
+    /// The project's modules, for `eva.use_module`.
+    pub modules: Vec<ModuleChoice>,
+}
+
+/// A module a script can use.
+#[derive(Debug, Clone, Default)]
+pub(super) struct ModuleChoice {
+    pub name: String,
+    pub description: String,
+    pub settings: Vec<ParameterDef>,
+}
+
+impl ValueSources {
+    /// The settings of the module `call` uses.
+    fn module_settings(&self, call: &Callable) -> &[ParameterDef] {
+        let is_use = call
+            .function
+            .as_ref()
+            .is_some_and(|f| f.module == MODULE && f.name == USE_MODULE);
+        self.modules
+            .iter()
+            .find(|m| is_use && call.first_text.as_deref() == Some(&m.name))
+            .map_or(&[], |m| &m.settings)
+    }
 }
 
 /// `ImageMath` as people read it: `Image Math` (`AIObject` → `AI Object`).
@@ -588,23 +624,89 @@ fn spaced(name: &str) -> String {
     out
 }
 
+/// The default of a module's setting as the script writes it.
+fn default_literal(def: &ParameterDef) -> String {
+    let mut def = def.clone();
+    def.value = def.default_value.clone();
+    evanalyzer_app::project::script_steps::literal(&def)
+}
+
+/// The project's modules at the first argument of `eva.use_module(` -
+/// right after the bracket or in the text there. `None`: the cursor is
+/// elsewhere.
+fn complete_module(
+    src: &str,
+    cursor: usize,
+    functions: &[ScriptFunctionDoc],
+    sources: &ValueSources,
+) -> Option<Vec<Item>> {
+    let scope = Scope::new(src, functions);
+    let (call, index, keyword, _) = scope.call_at(cursor)?;
+    let is_use = call
+        .function
+        .as_ref()
+        .is_some_and(|f| f.module == MODULE && f.name == USE_MODULE);
+    if !is_use || index > 0 || keyword.is_some_and(|k| k != "module") {
+        return None;
+    }
+    let code = &scope.code;
+    let last = code.tokens.iter().rposition(|t| t.start < cursor)?;
+    let t = code.tokens[last];
+    let (start, end, typed) = if t.kind == TokenKind::String {
+        let closed = string_closed(&src[t.start..t.end]);
+        if closed && cursor >= t.end {
+            return None;
+        }
+        (t.start, t.end, &src[t.start + 1..cursor])
+    } else if code.is(last, "(") || code.is_assign(last) {
+        (cursor, cursor, "")
+    } else {
+        return None;
+    };
+    let typed = typed.to_lowercase();
+    let items = sources
+        .modules
+        .iter()
+        .filter(|m| m.name.to_lowercase().contains(&typed))
+        .take(MAX_ITEMS)
+        .map(|m| {
+            let insert = format!("{:?}", m.name);
+            Item {
+                label: insert.clone(),
+                detail: short(&m.description),
+                cursor: insert.len(),
+                insert,
+                start,
+                end,
+            }
+        })
+        .collect();
+    Some(items)
+}
+
 /// The values setting `name` of `call` takes: (literal, what it is), in
 /// the setting's order. Empty for free values (numbers, text).
 fn value_choices(call: &Callable, name: &str, sources: &ValueSources) -> Vec<(String, String)> {
-    let Some(def) = call
-        .function
-        .as_ref()
-        .and_then(|f| f.command_key)
-        .and_then(|key| evanalyzer_app::modules::script_setting(key, name))
-    else {
+    let of_module = sources
+        .module_settings(call)
+        .iter()
+        .find(|def| def.name == name);
+    let Some(def) = of_module.cloned().or_else(|| {
+        call.function
+            .as_ref()
+            .and_then(|f| f.command_key)
+            .and_then(|key| evanalyzer_app::modules::script_setting(key, name))
+    }) else {
         return Vec::new();
     };
-    let default = call
-        .params
-        .iter()
-        .find(|p| p.name == name)
-        .and_then(|p| p.shown.split_once('='))
-        .map_or("", |(_, d)| d.trim());
+    let of_module = of_module.map(default_literal);
+    let default = of_module.as_deref().unwrap_or_else(|| {
+        call.params
+            .iter()
+            .find(|p| p.name == name)
+            .and_then(|p| p.shown.split_once('='))
+            .map_or("", |(_, d)| d.trim())
+    });
     let mark = |literal: &str, detail: String| {
         if literal == default {
             if detail.is_empty() {
@@ -784,6 +886,11 @@ pub(super) fn complete(
     functions: &[ScriptFunctionDoc],
     sources: &ValueSources,
 ) -> Vec<Item> {
+    if !sources.modules.is_empty()
+        && let Some(items) = complete_module(src, cursor, functions, sources)
+    {
+        return items;
+    }
     if let Some(items) = complete_value(src, cursor, explicit, functions, sources) {
         return items;
     }
@@ -846,20 +953,6 @@ pub(super) fn complete(
                 };
                 found.push(callable(&f.name, detail, 0));
             }
-        } else if scope.names.images.contains(&object) {
-            for (name, sig, summary) in SCRIPT_IMAGE_MEMBERS {
-                if sig.is_empty() {
-                    found.push((
-                        name.to_string(),
-                        short(summary),
-                        name.to_string(),
-                        name.len(),
-                        0,
-                    ));
-                } else {
-                    found.push(callable(name, short(summary), 0));
-                }
-            }
         } else {
             return Vec::new();
         }
@@ -867,6 +960,15 @@ pub(super) fn complete(
         if let Some((call, _, keyword, given)) = scope.call_at(cursor)
             && keyword.is_none()
         {
+            for def in sources.module_settings(&call) {
+                if given.contains(&def.name) {
+                    continue;
+                }
+                let label = format!("{}=", def.name);
+                let detail = format!("= {} · {}", default_literal(def), short(&def.display_name));
+                let len = label.len();
+                found.push((label.clone(), detail, label, len, 0));
+            }
             for p in call
                 .params
                 .iter()
@@ -1051,18 +1153,8 @@ pub(super) fn signature(
 }
 
 /// The command table entry (`cmd:`, `fn:`, `py:`) of the name at the
-/// cursor, or an image member's doc as (`member:<name>`, doc).
-pub(super) enum DocTarget {
-    Entry(String),
-    Text(String, String),
-}
-
-/// What F1 shows for the name at (or right before) `cursor`.
-pub(super) fn doc_at(
-    src: &str,
-    cursor: usize,
-    functions: &[ScriptFunctionDoc],
-) -> Option<DocTarget> {
+/// cursor (or right before it), for F1.
+pub(super) fn doc_at(src: &str, cursor: usize, functions: &[ScriptFunctionDoc]) -> Option<String> {
     let start = src[..cursor]
         .char_indices()
         .rev()
@@ -1090,27 +1182,16 @@ pub(super) fn doc_at(
             .imports
             .module_of(obj)
             .and_then(|m| scope.function(m, name))
-            .map(|f| DocTarget::Entry(entry(f))),
-        Some(obj) if scope.names.images.iter().any(|n| n == obj) => SCRIPT_IMAGE_MEMBERS
-            .iter()
-            .find(|(n, ..)| *n == name)
-            .map(|(n, sig, summary)| {
-                let head = if sig.is_empty() {
-                    format!("{obj}.{n}")
-                } else {
-                    format!("{obj}.{sig}")
-                };
-                DocTarget::Text(format!("member:{n}"), format!("{head}\n\n{summary}"))
-            }),
+            .map(entry),
         Some(_) => None,
         None => {
             if let Some(f) = scope.imported(name) {
-                return Some(DocTarget::Entry(entry(f)));
+                return Some(entry(f));
             }
             BUILTIN_DOCS
                 .iter()
                 .find(|d| d.name == name)
-                .map(|d| DocTarget::Entry(format!("py:{}", d.name)))
+                .map(|d| format!("py:{}", d.name))
         }
     }
 }
@@ -1345,7 +1426,7 @@ fn format_signature(label: &str, signature: &str, cols: usize) -> String {
 }
 
 /// The card of the function name `code.tokens[i]` (`blur` in `eva.blur(`,
-/// `len`, `img.mean`).
+/// `len`).
 fn function_hover(scope: &Scope, code: &Code, i: usize, cols: usize) -> Option<Hover> {
     let name = code.text(i);
     let object = (i >= 2 && code.is(i - 1, ".") && code.is_name(i - 2)).then(|| code.text(i - 2));
@@ -1372,18 +1453,6 @@ fn function_hover(scope: &Scope, code: &Code, i: usize, cols: usize) -> Option<H
             .module_of(obj)
             .and_then(|m| scope.function(m, name))
             .map(|f| of_function(format!("{obj}.{name}"), f)),
-        Some(obj) if scope.names.images.iter().any(|n| n == obj) => SCRIPT_IMAGE_MEMBERS
-            .iter()
-            .find(|(n, ..)| *n == name)
-            .map(|(n, sig, summary)| Hover {
-                head: if sig.is_empty() {
-                    format!("{obj}.{n}")
-                } else {
-                    format_signature(&format!("{obj}.{n}"), sig, cols)
-                },
-                doc: summary.to_string(),
-                ..Hover::default()
-            }),
         Some(_) => None,
         None => {
             if let Some(f) = scope.imported(name) {
@@ -1768,6 +1837,7 @@ eva.image_math(swap_operands=Fa|)",
             classes: vec![("1".into(), "Nuclei".into()), ("2".into(), "Spots".into())],
             channels: vec![("0".into(), "DAPI".into())],
             slots: vec![("\"memory:1\"".into(), "used in the pipelines".into())],
+            modules: Vec::new(),
         };
         let a = complete_with(
             "import evanalyzer as eva
@@ -1854,21 +1924,46 @@ eva.image_math(second_image_address=\"dap|\")",
         assert!(!labels(&complete_at("print|", false)).contains(&"print"));
     }
 
+    /// Images have no members: their pixels aren't known while the script
+    /// runs.
     #[test]
-    fn images_offer_their_members() {
-        let src = "import evanalyzer as eva\nimg = eva.gaussian_blur(kernel_size=3)\nmask = img > 1\nn = img.mean()\nmask.|";
-        let l = labels(&complete_at(src, false))
-            .into_iter()
-            .map(String::from)
-            .collect::<Vec<_>>();
-        assert!(
-            l.contains(&"mean".to_string()) && l.contains(&"width".to_string()),
-            "{l:?}"
-        );
-        // `n` holds a number, not an image.
-        assert!(complete_at(&src.replace("mask.|", "n.|"), false).is_empty());
-        let items = complete_at(&src.replace("mask.|", "img.wi|"), false);
-        assert_eq!(items[0].insert, "width");
+    fn images_are_named_and_have_no_members() {
+        let src = "import evanalyzer as eva\nmask = eva.gaussian_blur(kernel_size=3)\nmas|";
+        assert_eq!(complete_at(src, false)[0].detail, "image");
+        assert!(complete_at(&src.replace("mas|", "mask.|"), false).is_empty());
+        // A whole-image command makes none.
+        let src = "import evanalyzer as eva\nmask = eva.voronoi()\nmas|";
+        assert_eq!(complete_at(src, false)[0].detail, "variable");
+    }
+
+    #[test]
+    fn a_module_use_completes_the_projects_modules_and_their_settings() {
+        let mut blur = PipelineCommand::default_for_key("gaussian_blur")
+            .unwrap()
+            .to_parameters()
+            .remove(0);
+        blur.name = "blur".into();
+        blur.display_name = "Blur size".into();
+        blur.default_value = "5".into();
+        let sources = ValueSources {
+            modules: vec![ModuleChoice {
+                name: "Nuclei".into(),
+                description: "Finds nuclei".into(),
+                settings: vec![blur],
+            }],
+            ..ValueSources::default()
+        };
+        let src = "import evanalyzer as eva\neva.use_module(|)";
+        let items = complete_with(src, false, &sources);
+        assert_eq!(labels(&items), ["\"Nuclei\""]);
+        assert_eq!(items[0].detail, "Finds nuclei");
+        let items = complete_with(&src.replace("(|)", "(\"nu|\")"), false, &sources);
+        assert_eq!(items[0].insert, "\"Nuclei\"");
+        let (a, b) = (items[0].start, items[0].end);
+        assert_eq!(&src.replace("(|)", "(\"nu\")")[a..b], "\"nu\"");
+        let items = complete_with(&src.replace("(|)", "(\"Nuclei\", b|)"), false, &sources);
+        assert_eq!(labels(&items)[0], "blur=");
+        assert_eq!(items[0].detail, "= 5 · Blur size");
     }
 
     #[test]
@@ -1946,11 +2041,7 @@ eva.image_math(second_image_address=\"dap|\")",
         let f = script_functions();
         let find = |text: &str| {
             let (src, cursor) = at(text);
-            match doc_at(&src, cursor, &f) {
-                Some(DocTarget::Entry(id)) => id,
-                Some(DocTarget::Text(id, _)) => id,
-                None => String::new(),
-            }
+            doc_at(&src, cursor, &f).unwrap_or_default()
         };
         assert_eq!(
             find("import evanalyzer as eva\neva.gaus|sian_blur()"),
@@ -1958,10 +2049,6 @@ eva.image_math(second_image_address=\"dap|\")",
         );
         assert_eq!(find("import evanalyzer as eva\neva.image|()"), "fn:image");
         assert_eq!(find("x = le|n([])"), "py:len");
-        assert_eq!(
-            find("import evanalyzer as eva\nimg = eva.image()\nimg.me|an()"),
-            "member:mean"
-        );
         assert_eq!(find("x = 1|"), "");
     }
 
@@ -2081,9 +2168,7 @@ eva.image_math(second_image_address=\"dap|\")",
         assert!(s.head.starts_with("math.log("), "{}", s.head);
 
         let (src, cursor) = at("import math as m\nm.sq|rt(2)");
-        assert!(
-            matches!(doc_at(&src, cursor, &f), Some(DocTarget::Entry(id)) if id == "fn:math.sqrt")
-        );
+        assert_eq!(doc_at(&src, cursor, &f).as_deref(), Some("fn:math.sqrt"));
 
         let (src, cursor) = at("x = math|.sqrt(2)");
         let p = problems(&src, CodeEditorUse::PipelineScript);

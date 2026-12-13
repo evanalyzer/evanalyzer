@@ -417,8 +417,8 @@ The same comfort as with step settings: change the code, the preview follows.
     another one is current gets an internal Store after the command that made it and a
     Load before the command that uses it; Image Math's second image (`a - b`, `a + b`,
     `a * b`, `a / b` between two images → Image Math with the second in a slot).
-  - Internal slots live in the Script step's own scope (like a module use's slots,
-    never clashing with the user's `image_cache` slots) and are freed right after their
+  - Internal slots are numbered from 2³¹ per job (never clashing with the user's
+    `image_cache` slots) and are freed right after their
     last Load - the recorded list is straight, so the last use is exact. RAM: never
     more than the same steps with Image Cache steps.
   - `eva.image()` (the current image), `set_image(img)` (records a Load) stay;
@@ -694,7 +694,7 @@ Release build (`cargo build-linux`), old/new alternated, one thread per image:
 | P7 | `scipy.stats` subset (R24) | matches SciPy within tolerance - *built 2026-12-11*: `register_scipy` in the script crate (`scipy/special.rs`: Lanczos log-gamma, incomplete beta and gamma by DLMF continued fractions/series; `scipy/stats.rs`: the nine tests with SciPy 1.18's statistics, exact Mann-Whitney (Gaussian binomial counts) and signed-rank distributions, Wilcoxon permutation test over all sign patterns with ties or zeros (≤ 13 values), tie and continuity corrections, `alternative`, `nan_policy`, `method`); results unpack and show like SciPy's (`TtestResult(statistic=np.float64(…), …)`); `zero_method` other than `wilcox`, `axis`, permutations refused. Checked against an independent plain-Python reference (numeric integration, enumeration) within 1e-9; `tests/conformance_scipy/` (3 scripts, 39 printed lines) matches CPython + SciPy 1.18.1 to the 10 printed digits |
 | P8 (later) | steps ↔ script conversion (R20), seaborn subset, time per line (R50), script libraries (R52) | - *R20 built 2026-12-11* (pulled forward; canvas B): every tile command round-trips steps → Python → steps with the same settings (`tests/script_convert.rs`); seaborn not planned (decided 2026-12-11: random bootstrap intervals, little over matplotlib); R50 not needed, nice-to-have in TODO (2026-12-11) |
 | P9 (later, own project) | Python bindings (R46): pip package, `.pyi` stubs, `run_script_main` (R45) | an exported pipeline script gives the same objects in CPython as in the app |
-| P10 | Recording scripts (R55, stage 1): build order R55d | script job == steps job for every command, same results on small images and a whole slide, benchmark gate met |
+| P10 | Recording scripts (R55, stage 1): build order R55d | script job == steps job for every command, same results on small images and a whole slide, benchmark gate met - *built 2026-12-13*, see [script_engine.md](script_engine.md); differing from the plan: a line breakpoint acts after the line's commands, internal slots are numbered per job |
 
 The user reviews and commits each phase.
 

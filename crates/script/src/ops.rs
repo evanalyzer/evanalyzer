@@ -287,7 +287,7 @@ pub fn binary(op: BinOp, a: &Value, b: &Value, limits: &Limits) -> OpResult {
             let mut s = String::with_capacity(x.len() + y.len());
             s.push_str(x);
             s.push_str(y);
-            Ok(Value::Str(Rc::from(s)))
+            Ok(Value::str(&s))
         }
         (BinOp::Add, Value::Str(_), _) => Err(NativeError::type_error(format!(
             "can only concatenate str (not \"{}\") to str",
@@ -324,7 +324,7 @@ pub fn binary(op: BinOp, a: &Value, b: &Value, limits: &Limits) -> OpResult {
             repeat(b, repeat_count(n).unwrap(), limits)
         }
         (BinOp::Mod, Value::Str(fmt), args) => crate::format::percent_format(fmt, args)
-            .map(|s| Value::Str(Rc::from(s)))
+            .map(|s| Value::str(&s))
             .map_err(|(is_type, msg)| {
                 if let Some(k) = msg.strip_prefix("KEY:") {
                     NativeError::new(ExcKind::KeyError, k)
@@ -341,9 +341,7 @@ pub fn binary(op: BinOp, a: &Value, b: &Value, limits: &Limits) -> OpResult {
         ) => {
             let x = set_of(a).ok_or_else(|| unsupported(op, a, b))?;
             let y = set_of(b).ok_or_else(|| unsupported(op, a, b))?;
-            Ok(Value::Set(Rc::new(std::cell::RefCell::new(set_op(
-                op, &x, &y,
-            )))))
+            Ok(Value::set(set_op(op, &x, &y)))
         }
         (BinOp::BitOr, Value::Dict(x), Value::Dict(y)) => {
             let mut d = x.borrow().clone();
@@ -421,7 +419,7 @@ fn repeat(seq: &Value, n: i64, limits: &Limits) -> OpResult {
     match seq {
         Value::Str(s) => {
             check_str_len(s.len().saturating_mul(n), limits)?;
-            Ok(Value::Str(Rc::from(s.repeat(n))))
+            Ok(Value::str(&s.repeat(n)))
         }
         Value::List(l) => {
             let l = l.borrow();

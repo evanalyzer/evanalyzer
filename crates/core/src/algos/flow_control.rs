@@ -11,3 +11,4 @@
 
 pub mod end_scope;
 pub mod keep_image;
+pub mod script_images;

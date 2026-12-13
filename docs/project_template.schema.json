@@ -5796,13 +5796,13 @@
       }
     },
     "ScriptSettings": {
-      "description": "Runs a user-written Python script as a pipeline step.\n\nThe script imports the `evanalyzer` module: one function per pipeline\ncommand (`eva.gaussian_blur(img, kernel_size=5)`), the current image\n(`eva.image()`, `eva.set_image(img)`), the image's channels\n(`eva.channel(0)`), the object count (`eva.instance_count()`) and the\nstep's own settings (`rounds = eva.param(10)`). `print(...)` writes to\nthe log.\n\n# Examples\n\n```python\nimport evanalyzer as eva\n\nimg = eva.image()\nprint(f\"Hello world from a {img.width}x{img.height} tile\")\nimg = eva.gaussian_blur(img, kernel_size=5)\n```",
+      "description": "Builds a part of the pipeline with a Python script.\n\nThe script runs once, before any image is opened, and its commands\n(`eva.gaussian_blur(kernel_size=5)`) take the step's place in the\npipeline - with the loops, conditions and calculations of Python around\nthem, and the step's own settings (`size = eva.param(5)`). They run as\nfast as the same steps. An image stands for what a command makes of it;\nits pixels and what is measured on it aren't known to the script.\n\n# Examples\n\n```python\nimport evanalyzer as eva\n\nsize = eva.param(3)\nimg = eva.gaussian_blur(kernel_size=size)\nbackground = eva.gaussian_blur(kernel_size=size * 5)\nimg - background\n```",
       "type": "object",
       "properties": {
         "source": {
           "description": "Script source code",
           "type": "string",
-          "default": "import evanalyzer as eva\n\nimg = eva.image()\nprint(f\"Hello world from a {img.width}x{img.height} tile\")\n"
+          "default": "import evanalyzer as eva\n\nsize = eva.param(3)\neva.gaussian_blur(kernel_size=size)\n"
         },
         "values": {
           "description": "The values set for the script's params, by name - only those that\ndiffer from the default the script gives. The script declares its\nparams (`max_rounds = eva.param(10)`); a value for a name it doesn't\ndeclare is ignored.",

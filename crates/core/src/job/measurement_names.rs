@@ -74,6 +74,9 @@ pub struct MeasurementNamer {
     taken: HashSet<String>,
     /// The names of the module uses' measurement steps, by (pipeline, path).
     by_path: HashMap<(PipelineId, Vec<StepId>), String>,
+    /// The same by (pipeline, path, local ID lowercase): the commands of a
+    /// script all have its step's path.
+    by_path_and_id: HashMap<(PipelineId, Vec<StepId>, String), String>,
     /// The names in each use, by (use, local ID lowercase).
     by_use: HashMap<(UseId, String), String>,
     named: Vec<UseMeasurement>,
@@ -86,6 +89,7 @@ impl MeasurementNamer {
             class_names: classes.iter().map(|c| (c.id, c.name.clone())).collect(),
             taken: HashSet::new(),
             by_path: HashMap::new(),
+            by_path_and_id: HashMap::new(),
             by_use: HashMap::new(),
             named: Vec::new(),
         }
@@ -152,6 +156,8 @@ impl MeasurementNamer {
             self.by_use
                 .insert((use_id, local.to_lowercase()), name.clone());
             self.by_path.insert((pipeline, path.clone()), name.clone());
+            self.by_path_and_id
+                .insert((pipeline, path.clone(), local.to_lowercase()), name.clone());
             self.named.push(UseMeasurement {
                 pipeline,
                 path,
@@ -214,8 +220,10 @@ impl MeasurementNamer {
         key: &str,
     ) -> Result<Option<String>, InternalErrors> {
         if let Some((pipeline, path, inner_key)) = parse_use_reference(key) {
-            let (_, value) = inner_key.split_once('/').unwrap_or((inner_key, ""));
-            return match self.by_path.get(&(pipeline, path)) {
+            let (local, value) = inner_key.split_once('/').unwrap_or((inner_key, ""));
+            let exact = (pipeline, path, local.to_lowercase());
+            let name = self.by_path_and_id.get(&exact);
+            return match name.or_else(|| self.by_path.get(&(exact.0, exact.1))) {
                 Some(name) => Ok(Some(format!("{name}/{value}"))),
                 None => Err(InternalErrors::InvalidArgument(format!(
                     "\"{}\" picks a measurement no earlier step makes (\"{inner_key}\" in a \

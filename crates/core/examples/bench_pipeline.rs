@@ -35,6 +35,8 @@
 // memory slot 1 an Image Cache step stores right before it.
 // `--script FILE`: a Script step with the source in FILE instead of the
 // blurs (for comparing script languages).
+// `--script-only FILE`: the whole pipeline is a Script step with that
+// source; `--as-steps 1` runs the steps it converts to instead.
 // `--wavelet paper|finest|intensity|first2`: a Wavelet Spots step before
 // the spot pipeline (with `--spot-size`, `--blurs 0`); without
 // `--spot-size` the pipeline ends after it (no objects).
@@ -88,6 +90,33 @@ fn make_image(path: &PathBuf, size: u32, spots: u32, seed: u64) {
         }
     }
     img.save(path).unwrap();
+}
+
+/// The script in `file` as a Script step, or as the steps it converts to.
+fn script_pipeline(file: &str, as_steps: bool) -> Vec<PipelineCommand> {
+    use evanalyzer_core::script_convert::{PyBlock, script_to_blocks};
+    let settings = evanalyzer_cfg::settings::pipeline_command_settings::ScriptSettings {
+        source: std::fs::read_to_string(file).expect("script file"),
+        ..Default::default()
+    };
+    if !as_steps {
+        return vec![PipelineCommand::Script(settings)];
+    }
+    let mut slot = 0;
+    let steps = script_to_blocks(&settings, &[], || {
+        slot += 1;
+        evanalyzer_cfg::core_types::MemoryId::PipelineContext(slot)
+    });
+    steps
+        .unwrap_or_else(|e| panic!("{e}"))
+        .blocks
+        .into_iter()
+        .filter_map(|block| match block {
+            PyBlock::Step { command, .. } => Some(command),
+            _ => None,
+        })
+        .inspect(|command| println!("step: {}", command.key()))
+        .collect()
 }
 
 fn main() {
@@ -270,6 +299,21 @@ fn main() {
             .collect(),
         sections: Vec::new(),
     });
+    if let Some(file) = arg_text("--script-only") {
+        project.pipelines[0].steps = script_pipeline(&file, arg("--as-steps", 0) > 0)
+            .into_iter()
+            .map(step)
+            .collect();
+        project.classification.classes_mut().push(
+            evanalyzer_cfg::settings::classification_settings::Class {
+                id: 2,
+                color: 0x00FF00,
+                name: "Large".into(),
+                notes: String::new(),
+                results: Default::default(),
+            },
+        );
+    }
     if module > 0 {
         project.modules.push(internal_objects_module());
     }
@@ -294,12 +338,14 @@ fn main() {
         );
     }
 
+    let build = Instant::now();
     let job = evanalyzer_core::generate_analyze_job_from_project_settings(
         project,
         workdir.clone(),
         Some(format!("bench_t{threads}")),
     )
     .unwrap();
+    println!("job build: {:.2} ms", build.elapsed().as_secs_f64() * 1e3);
     // As the app: the planner's threads (cores, RAM, the commands).
     let parallelism = if threads == 0 {
         job.recommended_parallelism()

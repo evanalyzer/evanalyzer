@@ -3302,19 +3302,19 @@ component StepRow inherits Rectangle {
             if PipelinesPanelState.open-module-name == "" && PipelinesPanelState.is-script-step(root.idx): InkMenuItem {
                 icon: InkIcons.steps;
                 text: "Convert to steps";
-                enabled: root.editable && PipelinesPanelState.script-to-steps-problem(root.idx) == "";
+                enabled: root.editable && PipelinesPanelState.script-to-steps(root.idx).problem == "";
                 clicked => {
                     PipelinesPanelState.convert-script-to-steps(root.idx);
                 }
             }
 
-            // Why not, under the greyed item.
-            if PipelinesPanelState.open-module-name == "" && PipelinesPanelState.is-script-step(root.idx) && PipelinesPanelState.script-to-steps-problem(root.idx) != "": Text {
+            // Why not, under the greyed item - or what is lost.
+            if PipelinesPanelState.open-module-name == "" && PipelinesPanelState.is-script-step(root.idx) && (PipelinesPanelState.script-to-steps(root.idx).problem != "" || PipelinesPanelState.script-to-steps(root.idx).recorded): Text {
                 x: 34px;
                 // The menu's width less the item's icon column (no binding
                 // to the menu's own size).
                 width: 280px - 42px;
-                text: PipelinesPanelState.script-to-steps-problem(root.idx);
+                text: PipelinesPanelState.script-to-steps(root.idx).problem != "" ? PipelinesPanelState.script-to-steps(root.idx).problem : "The steps it runs: loops, settings of the script and comments are gone";
                 font-size: Ink.fs-caption;
                 color: Ink.text-mute;
                 wrap: word-wrap;

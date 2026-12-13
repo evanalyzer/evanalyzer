@@ -12,12 +12,11 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
-use crate::modules::insights::resolved_commands;
+use crate::modules::insights::{own_commands, resolved_commands};
 use crate::project::ProjectWithRuntime;
 use evanalyzer_cfg::core_types::{MeasurementInfo, MeasurementUnit};
 use evanalyzer_cfg::settings::parameter_def::{ParamType, ParameterDef};
 use evanalyzer_cfg::settings::pipeline_command::PipelineCommand;
-use evanalyzer_cfg::settings::pipeline_settings::StepContent;
 
 /// One measurement to pick.
 #[derive(Clone, Debug, PartialEq)]
@@ -38,15 +37,18 @@ pub fn measurement_choices(project: &ProjectWithRuntime) -> Vec<MeasurementChoic
             for resolved in resolved_commands(step, &project.modules) {
                 let mut path = vec![step.id];
                 path.extend_from_slice(&resolved.steps);
-                let run_name = (!resolved.steps.is_empty())
+                let run_name = resolved
+                    .in_module
                     .then(|| {
-                        names
-                            .iter()
-                            .find(|n| n.pipeline == pipeline.id && n.path == path)
+                        names.iter().find(|n| {
+                            n.pipeline == pipeline.id
+                                && n.path == path
+                                && resolved.command.measurement_id() == Some(&n.local)
+                        })
                     })
                     .flatten();
                 // Inside a module but not named: not in a run (disabled).
-                if !resolved.steps.is_empty() && run_name.is_none() {
+                if resolved.in_module && run_name.is_none() {
                     continue;
                 }
                 for mut info in evanalyzer_core::measurement_outputs(&resolved.command) {
@@ -81,15 +83,14 @@ pub fn module_measurement_choices(
     };
     let mut choices: Vec<MeasurementChoice> = Vec::new();
     for step in definition.steps.iter().filter(|s| s.enabled) {
-        let StepContent::Command(command) = &step.content else {
-            continue;
-        };
-        for info in evanalyzer_core::measurement_outputs(command) {
-            if !choices.iter().any(|c| c.key == info.key) {
-                choices.push(MeasurementChoice {
-                    label: measurement_label(&info),
-                    key: info.key,
-                });
+        for command in own_commands(step, &project.modules) {
+            for info in evanalyzer_core::measurement_outputs(&command) {
+                if !choices.iter().any(|c| c.key == info.key) {
+                    choices.push(MeasurementChoice {
+                        label: measurement_label(&info),
+                        key: info.key,
+                    });
+                }
             }
         }
     }

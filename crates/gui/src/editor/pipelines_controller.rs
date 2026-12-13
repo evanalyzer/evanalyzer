@@ -3926,15 +3926,23 @@ impl PipelinesController {
         });
 
         let manager = self.clone();
-        panel.on_script_to_steps_problem(move |idx| {
-            manager
+        panel.on_script_to_steps(move |idx| {
+            use evanalyzer_app::project::script_steps::{ScriptConversion, script_conversion};
+            let modules = manager.app_state.get_project().modules.clone();
+            let found = manager
                 .pipeline_step(idx, |step| {
-                    step.command()
-                        .and_then(evanalyzer_app::project::script_steps::script_to_steps_problem)
+                    step.command().and_then(|c| script_conversion(c, &modules))
                 })
-                .flatten()
-                .unwrap_or_default()
-                .into()
+                .flatten();
+            let (problem, recorded) = match found {
+                Some(Err(problem)) => (problem, false),
+                Some(Ok(how)) => (String::new(), how == ScriptConversion::Recorded),
+                None => (String::new(), false),
+            };
+            crate::ScriptToSteps {
+                problem: problem.into(),
+                recorded,
+            }
         });
 
         let manager = self.clone();
@@ -10712,7 +10720,8 @@ pub(crate) mod tests {
             assert_eq!(s.source.matches("eva.blur(").count(), 2, "{}", s.source);
         }
         assert!(panel.invoke_is_script_step(1));
-        assert_eq!(panel.invoke_script_to_steps_problem(1), "");
+        let how = panel.invoke_script_to_steps(1);
+        assert_eq!((how.problem.as_str(), how.recorded), ("", false));
         assert_eq!(panel.get_selected_step_id(), 1);
 
         panel.invoke_convert_script_to_steps(1);
@@ -10738,22 +10747,23 @@ pub(crate) mod tests {
         assert!(panel.get_python_toast().contains("copied as Python"));
         assert!(!panel.get_python_toast_warn());
 
-        // Logic: greyed with the reason; converting anyway is refused.
-        {
-            let mut project = ui_state.get_project_write();
-            project.pipelines[0].steps[0].content = StepContent::Command(PipelineCommand::Script(
-                evanalyzer_cfg::settings::pipeline_command_settings::ScriptSettings {
-                    source: "import evanalyzer as eva\nfor _ in range(2):\n    eva.fill_holes()\n"
-                        .into(),
-                    values: Default::default(),
-                },
-            ));
-        }
-        assert!(
-            panel
-                .invoke_script_to_steps_problem(0)
-                .starts_with("line 2: ")
-        );
+        // Logic: the steps it runs. A problem: greyed with the reason;
+        // converting anyway is refused.
+        let set_source = |source: &str| {
+            ui_state.get_project_write().pipelines[0].steps[0].content =
+                StepContent::Command(PipelineCommand::Script(
+                    evanalyzer_cfg::settings::pipeline_command_settings::ScriptSettings {
+                        source: format!("import evanalyzer as eva\n{source}"),
+                        values: Default::default(),
+                    },
+                ));
+        };
+        set_source("for _ in range(2):\n    eva.fill_holes()\n");
+        let how = panel.invoke_script_to_steps(0);
+        assert_eq!((how.problem.as_str(), how.recorded), ("", true));
+        set_source("eva.image().mean()\n");
+        let how = panel.invoke_script_to_steps(0);
+        assert!(how.problem.starts_with("line 2: "), "{}", how.problem);
         panel.invoke_convert_script_to_steps(0);
         drain_ui_queue();
         assert_eq!(active_dialog(&ui), DialogType::Warning);
@@ -10783,14 +10793,15 @@ pub(crate) mod tests {
                 .map(|s| s.to_string())
                 .collect()
         };
-        assert_eq!(classes(), ["5", "3"]);
+        // In the order the script records them.
+        assert_eq!(classes(), ["3", "5"]);
         ui.global::<PipelinesPanelState>().invoke_param_changed(
             0,
             "values.cells".into(),
             "2".into(),
         );
         drain_ui_queue();
-        assert_eq!(classes(), ["5", "2"]);
+        assert_eq!(classes(), ["2", "5"]);
     }
 
     /// A pipeline whose steps 2-3 (two blurs) are made the module "Smooth".
@@ -13979,8 +13990,8 @@ pub(crate) mod tests {
         assert!(dispatched().is_none(), "no new run");
         let mut second = first.clone();
         *second.path.last_mut().unwrap() = step_id(1).parse::<u32>().map(StepId).unwrap();
-        assert!(session.stops_at(second.pipeline_id, &second.path, None));
-        assert!(session.stops_at(first.pipeline_id, &first.path, None));
+        assert!(session.stops().contains(&second));
+        assert!(session.stops().contains(&first));
     }
 
     /// Another image (or frame, z-slice) shown: the last one's breakpoint

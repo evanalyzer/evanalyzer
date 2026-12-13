@@ -2,22 +2,20 @@
 //!
 //! The `evanalyzer` module a Script step's Python imports (R17):
 //!
-//! - one function per tile command (R17a, see `script_bridge`):
-//!   `eva.gaussian_blur(img=None, *, kernel_size=3, ...)` runs the command
-//!   on `img` (default: the current image), which makes its result the
-//!   current image, and returns it
+//! - one function per command (R17a, see `script_bridge`):
+//!   `eva.gaussian_blur(img=None, *, kernel_size=3, ...)` adds the command
+//!   to the pipeline, on `img` (default: the current image), which makes its
+//!   result the current image, and returns that
+//! - `use_module("Nuclei", channel=0)`: one of the project's modules
 //! - `param`, `param_class`, `param_channel`, `param_choice`: the step's
 //!   settings (see `script_params`)
-//! - `image()`, `set_image(img)`, `channel(i)`, `instance_count()`,
-//!   `show(img, label)`, `dot(a, b, margin=0, mask=None)`
-//! - images: `width`, `height`, `mean()`, `min()`, `max()`, `dot(...)`,
-//!   `+ - * /` and comparisons
+//! - `image()`, `set_image(img)`, `show(img, label)`
+//! - images: `+ - * /` with another image (Image Math)
 //!
-//! Images share the pixel buffer with the pipeline ([`ScriptImage`]), so
-//! passing them around is free. `img = eva.cmd(img)` hands the command the
-//! only reference (the script crate moves a value on its last use), so the
-//! command can write in place; an image still held by a variable is copied
-//! first (copy-on-write) and keeps its value.
+//! The script runs before any image is opened (R55): its calls are recorded
+//! ([`Recorder`]), nothing is computed. So an image is a reference without
+//! pixels, and everything that would need them is refused with the reason -
+//! never silently true or false.
 //!
 //! **Author:** Joachim Danmayr
 //! **Date:** 2026-12-11
@@ -26,30 +24,27 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
-use crate::algos::script::functions::dot::dot;
-use crate::algos::script::functions::image_math::{Operand, combine};
 use crate::algos::script::script_bridge::{
-    Setting, check_tile_scope, command_from_settings, command_settings, entry_paths, function_name,
-    setting_value,
+    Setting, SettingValue, checked_value, command_from_settings, command_settings, entry_paths,
+    function_name, setting_value,
 };
-use crate::algos::script::script_debug::{DebugStep, Paused, PausedVariable, short_value};
+use crate::algos::script::script_debug::short_value;
 use crate::algos::script::script_params::{
     ParamDecl, ParamKind, ScriptValue, from_param_value, to_value,
 };
-use crate::image::ImageContainer;
-use crate::job::algos_from_config::into_algorithm;
-use crate::pipeline::pipeline_cache::{CacheAddress, GlobalPipelineCache};
-use crate::pipeline::pipeline_context::{PipelineContext, ShownImage};
-use evanalyzer_cfg::core_types::BreakPlace;
-use evanalyzer_cfg::core_types::ObjectClass;
-use evanalyzer_cfg::settings::modules::ParamValue;
+use crate::algos::script::script_recorder::{
+    CallPlace, ImageOperator, ImageRef, Recorder, Returned, ScriptFrame, ScriptVariable,
+};
+use crate::job::modules::{module_parameters, set_module_parameter, value_from_text};
+use evanalyzer_cfg::core_types::ModuleParamKey;
+use evanalyzer_cfg::settings::modules::{ModuleDefinition, ModuleInstance, ParamValue};
 use evanalyzer_cfg::settings::parameter_def::{ParamType, ParameterDef};
 use evanalyzer_cfg::settings::pipeline_command::PipelineCommand;
+use evanalyzer_cfg::settings::pipeline_command_settings::ScriptSettings;
 use evanalyzer_script::{
-    Args, BinOp, CallCtx, CmpOp, DebugAction, Doc, Host, ModuleDef, Modules, NativeError,
-    NativeObject, ParamSpec, Pause, PauseReason, Signature, Value,
+    Args, Asked, BinOp, CallCtx, CmpOp, DebugAction, Doc, Host, ModuleDef, Modules, NativeError,
+    NativeObject, ParamSpec, Pause, Signature, Value,
 };
-use log::info;
 use std::any::Any;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
@@ -58,24 +53,37 @@ use std::sync::Arc;
 /// The module's name.
 pub(crate) const MODULE: &str = "evanalyzer";
 
-/// What an image in a script offers after `img.`: name, signature (empty for
-/// a value) and summary - for the script editor. Kept next to
-/// [`ScriptImage`]'s `get_attr` / `call_method`; a test checks they agree.
-pub const IMAGE_MEMBERS: &[(&str, &str, &str)] = &[
-    ("width", "", "The image's width in pixels (of the tile)."),
-    ("height", "", "The image's height in pixels (of the tile)."),
-    ("mean", "mean()", "The mean pixel value."),
-    ("min", "min()", "The smallest pixel value."),
-    ("max", "max()", "The largest pixel value."),
-    (
-        "dot",
-        "dot(b, margin=0, mask=None)",
-        "The dot product with image b (pixel by pixel, summed), leaving out margin pixels at the edges and pixels outside mask.",
-    ),
+/// The function that uses a module of the project.
+pub(crate) const USE_MODULE: &str = "use_module";
+
+/// Functions for values measured on the image: their names are taken, so
+/// a later version can give them a meaning without changing a script.
+pub(crate) const MEASURED_VALUES: [&str; 9] = [
+    "count",
+    "value",
+    "mean",
+    "median",
+    "min",
+    "max",
+    "sum",
+    "std",
+    "percentile",
 ];
 
-/// An image in a script.
-pub(crate) struct ScriptImage(pub(crate) Arc<ImageContainer>);
+/// Why a script can't have what it asks for.
+fn needs_the_image(what: &str) -> NativeError {
+    NativeError::type_error(format!(
+        "{what} needs the image's pixels - a script builds the pipeline before an image is \
+         opened; put the condition into a command (e.g. Exclude Image, Classify Objects)"
+    ))
+}
+
+/// An image in a script: a reference, see [`ImageRef`].
+pub(crate) struct ScriptImage {
+    pub(crate) image: ImageRef,
+    /// The line of the call that made it; 0: the pipeline's image.
+    line: u32,
+}
 
 impl NativeObject for ScriptImage {
     fn type_name(&self) -> &str {
@@ -83,75 +91,46 @@ impl NativeObject for ScriptImage {
     }
 
     fn repr(&self) -> String {
-        let size = self.0.size();
-        format!("<Image {}x{}>", size.width, size.height)
-    }
-
-    fn get_attr(&self, name: &str) -> Option<Value> {
-        let size = self.0.size();
-        match name {
-            "width" => Some(Value::Int(size.width as i64)),
-            "height" => Some(Value::Int(size.height as i64)),
-            _ => None,
+        match self.line {
+            0 => "<the pipeline's image>".into(),
+            line => format!("<image of line {line}>"),
         }
     }
 
-    fn call_method(
-        &self,
-        _ctx: &mut CallCtx<'_>,
-        name: &str,
-        args: Args,
-    ) -> Option<Result<Value, NativeError>> {
-        let no_args = |args: Args, f: fn(&Self) -> f64| {
-            args.bind(&Signature::new(vec![]), name)?;
-            Ok(Value::Float(f(self)))
-        };
-        Some(match name {
-            "mean" => no_args(args, Self::mean),
-            "min" => no_args(args, Self::min),
-            "max" => no_args(args, Self::max),
-            "dot" => {
-                let mut full = Args::new(vec![Value::None]);
-                full.positional.extend(args.positional);
-                full.keywords = args.keywords;
-                dot_call(&self.0, full)
-            }
-            _ => return None,
+    fn refused(&self, what: &Asked<'_>) -> Option<NativeError> {
+        Some(match what {
+            Asked::Truth => needs_the_image("a condition on an image"),
+            Asked::Equality => needs_the_image("comparing images"),
+            Asked::Attribute(name) => needs_the_image(&format!("`img.{name}`")),
         })
     }
 
     fn binary_op(
         &self,
-        op: BinOp,
-        other: &Value,
-        reflected: bool,
+        _op: BinOp,
+        _other: &Value,
+        _reflected: bool,
     ) -> Option<Result<Value, NativeError>> {
-        let f: fn(f32, f32) -> f32 = match op {
-            BinOp::Add => |a, b| a + b,
-            BinOp::Sub => |a, b| a - b,
-            BinOp::Mul => |a, b| a * b,
-            BinOp::Div => |a, b| a / b,
-            _ => return None,
-        };
-        self.combine(other, reflected, f, op.symbol())
+        // Two images: `Host::binary_op`, which can record.
+        Some(Err(NativeError::type_error(
+            "an image can only be combined with another image (`a - b`, with + - * /) - for \
+             numbers use a command (e.g. eva.intensity_transform)",
+        )))
+    }
+
+    fn unary(&self, _op: evanalyzer_script::UnaryOp) -> Option<Result<Value, NativeError>> {
+        Some(Err(NativeError::type_error(
+            "an image has no sign - use a command (e.g. eva.image_math(operand=\"invert\"))",
+        )))
     }
 
     fn compare(
         &self,
-        op: CmpOp,
-        other: &Value,
-        reflected: bool,
+        _op: CmpOp,
+        _other: &Value,
+        _reflected: bool,
     ) -> Option<Result<Value, NativeError>> {
-        let f: fn(f32, f32) -> f32 = match op {
-            CmpOp::Lt => |a, b| f32::from(u8::from(a < b)),
-            CmpOp::LtE => |a, b| f32::from(u8::from(a <= b)),
-            CmpOp::Gt => |a, b| f32::from(u8::from(a > b)),
-            CmpOp::GtE => |a, b| f32::from(u8::from(a >= b)),
-            CmpOp::Eq => |a, b| f32::from(u8::from(a == b)),
-            CmpOp::NotEq => |a, b| f32::from(u8::from(a != b)),
-            _ => return None,
-        };
-        self.combine(other, reflected, f, "comparison")
+        Some(Err(needs_the_image("comparing an image")))
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -159,124 +138,183 @@ impl NativeObject for ScriptImage {
     }
 }
 
-impl ScriptImage {
-    /// `self op other`; `None` when `other` is no number or image.
-    fn combine(
-        &self,
-        other: &Value,
-        reflected: bool,
-        f: fn(f32, f32) -> f32,
-        what: &str,
-    ) -> Option<Result<Value, NativeError>> {
-        let other_image;
-        let operand = match other {
-            Value::Int(i) => Operand::Number(*i as f32),
-            Value::Float(x) => Operand::Number(*x as f32),
-            Value::Object(o) => {
-                other_image = o.as_any().downcast_ref::<ScriptImage>()?.0.clone();
-                Operand::Image(&other_image)
-            }
-            _ => return None,
-        };
-        Some(
-            combine(&self.0, operand, reflected, f)
-                .map(|img| image_value(Arc::new(img)))
-                .map_err(|e| NativeError::value_error(format!("image {what}: {e}"))),
-        )
+/// What a command that makes no image returns: it may be kept in a
+/// variable, every other use is an error - `None` would be silently false.
+struct NoResult {
+    function: &'static str,
+}
+
+impl NoResult {
+    fn error(&self) -> NativeError {
+        NativeError::type_error(format!(
+            "eva.{} gives no result to work with - it runs after the image's tiles, and a \
+             script builds the pipeline before an image is opened",
+            self.function
+        ))
     }
 }
 
-fn image_value(image: Arc<ImageContainer>) -> Value {
-    Value::Object(Rc::new(ScriptImage(image)))
+impl NativeObject for NoResult {
+    fn type_name(&self) -> &str {
+        "NoResult"
+    }
+
+    fn repr(&self) -> String {
+        format!("<no result of {}>", self.function)
+    }
+
+    fn refused(&self, _what: &Asked<'_>) -> Option<NativeError> {
+        Some(self.error())
+    }
+
+    fn binary_op(
+        &self,
+        _op: BinOp,
+        _other: &Value,
+        _reflected: bool,
+    ) -> Option<Result<Value, NativeError>> {
+        Some(Err(self.error()))
+    }
+
+    fn unary(&self, _op: evanalyzer_script::UnaryOp) -> Option<Result<Value, NativeError>> {
+        Some(Err(self.error()))
+    }
+
+    fn compare(
+        &self,
+        _op: CmpOp,
+        _other: &Value,
+        _reflected: bool,
+    ) -> Option<Result<Value, NativeError>> {
+        Some(Err(self.error()))
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
 }
 
 /// The image `value` holds.
-fn image_of(value: &Value, what: &str) -> Result<Arc<ImageContainer>, NativeError> {
-    match value {
-        Value::Object(o) => o
-            .as_any()
-            .downcast_ref::<ScriptImage>()
-            .map(|i| i.0.clone()),
-        _ => None,
+fn image_of(value: &Value, what: &str) -> Result<ImageRef, NativeError> {
+    if let Value::Object(o) = value {
+        if let Some(image) = o.as_any().downcast_ref::<ScriptImage>() {
+            return Ok(image.image);
+        }
+        if let Some(nothing) = o.as_any().downcast_ref::<NoResult>() {
+            return Err(nothing.error());
+        }
     }
-    .ok_or_else(|| {
-        NativeError::type_error(format!(
-            "{what} must be an image, not {}",
-            value.type_name()
-        ))
-    })
+    Err(NativeError::type_error(format!(
+        "{what} must be an image, not {}",
+        value.type_name()
+    )))
 }
 
-/// What a script's calls work on: the step's context and the pipeline
-/// cache, lent to the script for one run.
-pub(crate) struct StepHost {
-    pub(crate) ctx: PipelineContext,
-    pub(crate) cache: GlobalPipelineCache,
-    /// The classes read from the script and its class params before the run
-    /// (the pipeline plans with them); commands may use only these.
-    pub(crate) classes: Vec<ObjectClass>,
+/// `img`: the image, `None` for the current one.
+fn optional_image(value: Option<Value>) -> Result<Option<ImageRef>, NativeError> {
+    match value {
+        None | Some(Value::None) => Ok(None),
+        Some(v) => image_of(&v, "img").map(Some),
+    }
+}
+
+/// The modules a script can use.
+#[derive(Clone)]
+pub(crate) enum KnownModules {
+    These(Rc<Vec<ModuleDefinition>>),
+    /// Not known here (a check without the project): a use is recorded as
+    /// written.
+    Unknown,
+}
+
+impl KnownModules {
+    /// `definitions` for the script of `settings` - copied only for one that
+    /// uses modules.
+    pub(crate) fn of(settings: &ScriptSettings, definitions: &[ModuleDefinition]) -> Self {
+        Self::These(Rc::new(if settings.source.contains(USE_MODULE) {
+            definitions.to_vec()
+        } else {
+            Vec::new()
+        }))
+    }
+}
+
+/// The variables before a line runs, per function level (the top level
+/// first).
+type Variables = Vec<(Rc<str>, Value)>;
+
+/// What a script's calls go to: they're recorded.
+pub(crate) struct RecordHost {
+    pub(crate) recorder: Recorder,
+    /// What the script printed: line and text.
+    pub(crate) prints: Vec<(u32, String)>,
     /// The step's values of the script's params, by name.
     pub(crate) values: BTreeMap<String, ParamValue>,
     /// The script's params, by where their call is (`Span::start`).
     pub(crate) params: Rc<HashMap<u32, ParamDecl>>,
+    pub(crate) modules: KnownModules,
+    /// With a debugger: the variables at each command.
+    watch: Option<Watch>,
 }
 
-impl Host for StepHost {
-    /// A log entry (R48).
+#[derive(Default)]
+struct Watch {
+    /// Before the line each function level runs now.
+    now: Vec<Variables>,
+    /// Calls whose line hasn't ended: (call, level, the function's call).
+    open: Vec<(usize, usize, u32)>,
+}
+
+impl Host for RecordHost {
     fn print(&mut self, text: &str, line: u32) {
-        info!(
-            "[script] line {line}: {}",
-            text.strip_suffix('\n').unwrap_or(text)
-        );
+        /// Kept of what a script prints: more is a loop nobody reads.
+        const MAX_PRINTS: usize = 1000;
+        if self.prints.len() < MAX_PRINTS {
+            self.prints
+                .push((line, text.strip_suffix('\n').unwrap_or(text).to_string()));
+        }
     }
 
-    fn cancelled(&mut self) -> bool {
-        self.is_cancelled()
-    }
-
-    /// A line breakpoint: at the Show line the image variables there go
-    /// to the preview, named; at a Stop line, or a step of the debugger,
-    /// the run waits for the front end (docs/breakpoints_plan.md).
+    /// Before each line, with a debugger only.
     fn pause(&mut self, pause: &Pause) -> DebugAction {
-        let Some(debug) = self.ctx.script_debug.as_deref() else {
-            return DebugAction::Continue;
-        };
-        let at_show = debug.show_line == Some(pause.line);
-        let wait = self.cache.script_debugger.clone().filter(|session| {
-            pause.reason == PauseReason::Step
-                || session.stops_at(debug.pipeline_id, &debug.path, Some(pause.line))
-        });
-        // Lines are one deeper than their step, one more per call.
-        let depth = debug.path.len() + 1 + pause.depth;
-        if at_show && let Some(list) = self.ctx.shown.as_mut() {
-            for (name, value) in &pause.variables {
-                if let Value::Object(o) = value
-                    && let Some(image) = o.as_any().downcast_ref::<ScriptImage>()
-                {
-                    ShownImage::record(list, pause.line, name.to_string(), image.0.clone());
-                }
-            }
-        }
-        let Some(session) = wait else {
-            return DebugAction::Continue;
-        };
-        let paused = self.paused(pause);
-        match session.wait(paused, depth, self.cache.cancel.as_deref()) {
-            DebugStep::Continue => DebugAction::Continue,
-            DebugStep::StepOver => DebugAction::StepOver,
-            DebugStep::StepInto => DebugAction::StepInto,
-            DebugStep::StepOut => DebugAction::StepOut,
-            DebugStep::Stop => DebugAction::Stop,
-        }
+        self.line_starts(pause.depth, pause.call, &pause.variables);
+        DebugAction::StepInto
     }
 
-    /// The Stops can change while the run waits.
-    fn stop_lines(&mut self) -> Option<Vec<u32>> {
-        let debug = self.ctx.script_debug.as_deref()?;
-        let session = self.cache.script_debugger.as_ref()?;
-        let mut lines = session.stop_lines(debug.pipeline_id, &debug.path);
-        lines.extend(debug.show_line);
-        Some(lines)
+    fn finished(&mut self, globals: Vec<(Rc<str>, Value)>) {
+        self.line_starts(0, 0, &globals);
+    }
+
+    /// Two images: Image Math.
+    fn binary_op(
+        &mut self,
+        op: BinOp,
+        a: &Value,
+        b: &Value,
+        line: u32,
+        frames: &[evanalyzer_script::CallFrame],
+    ) -> Option<Result<Value, NativeError>> {
+        let image = |v: &Value| match v {
+            Value::Object(o) => o.as_any().downcast_ref::<ScriptImage>().map(|i| i.image),
+            _ => None,
+        };
+        let (a, b) = (image(a)?, image(b)?);
+        let operator = match op {
+            BinOp::Add => ImageOperator::Add,
+            BinOp::Sub => ImageOperator::Subtract,
+            BinOp::Mul => ImageOperator::Multiply,
+            BinOp::Div => ImageOperator::Divide,
+            _ => return None,
+        };
+        self.watch_call(frames);
+        let index = self.recorder.len();
+        let result = self
+            .recorder
+            .math(operator, a, b, call_place(line, frames))
+            .map(|image| image_value(image, line))
+            .map_err(NativeError::runtime_error);
+        self.watched(index);
+        Some(result)
     }
 
     fn as_any_mut(&mut self) -> &mut dyn Any {
@@ -284,124 +322,62 @@ impl Host for StepHost {
     }
 }
 
-impl StepHost {
-    /// What a pause shows: the variables (their repr), the image ones as
-    /// images, and the step's image with its tile.
-    fn paused(&self, pause: &Pause) -> Paused {
-        let mut images = Vec::new();
-        let variables = pause
-            .variables
-            .iter()
-            .map(|(name, value)| {
-                if let Value::Object(o) = value
-                    && let Some(image) = o.as_any().downcast_ref::<ScriptImage>()
-                {
-                    ShownImage::record(&mut images, pause.line, name.to_string(), image.0.clone());
-                }
-                PausedVariable {
-                    name: name.to_string(),
-                    type_name: value.type_name(),
-                    value: short_value(evanalyzer_script::repr(value)),
-                }
-            })
+impl RecordHost {
+    pub(crate) fn new(
+        values: BTreeMap<String, ParamValue>,
+        params: Rc<HashMap<u32, ParamDecl>>,
+        modules: KnownModules,
+        watch: bool,
+    ) -> Self {
+        Self {
+            recorder: Recorder::default(),
+            prints: Vec::new(),
+            values,
+            params,
+            modules,
+            watch: watch.then(Watch::default),
+        }
+    }
+
+    /// A line of function level `level` (call `call` of it) starts: the
+    /// calls recorded on the line before get its variables - what they
+    /// assigned is set now.
+    fn line_starts(&mut self, level: usize, call: u32, variables: &Variables) {
+        let Some(watch) = &mut self.watch else { return };
+        let ended: Vec<(usize, usize, u32)> = watch
+            .open
+            .extract_if(.., |(_, l, c)| *l > level || (*l == level && *c == call))
+            .filter(|(_, l, _)| *l == level)
             .collect();
-        let tile = self.ctx.image_meta.image_tile_info;
-        let (pipeline_id, path) = self
-            .ctx
-            .script_debug
-            .as_deref()
-            .map(|d| (d.pipeline_id, d.path.clone()))
-            .unwrap_or_default();
-        Paused {
-            place: BreakPlace::line(pipeline_id, path, pause.line),
-            function: pause.function.to_string(),
-            at_breakpoint: pause.reason == PauseReason::Breakpoint,
-            variables,
-            images,
-            image: self.ctx.image.clone(),
-            segmentation: None,
-            instances: None,
-            channel_idx: None,
-            tile_offset_x: tile.offset_x,
-            tile_offset_y: tile.offset_y,
-            tile_width: tile.width,
-            tile_height: tile.height,
-            nr_bits: self.ctx.image_meta.nr_of_bits,
+        if !ended.is_empty() {
+            let shown = shown_variables(variables);
+            for (index, level, _) in ended {
+                self.recorder.set_variables(index, level, shown.clone());
+            }
+        }
+        watch.now.truncate(level);
+        watch.now.resize(level + 1, Vec::new());
+        watch.now[level] = variables.clone();
+    }
+
+    /// The next call recorded, inside `frames`: its variables as they are
+    /// before its line, until the line ends.
+    fn watch_call(&mut self, frames: &[evanalyzer_script::CallFrame]) {
+        let Some(watch) = &mut self.watch else { return };
+        let index = self.recorder.len();
+        for level in 0..=frames.len() {
+            let call = level.checked_sub(1).map_or(0, |l| frames[l].call);
+            watch.open.push((index, level, call));
         }
     }
 
-    pub(crate) fn is_cancelled(&self) -> bool {
-        self.cache
-            .cancel
-            .as_ref()
-            .is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed))
-    }
-
-    /// Makes `image` the step's current image, the input of the next command.
-    pub(crate) fn set_image(&mut self, image: Arc<ImageContainer>) -> Result<(), String> {
-        let size = self.ctx.image.size();
-        let new_size = image.size();
-        if (size.width, size.height) != (new_size.width, new_size.height) {
-            return Err(format!(
-                "image is {}x{}, but this tile is {}x{}",
-                new_size.width, new_size.height, size.width, size.height
-            ));
+    /// The variables of the call just recorded at `index`.
+    fn watched(&mut self, index: usize) {
+        let Some(watch) = &self.watch else { return };
+        for (level, variables) in watch.now.iter().enumerate() {
+            self.recorder
+                .set_variables(index, level, shown_variables(variables));
         }
-        self.ctx.image = image;
-        Ok(())
-    }
-
-    /// Channel `index` of the image, for the current tile.
-    pub(crate) fn channel(&self, index: i64) -> Result<Arc<ImageContainer>, String> {
-        let index = i32::try_from(index).map_err(|_| format!("no channel {index}"))?;
-        let tile = self.ctx.image_meta.image_tile_info;
-        self.cache
-            .get_image_from_cache(&CacheAddress::Channel((index, tile)), tile)
-            .ok_or_else(|| format!("channel {index} is not loaded for this pipeline"))
-    }
-
-    /// Number of distinct objects in the instance map of this tile.
-    pub(crate) fn instance_count(&self) -> i64 {
-        self.ctx.instance_map.as_ref().map_or(0, |map| {
-            let ids: HashSet<u32> = map
-                .as_slice()
-                .iter()
-                .copied()
-                .filter(|&id| id != 0)
-                .collect();
-            ids.len() as i64
-        })
-    }
-
-    /// Runs `command` on `image` (`None`: the current image) exactly like a
-    /// pipeline step would; its result is the current image afterwards.
-    pub(crate) fn run_command(
-        &mut self,
-        function: &str,
-        command: PipelineCommand,
-        image: Option<Arc<ImageContainer>>,
-    ) -> Result<(), String> {
-        if let Some(class) = command
-            .object_classes()
-            .into_iter()
-            .find(|c| !self.classes.contains(c))
-        {
-            return Err(format!(
-                "{function} uses class {}, which couldn't be read from the script before the \
-                 run - write its number in the call, or assign it from eva.param_class(...)",
-                class.to_text()
-            ));
-        }
-        let algo = into_algorithm(command).map_err(|e| format!("{function}: {e}"))?;
-        check_tile_scope(function, algo.execution_scope())?;
-        if let Some(image) = image {
-            self.set_image(image)
-                .map_err(|e| format!("{function}: {e}"))?;
-        }
-        #[cfg(test)]
-        IMAGE_REFS.set(Arc::strong_count(&self.ctx.image));
-        algo.run(&mut self.ctx, &mut self.cache)
-            .map_err(|e| format!("{function}: {e}"))
     }
 
     /// The value of the param called at `at`.
@@ -429,21 +405,66 @@ impl StepHost {
     }
 }
 
-#[cfg(test)]
-thread_local! {
-    /// How many references the current image had when the last command
-    /// started (1: it may write in place).
-    pub(crate) static IMAGE_REFS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+fn shown_variables(variables: &Variables) -> Vec<ScriptVariable> {
+    variables
+        .iter()
+        .map(|(name, value)| ScriptVariable {
+            name: name.to_string(),
+            type_name: value.type_name(),
+            value: short_value(evanalyzer_script::repr(value)),
+            image: match value {
+                Value::Object(o) => o.as_any().downcast_ref::<ScriptImage>().map(|i| i.image),
+                _ => None,
+            },
+        })
+        .collect()
 }
 
-/// The running step, for a module function.
-fn step<'a>(ctx: &'a mut CallCtx<'_>) -> Result<&'a mut StepHost, NativeError> {
-    ctx.host::<StepHost>()
-        .ok_or_else(|| NativeError::runtime_error("no pipeline step is running"))
+fn call_place(line: u32, frames: &[evanalyzer_script::CallFrame]) -> CallPlace {
+    CallPlace {
+        line,
+        frames: frames
+            .iter()
+            .map(|f| ScriptFrame {
+                line: f.line,
+                call: f.call,
+                function: Arc::from(&*f.function),
+            })
+            .collect(),
+    }
 }
 
-fn runtime(e: String) -> NativeError {
-    NativeError::runtime_error(e)
+/// Records a call with `record`, which gets the host and the call's place.
+fn record<T>(
+    ctx: &mut CallCtx<'_>,
+    record: impl FnOnce(&mut RecordHost, CallPlace) -> Result<T, String>,
+) -> Result<T, NativeError> {
+    let frames = ctx.frames().to_vec();
+    let place = call_place(ctx.line(), &frames);
+    let host = recording(ctx)?;
+    host.watch_call(&frames);
+    let index = host.recorder.len();
+    let result = record(host, place).map_err(NativeError::runtime_error)?;
+    host.watched(index);
+    Ok(result)
+}
+
+fn image_value(image: ImageRef, line: u32) -> Value {
+    Value::Object(Rc::new(ScriptImage { image, line }))
+}
+
+/// What a call returned, as the script gets it.
+fn returned(returned: Returned, function: &'static str, line: u32) -> Value {
+    match returned {
+        Returned::Image(image) => image_value(image, line),
+        Returned::Nothing => Value::Object(Rc::new(NoResult { function })),
+    }
+}
+
+/// The recording, for a module function.
+fn recording<'a>(ctx: &'a mut CallCtx<'_>) -> Result<&'a mut RecordHost, NativeError> {
+    ctx.host::<RecordHost>()
+        .ok_or_else(|| NativeError::runtime_error("no pipeline is being built"))
 }
 
 /// The `evanalyzer` module, plus `math` and `statistics`.
@@ -460,8 +481,10 @@ pub(crate) fn modules() -> Modules {
             add_command(&mut m, key);
         }
     }
+    add_modules(&mut m);
     add_images(&mut m);
     add_params(&mut m);
+    add_refused(&mut m);
     let mut modules = Modules::new();
     modules.register(m);
     // Pure computations a step may need (no files, no arguments).
@@ -491,16 +514,7 @@ fn add_command(m: &mut ModuleDef, key: &'static str) {
     let call_sig = sig.clone();
     m.function(fname, (*sig).clone(), doc, move |ctx, args| {
         let mut bound = args.bind(&call_sig, fname)?.into_iter();
-        let image = match bound.next().flatten() {
-            None | Some(Value::None) => None,
-            Some(v) => {
-                let image = image_of(&v, "img")?;
-                // The script's reference goes now: a command on the only
-                // reference may write in place.
-                drop(v);
-                Some(image)
-            }
-        };
+        let image = optional_image(bound.next().flatten())?;
         let mut paths = Vec::new();
         for (setting, value) in settings.iter().zip(bound) {
             let Some(value) = value else { continue };
@@ -511,10 +525,152 @@ fn add_command(m: &mut ModuleDef, key: &'static str) {
         }
         let command = command_from_settings(key, paths)
             .map_err(|e| NativeError::value_error(format!("{fname}: {e}")))?;
-        let host = step(ctx)?;
-        host.run_command(fname, command, image).map_err(runtime)?;
-        Ok(image_value(host.ctx.image.clone()))
+        let line = ctx.line();
+        let result = record(ctx, |host, place| {
+            host.recorder
+                .command(command, image, place)
+                .map_err(|e| format!("{fname}: {e}"))
+        })?;
+        Ok(returned(result, fname, line))
     });
+}
+
+/// `eva.use_module("Nuclei", channel=0, ...)`.
+fn add_modules(m: &mut ModuleDef) {
+    let sig = || {
+        Signature::new(vec![
+            ParamSpec::required("module")
+                .with_doc("the module's name, as in the Modules list of the project"),
+            ParamSpec::optional("img", "None")
+                .with_doc("the input image (default: the current image)"),
+            ParamSpec {
+                name: Rc::from("settings"),
+                kind: evanalyzer_script::ParamKind::VarKw,
+                default: None,
+                doc: "the module's settings, by name".into(),
+            },
+        ])
+    };
+    m.function(
+        USE_MODULE,
+        sig(),
+        Doc {
+            summary: "Runs one of the project's modules, with its settings as keywords.".into(),
+            category: "Modules".into(),
+            snippet: None,
+        },
+        move |ctx, args| {
+            let mut bound = args.bind(&sig(), USE_MODULE)?.into_iter();
+            let name = bound.next().flatten().unwrap_or(Value::None);
+            let name = name.as_str().ok_or_else(|| {
+                NativeError::type_error(format!(
+                    "use_module: the module's name must be a text, not {}",
+                    name.type_name()
+                ))
+            })?;
+            let image = optional_image(bound.next().flatten())?;
+            let mut settings = Vec::new();
+            if let Some(Value::Dict(given)) = bound.next().flatten() {
+                for (key, value) in given.borrow().map.values() {
+                    let key = key.as_str().unwrap_or_default().to_string();
+                    let value = setting_value(value).map_err(|e| {
+                        NativeError::value_error(format!("use_module: setting `{key}`: {e}"))
+                    })?;
+                    settings.push((key, value));
+                }
+            }
+            let modules = recording(ctx)?.modules.clone();
+            let instance = match &modules {
+                KnownModules::These(definitions) => module_use(definitions, name, settings),
+                KnownModules::Unknown => unknown_module_use(name, settings),
+            }
+            .map_err(|e| NativeError::value_error(format!("use_module: {e}")))?;
+            let line = ctx.line();
+            let result = record(ctx, |host, place| {
+                host.recorder.module(instance, image, place)
+            })?;
+            Ok(returned(result, USE_MODULE, line))
+        },
+    );
+}
+
+/// The use of module `name` of `definitions` with `settings`.
+fn module_use(
+    definitions: &[ModuleDefinition],
+    name: &str,
+    settings: Vec<(String, SettingValue)>,
+) -> Result<ModuleInstance, String> {
+    let known = |d: &&ModuleDefinition| d.key == name;
+    let definition = definitions
+        .iter()
+        .find(known)
+        .or_else(|| definitions.iter().find(|d| d.meta.name == name))
+        .ok_or_else(|| {
+            let names: Vec<&str> = definitions.iter().map(|d| d.meta.name.as_str()).collect();
+            if names.is_empty() {
+                format!("no module `{name}` - the project has no modules")
+            } else {
+                format!(
+                    "no module `{name}` in the project; it has: {}",
+                    names.join(", ")
+                )
+            }
+        })?;
+    let mut instance = ModuleInstance {
+        key: definition.key.clone(),
+        values: Default::default(),
+    };
+    for (keyword, value) in settings {
+        let parameters = module_parameters(&instance, definitions).map_err(|e| e.to_string())?;
+        let parameter = parameters
+            .iter()
+            .find(|p| p.name == keyword)
+            .ok_or_else(|| {
+                let names: Vec<&str> = parameters.iter().map(|p| p.name.as_str()).collect();
+                if names.is_empty() {
+                    format!("module `{name}` has no settings, got `{keyword}`")
+                } else {
+                    format!(
+                        "module `{name}` has no setting `{keyword}`; it has: {}",
+                        names.join(", ")
+                    )
+                }
+            })?;
+        let SettingValue::Text(text) = value else {
+            return Err(format!("setting `{keyword}` takes a plain value"));
+        };
+        let text =
+            checked_value(parameter, &text).map_err(|e| format!("setting `{keyword}`: {e}"))?;
+        set_module_parameter(
+            &mut instance,
+            definitions,
+            &ModuleParamKey::from(keyword.as_str()),
+            &text,
+        )
+        .map_err(|e| format!("setting `{keyword}`: {e}"))?;
+    }
+    Ok(instance)
+}
+
+/// [`module_use`] where the modules aren't known.
+fn unknown_module_use(
+    name: &str,
+    settings: Vec<(String, SettingValue)>,
+) -> Result<ModuleInstance, String> {
+    let mut instance = ModuleInstance {
+        key: name.to_string(),
+        values: Default::default(),
+    };
+    for (keyword, value) in settings {
+        let SettingValue::Text(text) = value else {
+            return Err(format!("setting `{keyword}` takes a plain value"));
+        };
+        instance.values.insert(
+            ModuleParamKey::from(keyword.as_str()),
+            value_from_text(&text),
+        );
+    }
+    Ok(instance)
 }
 
 /// A setting's current value as Python source, for the signature.
@@ -546,55 +702,25 @@ fn add_images(m: &mut ModuleDef) {
     m.function(
         "image",
         Signature::new(vec![]),
-        doc("The current image."),
+        doc("The current image: what the next command works on."),
         |ctx, args| {
             args.bind(&Signature::new(vec![]), "image")?;
-            Ok(image_value(step(ctx)?.ctx.image.clone()))
+            let line = ctx.line();
+            let image = recording(ctx)?.recorder.current();
+            let line = if image == ImageRef::START { 0 } else { line };
+            Ok(image_value(image, line))
         },
     );
     let one_image = || Signature::new(vec![ParamSpec::required("img")]);
     m.function(
         "set_image",
         one_image(),
-        doc("Makes an image the current one, the input of the next command."),
+        doc("Makes an earlier image the current one, the input of the next command."),
         move |ctx, args| {
-            let a = args.bind(&one_image(), "set_image")?;
-            let image = image_of(a[0].as_ref().unwrap(), "img")?;
-            step(ctx)?.set_image(image).map_err(runtime)?;
+            let mut a = args.bind(&one_image(), "set_image")?;
+            let image = image_of(&a.swap_remove(0).unwrap_or(Value::None), "img")?;
+            record(ctx, |host, place| host.recorder.set_image(image, place))?;
             Ok(Value::None)
-        },
-    );
-    let channel_sig = || Signature::new(vec![ParamSpec::required("index")]);
-    m.function(
-        "channel",
-        channel_sig(),
-        doc("Channel `index` of the image, for this tile."),
-        move |ctx, args| {
-            let a = args.bind(&channel_sig(), "channel")?;
-            let index = match &a[0] {
-                Some(Value::Int(i)) => *i,
-                Some(other) => {
-                    return Err(NativeError::type_error(format!(
-                        "channel() index must be an int, not {}",
-                        other.type_name()
-                    )));
-                }
-                None => unreachable!(),
-            };
-            Ok(image_value(step(ctx)?.channel(index).map_err(runtime)?))
-        },
-    );
-    m.function(
-        "instance_count",
-        Signature::new(vec![]),
-        Doc {
-            summary: "The number of objects in this tile.".into(),
-            category: "Objects".into(),
-            snippet: None,
-        },
-        |ctx, args| {
-            args.bind(&Signature::new(vec![]), "instance_count")?;
-            Ok(Value::Int(step(ctx)?.instance_count()))
         },
     );
     let show_sig = || {
@@ -609,7 +735,7 @@ fn add_images(m: &mut ModuleDef) {
         doc("Shows an image in the editor's preview (nothing in an analysis)."),
         move |ctx, args| {
             let a = args.bind(&show_sig(), "show")?;
-            let image = image_of(a[0].as_ref().unwrap(), "img")?;
+            let image = image_of(a[0].as_ref().unwrap_or(&Value::None), "img")?;
             let label = match &a[1] {
                 None => String::new(),
                 Some(v) => v
@@ -622,59 +748,56 @@ fn add_images(m: &mut ModuleDef) {
                     })?
                     .to_string(),
             };
-            let line = ctx.span.line;
-            // Kept only while a preview looks at this step (R40).
-            if let Some(list) = step(ctx)?.ctx.shown.as_mut() {
-                ShownImage::record(list, line, label, image);
-            }
+            record(ctx, |host, place| host.recorder.show(image, label, place))?;
             Ok(Value::None)
         },
     );
-    m.function(
-        "dot",
-        dot_signature(),
-        doc("The mean of the pixel-wise product of two images."),
-        |_ctx, args| {
-            let first = args.positional.first().cloned().unwrap_or(Value::None);
-            let image = image_of(&first, "a")?;
-            dot_call(&image, args)
-        },
+}
+
+/// Functions that only say why there's no such thing (yet): hidden from
+/// the command table.
+fn add_refused(m: &mut ModuleDef) {
+    let mut add = |name: &'static str, why: Box<dyn Fn() -> NativeError>| {
+        m.function(
+            name,
+            Signature::any(),
+            Doc {
+                category: REFUSED.into(),
+                ..Doc::default()
+            },
+            move |_ctx, _args| Err(why()),
+        );
+    };
+    for name in MEASURED_VALUES {
+        add(
+            name,
+            Box::new(move || {
+                NativeError::new(
+                    evanalyzer_script::ExcKind::NotImplementedError,
+                    format!(
+                        "eva.{name}: measured values aren't supported yet - put the condition \
+                         into a command (e.g. Exclude Image, Classify Objects)"
+                    ),
+                )
+            }),
+        );
+    }
+    for name in ["instance_count", "dot"] {
+        add(
+            name,
+            Box::new(move || needs_the_image(&format!("eva.{name}"))),
+        );
+    }
+    add(
+        "channel",
+        Box::new(|| {
+            NativeError::type_error("use eva.load_channel(channel=...) - it returns the image too")
+        }),
     );
 }
 
-fn dot_signature() -> Signature {
-    Signature::new(vec![
-        ParamSpec::required("a"),
-        ParamSpec::required("b"),
-        ParamSpec::keyword("margin", "0"),
-        ParamSpec::keyword("mask", "None"),
-    ])
-}
-
-/// `dot(a, b, margin=0, mask=None)` with `a` already read.
-fn dot_call(a: &ImageContainer, args: Args) -> Result<Value, NativeError> {
-    let bound = args.bind(&dot_signature(), "dot")?;
-    let b = image_of(bound[1].as_ref().unwrap(), "b")?;
-    let margin = match &bound[2] {
-        None => 0,
-        Some(Value::Int(m)) => usize::try_from(*m).map_err(|_| {
-            NativeError::value_error(format!("dot: `margin` must not be negative, got {m}"))
-        })?,
-        Some(other) => {
-            return Err(NativeError::type_error(format!(
-                "dot: `margin` must be a whole number, not {}",
-                other.type_name()
-            )));
-        }
-    };
-    let mask = match &bound[3] {
-        None | Some(Value::None) => None,
-        Some(v) => Some(image_of(v, "mask")?),
-    };
-    dot(a, &b, margin, mask.as_deref())
-        .map(Value::Float)
-        .map_err(|e| NativeError::value_error(format!("dot: {e}")))
-}
+/// The category of the functions [`add_refused`] adds.
+pub(crate) const REFUSED: &str = "Refused";
 
 fn add_params(m: &mut ModuleDef) {
     let doc = |summary: &str| Doc {
@@ -699,7 +822,7 @@ fn add_params(m: &mut ModuleDef) {
         m.function(function, sig, doc(summary), move |ctx, args| {
             args.bind(&call_sig, function)?;
             let at = ctx.span.start;
-            step(ctx)?.param(at)
+            recording(ctx)?.param(at)
         });
     }
     let sig = with_name(vec![
@@ -714,7 +837,7 @@ fn add_params(m: &mut ModuleDef) {
         move |ctx, args| {
             args.bind(&call_sig, "param_choice")?;
             let at = ctx.span.start;
-            step(ctx)?.param(at)
+            recording(ctx)?.param(at)
         },
     );
 }

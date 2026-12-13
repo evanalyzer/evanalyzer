@@ -21,10 +21,11 @@ use crate::ast::*;
 use crate::builtins;
 use crate::format;
 use crate::host::{
-    Args, CallCtx, DebugAction, Host, Limits, Member, Modules, NativeError, Pause, PauseReason,
-    RunOptions,
+    Args, Asked, CallCtx, CallFrame, DebugAction, Host, Limits, Member, Modules, NativeError,
+    Pause, PauseReason, RunOptions,
 };
 use crate::iter::{ValueIter, range_len};
+use crate::memory;
 use crate::methods;
 use crate::ops;
 use crate::span::Span;
@@ -39,6 +40,8 @@ use std::rc::Rc;
 pub enum FatalKind {
     /// More operations than [`Limits::max_operations`].
     OperationLimit,
+    /// More strings and collections than [`Limits::max_memory`].
+    MemoryLimit,
     /// [`Host::cancelled`] said so.
     Cancelled,
     /// The debugger's Stop.
@@ -101,6 +104,10 @@ impl crate::host::Calls for Interp<'_> {
 
     fn limits(&self) -> &Limits {
         &self.limits
+    }
+
+    fn frames(&self) -> &[CallFrame] {
+        &self.frames
     }
 }
 
@@ -237,6 +244,12 @@ pub(crate) struct Interp<'a> {
     stack_base: usize,
     /// Where the call being made is (for native functions and `print`).
     pub(crate) call_span: Span,
+    /// The line of the statement running.
+    line: u32,
+    /// The script's functions running, outermost first.
+    frames: Vec<CallFrame>,
+    /// How many of its functions the script has called.
+    calls: u32,
 }
 
 /// Stack an interpreter run may use for nested calls: a guard below the
@@ -257,6 +270,7 @@ pub(crate) fn run(
     modules: &Modules,
     options: &RunOptions,
 ) -> Result<(), ScriptError> {
+    let _memory = memory::start(options.limits.max_memory);
     let mut globals = vec![Value::Unbound; code.globals.len()];
     globals[0] = Value::str(options.dunder_name.as_deref().unwrap_or("__script__"));
     let debug = (!options.breakpoints.is_empty() || options.step_first).then(|| {
@@ -283,6 +297,9 @@ pub(crate) fn run(
         debug,
         stack_base: stack_address(),
         call_span: Span::default(),
+        line: 0,
+        frames: Vec::new(),
+        calls: 0,
     };
     let mut frame = Frame::new(&code.scope, None);
     let result = it.exec_block(&mut frame, &code.body);
@@ -304,6 +321,10 @@ pub(crate) fn run(
                     "the script did more than {} operations (an endless loop?)",
                     it.limits.max_operations.unwrap_or(0)
                 ),
+                FatalKind::MemoryLimit => format!(
+                    "the script's lists and texts need more than {} MB",
+                    it.limits.max_memory.unwrap_or(0) >> 20
+                ),
                 FatalKind::Cancelled => "cancelled".to_string(),
                 FatalKind::Stopped => "stopped in the debugger".to_string(),
                 FatalKind::Exit(code) => format!("exit code {code}"),
@@ -311,6 +332,15 @@ pub(crate) fn run(
             line,
         }),
     }
+}
+
+/// Ends the run once it created more than [`Limits::max_memory`].
+#[inline]
+fn within_memory() -> R<()> {
+    if memory::exceeded() {
+        return Err(Flow::Fatal(FatalKind::MemoryLimit, 0));
+    }
+    Ok(())
 }
 
 fn with_line(e: Flow, line: u32) -> Flow {
@@ -444,6 +474,7 @@ impl Interp<'_> {
     #[inline]
     fn tick(&mut self) -> R<()> {
         self.ops += 1;
+        within_memory()?;
         if let Some(max) = self.limits.max_operations
             && self.ops > max
         {
@@ -489,6 +520,7 @@ impl Interp<'_> {
                 .as_ref()
                 .map_or_else(|| Rc::from("<script>"), |d| d.name.clone()),
             depth,
+            call: self.frames.last().map_or(0, |f| f.call),
             variables: self.variables(f),
         };
         let action = self.host.pause(&pause);
@@ -561,6 +593,7 @@ impl Interp<'_> {
 
     fn exec_stmt(&mut self, f: &mut Frame, s: &Stmt) -> R<Ctl> {
         let line = s.span.line;
+        self.line = line;
         self.tick().map_err(|e| with_line(e, line))?;
         if self.debug.is_some() {
             self.debug_hook(f, line, s as *const Stmt as usize)?;
@@ -650,7 +683,7 @@ impl Interp<'_> {
     }
 
     fn assert_stmt(&mut self, f: &mut Frame, test: &Expr, msg: Option<&Expr>) -> R<Ctl> {
-        if self.eval(f, test)?.truthy() {
+        if self.eval(f, test)?.truth()? {
             return Ok(Ctl::Normal);
         }
         let args = match msg {
@@ -679,7 +712,7 @@ impl Interp<'_> {
     }
 
     fn if_stmt(&mut self, f: &mut Frame, test: &Expr, body: &[Stmt], orelse: &[Stmt]) -> R<Ctl> {
-        if self.eval(f, test)?.truthy() {
+        if self.eval(f, test)?.truth()? {
             self.exec_block(f, body)
         } else {
             self.exec_block(f, orelse)
@@ -700,7 +733,7 @@ impl Interp<'_> {
                 self.debug_hook(f, s.span.line, s as *const Stmt as usize)?;
             }
             first = false;
-            if !self.eval(f, test)?.truthy() {
+            if !self.eval(f, test)?.truth()? {
                 return self.exec_block(f, orelse);
             }
             match self.exec_block(f, body)? {
@@ -1240,6 +1273,7 @@ impl Interp<'_> {
                 let items = self.collect(b)?;
                 let mut l = l.borrow_mut();
                 ops::check_len(l.len() + items.len(), &self.limits)?;
+                memory::items(items.len());
                 l.extend(items);
                 Ok(Some(a.clone()))
             }
@@ -1250,6 +1284,7 @@ impl Interp<'_> {
                     l.clear();
                 } else {
                     ops::check_len(l.len().saturating_mul(n as usize), &self.limits)?;
+                    memory::items(l.len() * (n as usize - 1));
                     let orig = l.clone();
                     for _ in 1..n {
                         l.extend(orig.iter().cloned());
@@ -1262,6 +1297,7 @@ impl Interp<'_> {
                     return Ok(None);
                 };
                 let r = ops::set_op(op, &s.borrow(), &other);
+                memory::entries(r.len().saturating_sub(s.borrow().len()));
                 *s.borrow_mut() = r;
                 Ok(Some(a.clone()))
             }
@@ -1276,9 +1312,11 @@ impl Interp<'_> {
                     .map(|(k, e)| (k.clone(), e.clone()))
                     .collect();
                 let mut d = d.borrow_mut();
+                let before = d.len();
                 for (k, (key, v)) in entries {
                     d.insert(k, key, v);
                 }
+                memory::entries(d.len() - before);
                 Ok(Some(a.clone()))
             }
             _ => Ok(None),
@@ -1343,17 +1381,15 @@ impl Interp<'_> {
                         return Ok(Value::str(&text[a..a + count]));
                     }
                     let bytes = slice_items(text.as_bytes(), start, step, count);
-                    return Ok(Value::Str(Rc::from(
-                        String::from_utf8(bytes).expect("ascii"),
-                    )));
+                    return Ok(Value::str(&String::from_utf8(bytes).expect("ascii")));
                 }
                 let chars: Vec<char> = text.chars().collect();
                 let (start, step, count) = slice_indices(chars.len(), l, u, s)?;
-                Ok(Value::Str(Rc::from(
-                    slice_items(&chars, start, step, count)
+                Ok(Value::str(
+                    &slice_items(&chars, start, step, count)
                         .into_iter()
                         .collect::<String>(),
-                )))
+                ))
             }
             Value::Range(r) => {
                 let (a, _, c) = **r;
@@ -1463,6 +1499,7 @@ impl Interp<'_> {
             let a = start as usize;
             let b = (a + count).max(a);
             ops::check_len(len - (b - a) + items.len(), &self.limits)?;
+            memory::items(items.len().saturating_sub(b - a));
             list.splice(a..b, items);
             return Ok(());
         }
@@ -1536,10 +1573,10 @@ impl Interp<'_> {
                     return Ok(None);
                 };
                 let keep = if matches!(f, Value::None) {
-                    v.truthy()
+                    v.truth()?
                 } else {
                     let f = f.clone();
-                    self.call_value(&f, Args::new(vec![v.clone()]))?.truthy()
+                    self.call_value(&f, Args::new(vec![v.clone()]))?.truth()?
                 };
                 if keep {
                     return Ok(Some(v));
@@ -1600,6 +1637,13 @@ impl Interp<'_> {
     }
 
     fn contains(&mut self, container: &Value, x: &Value) -> R<bool> {
+        for v in [container, x] {
+            if let Value::Object(o) = v
+                && let Some(e) = o.refused(&Asked::Equality)
+            {
+                return Err(e.into());
+            }
+        }
         match container {
             Value::Iterator(_) => {
                 let mut it = self.iter_of(container)?;
@@ -1650,6 +1694,9 @@ impl Interp<'_> {
     pub(crate) fn call_method(&mut self, recv: &Value, name: &str, args: Args) -> R<Value> {
         match recv {
             Value::Object(o) => {
+                if let Some(e) = o.refused(&Asked::Attribute(name)) {
+                    return Err(e.into());
+                }
                 let o = o.clone();
                 let span = self.call_span;
                 let mut ctx = CallCtx { calls: self, span };
@@ -1693,6 +1740,7 @@ impl Interp<'_> {
                 }
                 Err(self.no_attr(v, name))
             }
+            Value::Object(o) if let Some(e) = o.refused(&Asked::Attribute(name)) => Err(e.into()),
             Value::Object(o) => match o.get_attr(name) {
                 Some(x) => Ok(x),
                 None => Ok(Value::BoundMethod(Rc::new((v.clone(), Rc::from(name))))),
@@ -1726,7 +1774,16 @@ impl Interp<'_> {
         frame.free = func.closure.clone();
         bind_params(&mut frame, func, args)?;
         self.depth += 1;
+        self.calls = self.calls.wrapping_add(1);
+        self.frames.push(CallFrame {
+            line: self.call_span.line,
+            call: self.calls,
+            function: def.name.clone(),
+        });
+        let line = self.line;
         let r = self.exec_block(&mut frame, &def.body);
+        self.line = line;
+        self.frames.pop();
         self.depth -= 1;
         Ok(match r? {
             Ctl::Return(v) => v,
@@ -1740,6 +1797,7 @@ impl Interp<'_> {
             keywords: Vec::new(),
         };
         for a in args {
+            within_memory()?;
             match a {
                 Arg::Pos(e) => out.positional.push(self.eval(f, e)?),
                 Arg::Star(e) => {
@@ -1751,6 +1809,7 @@ impl Interp<'_> {
                         ))
                     })?;
                     out.positional.extend(items);
+                    ops::check_len(out.positional.len(), &self.limits)?;
                 }
                 Arg::Kw(name, e, _) => {
                     let v = self.eval(f, e)?;
@@ -1846,7 +1905,7 @@ impl Interp<'_> {
         let mut v = Value::None;
         for x in values {
             v = self.eval(f, x)?;
-            if v.truthy() != and {
+            if v.truth()? != and {
                 return Ok(v);
             }
         }
@@ -1865,7 +1924,7 @@ impl Interp<'_> {
     }
 
     fn eval_ifexp(&mut self, f: &mut Frame, test: &Expr, body: &Expr, orelse: &Expr) -> R<Value> {
-        if self.eval(f, test)?.truthy() {
+        if self.eval(f, test)?.truth()? {
             self.eval(f, body)
         } else {
             self.eval(f, orelse)
@@ -1878,7 +1937,7 @@ impl Interp<'_> {
         match &e.kind {
             ExprKind::FString(parts) => {
                 let s = self.fstring(f, parts)?;
-                Ok(Value::Str(Rc::from(s)))
+                Ok(Value::str(&s))
             }
             ExprKind::List(items) => Ok(Value::list(self.display(f, items)?)),
             ExprKind::Tuple(items) => Ok(Value::tuple(self.display(f, items)?)),
@@ -1888,7 +1947,7 @@ impl Interp<'_> {
                 for v in items {
                     s.insert(ops::key_of(&v)?, v);
                 }
-                Ok(Value::Set(Rc::new(RefCell::new(s))))
+                Ok(Value::set(s))
             }
             ExprKind::Dict(items) => self.dict_display(f, items),
             ExprKind::Starred(_) => Err(type_error("can't use starred expression here")),
@@ -1926,7 +1985,7 @@ impl Interp<'_> {
                 let mut acc = Acc::Set(Set::default());
                 self.comp(f, gens, 0, (elt, None), &mut acc)?;
                 let Acc::Set(s) = acc else { unreachable!() };
-                Ok(Value::Set(Rc::new(RefCell::new(s))))
+                Ok(Value::set(s))
             }
             ExprKind::DictComp { key, value, gens } => {
                 let mut acc = Acc::Dict(Dict::default());
@@ -1954,6 +2013,11 @@ impl Interp<'_> {
                 _ => {}
             }
         }
+        if let (Value::Object(_), Value::Object(_)) = (a, b)
+            && let Some(r) = self.host.binary_op(op, a, b, self.line, &self.frames)
+        {
+            return Ok(r?);
+        }
         if let Value::Object(o) = a
             && let Some(r) = o.binary_op(op, b, false)
         {
@@ -1973,7 +2037,7 @@ impl Interp<'_> {
         for (op, right) in cmps {
             let b = self.eval(f, right)?;
             last = self.compare_value(*op, &a, &b)?;
-            if !last.truthy() {
+            if !last.truth()? {
                 return Ok(last);
             }
             a = b;
@@ -2023,20 +2087,22 @@ impl Interp<'_> {
     fn display(&mut self, f: &mut Frame, items: &[Expr]) -> R<Vec<Value>> {
         let mut out = Vec::with_capacity(items.len());
         for i in items {
+            within_memory()?;
             if let ExprKind::Starred(inner) = &i.kind {
                 let v = self.eval(f, inner)?;
                 out.extend(self.collect(&v)?);
+                ops::check_len(out.len(), &self.limits)?;
             } else {
                 out.push(self.eval(f, i)?);
             }
         }
-        ops::check_len(out.len(), &self.limits)?;
         Ok(out)
     }
 
     fn dict_display(&mut self, f: &mut Frame, items: &[(Option<Expr>, Expr)]) -> R<Value> {
         let mut d = Dict::default();
         for (k, v) in items {
+            within_memory()?;
             match k {
                 Some(k) => {
                     let k = self.eval(f, k)?;
@@ -2095,7 +2161,7 @@ impl Interp<'_> {
             self.tick()?;
             self.assign(f, &g.target, x)?;
             for c in &g.ifs {
-                if !self.eval(f, c)?.truthy() {
+                if !self.eval(f, c)?.truth()? {
                     continue 'items;
                 }
             }
@@ -2125,9 +2191,9 @@ impl Interp<'_> {
                         None
                     });
                     let v = match conv {
-                        Some('r') => Value::Str(Rc::from(format::repr(&v))),
-                        Some('s') => Value::Str(Rc::from(format::to_str(&v))),
-                        Some('a') => Value::Str(Rc::from(ascii(&format::repr(&v)))),
+                        Some('r') => Value::str(&format::repr(&v)),
+                        Some('s') => Value::str(&format::to_str(&v)),
+                        Some('a') => Value::str(&ascii(&format::repr(&v))),
                         _ => v,
                     };
                     let spec = match spec {
@@ -2174,7 +2240,7 @@ fn unary(op: UnaryOp, v: &Value) -> R<Value> {
         ))
     };
     Ok(match op {
-        UnaryOp::Not => Value::Bool(!v.truthy()),
+        UnaryOp::Not => Value::Bool(!v.truth()?),
         UnaryOp::Neg => match v {
             Value::Int(i) => Value::Int(i.checked_neg().ok_or_else(|| {
                 err(

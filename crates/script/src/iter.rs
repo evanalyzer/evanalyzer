@@ -65,6 +65,7 @@ impl ValueIter {
     }
 
     pub fn seq(items: Vec<Value>, name: &'static str) -> ValueIter {
+        crate::memory::items(items.len());
         ValueIter::Seq {
             items: Rc::from(items),
             i: 0,

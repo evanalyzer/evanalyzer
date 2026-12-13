@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 1065" width="1160" height="1065" role="img" aria-labelledby="t d"><title id="t">A pipeline with only a Script step, today and planned</title><desc id="d">Today Python runs inside every tile and whole-image commands are refused. Planned, Python runs once and writes the command list.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 1065" width="1160" height="1065" role="img" aria-labelledby="t d"><title id="t">A pipeline with only a Script step, before and with recording</title><desc id="d">Before, Python ran inside every tile and whole-image commands were refused. Now Python runs once and writes the command list.</desc>
 <rect width="1160" height="1065" rx="12" fill="#f6f5f1"/>
 <rect x="32" y="32" width="114.5" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
 <text x="89.25" y="50.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">tile command</text>
@@ -10,7 +10,7 @@
 <text x="551.25" y="50.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#7a3e00" text-anchor="middle" xml:space="preserve">Python runs here</text>
 <rect x="632.25" y="32" width="75.125" height="28" rx="6" fill="#fde8e8" stroke="#f3b8b8"/>
 <text x="669.812" y="50.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#8f1d1d" text-anchor="middle" xml:space="preserve">refused</text>
-<text x="32" y="99.6" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="20" font-weight="700" fill="#1d1d1b" text-anchor="start" xml:space="preserve">Today</text>
+<text x="32" y="99.6" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="20" font-weight="700" fill="#1d1d1b" text-anchor="start" xml:space="preserve">Before</text>
 <rect x="32" y="122" width="532" height="305" rx="10" fill="#ffffff" stroke="#dcdad3"/>
 <text x="48" y="148.42" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="11.5" font-weight="600" fill="#5b5a55" text-anchor="start" xml:space="preserve">1 · IN THE PROJECT · ONE SCRIPT STEP</text>
 <rect x="48" y="163" width="500" height="174" rx="8" fill="#1f2328" stroke="#1f2328"/>
@@ -60,7 +60,7 @@
 <rect x="121.75" y="822" width="90.875" height="28" rx="6" fill="#e8f0fe" stroke="#b9cdf8"/>
 <text x="167.188" y="840.5" font-family="&#x27;JetBrains Mono&#x27;, Menlo, Consolas, &#x27;DejaVu Sans Mono&#x27;, monospace" font-size="12.5" font-weight="500" fill="#1e3a8a" text-anchor="middle" xml:space="preserve">Threshold</text>
 <text x="48" y="875.12" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="14" font-weight="400" fill="#33322f" text-anchor="start" xml:space="preserve">64 tiles: the script runs 64 times.</text>
-<text x="596" y="99.6" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="20" font-weight="700" fill="#1d1d1b" text-anchor="start" xml:space="preserve">Planned · recording</text>
+<text x="596" y="99.6" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="20" font-weight="700" fill="#1d1d1b" text-anchor="start" xml:space="preserve">Now · recording</text>
 <rect x="596" y="122" width="532" height="305" rx="10" fill="#ffffff" stroke="#dcdad3"/>
 <text x="612" y="148.42" font-family="Inter, &#x27;Segoe UI&#x27;, Helvetica, Arial, &#x27;DejaVu Sans&#x27;, sans-serif" font-size="11.5" font-weight="600" fill="#5b5a55" text-anchor="start" xml:space="preserve">1 · IN THE PROJECT · THE SAME SCRIPT</text>
 <rect x="612" y="163" width="500" height="174" rx="8" fill="#1f2328" stroke="#1f2328"/>

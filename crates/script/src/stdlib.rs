@@ -25,7 +25,6 @@ mod statistics;
 use crate::host::{Args, Doc, ModuleDef, Modules, NativeError, ParamSpec, Signature};
 use crate::interp::FatalKind;
 use crate::value::{ExcKind, Value};
-use std::rc::Rc;
 
 /// What the standard library needs from the use.
 #[derive(Debug, Clone, Default)]
@@ -179,7 +178,7 @@ pub(crate) fn flag(v: &Value, default: bool) -> bool {
 }
 
 pub(crate) fn str_value(s: impl AsRef<str>) -> Value {
-    Value::Str(Rc::from(s.as_ref()))
+    Value::str(s.as_ref())
 }
 
 /// A Python pattern compiled (unsupported features refused).

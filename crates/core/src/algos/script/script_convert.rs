@@ -1,7 +1,7 @@
 //! # script_convert
 //!
 //! Steps ↔ script (R20): pipeline steps written as the Python of a Script
-//! step, and a straight-line script turned back into steps.
+//! step, and a Script step turned into the steps it runs.
 //!
 //! Steps → Python always works. Every setting is written out (not only the
 //! changed ones), so the code shows what the step does:
@@ -23,11 +23,14 @@
 //! A section is a `# --- Title ---` line (its note the comments under it,
 //! `# ---` ends it), a step's note the comments right above its call, a
 //! step that is off its call with `# off: ` before every line. A Script
-//! step's code is copied in with its params at their set values.
+//! step's code is copied in with its params at their set values, a module
+//! use is an `eva.use_module("Nuclei", channel=0)`.
 //!
-//! Python → steps only for a straight-line script: imports, calls of
-//! commands with plain values, comments. Anything else is refused with its
-//! line and the reason.
+//! Python → steps: a straight-line script (imports, calls of commands with
+//! plain values, comments) comes back as it was, with its sections, notes
+//! and the steps that are off. Of every other script the steps are the
+//! commands it records: loops unrolled, params and variables as their
+//! values, images used again later kept with Image Cache steps.
 //!
 //! **Author:** Joachim Danmayr
 //! **Date:** 2026-12-11
@@ -36,17 +39,20 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
-use crate::algos::ExecutionScope;
 use crate::algos::script::script_bridge::{
-    command_from_settings, command_key, command_settings, entry_paths, function_name,
+    PYTHON_KEYWORDS, command_from_settings, command_key, command_settings, entry_paths,
+    function_name,
 };
-use crate::algos::script::script_executor::{check_script, literal_settings};
-use crate::algos::script::script_module::MODULE;
+use crate::algos::script::script_executor::{check_script, literal_settings, record_script};
+use crate::algos::script::script_module::{KnownModules, MODULE, USE_MODULE};
 use crate::algos::script::script_params::{self, PARAM_FUNCTIONS, to_value};
-use crate::job::algos_from_config::into_algorithm;
-use evanalyzer_cfg::core_types::ObjectClass;
+use crate::algos::script::script_recorder::Work;
+use crate::job::modules::module_parameters;
+use evanalyzer_cfg::core_types::MemoryId;
+use evanalyzer_cfg::settings::modules::{ModuleDefinition, ModuleInstance};
 use evanalyzer_cfg::settings::parameter_def::{ParamType, ParameterDef};
 use evanalyzer_cfg::settings::pipeline_command::PipelineCommand;
+use evanalyzer_cfg::settings::pipeline_command_settings::ScriptSettings;
 use evanalyzer_script::{Span, TopLevel};
 
 /// The indent of a call's settings.
@@ -57,8 +63,6 @@ pub const IMPORT: &str = "import evanalyzer as eva";
 const OFF: &str = "# off: ";
 /// Ends a section.
 const SECTION_END: &str = "# ---";
-/// Above a command that can't run in a Script step, before the reason.
-const NOT_IN_SCRIPT: &str = "# can't run in a Script step:";
 
 /// One piece of a pipeline, in order, as it becomes Python.
 #[derive(Debug, Clone)]
@@ -78,19 +82,25 @@ pub enum PyBlock {
         enabled: bool,
         note: String,
     },
+    /// A module step.
+    Module {
+        instance: ModuleInstance,
+        enabled: bool,
+        note: String,
+    },
 }
 
 /// Steps as Python, with what a reader must know about it.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct PythonText {
     pub text: String,
-    /// E.g. a command that needs the whole image, so the code can't run in
-    /// a Script step.
+    /// E.g. a module the project doesn't have.
     pub warnings: Vec<String>,
 }
 
-/// `blocks` as one script, starting with [`IMPORT`].
-pub fn blocks_to_python(blocks: &[PyBlock]) -> PythonText {
+/// `blocks` as one script, starting with [`IMPORT`]. `modules`: the
+/// project's.
+pub fn blocks_to_python(blocks: &[PyBlock], modules: &[ModuleDefinition]) -> PythonText {
     let mut out = PythonText::default();
     let mut paragraphs: Vec<String> = Vec::new();
     // A Comment goes right above what follows it.
@@ -117,36 +127,27 @@ pub fn blocks_to_python(blocks: &[PyBlock]) -> PythonText {
                 enabled,
                 note,
             } => {
-                let mut p = std::mem::take(&mut pending);
-                for line in note.lines() {
-                    p.push_str(&comment(line));
-                    p.push('\n');
-                }
                 let code = match command {
                     PipelineCommand::Script(s) => {
                         let (code, problem) = script_code(&s.source, &s.values);
-                        if let Some(problem) = problem {
-                            out.warnings.push(problem);
-                        }
+                        out.warnings.extend(problem);
                         code
                     }
-                    other => {
-                        if let Some(why) = not_in_script(other) {
-                            let key = function_name(other.key());
-                            p.push_str(&format!("{NOT_IN_SCRIPT} {why}\n"));
-                            out.warnings
-                                .push(format!("eva.{key} can't run in a Script step: {why}"));
-                        }
-                        command_call(other, "")
-                    }
+                    other => command_call(other, ""),
                 };
-                if *enabled {
-                    p.push_str(&code);
-                } else {
-                    let off: Vec<String> = code.lines().map(|l| format!("{OFF}{l}")).collect();
-                    p.push_str(&off.join("\n"));
-                }
-                paragraphs.push(p);
+                paragraphs.push(std::mem::take(&mut pending) + &step_text(&code, *enabled, note));
+            }
+            PyBlock::Module {
+                instance,
+                enabled,
+                note,
+            } => {
+                let code = module_call(instance, modules).unwrap_or_else(|e| {
+                    out.warnings
+                        .push(format!("module \"{}\": {e}", instance.key));
+                    format!("eva.{USE_MODULE}({})", python_text(&instance.key))
+                });
+                paragraphs.push(std::mem::take(&mut pending) + &step_text(&code, *enabled, note));
             }
         }
     }
@@ -162,22 +163,20 @@ pub fn blocks_to_python(blocks: &[PyBlock]) -> PythonText {
     out
 }
 
-/// Why `command` can't run inside a Script step: it needs the whole
-/// image's objects (R51), or it isn't a per-image step at all (a dataset
-/// step). `None`: it can.
-pub fn not_in_script(command: &PipelineCommand) -> Option<String> {
-    if matches!(command, PipelineCommand::Script(_)) {
-        return None;
+/// A step's `code` under its note; off: as comments.
+fn step_text(code: &str, enabled: bool, note: &str) -> String {
+    let mut text = String::new();
+    for line in note.lines() {
+        text.push_str(&comment(line));
+        text.push('\n');
     }
-    match into_algorithm(command.clone()) {
-        Ok(a) if matches!(a.execution_scope(), ExecutionScope::Tile) => None,
-        Ok(_) => Some("it works on the whole image, a Script step runs per tile".into()),
-        Err(e) => Some(
-            e.to_string()
-                .trim_start_matches("Invalid argument: ")
-                .to_string(),
-        ),
+    if enabled {
+        text.push_str(code);
+    } else {
+        let off: Vec<String> = code.lines().map(|l| format!("{OFF}{l}")).collect();
+        text.push_str(&off.join("\n"));
     }
+    text
 }
 
 /// `# text`, or a bare `#` for an empty line.
@@ -233,12 +232,69 @@ pub fn command_call(command: &PipelineCommand, base: &str) -> String {
             )),
         }
     }
-    let function = format!("eva.{}", function_name(command.key()));
+    call_text(function_name(command.key()), &args, base)
+}
+
+/// `eva.use_module("Nuclei", ...)` with every setting of `instance`.
+///
+/// # Errors
+/// The module isn't in `modules`, or is broken.
+pub fn module_call(
+    instance: &ModuleInstance,
+    modules: &[ModuleDefinition],
+) -> Result<String, String> {
+    let parameters = module_parameters(instance, modules).map_err(|e| e.to_string())?;
+    // By the name people know; by its key where that is another module's.
+    let named = |text: &str| {
+        modules
+            .iter()
+            .filter(|m| m.key == text || m.meta.name == text)
+            .count()
+    };
+    let name = modules
+        .iter()
+        .find(|m| m.key == instance.key)
+        .map(|m| m.meta.name.as_str())
+        .filter(|name| !name.is_empty() && named(name) == 1)
+        .unwrap_or(&instance.key);
+    let mut args = vec![python_text(name)];
+    let mut others = Vec::new();
+    for p in &parameters {
+        if matches!(
+            p.param_type,
+            ParamType::Label | ParamType::Script | ParamType::Group
+        ) {
+            continue;
+        }
+        if is_keyword_name(&p.name) {
+            args.push(format!("{}={}", p.name, literal(p)));
+        } else {
+            others.push(format!("{}: {}", python_text(&p.name), literal(p)));
+        }
+    }
+    if !others.is_empty() {
+        args.push(format!("**{{{}}}", others.join(", ")));
+    }
+    Ok(call_text(USE_MODULE, &args, ""))
+}
+
+/// Whether `name` can be written as a keyword argument of `use_module`.
+fn is_keyword_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with(|c: char| c.is_ascii_digit())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && !PYTHON_KEYWORDS.contains(&name)
+        && !matches!(name, "module" | "img")
+}
+
+/// `eva.function(args)`, an argument per line.
+fn call_text(function: &str, args: &[String], base: &str) -> String {
+    let function = format!("eva.{function}");
     if args.is_empty() {
         return format!("{function}()");
     }
     let mut out = format!("{function}(\n");
-    for arg in &args {
+    for arg in args {
         out.push_str(&format!("{base}{INDENT}{arg},\n"));
     }
     out.push_str(&format!("{base})"));
@@ -364,6 +420,72 @@ impl std::fmt::Display for ConvertProblem {
     }
 }
 
+/// The steps of a script, see [`script_to_blocks`].
+#[derive(Debug, Clone)]
+pub struct ScriptSteps {
+    pub blocks: Vec<PyBlock>,
+    /// The steps are what the script records: its loops, variables and
+    /// comments are gone.
+    pub recorded: bool,
+}
+
+/// The steps the script of a Script step is: as written if it is a straight
+/// line of commands, else what it records (see the module docs). `slot`
+/// hands out memory slots for the images it keeps.
+///
+/// # Errors
+/// The script has problems, or it runs no command.
+pub fn script_to_blocks(
+    settings: &ScriptSettings,
+    modules: &[ModuleDefinition],
+    slot: impl FnMut() -> MemoryId,
+) -> Result<ScriptSteps, ConvertProblem> {
+    let is_step = |b: &PyBlock| matches!(b, PyBlock::Step { .. } | PyBlock::Module { .. });
+    if let Ok(blocks) = python_to_blocks(&settings.source)
+        && blocks.iter().any(is_step)
+    {
+        return Ok(ScriptSteps {
+            blocks,
+            recorded: false,
+        });
+    }
+    let recording = record_script(settings, KnownModules::of(settings, modules), false).map_err(
+        |problems| {
+            let first = problems.into_iter().next();
+            ConvertProblem {
+                line: first.as_ref().map_or(1, |p| p.line),
+                message: first.map_or_else(|| "the script has problems".into(), |p| p.message),
+            }
+        },
+    )?;
+    let recorded = recording.recorder.finish(false, slot);
+    let blocks: Vec<PyBlock> = recorded
+        .into_iter()
+        .map(|c| match c.work {
+            Work::Command(command) => PyBlock::Step {
+                command,
+                enabled: true,
+                note: String::new(),
+            },
+            Work::Module(instance) => PyBlock::Module {
+                instance,
+                enabled: true,
+                note: String::new(),
+            },
+        })
+        .collect();
+    if blocks.is_empty() {
+        return Err(ConvertProblem {
+            line: 1,
+            message: "the script runs no command".into(),
+        });
+    }
+    Ok(ScriptSteps {
+        blocks,
+        recorded: true,
+    })
+}
+
 /// The steps a straight-line script is, with its sections and notes
 /// (the comments, see the module docs); the reason it isn't one.
 pub fn python_to_blocks(source: &str) -> Result<Vec<PyBlock>, ConvertProblem> {
@@ -449,8 +571,6 @@ pub fn python_to_blocks(source: &str) -> Result<Vec<PyBlock>, ConvertProblem> {
             note.clear();
             blocks.push(PyBlock::SectionEnd);
             section_note = None;
-        } else if line.starts_with(NOT_IN_SCRIPT) {
-            // Written by the conversion: not a note.
         } else if let Some(text) = line.strip_prefix('#') {
             let text = text
                 .strip_prefix(' ')
@@ -559,40 +679,14 @@ fn straight_calls(source: &str) -> Result<Vec<(Span, PipelineCommand, usize)>, C
             PipelineCommand::default_for_key(key).ok_or_else(|| refuse(span, "unknown command"))?;
         let known = command_settings(&defaults);
         let mut paths = Vec::new();
-        // List settings and how many entries the script gives them.
-        let mut lists: Vec<(String, usize)> = Vec::new();
         for (keyword, value, at) in settings {
             let value = value.map_err(|e| refuse(at, &format!("setting `{keyword}`: {e}")))?;
             let Some(s) = known.iter().find(|s| *s.keyword == *keyword) else {
                 continue;
             };
-            if s.def.param_type == ParamType::Group {
-                use crate::algos::script::script_bridge::SettingValue;
-                let n = match &value {
-                    SettingValue::Entries(e) => e.len(),
-                    SettingValue::Text(t) if t.is_empty() => 0,
-                    SettingValue::Text(_) => {
-                        return Err(refuse(
-                            at,
-                            &format!("setting `{keyword}` takes a list of dicts"),
-                        ));
-                    }
-                };
-                lists.push((s.path.clone(), n));
-            }
             entry_paths(&s.path, value, &mut paths);
         }
-        let mut command = command_from_settings(key, paths).map_err(|e| refuse(span, &e))?;
-        // A list with fewer entries than the default has.
-        for (path, n) in lists {
-            while group_len(&command, &path) > n {
-                let before = group_len(&command, &path);
-                command.remove_group_item(&path, before - 1);
-                if group_len(&command, &path) == before {
-                    break;
-                }
-            }
-        }
+        let command = command_from_settings(key, paths).map_err(|e| refuse(span, &e))?;
         let end_line = span.line as usize
             + source[span.start as usize..span.end as usize]
                 .matches('\n')
@@ -600,12 +694,4 @@ fn straight_calls(source: &str) -> Result<Vec<(Span, PipelineCommand, usize)>, C
         out.push((span, command, end_line));
     }
     Ok(out)
-}
-
-fn group_len(command: &PipelineCommand, path: &str) -> usize {
-    command
-        .to_parameters()
-        .iter()
-        .find(|p| p.name == path)
-        .map_or(0, |p| p.groups.len())
 }

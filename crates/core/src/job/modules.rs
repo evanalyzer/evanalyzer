@@ -4,8 +4,8 @@
 //!
 //! A pipeline step is a command or an instance of a module (see
 //! `evanalyzer_cfg::settings::modules`). The executor only knows
-//! commands, so the job generator replaces each module instance by its
-//! definition's commands, with the instance's parameter values written into
+//! commands, so the job generator replaces each Script step by the commands
+//! its script records and each module instance by its definition's commands, with the instance's parameter values written into
 //! the inner parameters they're bound to.
 //!
 //! **Author:** Joachim Danmayr
@@ -15,21 +15,27 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
+use crate::algos::script::{
+    script_executor::{record_script, script_error},
+    script_module::KnownModules,
+    script_recorder::{After, CallPlace, RecordedVariable, Work},
+};
 use crate::pipeline::scope::{Scope, ScopeId};
 use evanalyzer_cfg::{
-    core_types::{InternalErrors, MemorySlot, ModuleParamKey, ObjectClass, StepId},
+    core_types::{InternalErrors, MemoryId, MemorySlot, ModuleParamKey, ObjectClass, StepId},
     settings::{
         modules::{ModuleDefinition, ModuleInstance, ModuleParameterDef, ParamBinding, ParamValue},
         parameter_def::{ParamType, ParameterDef},
         pipeline_command::{CommandCategory, PipelineCommand},
         pipeline_command_settings::{
             ObjectAiObjectClassifierAiClassifyMatchHandlingSettings,
-            ObjectClassifyObjectsClassifyMatchHandlingSettings,
+            ObjectClassifyObjectsClassifyMatchHandlingSettings, ScriptSettings,
         },
         pipeline_settings::{PipelineStepSettings, StepContent},
     },
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// How deep modules may nest - deeper is almost certainly a mistake.
 const MAX_MODULE_DEPTH: usize = 8;
@@ -37,6 +43,8 @@ const MAX_MODULE_DEPTH: usize = 8;
 /// One command a pipeline step runs.
 #[derive(Debug, Clone)]
 pub struct ExpandedCommand {
+    /// Recorded by a Script step: where in its script.
+    pub script: Option<Box<ScriptOrigin>>,
     /// What a breakpoint targets - see [`expand_step`].
     pub step_id: StepId,
     /// The scope the command runs in: its module instance's, else `Global`.
@@ -49,6 +57,20 @@ pub struct ExpandedCommand {
     /// command step of the pipeline.
     pub path: Vec<StepId>,
     pub command: PipelineCommand,
+}
+
+/// Where a command recorded by a Script step comes from, and what goes with
+/// it (see `algos::script::script_recorder`).
+#[derive(Debug, Clone)]
+pub struct ScriptOrigin {
+    pub place: Arc<CallPlace>,
+    /// The command the script called (of a module it uses: the last one) -
+    /// `false` for what keeps images around it.
+    pub is_call: bool,
+    /// The variables after it, per function level - with a debugger only.
+    pub variables: Vec<Vec<RecordedVariable>>,
+    /// What the tile pass does after it.
+    pub after: Vec<After>,
 }
 
 /// What names a module use's measurements (see `measurement_names`): its
@@ -78,10 +100,20 @@ pub enum UseEnd {
     },
 }
 
+/// Slots from here on are scripts' own - far from any a user picks.
+const FIRST_SCRIPT_SLOT: MemorySlot = 1 << 31;
+
 /// Numbers the module uses of a job - one counter per job, so no two
 /// uses in pipelines share a scope - and remembers what ends with each.
 #[derive(Debug, Default)]
 pub struct ScopeCounter {
+    /// For a preview with breakpoints: what a script shows and its
+    /// variables are recorded too.
+    pub debug: bool,
+    /// What the scripts printed goes to the log (a run's, not each check's).
+    pub log_prints: bool,
+    /// The memory slots handed out to scripts.
+    script_slots: MemorySlot,
     last: u32,
     ends: BTreeMap<UseId, UseEnd>,
     naming: BTreeMap<UseId, UseNaming>,
@@ -93,6 +125,12 @@ impl ScopeCounter {
         let id = UseId(self.last);
         self.ends.insert(id, end(id));
         id
+    }
+
+    /// A memory slot for an image a script keeps: no other command's.
+    fn script_slot(&mut self) -> MemoryId {
+        self.script_slots += 1;
+        MemoryId::PipelineContext(FIRST_SCRIPT_SLOT + self.script_slots)
     }
 
     /// What goes when use `id` ends.
@@ -137,20 +175,45 @@ impl Frame {
 /// The last command carries the module step's id, the others
 /// [`StepId::UNASSIGNED`]; where each is inside the module is its
 /// [`ExpandedCommand::path`] (what a breakpoint inside it finds).
+///
+/// A Script step - in the pipeline or in a module - is the commands its
+/// script records, all at the step's place, with [`ExpandedCommand::script`].
 pub fn expand_step(
     step: &PipelineStepSettings,
     definitions: &[ModuleDefinition],
     scopes: &mut ScopeCounter,
 ) -> Result<Vec<ExpandedCommand>, InternalErrors> {
     match &step.content {
+        StepContent::Command(PipelineCommand::Script(settings)) => {
+            let commands = expand_script(
+                settings,
+                definitions,
+                scopes,
+                None,
+                &mut Vec::new(),
+                &mut Vec::new(),
+                &mut Vec::new(),
+            )?;
+            for command in &commands {
+                // Not those of the modules it uses: they have their own.
+                if command.uses.is_empty()
+                    && let Err(e) = check_pipeline_command(&command.command)
+                {
+                    let line = command.script.as_ref().map_or(0, |s| s.place.line);
+                    return Err(InternalErrors::InvalidArgument(format!("line {line}: {e}")));
+                }
+            }
+            // Each with the step's id: what fails says its line and step.
+            let mut commands = commands;
+            for command in &mut commands {
+                command.step_id = step.id;
+            }
+            Ok(commands)
+        }
         StepContent::Command(command) => {
-            if let Some(class) = crate::command_local_classes(command).first() {
-                return Err(only_inside_class(*class));
-            }
-            if let Some(slot) = module_memory_slots(command).first() {
-                return Err(only_inside_slot(*slot));
-            }
+            check_pipeline_command(command)?;
             Ok(vec![ExpandedCommand {
+                script: None,
                 step_id: step.id,
                 scope: Scope::Global,
                 uses: Vec::new(),
@@ -177,24 +240,112 @@ pub fn expand_step(
                 &mut Vec::new(),
                 &mut Vec::new(),
             )?;
-            let last = commands.len().saturating_sub(1);
-            Ok(commands
-                .into_iter()
-                .enumerate()
-                .map(|(i, (scope, uses, path, command))| ExpandedCommand {
-                    step_id: if i == last {
-                        step.id
-                    } else {
-                        StepId::UNASSIGNED
-                    },
-                    scope,
-                    uses,
-                    path,
-                    command,
-                })
-                .collect())
+            Ok(with_step_id(commands, step.id))
         }
     }
+}
+
+/// `commands` of step `id`: the last one carries its id.
+fn with_step_id(mut commands: Vec<ExpandedCommand>, id: StepId) -> Vec<ExpandedCommand> {
+    if let Some(last) = commands.last_mut() {
+        last.step_id = id;
+    }
+    commands
+}
+
+/// Refuses what only exists inside a module.
+fn check_pipeline_command(command: &PipelineCommand) -> Result<(), InternalErrors> {
+    if let Some(class) = crate::command_local_classes(command).first() {
+        return Err(only_inside_class(*class));
+    }
+    if let Some(slot) = module_memory_slots(command).first() {
+        return Err(only_inside_slot(*slot));
+    }
+    Ok(())
+}
+
+/// The commands the script of a Script step records, the modules it uses
+/// expanded. `around`, `open`, `uses` and `path`: as for
+/// [`expand_instance`] - a script in a module runs in its scope.
+fn expand_script(
+    settings: &ScriptSettings,
+    definitions: &[ModuleDefinition],
+    scopes: &mut ScopeCounter,
+    mut around: Option<&mut Frame>,
+    open: &mut Vec<String>,
+    uses: &mut Vec<UseId>,
+    path: &mut Vec<StepId>,
+) -> Result<Vec<ExpandedCommand>, InternalErrors> {
+    let recording = record_script(
+        settings,
+        KnownModules::of(settings, definitions),
+        scopes.debug,
+    )
+    .map_err(|problems| script_error(&problems))?;
+    if scopes.log_prints {
+        for (line, text) in &recording.prints {
+            log::info!("[script] line {line}: {text}");
+        }
+    }
+    let shows = scopes.debug;
+    let recorded = recording.recorder.finish(shows, || scopes.script_slot());
+    let scope = around.as_ref().map_or(Scope::Global, |f| f.scope);
+    let mut commands = Vec::with_capacity(recorded.len());
+    for recorded in recorded {
+        let origin = ScriptOrigin {
+            place: recorded.place,
+            is_call: recorded.is_call,
+            variables: recorded.variables,
+            after: recorded.after,
+        };
+        match recorded.work {
+            Work::Command(command) => commands.push(ExpandedCommand {
+                script: Some(Box::new(origin)),
+                step_id: StepId::UNASSIGNED,
+                scope,
+                uses: uses.clone(),
+                path: path.clone(),
+                command,
+            }),
+            Work::Module(instance) => {
+                let line = origin.place.line;
+                let mut inner = expand_instance(
+                    &instance,
+                    definitions,
+                    scopes,
+                    around.as_deref_mut(),
+                    open,
+                    uses,
+                    path,
+                )
+                .map_err(|e| InternalErrors::InvalidArgument(format!("line {line}: {e}")))?;
+                let last = inner.len().saturating_sub(1);
+                let mut origin = Some(origin);
+                for (i, command) in inner.iter_mut().enumerate() {
+                    // All at the script's place: what a breakpoint finds.
+                    command.path.clone_from(path);
+                    // A script in it keeps what its own commands need after
+                    // them; its lines are another script's.
+                    let own = command.script.take().map_or(Vec::new(), |s| s.after);
+                    let mut at = match origin.take_if(|_| i == last) {
+                        Some(origin) => origin,
+                        None => ScriptOrigin {
+                            place: origin
+                                .as_ref()
+                                .map_or_else(Default::default, |o| o.place.clone()),
+                            is_call: false,
+                            variables: Vec::new(),
+                            after: Vec::new(),
+                        },
+                    };
+                    at.after.splice(0..0, own);
+                    command.script = Some(Box::new(at));
+                }
+                commands.extend(inner);
+            }
+        }
+    }
+    Ok(commands)
 }
 
 fn only_inside_class(class: ObjectClass) -> InternalErrors {
@@ -216,7 +367,6 @@ fn only_inside_slot(slot: u64) -> InternalErrors {
 /// use itself, which gets a new scope from `scopes`. `open` holds the keys
 /// of the modules being expanded around this one, `uses` their uses,
 /// `path` the steps leading to this one (see [`ExpandedCommand::path`]).
-#[allow(clippy::type_complexity)]
 fn expand_instance(
     instance: &ModuleInstance,
     definitions: &[ModuleDefinition],
@@ -225,7 +375,7 @@ fn expand_instance(
     open: &mut Vec<String>,
     uses: &mut Vec<UseId>,
     path: &mut Vec<StepId>,
-) -> Result<Vec<(Scope, Vec<UseId>, Vec<StepId>, PipelineCommand)>, InternalErrors> {
+) -> Result<Vec<ExpandedCommand>, InternalErrors> {
     let raw = definition_of(instance, definitions)?;
     if open.contains(&instance.key) {
         return Err(module_error(&instance.key, "contains itself".into()));
@@ -277,28 +427,35 @@ fn expand_instance(
     let mut commands = Vec::new();
     for step in steps.iter().filter(|s| s.enabled) {
         match &step.content {
-            StepContent::Command(command) => {
-                if matches!(command.category(), CommandCategory::Dataset)
-                    && let Some(class) = crate::command_local_classes(command).first()
-                {
-                    return Err(module_error(
-                        &definition.key,
-                        format!(
-                            "step {} is a dataset step using the module class {} - dataset \
-                                 steps run on stored objects, which only have project classes",
-                            step.id,
-                            class.to_text()
-                        ),
-                    ));
-                }
-                if let Some(why) = mixed_classes(command) {
-                    return Err(module_error(
-                        &definition.key,
-                        format!("step {} {why}", step.id),
-                    ));
-                }
+            StepContent::Command(PipelineCommand::Script(settings)) => {
                 path.push(step.id);
-                commands.push((frame.scope, uses.clone(), path.clone(), command.clone()));
+                let recorded = expand_script(
+                    settings,
+                    definitions,
+                    scopes,
+                    Some(&mut *frame),
+                    open,
+                    uses,
+                    path,
+                )
+                .map_err(|e| module_error(&definition.key, format!("step {}: {e}", step.id)))?;
+                path.pop();
+                for command in recorded.iter().filter(|c| c.uses == *uses) {
+                    check_module_command(&definition.key, step.id, &command.command)?;
+                }
+                commands.extend(recorded);
+            }
+            StepContent::Command(command) => {
+                check_module_command(&definition.key, step.id, command)?;
+                path.push(step.id);
+                commands.push(ExpandedCommand {
+                    script: None,
+                    step_id: StepId::UNASSIGNED,
+                    scope: frame.scope,
+                    uses: uses.clone(),
+                    path: path.clone(),
+                    command: command.clone(),
+                });
                 path.pop();
             }
             StepContent::Module(inner) => {
@@ -320,6 +477,31 @@ fn expand_instance(
     open.pop();
     uses.pop();
     Ok(commands)
+}
+
+/// Refuses `command` of step `step` in module `key` if it can't run in a
+/// module with its classes.
+fn check_module_command(
+    key: &str,
+    step: StepId,
+    command: &PipelineCommand,
+) -> Result<(), InternalErrors> {
+    if matches!(command.category(), CommandCategory::Dataset)
+        && let Some(class) = crate::command_local_classes(command).first()
+    {
+        return Err(module_error(
+            key,
+            format!(
+                "step {step} is a dataset step using the module class {} - dataset steps run on \
+                 stored objects, which only have project classes",
+                class.to_text()
+            ),
+        ));
+    }
+    if let Some(why) = mixed_classes(command) {
+        return Err(module_error(key, format!("step {step} {why}")));
+    }
+    Ok(())
 }
 
 /// The object class a use of `definition` makes: the value of its first
@@ -941,25 +1123,35 @@ fn set_bound_value(
 /// {"moduleContext": n}}` - whichever setting holds it (an image address, a
 /// threshold's value source, ...).
 fn module_memory_slots(command: &PipelineCommand) -> Vec<u64> {
-    fn collect(value: &serde_json::Value, slots: &mut Vec<u64>) {
+    memory_slots(command, "moduleContext")
+}
+
+/// The pipeline's own memory slots (`MemoryId::PipelineContext`) `command`
+/// reads or writes.
+pub fn pipeline_memory_slots(command: &PipelineCommand) -> Vec<u64> {
+    memory_slots(command, "pipelineContext")
+}
+
+fn memory_slots(command: &PipelineCommand, kind: &str) -> Vec<u64> {
+    fn collect(value: &serde_json::Value, kind: &str, slots: &mut Vec<u64>) {
         match value {
             serde_json::Value::Object(map) => {
                 if let Some(slot) = map
                     .get("memory")
-                    .and_then(|memory| memory.get("moduleContext"))
+                    .and_then(|memory| memory.get(kind))
                     .and_then(serde_json::Value::as_u64)
                 {
                     slots.push(slot);
                 }
-                map.values().for_each(|v| collect(v, slots));
+                map.values().for_each(|v| collect(v, kind, slots));
             }
-            serde_json::Value::Array(items) => items.iter().for_each(|v| collect(v, slots)),
+            serde_json::Value::Array(items) => items.iter().for_each(|v| collect(v, kind, slots)),
             _ => {}
         }
     }
     let mut slots = Vec::new();
     if let Ok(value) = serde_json::to_value(command) {
-        collect(&value, &mut slots);
+        collect(&value, kind, &mut slots);
     }
     slots
 }

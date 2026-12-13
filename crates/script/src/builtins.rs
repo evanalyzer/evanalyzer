@@ -547,7 +547,10 @@ pub(crate) fn construct(it: &mut Interp, t: &Ty, args: Args) -> R<Value> {
     match t {
         Ty::Bool => {
             let a = bind(args, "bool", &["x"], 0)?;
-            Ok(Value::Bool(a[0].as_ref().is_some_and(Value::truthy)))
+            Ok(Value::Bool(match &a[0] {
+                Some(v) => v.truth()?,
+                None => false,
+            }))
         }
         Ty::Int => int_new(args),
         Ty::Float => float_new(args),
@@ -556,7 +559,7 @@ pub(crate) fn construct(it: &mut Interp, t: &Ty, args: Args) -> R<Value> {
             Ok(match &a[0] {
                 None => Value::str(""),
                 Some(v @ Value::Str(_)) => v.clone(),
-                Some(v) => Value::Str(Rc::from(format::to_str(v))),
+                Some(v) => Value::str(&format::to_str(v)),
             })
         }
         Ty::List | Ty::Tuple | Ty::Set => {
@@ -580,7 +583,7 @@ pub(crate) fn construct(it: &mut Interp, t: &Ty, args: Args) -> R<Value> {
                     for v in items {
                         s.insert(ops::key_of(&v)?, v);
                     }
-                    Value::Set(Rc::new(RefCell::new(s)))
+                    Value::set(s)
                 }
             })
         }
@@ -813,7 +816,7 @@ fn int_text(v: &Value, prefix: &str, radix: u32) -> R<Value> {
         _ => format!("{:b}", i.unsigned_abs()),
     };
     let sign = if i < 0 { "-" } else { "" };
-    Ok(Value::Str(Rc::from(format!("{sign}{prefix}{digits}"))))
+    Ok(Value::str(&format!("{sign}{prefix}{digits}")))
 }
 
 fn pow_mod(b: i64, e: i64, m: i64) -> R<Value> {
@@ -1007,7 +1010,7 @@ pub(crate) fn call(it: &mut Interp, i: u32, mut args: Args) -> R<Value> {
             let want = name == "any";
             let mut iter = it.iter_of(&v)?;
             while let Some(x) = it.next(&mut iter)? {
-                if x.truthy() == want {
+                if x.truth()? == want {
                     return Ok(Value::Bool(want));
                 }
             }
@@ -1107,10 +1110,10 @@ pub(crate) fn call(it: &mut Interp, i: u32, mut args: Args) -> R<Value> {
                 ))),
             }
         }
-        "repr" => Ok(Value::Str(Rc::from(format::repr(&one(args, "repr")?)))),
-        "ascii" => Ok(Value::Str(Rc::from(crate::interp::ascii(&format::repr(
-            &one(args, "ascii")?,
-        ))))),
+        "repr" => Ok(Value::str(&format::repr(&one(args, "repr")?))),
+        "ascii" => Ok(Value::str(&crate::interp::ascii(&format::repr(&one(
+            args, "ascii",
+        )?)))),
         "iter" => {
             let v = one(args, "iter")?;
             if let Value::Iterator(_) = v {
@@ -1149,10 +1152,7 @@ pub(crate) fn call(it: &mut Interp, i: u32, mut args: Args) -> R<Value> {
                     )));
                 }
             };
-            Ok(Value::Str(Rc::from(format_with(
-                a[0].as_ref().unwrap(),
-                &spec,
-            )?)))
+            Ok(Value::str(&format_with(a[0].as_ref().unwrap(), &spec)?))
         }
         "callable" => {
             let v = one(args, "callable")?;

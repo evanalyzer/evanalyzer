@@ -16,6 +16,7 @@ use crate::builtins::{bind, dict_update, int_arg, is_py_space, sort_values, take
 use crate::format;
 use crate::host::Args;
 use crate::interp::{Interp, R, err, format_with, key_error, type_error, value_error};
+use crate::memory;
 use crate::ops;
 use crate::value::{Dict, ExcKind, Set, Value, ViewKind};
 use std::cell::RefCell;
@@ -327,7 +328,7 @@ pub(crate) fn title(s: &str) -> String {
 }
 
 fn str_method(it: &mut Interp, s: &Rc<str>, name: &str, args: Args) -> R<Value> {
-    let text = |v: String| Value::Str(Rc::from(v));
+    let text = |v: String| Value::str(&v);
     match name {
         "upper" | "lower" | "casefold" | "swapcase" | "title" | "capitalize" => {
             bind(args, name, &[], 0)?;
@@ -458,6 +459,16 @@ fn str_method(it: &mut Interp, s: &Rc<str>, name: &str, args: Args) -> R<Value> 
                 Some(v) => int_arg(v)?,
                 None => -1,
             };
+            // Checked first: `new` in every place can be far too much.
+            let places = if old.is_empty() {
+                s.chars().count() + 1
+            } else {
+                s.matches(&*old).count()
+            };
+            let places = usize::try_from(count).map_or(places, |c| places.min(c));
+            let len =
+                (s.len() - places * old.len()).saturating_add(places.saturating_mul(new.len()));
+            ops::check_str_len(len, &it.limits)?;
             let r = if old.is_empty() {
                 let mut out = String::new();
                 let mut n = 0;
@@ -477,7 +488,6 @@ fn str_method(it: &mut Interp, s: &Rc<str>, name: &str, args: Args) -> R<Value> 
             } else {
                 s.replacen(&*old, &new, count as usize)
             };
-            ops::check_str_len(r.len(), &it.limits)?;
             Ok(text(r))
         }
         "startswith" | "endswith" => {
@@ -746,9 +756,9 @@ fn format_inner(template: &str, args: &Args, auto: &mut Option<usize>, depth: u3
                 let v = format_field(fname, args, auto)?;
                 let v = match conv {
                     None => v,
-                    Some("r") => Value::Str(Rc::from(format::repr(&v))),
-                    Some("s") => Value::Str(Rc::from(format::to_str(&v))),
-                    Some("a") => Value::Str(Rc::from(crate::interp::ascii(&format::repr(&v)))),
+                    Some("r") => Value::str(&format::repr(&v)),
+                    Some("s") => Value::str(&format::to_str(&v)),
+                    Some("a") => Value::str(&crate::interp::ascii(&format::repr(&v))),
                     Some(other) => {
                         return Err(value_error(format!(
                             "Unknown conversion specifier {}",
@@ -793,6 +803,7 @@ fn list_method(
             let items = it.collect(a[0].as_ref().unwrap())?;
             let mut l = l.borrow_mut();
             ops::check_len(l.len() + items.len(), &it.limits)?;
+            memory::items(items.len());
             l.extend(items);
             Ok(Value::None)
         }
@@ -960,6 +971,7 @@ fn dict_method(it: &mut Interp, d: &Rc<RefCell<Dict>>, name: &str, mut args: Arg
                 tmp.insert(crate::value::Key::Str(k.clone()), Value::Str(k), v);
             }
             ops::check_len(tmp.len(), &it.limits)?;
+            memory::entries(tmp.len() - d.borrow().len());
             *d.borrow_mut() = tmp;
             Ok(Value::None)
         }
@@ -990,7 +1002,7 @@ fn to_set(it: &mut Interp, v: &Value) -> R<Set> {
 }
 
 fn set_method(it: &mut Interp, s: &Rc<RefCell<Set>>, name: &str, args: Args) -> R<Value> {
-    let new = |x: Set| Value::Set(Rc::new(RefCell::new(x)));
+    let new = Value::set;
     match name {
         "add" => {
             let a = bind(args, name, &["elem"], 1)?;
@@ -1053,6 +1065,7 @@ fn set_method(it: &mut Interp, s: &Rc<RefCell<Set>>, name: &str, args: Args) -> 
             }
             if name.ends_with("update") {
                 ops::check_len(acc.len(), &it.limits)?;
+                memory::entries(acc.len().saturating_sub(s.borrow().len()));
                 *s.borrow_mut() = acc;
                 Ok(Value::None)
             } else {

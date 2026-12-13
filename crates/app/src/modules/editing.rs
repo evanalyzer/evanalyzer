@@ -2225,6 +2225,8 @@ fn slots_only_used_by(
     let mut elsewhere = BTreeSet::new();
     for (index, step) in pipeline.steps.iter().enumerate() {
         let target = match (&step.content, range.contains(&index)) {
+            // A script's slots are in its code, which stays as it is.
+            (StepContent::Command(PipelineCommand::Script(_)), _) => &mut elsewhere,
             (StepContent::Command(_), true) => &mut inside,
             _ => &mut elsewhere,
         };

@@ -41,9 +41,9 @@ const TEMPLATES: &[Template] = &[
     },
     Template {
         use_: CodeEditorUse::PipelineScript,
-        title: "Threshold with fallback",
-        description: "Thresholds with Otsu; with too little foreground it takes Triangle, then finds the objects.",
-        source: include_str!("templates/pipeline_threshold_fallback.py"),
+        title: "Subtract the background",
+        description: "Subtracts a strongly blurred copy of the image, then finds the objects.",
+        source: include_str!("templates/pipeline_background.py"),
     },
     Template {
         use_: CodeEditorUse::ExportScript,

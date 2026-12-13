@@ -130,6 +130,8 @@ export component CodeEditorPanel inherits InkPanelSurface {
     property <string> doc-card;
     // A problem mark under the mouse: its message replaces the status.
     property <string> hovered-problem;
+    // A line's phase mark under the mouse: when it runs, there too.
+    property <string> hovered-line;
 
     // The template picker, by the Templates button; the empty editor
     // shows it by itself.
@@ -571,10 +573,10 @@ export component CodeEditorPanel inherits InkPanelSurface {
     property <length> menu-y;
 
     VerticalLayout {
-    // -- Head: the script's name, how it runs (R51), ⋯ and ✕ (= Cancel) --
+    // -- Head: the script's name, what it records (R55c), ⋯ and ✕ (= Cancel) --
     InkPanelHead {
         title: root.title;
-        subtitle: root.use == CodeEditorUse.pipeline-script ? CodeEditorState.scope-note : "";
+        subtitle: root.diag.summary;
         has-more: true;
         more(x, y) => {
             // x is the button's place in the head's own row: the menu goes
@@ -823,9 +825,9 @@ export component CodeEditorPanel inherits InkPanelSurface {
                         height: root.lh;
                         side: InkTipSide.right;
                         wanted: gutter-ta.has-hover && parent.tip-ready && !gutter-ta.pressed;
-                        text: CodeEditorState.line-marks[gutter-ta.hover-line - 1] == 1 ? "Stops at line \{gutter-ta.hover-line} - click to remove, right-click for more"
-                            : CodeEditorState.line-marks[gutter-ta.hover-line - 1] == 2 ? "Shows the image at line \{gutter-ta.hover-line} - click to remove, right-click for more"
-                            : "Line \{gutter-ta.hover-line} - click: stop here, Alt+click: show the image here, right-click: menu";
+                        text: CodeEditorState.line-marks[gutter-ta.hover-line - 1] == 1 ? "Stops after line \{gutter-ta.hover-line} - click to remove, right-click for more"
+                            : CodeEditorState.line-marks[gutter-ta.hover-line - 1] == 2 ? "Shows the image after line \{gutter-ta.hover-line} - click to remove, right-click for more"
+                            : "Line \{gutter-ta.hover-line} - click: stop after it, Alt+click: show its image, right-click: menu";
                     }
 
                     break-menu := BreakMenu {
@@ -856,6 +858,40 @@ export component CodeEditorPanel inherits InkPanelSurface {
                         x: 16px;
                         y: flick.content-y + root.pad + (l - 1) * root.lh + (root.lh - self.height) / 2;
                         kind: 2;
+                    }
+
+                    // When a line's commands run: its phase's colour at the
+                    // right edge; a gap in it marks a line that runs before
+                    // one written above it.
+                    for l in root.diag.lines: Rectangle {
+                        x: parent.width - 5px;
+                        y: flick.content-y + root.pad + (l.line - 1) * root.lh;
+                        width: 5px;
+                        height: root.lh;
+                        property <color> c: l.phase == 0 ? Ink.cat-preprocess : l.phase == 1 ? Ink.cat-object : Ink.cat-dataset;
+                        Rectangle {
+                            x: 2px;
+                            y: 0px;
+                            width: 3px;
+                            height: l.runs-before > 0 ? parent.height * 0.35 : parent.height;
+                            background: parent.c;
+                        }
+                        if l.runs-before > 0: Rectangle {
+                            x: 2px;
+                            y: parent.height * 0.65;
+                            width: 3px;
+                            height: parent.height * 0.35;
+                            background: parent.c;
+                        }
+
+                        phase-ta := TouchArea { }
+                        changed has-hover => {
+                            root.hovered-line = self.has-hover ? (l.runs-before > 0 ? "Line \{l.line} runs before line \{l.runs-before}, like a step after a measurement"
+                                : l.phase == 0 ? "Line \{l.line} works on the image, tile by tile"
+                                : l.phase == 1 ? "Line \{l.line} works on the whole image, after the image commands of all lines"
+                                : "Line \{l.line} runs once, after all images") : "";
+                        }
+                        property <bool> has-hover: phase-ta.has-hover;
                     }
 
                     // A problem's line: a thin bar at the far left (red,
@@ -952,7 +988,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
                         }
                     }
 
-                    // R49: the line the run is paused before.
+                    // R49: the line the run is paused after.
                     Rectangle {
                         visible: root.paused;
                         x: 0px;
@@ -2255,12 +2291,12 @@ export component CodeEditorPanel inherits InkPanelSurface {
             }
 
             Text {
-                text: root.hovered-problem != "" ? root.hovered-problem : root.note != "" ? root.note
+                text: root.hovered-problem != "" ? root.hovered-problem : root.hovered-line != "" ? root.hovered-line : root.note != "" ? root.note
                     : root.notice != "" ? root.notice
-                    : root.paused ? "Paused before line \{CodeEditorState.paused-line}\{CodeEditorState.paused-where}"
+                    : root.paused ? "Paused after line \{CodeEditorState.paused-line}\{CodeEditorState.paused-where}"
                     : root.diag.ok ? root.run-status : root.diag.status + " · not run";
                 font-size: Ink.fs-secondary;
-                color: (root.note != "" || root.notice != "") && root.hovered-problem == "" ? Ink.text-dim : root.diag.ok && !root.run-failed ? Ink.text-dim : Ink.err;
+                color: (root.hovered-line != "" || root.note != "" || root.notice != "") && root.hovered-problem == "" ? Ink.text-dim : root.diag.ok && !root.run-failed ? Ink.text-dim : Ink.err;
                 vertical-alignment: center;
                 horizontal-stretch: 1;
                 overflow: elide;

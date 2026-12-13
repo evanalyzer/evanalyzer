@@ -3288,3 +3288,51 @@ Preview while debugging (median per round, 2 rounds):
 Pausing after steps now costs about as much as running without breakpoints
 (was +35 % / +21 % time and +30-40 / +200-240 MB); the Show is free too.
 
+## Script step records its commands (R55, 2026-12-13)
+
+Old = c6405452 (the script's Python runs in every tile), new = it runs once when
+the job is built and its commands run like steps. `bench_pipeline`, release
+(`cargo build-linux`), 1 thread, old and new alternated with 3 s pauses, 5 rounds
+(small) / 3 rounds (large); same objects and rows hash in every run, script and
+steps alike.
+
+- **steps**: one Blur step. **blur**: the same blur in a Script step.
+- **loop**: 50,000 loop rounds of integer maths, then the blur.
+
+| Case | old: wall / CPU / peak RSS | new: wall / CPU / peak RSS |
+|---|---|---|
+| steps, 32 images 1024² | 1.37-1.64 s / 1.39-1.89 s / 107-114 MB | 1.35-1.43 s / 1.36-1.47 s / 104-112 MB |
+| blur, 32 images 1024² | 1.36-1.52 s / 1.37-1.56 s / 104-121 MB | 1.35-1.39 s / 1.37-1.44 s / 103-111 MB |
+| loop, 32 images 1024² | 1.52-1.68 s / 1.52-1.71 s / 104-110 MB | 1.35-1.48 s / 1.38-1.53 s / 107-122 MB |
+| steps, 1 image 8192² (tiles) | 1.12-1.15 s / 1.23-1.38 s / 518-519 MB | 1.09-1.13 s / 1.18-1.22 s / 519 MB |
+| blur, 1 image 8192² (tiles) | 1.09-1.15 s / 1.18-1.28 s / 520-521 MB | 1.06-1.11 s / 1.18-1.22 s / 520-521 MB |
+| loop, 1 image 8192² (tiles) | 1.11-1.14 s / 1.22-1.23 s / 520-521 MB | 1.09-1.16 s / 1.20-1.25 s / 520-521 MB |
+
+Steps and scripts are as fast as before, a script as fast as its steps; a script
+with real Python work is faster on many images. The first old round (1.5-1.7 s) was
+the first run after the images were written. Building the job takes 17-32 ms as
+before, 32-43 ms for the 50,000 rounds (19-31 ms), 36 ms for 1,000 recorded commands.
+
+### A whole pipeline as one script
+
+Thirteen commands (keep the raw image, 2 blurs in a loop, background blur 49 px,
+subtract, Otsu threshold, connected components, extract, classify, shape and
+neighbour measurements) as one Script step (`--script-only FILE`) and as the steps
+it converts to (`--as-steps 1`). Same build, 1 thread, alternated with 3 s pauses,
+5 / 4 / 3 rounds, medians:
+
+| Images | steps: wall / CPU / peak RSS | script: wall / CPU / peak RSS |
+|---|---|---|
+| 32 images 1024² | 2.64 s / 2.77 s / 174 MB | 2.67 s / 2.80 s / 174 MB |
+| 1 image 8192² (tiles) | 4.82 s / 5.07 s / 649 MB | 4.93 s / 5.18 s / 607 MB |
+| 1 image 16384² (tiles) | 19.66 s / 20.39 s / 1867 MB | 19.60 s / 20.32 s / 1864 MB |
+
+Building the job: 25-27 ms as steps, 28-30 ms as script, once per run. Object counts
+are equal in every run. The rows hash is equal in every run on 1024²; on the tiled
+images it took one of two values, for steps and script alike: Measure Object Neighbors
+broke ties between equally near objects by their random ids. Since it goes by position
+the hash is the same in every run (10 runs on 8192², 4.65-5.41 s, 605-612 MB).
+
+A script's lists and texts may take 256 MB: 900 lists of 1,000,000 items end after
+0.4 s at a peak of 319 MB (before: aborted at 11.5 GB). Counting them costs nothing
+measurable: building the job of 50,000 loop rounds takes 29-38 ms (32-43 ms before).

@@ -20,6 +20,7 @@ use super::{PREVIEW_DEBOUNCE, PipelinesController};
 use crate::PreviewRunState;
 use crate::editor::code_editor_controller::code_signature;
 use evanalyzer_cfg::core_types::{PipelineId, StepId};
+use evanalyzer_cfg::settings::pipeline_command::PipelineCommand;
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
 use slint::ComponentHandle;
 use std::sync::Arc;
@@ -44,7 +45,7 @@ pub(super) struct ScriptDraft {
     /// where its line breakpoints are and where it shows without a Show
     /// of the user's (R40); `None` in a module opened to edit (no one use).
     pub(super) place: Option<(PipelineId, Vec<StepId>)>,
-    /// Run to cursor (R47): the next preview pauses before this line once.
+    /// Run to cursor (R47): the next preview pauses after this line once.
     pub(super) run_to: Option<u32>,
 }
 
@@ -58,25 +59,24 @@ impl PipelinesController {
         param: &str,
         applied: &str,
     ) {
-        let (step_id, path) = {
+        let (step_id, values, path) = {
             let project = self.app_state.get_project();
-            let step_id = self
+            let step = self
                 .shown_steps(&project, pipeline_id)
-                .and_then(|steps| steps.get(step_idx))
-                .map(|step| step.id);
-            (step_id, self.shown_step_path(&project, pipeline_id))
+                .and_then(|steps| steps.get(step_idx));
+            let values = match step.and_then(|step| step.command()) {
+                Some(PipelineCommand::Script(script)) => script.values.clone(),
+                _ => Default::default(),
+            };
+            let step_id = step.map(|step| step.id);
+            (step_id, values, self.shown_step_path(&project, pipeline_id))
         };
-        let (width, height) = *self
-            .viewport_controller
-            .full_image_size
-            .lock()
-            .expect("Poisoned");
+        // The editor checks the script with them.
+        self.app_state.set_edited_script_values(values);
         if let Some(ui) = self.ui.upgrade() {
-            let state = ui.global::<crate::CodeEditorState>();
             // The rail of the folded steps panel lifts it (R43).
-            state.set_edited_step(step_id.map_or(String::new(), |id| id.0.to_string()).into());
-            // How the script runs on the shown image (R51).
-            state.set_scope_note(scope_note(width, height).into());
+            ui.global::<crate::CodeEditorState>()
+                .set_edited_step(step_id.map_or(String::new(), |id| id.0.to_string()).into());
         }
         let draft = step_id.map(|step_id| ScriptDraft {
             pipeline_id,
@@ -282,20 +282,6 @@ impl PipelinesController {
     }
 }
 
-/// How a Script step runs on an image of `width` x `height` (R51): whole,
-/// or per analysis tile - what `check_tile_scope` holds the commands to.
-/// Empty without an image.
-fn scope_note(width: i64, height: i64) -> String {
-    let tile = evanalyzer_app::memory::MAX_TILE_SIZE as i64;
-    if width <= 0 || height <= 0 {
-        String::new()
-    } else if width.max(height) <= tile {
-        format!("Runs on the whole image ({width} × {height})")
-    } else {
-        format!("Runs per tile ({tile} × {tile}) - the image is {width} × {height}")
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -303,7 +289,6 @@ mod tests {
     use crate::editor::pipelines_controller::tests::make_controller;
     use crate::editor::test_support::test_ui_window;
     use evanalyzer_cfg::core_types::{ImageAddress, PipelineId};
-    use evanalyzer_cfg::settings::pipeline_command::PipelineCommand;
     use evanalyzer_cfg::settings::pipeline_command_settings::ScriptSettings;
     use evanalyzer_cfg::settings::pipeline_settings::{
         PipelineSettings, PipelineStepSettings, StepContent,
@@ -456,7 +441,11 @@ mod tests {
         let list = controller.preview_breakpoints();
         let session = controller.debugger_for(&list).unwrap();
         let (pipeline_id, path) = step_place(&controller);
-        assert!(session.stops_at(pipeline_id, &path, Some(2)));
+        assert!(
+            session
+                .stops()
+                .contains(&BreakPlace::line(pipeline_id, path, 2))
+        );
         assert!(controller.debug_session.lock().unwrap().is_some());
     }
 
@@ -468,7 +457,11 @@ mod tests {
         let list = controller.preview_breakpoints();
         let session = controller.debugger_for(&list).unwrap();
         let (pipeline_id, path) = step_place(&controller);
-        assert!(session.stops_at(pipeline_id, &path, Some(2)));
+        assert!(
+            session
+                .stops()
+                .contains(&BreakPlace::line(pipeline_id, path, 2))
+        );
         // Once: the next preview gets no debugger.
         assert!(controller.debugger_for(&list).is_none());
     }
@@ -484,7 +477,11 @@ mod tests {
         // Returns (no lock held twice), answers and is no longer paused.
         controller.run_script_to(2);
         let (pipeline_id, path) = step_place(&controller);
-        assert!(session.stops_at(pipeline_id, &path, Some(2)));
+        assert!(
+            session
+                .stops()
+                .contains(&BreakPlace::line(pipeline_id, path, 2))
+        );
         assert!(!ui.global::<crate::CodeEditorState>().get_paused());
     }
 
@@ -507,21 +504,30 @@ mod tests {
         assert!(controller.debug_session.lock().unwrap().is_none());
     }
 
+    /// The editor's check runs the script with the step's values.
     #[test]
-    fn the_scope_note_says_whole_image_or_per_tile() {
-        assert_eq!(scope_note(0, 0), "");
-        assert_eq!(
-            scope_note(1024, 768),
-            "Runs on the whole image (1024 × 768)"
+    fn the_check_takes_the_edited_steps_values() {
+        let source = "import evanalyzer as eva\nn = eva.param(1)\nfor _ in range(n):\n    eva.fill_holes()\n";
+        let (_ui, controller) = with_script_step(source);
+        if let Some(PipelineCommand::Script(script)) =
+            controller.app_state.get_project_write().pipelines[0].steps[0].command_mut()
+        {
+            script.values.insert(
+                "n".into(),
+                evanalyzer_cfg::settings::modules::ParamValue::Int(3),
+            );
+        }
+        controller.set_script_draft_target(1, 0, "source", source);
+        let values = controller.app_state.edited_script_values();
+        assert_eq!(values.len(), 1);
+        let outline = evanalyzer_app::modules::script_outline::outline(
+            &ScriptSettings {
+                source: source.into(),
+                values,
+            },
+            &[],
         );
-        assert_eq!(
-            scope_note(4096, 100),
-            "Runs on the whole image (4096 × 100)"
-        );
-        assert_eq!(
-            scope_note(20000, 15000),
-            "Runs per tile (4096 × 4096) - the image is 20000 × 15000"
-        );
+        assert_eq!(outline.commands, 3);
     }
 
     #[test]

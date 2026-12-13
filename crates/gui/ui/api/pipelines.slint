@@ -31,6 +31,14 @@ export enum ParamType {
     image-channel,
     script }
 
+// What "Convert to steps" makes of a Script step: `problem` why it can't
+// ("" it can); `recorded`: the steps it runs - its loops, settings and
+// comments are gone.
+export struct ScriptToSteps {
+    problem: string,
+    recorded: bool,
+}
+
 export struct LeafParam {
         name: string,
         display-name: string,
@@ -482,9 +490,8 @@ export global PipelinesPanelState {
         callback convert-script-to-steps(int);
         // Whether the step (its index) is a Script step.
         pure callback is-script-step(int) -> bool;
-        // Why that Script step's code can't become steps - under the
-        // greyed "Convert to steps"; empty: it can.
-        pure callback script-to-steps-problem(int) -> string;
+        // What "Convert to steps" makes of that Script step.
+        pure callback script-to-steps(int) -> ScriptToSteps;
         // "Copy as Python": the pipeline's code, every setting written out;
         // then `python-copied` sets the note (`python-toast`, a warning
         // when something in it can't run in a Script step).

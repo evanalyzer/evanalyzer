@@ -67,7 +67,10 @@ impl CodeEditorController {
         let state = ui.global::<CodeEditorState>();
         state.on_highlight(|text| highlight::highlight(&text).into());
         state.on_card(|text| card::card(&text));
-        state.on_check(|text, use_| check::to_slint(&check::problems(&text, use_)));
+        let app_state = self.app_state.clone();
+        state.on_check(move |text, use_| {
+            check::to_slint(&check::checked(&text, use_, app_state.as_deref()))
+        });
         state.on_structure(|text, cursor| {
             structure::structure(&text, to_offset(&text, cursor)).into()
         });
@@ -130,9 +133,10 @@ impl CodeEditorController {
             }
         });
         state.on_go_to_line(|text, line| editing::go_to_line(&text, line.max(0) as usize) as i32);
-        state.on_next_problem(|text, use_, cursor| {
+        let app_state = self.app_state.clone();
+        state.on_next_problem(move |text, use_, cursor| {
             let cursor = to_offset(&text, cursor);
-            let problems = check::problems(&text, use_);
+            let problems = check::checked(&text, use_, app_state.as_deref()).problems;
             match check::next_problem(&problems, cursor) {
                 Some(p) => select(&text, p.start, p.end),
                 None => unchanged(&text, cursor, cursor),
@@ -240,27 +244,19 @@ impl CodeEditorController {
         state.on_doc_at(move |text, cursor| {
             let cursor = to_offset(&text, cursor);
             with_api(&a, current_use(&w), |api| {
-                match assist::doc_at(&text, cursor, &api.functions) {
-                    Some(assist::DocTarget::Entry(key)) => api
-                        .entries
-                        .iter()
-                        .find(|e| e.id == key)
-                        .map(|e| CodeDoc {
-                            key: key.as_str().into(),
-                            doc: e.doc.as_str().into(),
-                        })
-                        .unwrap_or_default(),
-                    Some(assist::DocTarget::Text(key, doc)) => CodeDoc {
-                        key: key.into(),
-                        doc: doc.into(),
-                    },
-                    None => CodeDoc::default(),
-                }
+                assist::doc_at(&text, cursor, &api.functions)
+                    .and_then(|key| api.entries.iter().find(|e| e.id == key))
+                    .map(|e| CodeDoc {
+                        key: e.id.as_str().into(),
+                        doc: e.doc.as_str().into(),
+                    })
+                    .unwrap_or_default()
             })
         });
+        let app_state = self.app_state.clone();
         state.on_fixes(move |text, use_, cursor| {
             let cursor = to_offset(&text, cursor);
-            let problems = check::problems(&text, use_);
+            let problems = check::checked(&text, use_, app_state.as_deref()).problems;
             // Only the module's functions when there is a problem to fix.
             if problems.is_empty() {
                 return completions(Vec::new());
@@ -554,6 +550,7 @@ fn offset_at(text: &str, line: i32, col: i32) -> Option<usize> {
 /// image's channels, the memory slots its pipelines use) - read when asked,
 /// nothing kept.
 fn value_sources(state: &UiState) -> assist::ValueSources {
+    use evanalyzer_cfg::settings::modules::ModuleInstance;
     use evanalyzer_cfg::settings::pipeline_settings::StepContent;
     use std::collections::BTreeSet;
     fn walk(value: &serde_json::Value, kind: &str, out: &mut BTreeSet<u64>) {
@@ -616,10 +613,27 @@ fn value_sources(state: &UiState) -> assist::ValueSources {
                 .map(|n| (format!("\"cache:{n}\""), "project cache".to_string())),
         )
         .collect();
+    let modules = project
+        .modules
+        .iter()
+        .map(|m| {
+            let instance = ModuleInstance {
+                key: m.key.clone(),
+                values: Default::default(),
+            };
+            assist::ModuleChoice {
+                name: m.meta.name.clone(),
+                description: m.meta.description.clone(),
+                settings: evanalyzer_app::modules::module_parameters(&instance, &project.modules)
+                    .unwrap_or_default(),
+            }
+        })
+        .collect();
     assist::ValueSources {
         classes,
         channels,
         slots,
+        modules,
     }
 }
 

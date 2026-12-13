@@ -272,6 +272,7 @@ fn not_measured(command: &PipelineCommand) -> Option<&'static str> {
             Some("needs the converted Cellpose-SAM (see `CELLPOSE`)")
         }
         C::PixelClassifier(_) => Some("needs a trained classifier"),
+        C::Script(_) => Some("its commands run in its place"),
         _ => None,
     }
 }

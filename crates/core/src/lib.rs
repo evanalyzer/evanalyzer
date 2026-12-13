@@ -37,6 +37,9 @@ pub use crate::algos::ai_segmentation::model_file;
 pub use crate::algos::libs::linear_filters::resize_nearest;
 pub use crate::algos::script::script_convert;
 pub use crate::algos::script::script_debug::{DebugSession, DebugStep, Paused, PausedVariable};
+pub use crate::algos::script::script_executor::script_works;
+pub use crate::algos::script::script_outline;
+pub use crate::algos::script::script_recorder::Work;
 pub use crate::job::job_generator::{check_image_paths, random_job_name};
 pub use crate::memory::analysis::{MAX_TILE_SIZE, estimate_ram_budget, recommended_parallelism};
 pub use crate::memory::cpu_ram_diagnostics;
@@ -92,8 +95,8 @@ pub use crate::pipeline::step_roles::{RoleTracker, run_commands, step_roles, tra
 // Job execution
 pub use crate::algos::rgb_to_hsv;
 pub use crate::algos::{
-    ParamDecl, ParamKind, SCRIPT_IMAGE_MEMBERS, ScriptFunctionDoc, ScriptProblem, ScriptValue,
-    apply_command_param, command_classes, command_local_classes, command_parameters,
+    CommandPhase, ParamDecl, ParamKind, ScriptFunctionDoc, ScriptProblem, ScriptValue,
+    apply_command_param, command_classes, command_local_classes, command_parameters, command_phase,
     declared_script_params, module_functions, script_functions, script_keyword_name,
     script_problems, script_problems_with, script_setting,
 };
@@ -135,8 +138,9 @@ pub use crate::job::measurement_names::{
     MeasurementNamer, UseMeasurement, measurement_names, use_reference,
 };
 pub use crate::job::modules::{
-    ExpandedCommand, ScopeCounter, UseEnd, UseId, UseNaming, expand_step, module_parameters,
-    module_steps_with_values, own_numbers, renumbered, set_module_parameter, value_from_text,
+    ExpandedCommand, ScopeCounter, ScriptOrigin, UseEnd, UseId, UseNaming, expand_step,
+    module_parameters, module_steps_with_values, own_numbers, pipeline_memory_slots, renumbered,
+    set_module_parameter, value_from_text,
 };
 pub use crate::job::pipeline_step::PipelineStep;
 pub use crate::storage::duckdb::DuckDbExporter;

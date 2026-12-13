@@ -18,8 +18,8 @@ use evanalyzer_cfg::settings::pipeline_command::PipelineCommand;
 /// The order of the table's sections; others follow in the order found.
 const CATEGORY_ORDER: &[&str] = &[
     "Commands",
+    "Modules",
     "Images",
-    "Objects",
     "Step settings",
     "Read & write",
     "Tables",
@@ -235,7 +235,10 @@ mod tests {
         let all = entries(&evanalyzer_app::modules::script_functions());
         let ids: Vec<&str> = all.iter().map(|e| e.id.as_str()).collect();
         assert!(ids.contains(&"cmd:gaussian_blur") && ids.contains(&"cmd:threshold"));
-        assert!(!ids.contains(&"cmd:voronoi"), "whole-image command offered");
+        // Whole-image and dataset commands too.
+        assert!(ids.contains(&"cmd:voronoi") && ids.contains(&"cmd:track_nearest_neighbor"));
+        assert!(ids.contains(&"fn:use_module"));
+        assert!(!ids.contains(&"fn:count"), "a refused function offered");
         assert!(!ids.contains(&"cmd:script"));
         assert!(ids.contains(&"fn:image") && ids.contains(&"py:len"));
         let mut sections: Vec<&str> = all.iter().map(|e| e.category.as_str()).collect();
@@ -244,8 +247,8 @@ mod tests {
             sections,
             [
                 "Commands",
+                "Modules",
                 "Images",
-                "Objects",
                 "Step settings",
                 "Math",
                 "Statistics",

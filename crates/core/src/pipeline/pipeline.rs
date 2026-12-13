@@ -7,7 +7,8 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
-use crate::algos::script::script_debug::{DebugStep, Paused};
+use crate::algos::script::script_debug::{DebugPlace, DebugStep, Paused, PausedVariable};
+use crate::algos::script::script_recorder::RecordedVariable;
 use crate::image::ImageSize;
 use crate::pipeline::pipeline_cache::KeptImage;
 use crate::pipeline::scope::Scope;
@@ -17,7 +18,7 @@ use crate::{
     image::{Image, ImageContainer, PixelSizes},
     pipeline::{
         pipeline_cache::{CacheAddress, GlobalPipelineCache},
-        pipeline_context::{PipelineContext, ScriptDebug, ShownImage},
+        pipeline_context::{PipelineContext, ShownImage},
     },
 };
 use evanalyzer_cfg::core_types::BreakPlace;
@@ -55,19 +56,58 @@ pub struct PipelineResult {
 /// (docs/breakpoints_plan.md) - see `Pipeline::debug`.
 #[derive(Clone, Debug, Default)]
 pub struct CommandDebug {
-    /// The step places that end after this command (see
-    /// `BreakPlace::path`), deepest first - a module's last inner step
-    /// before the module - each with whether the Show is there.
-    pub ends: Vec<(Vec<StepId>, bool)>,
-    /// A Script step: its Show line.
-    pub script: Option<ScriptBreaks>,
+    /// The places that end after this command, deepest first: the lines of
+    /// a Script step, then its step; a module's last inner step before the
+    /// module.
+    pub ends: Vec<PlaceEnd>,
 }
 
-/// A Script step's line breakpoints (its Stop lines come from the
-/// debugger, which only one tile has).
+/// A place a breakpoint can be at, ending after a command.
 #[derive(Clone, Debug, Default)]
-pub struct ScriptBreaks {
-    pub show_line: Option<u32>,
+pub struct PlaceEnd {
+    /// The step (see `BreakPlace::path`).
+    pub path: Vec<StepId>,
+    /// A line of the Script step at `path`.
+    pub line: Option<LineEnd>,
+    /// The preview's Show is here.
+    pub show: bool,
+}
+
+impl PlaceEnd {
+    /// After the step at `path`.
+    pub fn step(path: Vec<StepId>, show: bool) -> Self {
+        Self {
+            path,
+            line: None,
+            show,
+        }
+    }
+
+    /// How deep the place is: a step inside a module one deeper than the
+    /// module, a line one deeper than its step and one more per call.
+    fn depth(&self) -> usize {
+        self.path.len() + self.line.as_ref().map_or(0, |l| 1 + l.level)
+    }
+
+    pub(crate) fn at(&self, pipeline_id: PipelineId) -> DebugPlace<'_> {
+        DebugPlace {
+            pipeline_id,
+            path: &self.path,
+            line: self.line.as_ref().map(|l| l.lines),
+        }
+    }
+}
+
+/// A line of a script that called a command.
+#[derive(Clone, Debug, Default)]
+pub struct LineEnd {
+    pub line: u32,
+    /// The lines whose breakpoints act here, see [`DebugPlace::line`].
+    pub lines: (u32, u32),
+    /// How many of the script's functions are around it.
+    pub level: usize,
+    pub function: String,
+    pub variables: Vec<RecordedVariable>,
 }
 
 pub struct CorePipelineSettings {
@@ -117,6 +157,8 @@ pub struct StepPlace {
     pub kept: Option<KeptImage>,
     /// Its entry in `Pipeline::debug` - `None` without breakpoints.
     pub debug: Option<u32>,
+    /// The line of the script that called it; 0 for a step's command.
+    pub line: u32,
 }
 
 impl StepPlace {
@@ -126,7 +168,17 @@ impl StepPlace {
         role: None,
         kept: None,
         debug: None,
+        line: 0,
     };
+}
+
+/// `e` with the line of the script that called the command (0: a step's).
+fn at_line(e: InternalErrors, line: u32) -> InternalErrors {
+    match e {
+        InternalErrors::Cancelled => e,
+        _ if line == 0 => e,
+        e => InternalErrors::Generic(format!("line {line}: {e}")),
+    }
 }
 
 /// Pipeline execution pipeline implementation
@@ -263,6 +315,9 @@ impl Pipeline {
         };
         let start = Instant::now();
         let mut breakpoint_capture: Option<BreakpointCapture> = None;
+        if breakpoints && self.debug.iter().any(|d| d.ends.iter().any(|e| e.show)) {
+            ctx.shown = Some(Vec::new());
+        }
 
         for (step_id, place, command) in &self.commands {
             let step_id = *step_id;
@@ -275,17 +330,13 @@ impl Pipeline {
                 .debug
                 .filter(|_| breakpoints)
                 .and_then(|i| self.debug.get(i as usize));
-            if let Some(debug) = debug {
-                self.before_command(debug, &mut ctx, &cache);
-            }
             // Which step failed: front ends point at it.
             command
                 .run(&mut ctx, &mut cache)
-                .map_err(|e| e.in_step(self.id, step_id))?;
+                .map_err(|e| at_line(e, place.line).in_step(self.id, step_id))?;
             let duration = step_start.elapsed();
             log::debug!("Executed {} in {:?}", command.name(), duration);
             if let Some(debug) = debug {
-                ctx.script_debug = None;
                 self.after_command(debug, &mut ctx, &cache, &mut breakpoint_capture)?;
             }
         }
@@ -303,38 +354,6 @@ impl Pipeline {
         })
     }
 
-    /// Readies a preview's breakpoints of the command about to run: the
-    /// Show's `show()` images and a Script step's lines.
-    fn before_command(
-        &self,
-        debug: &CommandDebug,
-        ctx: &mut PipelineContext,
-        cache: &GlobalPipelineCache,
-    ) {
-        if debug.ends.iter().any(|(_, show)| *show) {
-            ctx.shown = Some(Vec::new());
-        }
-        let (Some(script), Some((path, _))) = (&debug.script, debug.ends.first()) else {
-            return;
-        };
-        let session = cache.script_debugger.as_deref();
-        let mut lines: Vec<u32> = script.show_line.into_iter().collect();
-        if let Some(session) = session {
-            lines.extend(session.stop_lines(self.id, path));
-        }
-        let step_first = session.is_some_and(|s| s.steps_into(path.len() + 1));
-        if lines.is_empty() && !step_first {
-            return;
-        }
-        ctx.script_debug = Some(Box::new(ScriptDebug {
-            pipeline_id: self.id,
-            path: path.clone(),
-            lines,
-            show_line: script.show_line,
-            step_first,
-        }));
-    }
-
     /// A preview's breakpoints after a command, at each place that ends
     /// there (deepest first): the Show is captured, a Stop or a step of the
     /// debugger waits for the front end.
@@ -345,26 +364,45 @@ impl Pipeline {
         cache: &GlobalPipelineCache,
         capture: &mut Option<BreakpointCapture>,
     ) -> Result<(), InternalErrors> {
-        for (path, show) in &debug.ends {
-            if *show {
-                let shown = ctx.shown.take().unwrap_or_default();
+        for end in &debug.ends {
+            if end.show {
+                // At a line also the images its variables stand for.
+                let mut shown = ctx.shown.clone().unwrap_or_default();
+                if let Some(line) = &end.line {
+                    shown.extend(Self::line_images(line, ctx, cache));
+                }
                 *capture = Some(Self::capture(ctx, shown));
             }
+            let here = end.at(self.id);
             let Some(session) = cache
                 .script_debugger
                 .as_deref()
-                .filter(|s| s.pauses_after(self.id, path))
+                .filter(|s| s.pauses_after(&here, end.depth()))
             else {
                 continue;
             };
             let now = Self::capture(ctx, Vec::new());
             let tile = ctx.image_meta.image_tile_info;
+            let line = end.line.as_ref();
             let paused = Paused {
-                at_breakpoint: session.stops_at(self.id, path, None),
-                place: BreakPlace::step(self.id, path.clone()),
-                function: String::new(),
-                variables: Vec::new(),
-                images: Vec::new(),
+                at_breakpoint: session.stops_at(&here),
+                place: BreakPlace {
+                    pipeline_id: self.id,
+                    path: end.path.clone(),
+                    line: line.map(|l| l.line),
+                },
+                function: line.map_or_else(String::new, |l| l.function.clone()),
+                variables: line.map_or_else(Vec::new, |l| {
+                    l.variables
+                        .iter()
+                        .map(|v| PausedVariable {
+                            name: v.name.clone(),
+                            type_name: v.type_name.clone(),
+                            value: v.value.clone(),
+                        })
+                        .collect()
+                }),
+                images: line.map_or_else(Vec::new, |l| Self::line_images(l, ctx, cache)),
                 image: now.image,
                 segmentation: now.segmentation,
                 instances: now.instances,
@@ -378,15 +416,40 @@ impl Pipeline {
                 tile_height: tile.height,
                 nr_bits: ctx.image_meta.nr_of_bits,
             };
-            if session.wait(paused, path.len(), cache.cancel.as_deref()) == DebugStep::Stop {
+            let answer = session.wait(paused, &here, end.depth(), cache.cancel.as_deref());
+            if answer == DebugStep::Stop {
                 info!(
-                    "Stopped in the debugger after step {path:?} of pipeline {}",
-                    self.id
+                    "Stopped in the debugger after step {:?} of pipeline {}",
+                    end.path, self.id
                 );
                 return Err(InternalErrors::Cancelled);
             }
         }
         Ok(())
+    }
+
+    /// The images the variables at `line` stand for - those still there.
+    fn line_images(
+        line: &LineEnd,
+        ctx: &PipelineContext,
+        cache: &GlobalPipelineCache,
+    ) -> Vec<ShownImage> {
+        line.variables
+            .iter()
+            .filter_map(|v| {
+                let image = match v.image?.slot {
+                    None => ctx.image.clone(),
+                    Some(slot) => cache
+                        .image_cache
+                        .get(&CacheAddress::memory(slot, ctx.scope).ok()?)?,
+                };
+                Some(ShownImage {
+                    line: line.line,
+                    label: v.name.clone(),
+                    image,
+                })
+            })
+            .collect()
     }
 
     /// The image and label maps as they are now, with `shown`: shared

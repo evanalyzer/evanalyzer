@@ -1,15 +1,13 @@
 //! # script_bridge
 //!
-//! Lets a script run the regular pipeline commands, one Python function per
+//! Lets a script use the regular pipeline commands, one Python function per
 //! command (R17a), named by its key:
 //!
 //! ```python
 //! import evanalyzer as eva
 //! img = eva.gaussian_blur(kernel_size=5, sigma=1.2)
-//! mask = eva.threshold(eva.channel(0), thresholds=[{"method": "otsu"}])
+//! eva.threshold(img, thresholds=[{"method": "otsu"}])
 //! eva.connected_components()
-//! if eva.instance_count() < 50:
-//!     ...
 //! ```
 //!
 //! Commands start from their default settings. The settings are keyword
@@ -28,12 +26,11 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
-use crate::algos::ExecutionScope;
-use crate::job::algos_from_config::into_algorithm;
+use crate::job::algos_from_config::into_pipeline_step;
 use evanalyzer_cfg::core_types::{CitationMetadata, ImageAddress, ObjectClass};
 use evanalyzer_cfg::settings::parameter_def::{ParamType, ParameterDef};
 use evanalyzer_cfg::settings::pipeline_command::PipelineCommand;
-use evanalyzer_script::{Lit, Value};
+use evanalyzer_script::{Lit, Value, charge_memory};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
@@ -165,7 +162,11 @@ pub(crate) fn setting_value(value: &Value) -> Result<SettingValue, String> {
     match value {
         Value::List(items) => list_value(&items.borrow()),
         Value::Tuple(items) => list_value(items),
-        other => scalar_text(other).map(SettingValue::Text),
+        other => {
+            let text = scalar_text(other)?;
+            charge_memory(text.len());
+            Ok(SettingValue::Text(text))
+        }
     }
 }
 
@@ -186,6 +187,8 @@ fn list_value(items: &[Value]) -> Result<SettingValue, String> {
             }
             entries.push(entry);
         }
+        // Kept with the recorded command: part of the script's memory.
+        charge_memory(entries.len() * size_of::<Vec<(String, SettingValue)>>());
         return Ok(SettingValue::Entries(entries));
     }
     let texts: Result<Vec<String>, String> = items
@@ -200,7 +203,9 @@ fn list_value(items: &[Value]) -> Result<SettingValue, String> {
             )),
         })
         .collect();
-    Ok(SettingValue::Text(texts?.join(",")))
+    let text = texts?.join(",");
+    charge_memory(text.len());
+    Ok(SettingValue::Text(text))
 }
 
 /// A plain value in the text form `apply_param_change` expects.
@@ -301,34 +306,39 @@ pub(crate) fn command_from_settings(
     // Parents before their dependents ("method" before "method.classes"),
     // list items in index order ("thresholds.2" before "thresholds.10").
     settings.sort_by(|a, b| compare_param_names(&a.0, &b.0));
+    // A list setting has the entries given, not more of the default's.
+    let mut lists: BTreeMap<String, usize> = BTreeMap::new();
     for (name, value) in settings {
+        let mut parts = name.splitn(3, '.');
+        if let (Some(list), Some(Ok(index)), Some(_)) = (
+            parts.next(),
+            parts.next().map(str::parse::<usize>),
+            parts.next(),
+        ) {
+            lists.insert(list.to_string(), index + 1);
+        }
         apply_checked(&mut cmd, &name, &value)?;
+    }
+    for (list, given) in lists {
+        for i in (given..list_len(&cmd, &list)).rev() {
+            cmd.remove_group_item(&list, i);
+        }
     }
     Ok(cmd)
 }
 
-/// Fails for a command that needs the whole image (R51).
-pub(crate) fn check_tile_scope(key: &str, scope: ExecutionScope) -> Result<(), String> {
-    if matches!(scope, ExecutionScope::Tile) {
-        Ok(())
-    } else {
-        Err(format!(
-            "`{key}` works on the whole image's objects and can't run inside a script step, \
-             which runs per tile"
-        ))
-    }
-}
-
-/// Checks command `key` (with its default settings) can run in a script.
-pub(crate) fn check_command(key: &str) -> Result<(), String> {
-    let cmd = command_from_settings(key, Vec::new())?;
-    let algo = into_algorithm(cmd).map_err(|e| format!("{key}: {e}"))?;
-    check_tile_scope(key, algo.execution_scope())
+/// How many entries list setting `name` has (0: it is no list).
+fn list_len(command: &PipelineCommand, name: &str) -> usize {
+    command
+        .to_parameters()
+        .iter()
+        .find(|p| p.name == name)
+        .map_or(0, |p| p.groups.len())
 }
 
 /// The citations of `command`; nothing when it can't be built.
 pub(crate) fn citations(command: PipelineCommand) -> Vec<&'static CitationMetadata> {
-    into_algorithm(command)
+    into_pipeline_step(command)
         .map(|a| a.cite())
         .unwrap_or_default()
 }

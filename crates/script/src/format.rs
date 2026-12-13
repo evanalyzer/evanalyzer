@@ -11,6 +11,7 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
+use crate::memory;
 use crate::value::{Value, ViewKind};
 use std::cell::RefCell;
 
@@ -54,6 +55,10 @@ fn guarded(out: &mut String, ptr: usize, open: &str, close: &str, body: impl FnO
 fn write_items(out: &mut String, items: &[Value]) {
     for (i, item) in items.iter().enumerate() {
         if i > 0 {
+            // A list in itself many times over: the run ends anyway.
+            if memory::would_exceed(out.len()) {
+                return;
+            }
             out.push_str(", ");
         }
         write_repr(out, item);
@@ -87,6 +92,9 @@ fn write_repr(out: &mut String, v: &Value) {
             let entries: Vec<(Value, Value)> = d.borrow().map.values().cloned().collect();
             for (i, (k, v)) in entries.iter().enumerate() {
                 if i > 0 {
+                    if memory::would_exceed(out.len()) {
+                        break;
+                    }
                     out.push_str(", ");
                 }
                 write_repr(out, k);
@@ -373,6 +381,9 @@ pub fn format_value(v: &Value, spec: &str) -> Result<String, String> {
         return Ok(to_str(v));
     }
     let s = parse_spec(spec)?;
+    if memory::would_exceed(s.width.saturating_add(s.precision.unwrap_or(0))) {
+        return Err("the width is too large".into());
+    }
     match v {
         Value::Int(_) | Value::Bool(_) => {
             let i = v.as_int().unwrap();

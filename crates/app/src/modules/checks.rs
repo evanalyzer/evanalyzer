@@ -22,7 +22,7 @@ use crate::images::image_list::ImageListExt;
 use crate::modules::editing::{remove_binding, same_kind, setting_at};
 use crate::modules::insights::{
     ResolvedCommand, assigned_classes, channels_read, classes_in, created_classes, creates_objects,
-    image_channels, parameters_setting, read_classes, resolved_commands,
+    image_channels, own_commands, parameters_setting, read_classes, resolved_commands,
 };
 use crate::project::classes::ClassificationExt;
 use evanalyzer_cfg::{
@@ -231,18 +231,22 @@ pub fn check_modules(project: &ProjectSettings) -> Vec<ModuleProblem> {
                         }
                     }
                 }
-                StepContent::Command(command) => {
+                StepContent::Command(_) => {
                     if let Err(e) =
                         expand_step(step, &project.modules, &mut ScopeCounter::default())
                     {
                         problems.push(ModuleProblem::error(None, at, e.to_string()));
                     }
-                    problems.extend(missing_created_classes(project, command).into_iter().map(
-                        |(message, id, _)| {
-                            ModuleProblem::warning(None, at, message)
-                                .fixed_by(ProblemFix::AddClass(id))
-                        },
-                    ));
+                    for command in own_commands(step, &project.modules) {
+                        problems.extend(
+                            missing_created_classes(project, &command).into_iter().map(
+                                |(message, id, _)| {
+                                    ModuleProblem::warning(None, at, message)
+                                        .fixed_by(ProblemFix::AddClass(id))
+                                },
+                            ),
+                        );
+                    }
                 }
             }
         }
@@ -359,18 +363,17 @@ fn check_measurement_ids(project: &ProjectSettings) -> Vec<ModuleProblem> {
     let mut names: Vec<(String, (PipelineId, StepId), String)> = Vec::new();
     for pipeline in project.pipelines.iter().filter(|p| p.enabled) {
         for (position, step) in pipeline.steps.iter().enumerate().filter(|(_, s)| s.enabled) {
-            let StepContent::Command(command) = &step.content else {
-                continue;
-            };
-            let Some(name) = command.measurement_id().filter(|n| measures(command, n)) else {
-                continue;
-            };
-            let at = (pipeline.id, step.id);
-            if !is_valid_measurement_id(name) {
-                problems.push(ModuleProblem::error(None, Some(at), invalid(name)));
+            for command in own_commands(step, &project.modules) {
+                let Some(name) = command.measurement_id().filter(|n| measures(&command, n)) else {
+                    continue;
+                };
+                let at = (pipeline.id, step.id);
+                if !is_valid_measurement_id(name) {
+                    problems.push(ModuleProblem::error(None, Some(at), invalid(name)));
+                }
+                let place = format!("step {} of “{}”", position + 1, pipeline.name);
+                names.push((name.to_string(), at, place));
             }
-            let place = format!("step {} of “{}”", position + 1, pipeline.name);
-            names.push((name.to_string(), at, place));
         }
     }
     for named in evanalyzer_core::measurement_names(project) {
@@ -411,20 +414,19 @@ fn check_measurement_ids(project: &ProjectSettings) -> Vec<ModuleProblem> {
     for definition in &project.modules {
         let mut own: Vec<(String, StepId)> = Vec::new();
         for step in &definition.steps {
-            let StepContent::Command(command) = &step.content else {
-                continue;
-            };
-            let Some(name) = command.measurement_id().filter(|n| measures(command, n)) else {
-                continue;
-            };
-            if !is_valid_measurement_id(name) {
-                problems.push(ModuleProblem::error(
-                    Some(&definition.key),
-                    None,
-                    invalid(name),
-                ));
+            for command in own_commands(step, &project.modules) {
+                let Some(name) = command.measurement_id().filter(|n| measures(&command, n)) else {
+                    continue;
+                };
+                if !is_valid_measurement_id(name) {
+                    problems.push(ModuleProblem::error(
+                        Some(&definition.key),
+                        None,
+                        invalid(name),
+                    ));
+                }
+                own.push((name.to_string(), step.id));
             }
-            own.push((name.to_string(), step.id));
         }
         for group in same_names(&own, |(name, _)| name.as_str()) {
             let steps: Vec<String> = group.iter().map(|&i| own[i].1.to_string()).collect();
@@ -1128,11 +1130,14 @@ fn check_definition(
         problems.push(error(e.to_string()));
     }
 
-    for step in &definition.steps {
-        let Some(command) = step.command() else {
-            continue;
-        };
-        if let PipelineCommand::ColocalizeObjects(coloc) = command
+    // A script counts as the commands it calls.
+    let own = definition.steps.iter().flat_map(|step| {
+        own_commands(step, &project.modules)
+            .into_iter()
+            .map(move |command| (step, command))
+    });
+    for (step, command) in own {
+        if let PipelineCommand::ColocalizeObjects(coloc) = &command
             && let Some(local) = coloc
                 .classes_to_coloc
                 .iter()
@@ -1149,7 +1154,7 @@ fn check_definition(
                 )),
             ));
         }
-        if let PipelineCommand::RelateObjects(relate) = command
+        if let PipelineCommand::RelateObjects(relate) = &command
             && let Some(local) = relate
                 .parent_classes
                 .iter()
@@ -1166,7 +1171,7 @@ fn check_definition(
                 )),
             ));
         }
-        problems.extend(missing_created_classes(project, command).into_iter().map(
+        problems.extend(missing_created_classes(project, &command).into_iter().map(
             |(message, id, path)| {
                 ModuleProblem::warning(key, None, named(message))
                     .about(parameters_setting(

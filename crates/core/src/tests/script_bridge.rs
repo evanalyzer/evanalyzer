@@ -219,11 +219,19 @@ fn literals_convert_like_values_or_are_unknown() {
 }
 
 #[test]
-fn whole_image_commands_are_refused() {
-    assert!(check_command("gaussian_blur").is_ok());
-    let err = check_command("voronoi").unwrap_err();
-    assert!(err.contains("per tile"), "{err}");
-    assert!(check_command("script").is_err());
+fn a_list_setting_has_just_the_entries_given() {
+    let of = |entries: usize| {
+        let paths = (0..entries)
+            .map(|i| (format!("thresholds.{i}.min_threshold"), "1".to_string()))
+            .collect();
+        let command = command_from_settings("threshold", paths).unwrap();
+        let PipelineCommand::Threshold(t) = command else {
+            panic!()
+        };
+        t.thresholds.len()
+    };
+    assert_eq!(of(3), 3);
+    assert_eq!(of(1), 1);
 }
 
 #[test]

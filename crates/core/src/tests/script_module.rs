@@ -1,361 +1,481 @@
 //! # Script step: the `evanalyzer` module: tests
 //!
-//! Tests of the `evanalyzer` module: commands on images, the step's
-//! images and objects, image maths and statistics, and moving an image
-//! into a command on its last use.
+//! What a script records (R55): its commands with the images they work on,
+//! module uses, where each call was, and everything that needs an image's
+//! pixels or a command's result refused with its line.
 //!
 //! **Author:** Joachim Danmayr
-//! **Date:** 2026-12-11
+//! **Date:** 2026-12-13
 //!
 //! ## License
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
-use crate::ImageDimensionality;
+use crate::algos::script::script_executor::{Recording, record_script, script_problems};
 use crate::algos::script::script_module::*;
-use crate::algos::{GaussianBlur, ImageAlgorithm};
-use crate::image::{Image, ImageContainer, ImageSize, ManagedImage};
-use crate::pipeline::pipeline_cache::GlobalPipelineCache;
-use crate::pipeline::pipeline_context::PipelineContext;
-use evanalyzer_cfg::core_types::ObjectClass;
-use evanalyzer_script::NativeObject;
-use std::collections::{BTreeMap, HashMap};
-use std::rc::Rc;
-use std::sync::Arc;
+use crate::algos::script::script_recorder::{After, RecordedCommand, Work};
+use evanalyzer_cfg::core_types::{ImageAddress, MemoryId, StepId};
+use evanalyzer_cfg::settings::modules::{
+    ModuleDefinition, ModuleParameterDef, ParamBinding, ParamValue,
+};
+use evanalyzer_cfg::settings::pipeline_command::PipelineCommand;
+use evanalyzer_cfg::settings::pipeline_command_settings::{
+    MathImageCacheImageCacheModeSettings as CacheMode, ScriptSettings,
+};
+use evanalyzer_cfg::settings::pipeline_settings::{PipelineStepSettings, StepContent};
 
-fn context() -> PipelineContext {
-    let mut data = [0.0f32; 49];
-    data[24] = 1.0;
-    let image = Image::<f32, 1>::new(
-        ImageSize {
-            width: 7,
-            height: 7,
-        },
-        data.to_vec(),
-    )
-    .unwrap();
-    PipelineContext::new_from_image_test(image).unwrap()
-}
-
-fn host() -> StepHost {
-    StepHost {
-        ctx: context(),
-        cache: GlobalPipelineCache::default(),
-        classes: vec![],
-        values: BTreeMap::new(),
-        params: Rc::new(HashMap::new()),
-    }
-}
-
-fn pixels(image: &ImageContainer) -> Vec<f32> {
-    match image {
-        ImageContainer::F32Gray(img) => img.data.as_slice().to_vec(),
-        _ => unreachable!(),
-    }
-}
-
-/// Runs `source` on `host` and returns the host.
-fn run_on(mut host: StepHost, source: &str) -> Result<StepHost, String> {
-    let modules = modules();
-    let program = evanalyzer_script::compile(source, &modules).map_err(|d| {
-        d.iter()
-            .map(|d| d.to_string())
-            .collect::<Vec<_>>()
-            .join("; ")
-    })?;
-    program
-        .run(
-            &mut host,
-            &modules,
-            &evanalyzer_script::RunOptions::default(),
-        )
-        .map_err(|e| e.to_string())?;
-    Ok(host)
-}
-
-fn run(source: &str) -> Result<StepHost, String> {
-    run_on(host(), &format!("import evanalyzer as eva\n{source}"))
-}
-
-#[test]
-fn running_a_command_matches_the_step_run_directly() {
-    let scripted = run("eva.gaussian_blur(kernel_size=5, sigma=1.0)").unwrap();
-    let mut direct = host();
-    GaussianBlur {
-        kernel_size: 5,
-        sigma: 1.0,
-    }
-    .run(&mut direct.ctx, &mut direct.cache)
-    .unwrap();
-    assert_eq!(pixels(&scripted.ctx.image), pixels(&direct.ctx.image));
-    assert_ne!(
-        pixels(&scripted.ctx.image),
-        pixels(&host().ctx.image),
-        "the blur ran"
-    );
-}
-
-#[test]
-fn a_command_on_an_earlier_image_keeps_that_image_unchanged() {
-    let h = run("raw = eva.image()
-before = raw.max()
-blurred = eva.gaussian_blur(raw)
-if raw.max() != before:
-    raise ValueError('raw changed')
-again = eva.gaussian_blur(raw)
-if again.max() != blurred.max() or again.mean() != blurred.mean():
-    raise ValueError('not the same result')")
-    .unwrap();
-    assert!(
-        pixels(&h.ctx.image)[24] < 1.0,
-        "the current image is the blurred one"
-    );
-}
-
-/// `img = eva.cmd(img)` hands the command the only reference, so it may
-/// write in place (R19); an image still held by a variable is shared.
-#[test]
-fn an_image_on_its_last_use_moves_into_the_command() {
-    let refs = |source: &str| {
-        run(source).unwrap();
-        IMAGE_REFS.get()
+fn record_with(
+    source: &str,
+    modules: &[ModuleDefinition],
+    watch: bool,
+) -> Result<Recording, String> {
+    let settings = ScriptSettings {
+        source: format!("import evanalyzer as eva\n{source}"),
+        values: Default::default(),
     };
-    assert_eq!(refs("img = eva.image()\nimg = eva.gaussian_blur(img)"), 1);
-    assert_eq!(
-        refs("img = eva.gaussian_blur()\nimg = eva.gaussian_blur(img)"),
-        1
-    );
-    assert_eq!(
-        refs("def f():\n    img = eva.image()\n    img = eva.gaussian_blur(img)\nf()"),
-        1
-    );
-    // Kept in `raw`: the command gets a shared image (and copies on write).
-    assert_eq!(refs("raw = eva.image()\nout = eva.gaussian_blur(raw)"), 2);
+    record_script(&settings, KnownModules::of(&settings, modules), watch)
+        .map_err(|p| format!("line {}: {}", p[0].line, p[0].message))
 }
 
-/// The editor's list of an image's members is what an image has.
-#[test]
-fn the_image_members_the_editor_lists_exist() {
-    let image = ScriptImage(Arc::new(ImageContainer::new_f32_gray_from_image_test(
-        Image::<f32, 1>::new(
-            ImageSize {
-                width: 2,
-                height: 2,
-            },
-            vec![0.0; 4],
-        )
-        .unwrap(),
-    )));
-    let mut names = Vec::new();
-    for (name, signature, summary) in IMAGE_MEMBERS {
-        assert!(summary.ends_with('.'), "{name}");
-        if signature.is_empty() {
-            assert!(image.get_attr(name).is_some(), "{name} is no attribute");
-        } else {
-            assert!(signature.starts_with(&format!("{name}(")), "{signature}");
+fn commands_of(recording: Recording, shows: bool) -> Vec<RecordedCommand> {
+    let mut slot = 0;
+    recording.recorder.finish(shows, || {
+        slot += 1;
+        MemoryId::PipelineContext(slot)
+    })
+}
+
+/// What `source` records, in short: command keys, `store 1`/`load 1`, the
+/// operand and slot of an Image Math, and `free 1` after the last use.
+fn recorded(source: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for command in commands_of(record_with(source, &[], false).unwrap(), false) {
+        out.push(match &command.work {
+            Work::Command(PipelineCommand::ImageCache(c)) => {
+                let mode = match c.mode {
+                    CacheMode::Store => "store",
+                    CacheMode::Load => "load",
+                };
+                format!("{mode} {}", slot_of(c.address))
+            }
+            Work::Command(PipelineCommand::ImageMath(m)) => format!(
+                "{:?}{} {}",
+                m.operand,
+                if m.swap_operands { " swapped" } else { "" },
+                slot_of(m.second_image_address)
+            ),
+            Work::Command(c) => c.key().to_string(),
+            Work::Module(m) => format!("module {}", m.key),
+        });
+        for after in &command.after {
+            if let After::Free(MemoryId::PipelineContext(n)) = after {
+                out.push(format!("free {n}"));
+            }
         }
-        names.push(*name);
     }
-    // Every method listed is called once.
-    run("img = eva.image()\nimg.mean()\nimg.min()\nimg.max()\nimg.dot(img)").unwrap();
-    assert_eq!(names, ["width", "height", "mean", "min", "max", "dot"]);
+    out
+}
+
+fn slot_of(address: ImageAddress) -> u32 {
+    match address {
+        ImageAddress::Memory(MemoryId::PipelineContext(n)) => n,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn refused(source: &str) -> String {
+    match record_with(source, &[], false) {
+        Ok(_) => panic!("`{source}` must be refused"),
+        Err(e) => e,
+    }
 }
 
 #[test]
-fn image_statistics_and_size() {
-    run("img = eva.image()
-if (img.width, img.height) != (7, 7):
-    raise ValueError('size')
-if img.max() != 1.0 or img.min() != 0.0:
-    raise ValueError('range')
-if abs(img.mean() - 1 / 49) > 1e-9:
-    raise ValueError('mean')")
-    .unwrap();
-}
-
-/// Width, height, mean, min and max of a colour image run over every
-/// colour value, of a label image over its labels.
-#[test]
-fn image_statistics_of_colour_and_label_images() {
-    // 2x1 RGB: values 1..=6 -> mean 21 / 6 = 3.5.
-    let rgb = ScriptImage(Arc::new(ImageContainer::F32Rgb(ManagedImage {
-        data: Image::new(
-            ImageSize {
-                width: 2,
-                height: 1,
-            },
-            vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
-        )
-        .unwrap(),
-        tile_offset: Default::default(),
-        plane: None,
-        dimensionality: ImageDimensionality::Planar,
-    })));
-    assert_eq!((rgb.mean(), rgb.min(), rgb.max()), (3.5, 1.0, 6.0));
-    // 1x4 labels 0, 5, 5, 2 -> mean 12 / 4 = 3.
-    let labels = ScriptImage(Arc::new(ImageContainer::U32(ManagedImage {
-        data: Image::new(
-            ImageSize {
-                width: 1,
-                height: 4,
-            },
-            vec![0, 5, 5, 2],
-        )
-        .unwrap(),
-        tile_offset: Default::default(),
-        plane: None,
-        dimensionality: ImageDimensionality::Planar,
-    })));
-    assert_eq!(labels.get_attr("height").and_then(|v| v.as_int()), Some(4));
-    assert_eq!((labels.mean(), labels.min(), labels.max()), (3.0, 0.0, 5.0));
-}
-
-#[test]
-fn image_maths_and_comparisons() {
-    let h = run("img = eva.image()
-doubled = img * 2 + 1
-if doubled.max() != 3.0 or doubled.min() != 1.0:
-    raise ValueError('maths')
-if (1 - img).min() != 0.0:
-    raise ValueError('reflected')
-mask = img > 0.5
-if mask.mean() != 1 / 49:
-    raise ValueError('mask')
-eva.set_image(mask)")
-    .unwrap();
-    assert_eq!(pixels(&h.ctx.image).iter().sum::<f32>(), 1.0);
-    let err = run("eva.image() + 'a'").err().expect("the script fails");
-    assert!(err.contains("TypeError"), "{err}");
-}
-
-#[test]
-fn dot_as_a_function_and_as_a_method() {
-    run("img = eva.image()
-if eva.dot(img, img) != img.dot(img) or img.dot(img) != 1 / 49:
-    raise ValueError('dot')
-if img.dot(img, mask=img > 0.5) != 1.0:
-    raise ValueError('mask')")
-    .unwrap();
-    let err = run("img = eva.image()\nimg.dot(img, margn=4)")
-        .err()
-        .expect("the script fails");
-    assert!(err.contains("margn"), "{err}");
-    let err = run("img = eva.image()\nimg.dot(img, margin=4)")
-        .err()
-        .expect("the script fails");
-    assert!(err.contains("leaves no pixels"), "{err}");
-}
-
-#[test]
-fn instance_count_counts_distinct_labels() {
-    let mut h = host();
-    let data = h
-        .ctx
-        .instance_map
-        .as_mut()
-        .map(std::sync::Arc::make_mut)
-        .unwrap()
-        .as_slice_mut();
-    data[0] = 3;
-    data[1] = 3;
-    data[5] = 8;
-    assert_eq!(h.instance_count(), 2);
-    run_on(
-        h,
-        "import evanalyzer as eva\nif eva.instance_count() != 2:\n    raise ValueError()",
-    )
-    .unwrap();
-}
-
-#[test]
-fn missing_channel_is_an_error() {
-    let err = run("eva.channel(2)").err().expect("the script fails");
-    assert!(err.contains("channel 2"), "{err}");
-}
-
-#[test]
-fn set_image_rejects_a_different_size() {
-    let mut h = host();
-    let other = Arc::new(ImageContainer::F32Gray(ManagedImage {
-        data: Image::new(
-            ImageSize {
-                width: 2,
-                height: 2,
-            },
-            vec![0.0; 4],
-        )
-        .unwrap(),
-        tile_offset: Default::default(),
-        plane: None,
-        dimensionality: ImageDimensionality::Planar,
-    }));
-    assert!(
-        h.set_image(other)
-            .expect_err("another size")
-            .contains("2x2")
+fn loops_branches_and_functions_are_written_out() {
+    assert_eq!(
+        recorded(
+            "def smooth(n):
+    for _ in range(n):
+        eva.gaussian_blur()
+smooth(2)
+if 1 > 2:
+    eva.rolling_ball()
+else:
+    eva.threshold()
+eva.voronoi()"
+        ),
+        ["gaussian_blur", "gaussian_blur", "threshold", "voronoi"]
     );
 }
 
 #[test]
-fn commands_may_only_use_the_declared_classes() {
-    let source = "eva.threshold(thresholds=[{'segmentation_class': 4}])";
-    let err = run(source).err().expect("the script fails");
-    assert!(err.contains("class 4"), "{err}");
-    let mut declared = host();
-    declared.classes = vec![ObjectClass::Global(4)];
-    run_on(declared, &format!("import evanalyzer as eva\n{source}")).unwrap();
+fn an_image_used_right_away_is_not_kept() {
+    assert_eq!(
+        recorded("img = eva.gaussian_blur()\nimg = eva.rolling_ball(img)\neva.threshold(img)"),
+        ["gaussian_blur", "rolling_ball", "threshold"]
+    );
+}
+
+#[test]
+fn an_image_used_later_is_stored_loaded_and_freed() {
+    assert_eq!(
+        recorded(
+            "raw = eva.image()
+eva.gaussian_blur(raw)
+eva.rolling_ball(raw)
+eva.threshold(raw)"
+        ),
+        [
+            "store 1",
+            "gaussian_blur",
+            "load 1",
+            "rolling_ball",
+            "load 1",
+            "free 1",
+            "threshold"
+        ]
+    );
+    // The same for `set_image`.
+    assert_eq!(
+        recorded("raw = eva.load_channel(channel=1)\neva.gaussian_blur()\neva.set_image(raw)"),
+        [
+            "load_channel",
+            "store 1",
+            "gaussian_blur",
+            "load 1",
+            "free 1"
+        ]
+    );
+}
+
+#[test]
+fn two_images_are_combined_by_image_math() {
+    let prepare = "raw = eva.image()\nsmooth = eva.gaussian_blur()\n";
+    // The current image is the second one: no load, the operands swapped.
+    assert_eq!(
+        recorded(&format!("{prepare}raw - smooth")),
+        ["store 1", "gaussian_blur", "Subtract swapped 1", "free 1"]
+    );
+    assert_eq!(
+        recorded(&format!("{prepare}smooth / raw")),
+        ["store 1", "gaussian_blur", "Divide 1", "free 1"]
+    );
+    assert_eq!(
+        recorded("a = eva.image()\na + a"),
+        ["store 1", "Add 1", "free 1"]
+    );
+    assert!(refused("eva.image() ** eva.image()").starts_with("line 2:"));
+}
+
+/// Grow Regions, a whole-image command, reads the image it is given.
+#[test]
+fn a_whole_image_command_keeps_the_image_it_reads() {
+    let source = "raw = eva.image()
+eva.gaussian_blur()
+eva.grow_regions(img=raw)
+eva.threshold()";
+    assert_eq!(
+        recorded(source),
+        [
+            "store 1",
+            "gaussian_blur",
+            "grow_regions",
+            "free 1",
+            "threshold"
+        ]
+    );
+    let commands = commands_of(record_with(source, &[], false).unwrap(), false);
+    let text = format!("{:?}", commands[2].work);
+    assert!(text.contains("Memory(PipelineContext(1))"), "{text}");
+    assert!(refused("eva.voronoi(eva.image())").contains("leave out `img=`"));
+    assert!(refused("eva.measure_track_motion(eva.image())").contains("once after all images"));
+}
+
+/// One test per use that needs the image: never silently true or false
+/// (the three rules of R55 that leave room for measured values).
+#[test]
+fn what_needs_the_image_is_refused_with_its_line() {
+    for (use_, says) in [
+        ("if img:\n    pass", "a condition on an image"),
+        ("while img:\n    pass", "a condition on an image"),
+        ("x = not img", "a condition on an image"),
+        ("x = img and 1", "a condition on an image"),
+        ("x = 1 if img else 2", "a condition on an image"),
+        ("x = bool(img)", "a condition on an image"),
+        ("x = any([img])", "a condition on an image"),
+        ("x = img == img", "comparing"),
+        ("x = img != 3", "comparing"),
+        ("x = img > 10", "comparing"),
+        ("x = img in [1, 2]", "comparing"),
+        ("x = img.mean()", "`img.mean`"),
+        ("x = img.width", "`img.width`"),
+        ("x = img.dot(img)", "`img.dot`"),
+        ("x = eva.instance_count()", "eva.instance_count"),
+        ("x = eva.dot(img, img)", "eva.dot"),
+        ("x = img * 2", "only be combined with another image"),
+        ("x = 1 - img", "only be combined with another image"),
+        ("x = -img", "has no sign"),
+        ("x = eva.channel(0)", "eva.load_channel"),
+        ("x = eva.threshold(thresholds=img)", "unsupported value"),
+    ] {
+        let error = refused(&format!("img = eva.image()\n{use_}"));
+        assert!(error.starts_with("line 3: "), "{use_}: {error}");
+        assert!(error.contains(says), "{use_}: {error}");
+    }
+}
+
+#[test]
+fn a_command_without_an_image_gives_nothing_to_work_with() {
+    // Kept in a variable is fine.
+    assert_eq!(recorded("cells = eva.voronoi()"), ["voronoi"]);
+    for use_ in [
+        "if r:\n    pass",
+        "x = r == None",
+        "x = r + 1",
+        "x = r.count",
+        "x = not r",
+        "eva.gaussian_blur(r)",
+    ] {
+        let error = refused(&format!("r = eva.voronoi()\n{use_}"));
+        assert!(
+            error.starts_with("line 3: ") && error.contains("eva.voronoi gives no result"),
+            "{use_}: {error}"
+        );
+    }
+}
+
+#[test]
+fn the_names_for_measured_values_are_reserved() {
+    for name in MEASURED_VALUES {
+        assert!(
+            !PipelineCommand::KEYS.contains(&name),
+            "{name} is a command: it would change what a script means"
+        );
+        let error = refused(&format!("if eva.{name}('nuclei') > 3:\n    pass"));
+        assert!(
+            error.starts_with("line 2: ") && error.contains("aren't supported yet"),
+            "{error}"
+        );
+    }
+    // None of them is offered.
+    let functions = crate::algos::script::script_executor::script_functions();
+    assert!(
+        functions
+            .iter()
+            .filter(|f| f.module == MODULE)
+            .all(|f| !MEASURED_VALUES.contains(&f.name.as_str()) && f.name != "dot")
+    );
+}
+
+#[test]
+fn a_loop_without_end_is_stopped() {
+    let error = refused("while True:\n    eva.gaussian_blur()");
+    assert!(
+        error.starts_with("line 3: ") && error.contains("more than 10000 commands"),
+        "{error}"
+    );
+    let error = refused("while True:\n    pass");
+    assert!(error.contains("runs too long"), "{error}");
+}
+
+#[test]
+fn each_call_knows_its_line_and_the_functions_around_it() {
+    let commands = commands_of(
+        record_with(
+            "def inner():
+    eva.gaussian_blur()
+def outer():
+    inner()
+    eva.rolling_ball()
+outer()",
+            &[],
+            false,
+        )
+        .unwrap(),
+        false,
+    );
+    let places: Vec<(u32, Vec<(u32, String)>)> = commands
+        .iter()
+        .map(|c| {
+            let frames = &c.place.frames;
+            (
+                c.place.line,
+                frames
+                    .iter()
+                    .map(|f| (f.line, f.function.to_string()))
+                    .collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        places,
+        [
+            (3, vec![(7, "outer".into()), (5, "inner".into())]),
+            (6, vec![(7, "outer".into())]),
+        ]
+    );
+    // Both calls are in the same call of `outer`.
+    assert_eq!(
+        commands[0].place.frames[0].call,
+        commands[1].place.frames[0].call
+    );
+}
+
+/// With a debugger: the variables after the line, what it assigned too -
+/// per function level.
+#[test]
+fn a_debugger_gets_the_variables_after_each_line() {
+    let commands = commands_of(
+        record_with(
+            "def smooth(size):
+    out = eva.gaussian_blur(kernel_size=size)
+    return out
+done = smooth(5)",
+            &[],
+            true,
+        )
+        .unwrap(),
+        false,
+    );
+    let shown = |level: usize| -> Vec<(String, String)> {
+        commands[0].variables[level]
+            .iter()
+            .filter(|v| v.type_name != "module" && v.type_name != "function")
+            .map(|v| (v.name.clone(), v.value.clone()))
+            .collect()
+    };
+    let image = "<image of line 3>".to_string();
+    assert_eq!(shown(0), [("done".to_string(), image.clone())]);
+    assert_eq!(
+        shown(1),
+        [
+            ("size".to_string(), "5".to_string()),
+            ("out".to_string(), image)
+        ]
+    );
+}
+
+fn nuclei_module() -> ModuleDefinition {
+    let mut definition = ModuleDefinition {
+        key: "NUCLEI".into(),
+        meta: Default::default(),
+        classes: Vec::new(),
+        steps: vec![PipelineStepSettings {
+            id: StepId(1),
+            enabled: true,
+            content: StepContent::Command(
+                PipelineCommand::default_for_key("gaussian_blur").unwrap(),
+            ),
+            note: String::new(),
+        }],
+        parameters: vec![ModuleParameterDef {
+            key: "size".into(),
+            label: "Size".into(),
+            description: String::new(),
+            section: String::new(),
+            default: ParamValue::Int(3),
+            bindings: vec![ParamBinding {
+                step: StepId(1),
+                param: "kernel_size".into(),
+            }],
+        }],
+        origin: None,
+    };
+    definition.meta.name = "Nuclei".into();
+    definition
+}
+
+#[test]
+fn a_module_is_used_by_its_name_with_its_settings() {
+    let modules = [nuclei_module()];
+    let uses = |source: &str| record_with(source, &modules, false);
+    let commands = commands_of(
+        uses("eva.use_module('Nuclei', size=7)\neva.use_module('NUCLEI')").unwrap(),
+        false,
+    );
+    let [Work::Module(first), Work::Module(second)] = [&commands[0].work, &commands[1].work] else {
+        panic!("{commands:?}");
+    };
+    assert_eq!(first.key, "NUCLEI");
+    assert_eq!(
+        first.values.values().collect::<Vec<_>>(),
+        [&ParamValue::Int(7)]
+    );
+    assert!(second.values.is_empty());
+
+    let error = |source: &str| uses(source).err().expect("refused");
+    assert!(error("eva.use_module('Cells')").contains("it has: Nuclei"));
+    assert!(error("eva.use_module('Nuclei', sise=7)").contains("it has: size"));
+    assert!(error("eva.use_module('Nuclei', size=99)").contains("outside the allowed range"));
+    assert!(error("eva.use_module(3)").contains("must be a text"));
+    assert!(
+        record_with("eva.use_module('Nuclei')", &[], false)
+            .err()
+            .unwrap()
+            .contains("the project has no modules")
+    );
+    // Where the modules aren't known a use is no problem.
+    let source = "import evanalyzer as eva\neva.use_module('Anything', a=1)\n";
+    assert!(script_problems(source).is_empty());
 }
 
 #[test]
 fn command_errors_name_the_command_and_the_line() {
-    let err = run("k = 99\neva.gaussian_blur(kernel_size=k)")
-        .err()
-        .expect("the script fails");
+    let error = refused("k = 99\neva.gaussian_blur(kernel_size=k)");
     assert!(
-        err.starts_with("line 3:") && err.contains("gaussian_blur"),
-        "{err}"
+        error.starts_with("line 3:") && error.contains("gaussian_blur"),
+        "{error}"
     );
-    let err = run("eva.gaussian_blur(img=5)")
-        .err()
-        .expect("the script fails");
-    assert!(err.contains("must be an image"), "{err}");
+    assert!(refused("eva.gaussian_blur(img=5)").contains("must be an image"));
+    assert!(refused("eva.show(1)").contains("must be an image"));
+    assert!(refused("eva.show(eva.image(), 3)").contains("must be a text"));
 }
 
 #[test]
-fn show_takes_an_image_and_does_nothing_in_an_analysis() {
-    run("eva.show(eva.image(), 'raw')").unwrap();
+fn show_is_recorded_for_a_preview_only() {
+    let source = "eva.gaussian_blur()\neva.show(eva.image(), 'smooth')";
+    let recording = || record_with(source, &[], false).unwrap();
+    assert!(commands_of(recording(), false)[0].after.is_empty());
+    let shown = commands_of(recording(), true);
     assert!(
-        run("eva.show(1)")
-            .err()
-            .expect("the script fails")
-            .contains("must be an image")
+        matches!(&shown[0].after[..], [After::Show { line: 3, label, .. }] if label == "smooth"),
+        "{shown:?}"
     );
+    // An image only shown is kept for it.
+    let source = "raw = eva.image()\neva.gaussian_blur()\neva.show(raw)";
+    let shown = commands_of(record_with(source, &[], false).unwrap(), true);
+    assert_eq!(shown.len(), 2);
+    assert!(matches!(
+        &shown[1].after[..],
+        [After::Show { image, .. }, After::Free(slot)] if image.slot == Some(*slot)
+    ));
 }
 
 #[test]
 fn a_step_script_can_use_math_and_statistics() {
-    run(r#"
+    record_with(
+        r#"
 import math
 import statistics as st
 from math import pi
-img = eva.image()
-r = math.sqrt(img.max() * 4)
+r = math.sqrt(4)
 assert r == 2.0
 assert math.isclose(pi * r ** 2, 4 * math.pi)
 assert st.median([3, 1, 2]) == 2
 assert st.mean([1.5, 2.5]) == 2.0
-"#)
+"#,
+        &[],
+        false,
+    )
     .unwrap();
-    // The check knows them too (no "No module named"), and files stay out.
-    let problems = crate::algos::script::script_executor::script_problems(
-        "import evanalyzer as eva\nimport math\nimport statistics\nx = math.log(statistics.stdev([1, 2, 3]))\n",
-    );
-    assert!(problems.is_empty(), "{problems:?}");
-    let problems = crate::algos::script::script_executor::script_problems("import json\n");
-    assert!(
-        problems.iter().any(|p| p.message.contains("json")),
-        "{problems:?}"
-    );
+    // Files stay out, and what differs from run to run.
+    for module in ["json", "random", "time", "datetime"] {
+        let problems = script_problems(&format!("import {module}\n"));
+        assert!(
+            problems.iter().any(|p| p.message.contains(module)),
+            "{module}: {problems:?}"
+        );
+    }
 }
 
 #[test]

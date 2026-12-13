@@ -3658,6 +3658,7 @@ mod full_run_integration_tests {
                     role: None,
                     kept: None,
                     debug: None,
+                    line: 0,
                 },
                 Box::new(ClassifyObjects {
                     // The extracted objects have no class, only this.
@@ -4605,8 +4606,10 @@ mod full_run_integration_tests {
         let step = threshold_step(job);
         let pipeline = job.pipelines_pre_process.get_mut(&PipelineId(1)).unwrap();
         pipeline.debug = vec![CommandDebug {
-            ends: vec![(vec![step], kind == BreakKind::Show)],
-            script: None,
+            ends: vec![crate::pipeline::pipeline::PlaceEnd::step(
+                vec![step],
+                kind == BreakKind::Show,
+            )],
         }];
         pipeline.commands[0].1.debug = Some(0);
         job.breakpoints = vec![Breakpoint {
@@ -4693,8 +4696,7 @@ mod full_run_integration_tests {
         let pipeline = job.pipelines_pre_process.get_mut(&PipelineId(1)).unwrap();
         let next = evanalyzer_cfg::core_types::StepId(77);
         pipeline.debug.push(CommandDebug {
-            ends: vec![(vec![next], false)],
-            script: None,
+            ends: vec![crate::pipeline::pipeline::PlaceEnd::step(vec![next], false)],
         });
         pipeline.commands[1].1.debug = Some(1);
         let (tx, _rx) = std::sync::mpsc::channel();

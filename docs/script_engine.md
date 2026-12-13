@@ -1,21 +1,20 @@
 # Script engine
 
-How Python scripts run in EVAnalyzer: the interpreter, how a Script step works in a
-pipeline, and what changes with recording. For developers working on
+How Python scripts run in EVAnalyzer: the interpreter, and how a Script step records the
+commands of its pipeline. For developers working on
 `crates/script` and `crates/core/src/algos/script`.
 
-**Status (2026-12-13).** The interpreter and the Script step exist. **Recording is
-planned, not built**: sections marked *planned* describe the target. Requirements,
-decisions and build order are in [python_scripting_plan.md](python_scripting_plan.md)
-(R55-R57).
+**Status (2026-12-13).** The interpreter and recording (R55) are built. Measured values and
+the Python bindings are planned later. Requirements and decisions are in
+[python_scripting_plan.md](python_scripting_plan.md) (R55-R57).
 
 - [In short](#in-short)
 - [Parts](#parts)
 - [The interpreter](#the-interpreter)
 - [How commands get into Python](#how-commands-get-into-python)
 - [How a pipeline runs](#how-a-pipeline-runs)
-- [The Script step today](#the-script-step-today)
-- [Recording (planned)](#recording-planned)
+- [Recording](#recording)
+- [The editor and the debugger](#the-editor-and-the-debugger)
 - [Measured values (planned later)](#measured-values-planned-later)
 - [Python bindings (planned later)](#python-bindings-planned-later)
 - [Where to find what](#where-to-find-what)
@@ -28,9 +27,8 @@ decisions and build order are in [python_scripting_plan.md](python_scripting_pla
 - Scripts don't process pixels themselves. They call pipeline commands
   (`eva.blur(...)`), which are compiled Rust. Python adds loops, branches, functions and
   arithmetic around them.
-- **Today** a Script step runs its Python once per tile and can only call tile commands.
-- **Planned**, the Python runs once when the job is built and *records* the commands. The
-  engine then runs them like normal steps: same speed, same results, every command.
+- The Python of a Script step runs once, when the job is built, and *records* the commands.
+  The engine then runs them like normal steps: same speed, same results, every command.
 
 ## Parts
 
@@ -39,7 +37,7 @@ decisions and build order are in [python_scripting_plan.md](python_scripting_pla
 | `evanalyzer_script` (`crates/script`) | The language: lexer, parser, check, interpreter. Knows nothing about images or pipelines. |
 | Modules | What a script can import. The program embedding the interpreter registers them. |
 | `Host` (trait) | The interpreter's only way to the outside: `print`, files, cancelling, debugger pauses. |
-| Script step (`core::algos::script`) | Registers the `evanalyzer` module and runs the script in a pipeline. |
+| Script step (`core::algos::script`) | Registers the `evanalyzer` module and records the script for a job. |
 | Export scripts (`app::exports::internal_script`) | The second user of the same interpreter, with other modules. |
 
 The two uses differ in what they register:
@@ -49,6 +47,7 @@ The two uses differ in what they register:
 | Modules | `evanalyzer`, `math`, `statistics` | standard library, pandas, matplotlib and SciPy subsets |
 | Files | none | reads below `--input`, writes below `--output` |
 | Operation limit | 1,000,000 per run | none |
+| Memory of its lists and texts | 256 MB per run, also those dropped again | none |
 | Call depth | 64 | 200 |
 
 A script can only do what a registered module offers. There is no `open`, `eval`, network,
@@ -75,7 +74,7 @@ the commands, which are already compiled.
 **Values** are Rust values with Python's behaviour. Lists and dicts are shared (after
 `b = a`, `b.append(1)` also changes `a`). Integers have 64 bits; an overflow is an error
 instead of a silently different result. A variable's value is released at its last use, so
-a command often holds the only reference to an image and can write in place.
+nothing is held longer than needed.
 
 ## How commands get into Python
 
@@ -87,8 +86,8 @@ these steps:
 2. The arguments are checked and applied to the command's default settings. The names are
    those of the step's settings in the app (`size.width` becomes `size_width`).
 3. The result is a `PipelineCommand`, the same type a step in the project has.
-4. `StepHost::run_command` **runs it now on the tile's image**. This is the one place
-   that recording replaces.
+4. The recorder (`script_recorder`) **appends it to the list** and returns a reference to
+   the image it will make. No pixel is touched.
 
 Settings of the script itself come from `eva.param(...)`, `param_class`, `param_channel`
 and `param_choice`. They must be at the top level with a plain default value, so the app can
@@ -111,28 +110,18 @@ Scripts make sense only against this background, so here is a pipeline without o
 So the order in the project isn't always the order of the run: a Blur below a Measure step
 still runs before it.
 
-## The Script step today
+## Recording
 
-For the pipeline, a Script step is **one tile command**. It runs its whole Python code in
-every tile, and each `eva` call runs its command immediately.
+The script runs **once, when the job is built**, without an image. An `eva` call appends
+its command to a list. `expand_step` puts that list in the place of the Script step, as it
+does for a module. At run time there is no Python.
 
-- Python sees the tile's pixels: `img.mean()` works, but for this tile only.
-- Whole-image commands are refused (`check_tile_scope`), and dataset commands too.
-- The job can't see inside. What it needs beforehand, such as classes and citations, is
-  read from the code as written, without running it.
-- The checked script is cached per thread, so it isn't parsed again for every tile.
-- In a preview, a breakpoint on a line pauses the tile's thread, see
-  [breakpoints_plan.md](breakpoints_plan.md).
-
-## Recording (planned)
-
-The script runs **once, when the job is built**, without an image. An `eva` call no longer
-runs its command but appends it to a list. `expand_step` puts that list in the place of the
-Script step, as it does for a module. At run time there is no Python.
+Until 2026-12-13 a Script step was one tile command that ran its Python in every tile. The
+pictures below compare the two.
 
 ### What happens to the Python code
 
-![A loop traced line by line, today and planned](images/script_engine/python_code.svg)
+![A loop traced line by line, before and with recording](images/script_engine/python_code.svg)
 
 Variables, loops, branches and functions are worked through as always. The list only holds
 their outcome: `kernel_size=size * f` is recorded as the number it has at that moment. This
@@ -140,21 +129,30 @@ technique is called *tracing*; it isn't a JIT compiler, as no code is generated.
 
 ### A pipeline with only a script
 
-![A pipeline with only a Script step, today and planned](images/script_engine/script_only.svg)
+![A pipeline with only a Script step, before and with recording](images/script_engine/script_only.svg)
 
 ### Steps and a script mixed
 
-![Steps and a Script step in one pipeline, today and planned](images/script_engine/mixed.svg)
+![Steps and a Script step in one pipeline, before and with recording](images/script_engine/mixed.svg)
 
 ### What follows from it
 
 - **Same speed and results as steps**, because the recorded list *is* a pipeline. The
-  acceptance test compares the job of a script with the job of the same steps.
-- **Every command works**, including whole-image and dataset commands and modules.
+  acceptance test (`tests/script_job.rs`) compares the job of a script with the job of the
+  same steps, for every command.
+- **Every command works**, including whole-image and dataset commands, and modules with
+  `eva.use_module("Nuclei", ...)`.
 - Classes, measurement IDs, channels and citations come from the recorded commands.
 - **Images become references** ("the image after line 4"). If a script uses an earlier
-  image again, the recorder stores it in a memory slot and frees it after its last use.
+  image again, the recorder stores it in an internal memory slot (numbers from 2³¹, apart
+  from those of Image Cache steps) and frees it after its last use.
+- **The order is that of steps**: a tile command written below a whole-image command still
+  runs before it.
+- **Measurement IDs** may be left out: the recorder names them in the order of the script
+  (`threshold_script_01`). Two Script steps in a project then need an `id` of their own in
+  one of them, as the same name twice is refused.
 - Each command remembers its line, for errors and breakpoints.
+- A script records at most 10,000 commands, so a loop without end is an error.
 
 ### What a script can't do while recording
 
@@ -169,8 +167,29 @@ There is no image yet, so a script can only decide on what it can calculate with
 | `if eva.count("nuclei") > 50` | not yet, see below |
 | `random`, `time` | no, every recording would give a different list |
 
+As with steps, a script that keeps the mask of a threshold and loads it later gets it back
+as an image; what a Morphological command then works on is the same as after an Image Cache
+step.
+
 Everything refused gives an error with its line, never a silent result. That way later
 stages can allow more without changing what existing scripts do.
+
+## The editor and the debugger
+
+- **The check** records the draft after every change, with the step's values and the
+  project's modules (`script_outline`). So it reports exactly what a run would refuse, also
+  inside functions and loops, and the head shows how many commands the script records.
+- **The gutter** has a colour per line for when its commands run: tile, whole image, or
+  once after all images. A gap in the colour marks a line that runs before one above it.
+- **Breakpoints** act in the preview's run, not while recording. A breakpoint on a line
+  belongs to the commands recorded from it, and the run pauses **after** them. Lines without
+  a command have no place in the run; a breakpoint there acts at the next line that has one.
+  Only tile commands can be paused at: on a line that also runs whole-image commands the
+  run pauses after its last tile command, on one with only those at the next line.
+- **Variables** shows the Python values as they were when the command was recorded, and the
+  images that are still in memory.
+- **Convert to steps** writes the recorded commands as steps. Plain scripts keep their
+  comments as notes; loops and params are replaced by what they gave.
 
 ## Measured values (planned later)
 
@@ -210,12 +229,14 @@ the clock and files, which can make the list differ from run to run.
 | [interp.rs](../crates/script/src/interp.rs) | walks the tree |
 | [value.rs](../crates/script/src/value.rs), [ops.rs](../crates/script/src/ops.rs) | values and operators |
 | [host.rs](../crates/script/src/host.rs) | `Host`, modules, signatures, limits |
-| [script_executor.rs](../crates/core/src/algos/script/script_executor.rs) | the Script step, cache of checked scripts |
-| [script_module.rs](../crates/core/src/algos/script/script_module.rs) | the `evanalyzer` module, `run_command` |
+| [script_executor.rs](../crates/core/src/algos/script/script_executor.rs) | the Script step: `record_script`, cache of checked scripts |
+| [script_recorder.rs](../crates/core/src/algos/script/script_recorder.rs) | the list of commands, kept images; knows no interpreter |
+| [script_module.rs](../crates/core/src/algos/script/script_module.rs) | the `evanalyzer` module on top of the recorder |
+| [script_outline.rs](../crates/core/src/algos/script/script_outline.rs) | the editor's check: problems, commands, phases |
 | [script_bridge.rs](../crates/core/src/algos/script/script_bridge.rs) | from arguments to a command |
 | [script_params.rs](../crates/core/src/algos/script/script_params.rs) | `eva.param(...)` |
 | [script_convert.rs](../crates/core/src/algos/script/script_convert.rs) | steps to Python and back |
-| [script_debug.rs](../crates/core/src/algos/script/script_debug.rs) | pausing at a line |
+| [script_debug.rs](../crates/core/src/algos/script/script_debug.rs) | pausing at a step or after a line |
 | [job_generator.rs](../crates/core/src/job/job_generator.rs), [modules.rs](../crates/core/src/job/modules.rs) | job build, `expand_step` |
 
 Tests: the scripts in `crates/script/tests/conformance*` run in our interpreter, and their

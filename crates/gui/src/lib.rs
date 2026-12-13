@@ -50,6 +50,10 @@ mod undo_history;
 /// See [`UiState::on_analysis_finished`].
 type AnalysisFinishedListener = Box<dyn Fn(&std::path::Path) + Send + Sync>;
 
+/// A Script step's values of its script's params, by name.
+type ScriptValues =
+    std::collections::BTreeMap<String, evanalyzer_cfg::settings::modules::ParamValue>;
+
 pub struct UiState {
     pub app: AppHandle, // cloneable handle - no Arc needed, AppHandle is already Arc inside
     pub ui_handle: slint::Weak<AppWindow>,
@@ -106,6 +110,9 @@ pub struct UiState {
     exports_listener: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     /// Called with a finished analysis' folder (not a preview's).
     analysis_finished_listener: Mutex<Option<AnalysisFinishedListener>>,
+    /// The values the step sets for the params of the script the code editor
+    /// is open for: its check runs with them.
+    edited_script_values: Mutex<ScriptValues>,
     /// The exports the run dialog left on for the run going on (`None`:
     /// those set to run after analysis).
     exports_for_run: Mutex<Option<Vec<u32>>>,
@@ -159,6 +166,7 @@ impl UiState {
             results_views_listener: Mutex::new(None),
             exports_listener: Mutex::new(None),
             analysis_finished_listener: Mutex::new(None),
+            edited_script_values: Mutex::default(),
             exports_for_run: Mutex::new(None),
             image_opened_listeners: Mutex::new(Vec::new()),
             model_saved_listeners: Mutex::new(Vec::new()),
@@ -253,6 +261,15 @@ impl UiState {
         {
             listener(output_dir);
         }
+    }
+
+    /// The values of the Script step the code editor is open for.
+    pub fn set_edited_script_values(&self, values: ScriptValues) {
+        *self.edited_script_values.lock().expect("Poisoned") = values;
+    }
+
+    pub fn edited_script_values(&self) -> ScriptValues {
+        self.edited_script_values.lock().expect("Poisoned").clone()
     }
 
     /// The exports to run after the run being started (the run dialog's

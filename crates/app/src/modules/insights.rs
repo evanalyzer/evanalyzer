@@ -25,6 +25,7 @@ use evanalyzer_cfg::{
         project_settings::ProjectSettings,
     },
 };
+use evanalyzer_core::Work;
 use std::collections::BTreeMap;
 
 /// How deep modules are followed - as deep as a run expands them.
@@ -37,23 +38,59 @@ pub struct ResolvedCommand {
     /// inwards: empty for a command step, one id for a command of the
     /// module, more for one nested in it.
     pub steps: Vec<StepId>,
+    /// It belongs to a module use - the step's, or one of its script.
+    pub in_module: bool,
     pub command: PipelineCommand,
 }
 
 /// The enabled commands `step` runs (none if it's disabled), modules
-/// opened with their values - also nested ones. A module whose values
-/// don't work is skipped: the checks report that on their own.
+/// opened with their values - also nested ones - and a Script step as the
+/// commands it records (at the script's step). A module or script that
+/// doesn't work is skipped: the checks report that on their own.
 pub fn resolved_commands(
     step: &PipelineStepSettings,
     definitions: &[ModuleDefinition],
 ) -> Vec<ResolvedCommand> {
+    fn add(
+        command: &PipelineCommand,
+        definitions: &[ModuleDefinition],
+        prefix: &[StepId],
+        depth: usize,
+        out: &mut Vec<ResolvedCommand>,
+    ) {
+        let works = match command {
+            PipelineCommand::Script(settings) => {
+                evanalyzer_core::script_works(settings, definitions)
+            }
+            command => vec![Work::Command(command.clone())],
+        };
+        for work in works {
+            match work {
+                Work::Command(command) => out.push(ResolvedCommand {
+                    steps: prefix.to_vec(),
+                    in_module: depth > 0,
+                    command,
+                }),
+                Work::Module(instance) => {
+                    // At the script's step, as a run places them.
+                    let mut inner = Vec::new();
+                    walk(&instance, definitions, &mut Vec::new(), depth, &mut inner);
+                    out.extend(inner.into_iter().map(|c| ResolvedCommand {
+                        steps: prefix.to_vec(),
+                        ..c
+                    }));
+                }
+            }
+        }
+    }
     fn walk(
         instance: &ModuleInstance,
         definitions: &[ModuleDefinition],
         prefix: &mut Vec<StepId>,
+        depth: usize,
         out: &mut Vec<ResolvedCommand>,
     ) {
-        if prefix.len() >= MAX_DEPTH {
+        if depth >= MAX_DEPTH {
             return;
         }
         let Ok(steps) = evanalyzer_core::module_steps_with_values(instance, definitions) else {
@@ -62,11 +99,8 @@ pub fn resolved_commands(
         for step in steps.iter().filter(|s| s.enabled) {
             prefix.push(step.id);
             match &step.content {
-                StepContent::Command(command) => out.push(ResolvedCommand {
-                    steps: prefix.clone(),
-                    command: command.clone(),
-                }),
-                StepContent::Module(inner) => walk(inner, definitions, prefix, out),
+                StepContent::Command(command) => add(command, definitions, prefix, depth + 1, out),
+                StepContent::Module(inner) => walk(inner, definitions, prefix, depth + 1, out),
             }
             prefix.pop();
         }
@@ -76,13 +110,33 @@ pub fn resolved_commands(
         return out;
     }
     match &step.content {
-        StepContent::Command(command) => out.push(ResolvedCommand {
-            steps: Vec::new(),
-            command: command.clone(),
-        }),
-        StepContent::Module(instance) => walk(instance, definitions, &mut Vec::new(), &mut out),
+        StepContent::Command(command) => add(command, definitions, &[], 0, &mut out),
+        StepContent::Module(instance) => {
+            walk(instance, definitions, &mut Vec::new(), 0, &mut out);
+        }
     }
     out
+}
+
+/// The commands `step` itself has, on or off: its command, or those a Script
+/// step's script calls - not those of a module it uses.
+pub fn own_commands(
+    step: &PipelineStepSettings,
+    definitions: &[ModuleDefinition],
+) -> Vec<PipelineCommand> {
+    match &step.content {
+        StepContent::Command(PipelineCommand::Script(settings)) => {
+            evanalyzer_core::script_works(settings, definitions)
+                .into_iter()
+                .filter_map(|work| match work {
+                    Work::Command(command) => Some(command),
+                    Work::Module(_) => None,
+                })
+                .collect()
+        }
+        StepContent::Command(command) => vec![command.clone()],
+        StepContent::Module(_) => Vec::new(),
+    }
 }
 
 /// The settings of `command` that give the objects it creates their class:
@@ -172,10 +226,6 @@ pub fn assigned_classes(command: &PipelineCommand) -> (Vec<ObjectClass>, bool) {
         PipelineCommand::ColocalizeObjects(s) => assigned.push(s.mark_as),
         PipelineCommand::AiObjectClassifier(s) => {
             assigned.extend(s.segmentation_mapping.iter().map(|m| m.output_class))
-        }
-        PipelineCommand::Script(_) => {
-            assigned.extend(evanalyzer_core::command_classes(command));
-            assigned.extend(evanalyzer_core::command_local_classes(command));
         }
         PipelineCommand::LoadAnnotatedObjects(s) => any = s.keep_annotated_classes,
         // Without a mapping, each segmentation class's objects get the

@@ -229,8 +229,13 @@ mod tests {
     use super::*;
     use crate::ImageDimensionality;
     use crate::algos::libs::translate::padded_index;
-    use crate::algos::script::script_executor::Script;
     use crate::image::ImageSize;
+    use crate::job::algos_from_config::into_algorithm;
+    use crate::job::modules::{ScopeCounter, expand_step};
+    use evanalyzer_cfg::core_types::StepId;
+    use evanalyzer_cfg::settings::pipeline_command::PipelineCommand;
+    use evanalyzer_cfg::settings::pipeline_command_settings::ScriptSettings;
+    use evanalyzer_cfg::settings::pipeline_settings::{PipelineStepSettings, StepContent};
 
     fn shift(dy: f64, dx: f64, interpolation: Interpolation, padding: Padding) -> TranslateImage {
         TranslateImage {
@@ -592,21 +597,32 @@ mod tests {
             grid(),
         );
 
-        let mut ctx = context(grid());
-        Script {
-            source: r#"
+        let source = r#"
 import evanalyzer as eva
 raw = eva.image()
 # The options as the structure subtraction will pass them.
 cubic = eva.translate_image(raw, dy=0.5, dx=-1.2, interpolation="CUBIC", padding="REPLICATE")
 shifted = eva.translate_image(raw, dy=1.0, dx=0.0)
+eva.gaussian_blur(raw)
 eva.set_image(shifted)
-"#
-            .into(),
-            values: Default::default(),
+"#;
+        let step = PipelineStepSettings {
+            id: StepId(1),
+            enabled: true,
+            content: StepContent::Command(PipelineCommand::Script(ScriptSettings {
+                source: source.into(),
+                values: Default::default(),
+            })),
+            note: String::new(),
+        };
+        let mut ctx = context(grid());
+        let mut cache = GlobalPipelineCache::default();
+        for command in expand_step(&step, &[], &mut ScopeCounter::default()).unwrap() {
+            into_algorithm(command.command)
+                .unwrap()
+                .run(&mut ctx, &mut cache)
+                .unwrap();
         }
-        .execute(&mut ctx, &mut GlobalPipelineCache::default())
-        .unwrap();
         assert_eq!(values(&ctx), direct);
     }
 }

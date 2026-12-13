@@ -12,6 +12,8 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors};
+use evanalyzer_cfg::settings::pipeline_command::PipelineCommand;
+use evanalyzer_cfg::settings::pipeline_settings::StepContent;
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
 use evanalyzer_core::{ExpandedCommand, ScopeCounter, expand_step, into_pipeline_step};
 
@@ -95,12 +97,31 @@ pub fn cite_project(
         for (i, step) in steps.iter().enumerate() {
             // A module is cited with every method its commands use.
             let (name, cites) = match &step.content {
-                evanalyzer_cfg::settings::pipeline_settings::StepContent::Command(command) => {
+                // A script with the commands it runs.
+                StepContent::Command(PipelineCommand::Script(_)) => {
+                    let mut names: Vec<&'static str> = Vec::new();
+                    let mut cites: Vec<&'static CitationMetadata> = Vec::new();
+                    for ExpandedCommand { command, .. } in
+                        expand_step(step, &config.modules, &mut ScopeCounter::default())?
+                    {
+                        let algo = into_pipeline_step(command)?;
+                        if !names.contains(&algo.name()) {
+                            names.push(algo.name());
+                        }
+                        for cite in algo.cite() {
+                            if !cites.iter().any(|c| c.cite_key == cite.cite_key) {
+                                cites.push(cite);
+                            }
+                        }
+                    }
+                    (format!("Script ({})", names.join(", ")), cites)
+                }
+                StepContent::Command(command) => {
                     // Image and dataset steps alike.
                     let algo = into_pipeline_step(command.clone())?;
                     (algo.name().to_string(), algo.cite())
                 }
-                evanalyzer_cfg::settings::pipeline_settings::StepContent::Module(module) => {
+                StepContent::Module(module) => {
                     let mut cites: Vec<&'static CitationMetadata> = Vec::new();
                     for ExpandedCommand { command, .. } in
                         expand_step(step, &config.modules, &mut ScopeCounter::default())?

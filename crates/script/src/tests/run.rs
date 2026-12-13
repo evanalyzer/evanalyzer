@@ -468,6 +468,104 @@ fn the_operation_cap_is_not_catchable() {
     assert_eq!(h.out, "");
 }
 
+/// Each within the size limits, together more than the memory limit - also
+/// in one operation, and not to be caught.
+#[test]
+fn the_memory_of_all_values_is_capped() {
+    let big = "b = [0] * 100000\n";
+    for (what, source) in [
+        (
+            "lists",
+            "x = []\nfor i in range(10000):\n    x.append([0] * 100000)",
+        ),
+        (
+            "one literal",
+            &format!("{big}x = [{}]", "b[:], ".repeat(1000)),
+        ),
+        (
+            "arguments",
+            &format!("{big}x = max({})", "b[:], ".repeat(1000)),
+        ),
+        (
+            "copies",
+            &format!("{big}x = [list(b) for i in range(10000)]"),
+        ),
+        (
+            "tuples",
+            &format!("{big}x = [tuple(b) for i in range(10000)]"),
+        ),
+        (
+            "iterators",
+            &format!("{big}x = [iter(tuple(b)) for i in range(10000)]"),
+        ),
+        (
+            "growing lists",
+            &format!("{big}x = [[] for i in range(10000)]\nfor y in x:\n    y += b"),
+        ),
+        (
+            "extended lists",
+            &format!("{big}x = [[] for i in range(10000)]\nfor y in x:\n    y.extend(b)"),
+        ),
+        (
+            "slices set",
+            &format!("{big}x = [[] for i in range(10000)]\nfor y in x:\n    y[0:0] = b"),
+        ),
+        (
+            "dicts",
+            "d = {i: i for i in range(10000)}\nx = [d.copy() for i in range(10000)]",
+        ),
+        (
+            "updated dicts",
+            "d = {i: i for i in range(10000)}\nx = [{} for i in range(10000)]\nfor y in x:\n    y.update(d)",
+        ),
+        (
+            "sets",
+            "d = set(range(10000))\nx = [d | {i} for i in range(10000)]",
+        ),
+        (
+            "texts",
+            "t = 'a' * 1000000\nx = [t + str(i) for i in range(10000)]",
+        ),
+        (
+            "upper",
+            "t = 'a' * 1000000\nx = [t.upper() for i in range(10000)]",
+        ),
+        (
+            "caught",
+            "x = []\ntry:\n    while True:\n        x.append([0] * 100000)\nexcept Exception:\n    print('caught')",
+        ),
+        (
+            "a list in itself",
+            "a = [0] * 1000\nb = [a] * 1000\nc = [b] * 1000\nt = str(c)\nt = 1",
+        ),
+        ("a wide text", "t = f'{1:>99999999999}'\nt = 1"),
+    ] {
+        let mut h = TestHost::default();
+        let e = run_with(source, &mut h, &RunOptions::default()).expect_err(what);
+        let refused = e.kind == ScriptErrorKind::Fatal(FatalKind::MemoryLimit)
+            || (what == "a wide text" && e.message.contains("too large"));
+        assert!(refused, "{what}: {e:?}");
+        assert!(e.line > 0, "{what}");
+        assert_eq!(h.out, "", "{what}");
+    }
+    let e = run_err("x = ('a' * 1000000).replace('a', 'b' * 1000000)");
+    assert!(e.contains("string too long"), "{e}");
+}
+
+/// The next run starts from nothing, and export scripts have no cap.
+#[test]
+fn the_memory_is_counted_per_run() {
+    let source = "x = [[0] * 100000 for i in range(100)]\nprint(len(x))";
+    for _ in 0..5 {
+        assert_eq!(run(source), "100\n");
+    }
+    let mut o = RunOptions::default();
+    o.limits.max_memory = Some(1 << 20);
+    assert!(run_with(source, &mut TestHost::default(), &o).is_err());
+    o.limits = Limits::unlimited_operations();
+    assert!(run_with(source, &mut TestHost::default(), &o).is_ok());
+}
+
 #[test]
 fn cancelling_ends_the_run() {
     let mut h = TestHost {

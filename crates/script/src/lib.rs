@@ -31,6 +31,7 @@ mod interp;
 mod iter;
 mod lexer;
 mod matplotlib;
+mod memory;
 mod methods;
 mod ops;
 mod pandas;
@@ -41,17 +42,18 @@ mod span;
 mod stdlib;
 mod value;
 
-pub use ast::{BinOp, CmpOp};
+pub use ast::{BinOp, CmpOp, UnaryOp};
 pub use builtin_docs::{BUILTIN_DOCS, BuiltinDoc, builtin_doc};
 pub use diagnostic::{Diagnostic, DiagnosticKind};
 pub use format::repr;
 pub use host::{
-    Args, CallCtx, DebugAction, Doc, FileKind, Host, Limits, Member, ModuleDef, Modules,
-    NativeError, NativeFn, NativeFunction, NativeObject, ParamKind, ParamSpec, Pause, PauseReason,
-    RunOptions, Signature, no_files,
+    Args, Asked, CallCtx, CallFrame, DebugAction, Doc, FileKind, Host, Limits, Member, ModuleDef,
+    Modules, NativeError, NativeFn, NativeFunction, NativeObject, ParamKind, ParamSpec, Pause,
+    PauseReason, RunOptions, Signature, no_files,
 };
 pub use interp::{FatalKind, ScriptError, ScriptErrorKind};
 pub use matplotlib::register_matplotlib;
+pub use memory::charge_memory;
 pub use pandas::register_pandas;
 pub use resolve::{CallSite, Lit, Reference};
 pub use scipy::register_scipy;

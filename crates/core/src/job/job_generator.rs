@@ -10,18 +10,24 @@
 use crate::pipeline::step_roles::RoleTracker;
 use crate::{
     DuckDbExporter, MemoryExporter,
-    algos::{EndScope, ExecutionScope, KeepImage, TileMerge},
+    algos::{
+        EndScope, ExecutionScope, FreeImage, KeepImage, ShowImage, TileMerge,
+        script::script_recorder::{After, CommandPhase, command_phase},
+    },
     dataset::DatasetAlgorithm,
     image::PixelSizes,
     job::{
         algos_from_config::into_pipeline_step,
         job_executor::{JobExecutor, TILE_MERGE_PIPELINE_ID},
         measurement_names::MeasurementNamer,
-        modules::{ExpandedCommand, ScopeCounter, UseId, expand_step},
+        modules::{ExpandedCommand, ScopeCounter, ScriptOrigin, UseId, expand_step},
         pipeline_step::PipelineStep,
     },
-    pipeline::pipeline::{CommandDebug, CorePipelineSettings, Pipeline, ScriptBreaks, StepPlace},
+    pipeline::pipeline::{
+        CommandDebug, CorePipelineSettings, LineEnd, Pipeline, PlaceEnd, StepPlace,
+    },
     pipeline::pipeline_cache::{KeptImage, KeptSource},
+    pipeline::scope::Scope,
     storage::PipelineResultExporter,
 };
 use chrono::Utc;
@@ -72,8 +78,8 @@ pub fn generate_preview_job_from_project_settings(
 
 /// [`generate_preview_job_from_project_settings`] with `breakpoints`
 /// (docs/breakpoints_plan.md): each command knows the step places that end
-/// after it, a Script step its Show line, so the run can show and pause
-/// there and step from step to step. Without breakpoints the commands carry
+/// after it - the lines of a Script step too -, so the run can show and
+/// pause there and step from place to place. Without breakpoints the commands carry
 /// nothing, as in an analysis.
 pub fn generate_preview_job_with_breakpoints(
     mut config: ProjectSettings,
@@ -669,6 +675,8 @@ fn generate_job_from_project_settings_intenal(
 
     // Now generate the pipelines from the user settings
     let mut scopes = ScopeCounter::default();
+    scopes.debug = !breakpoints.is_empty();
+    scopes.log_prints = true;
     // The measurement steps' IDs, with their pipeline's: unique in the run.
     let mut measurement_ids: Vec<(String, &str)> = Vec::new();
     // The images the tile pass keeps for whole-image commands: one id each.
@@ -702,8 +710,7 @@ fn generate_job_from_project_settings_intenal(
         let mut roles = RoleTracker::new();
         for step in pipeline_setting.steps.iter().filter(|s| s.enabled) {
             // A module runs as its commands.
-            let mut expanded =
-                step_commands(&pipeline_setting.name, step, &config.modules, &mut scopes)?;
+            let mut expanded = step_commands(pipeline_setting, step, &config.modules, &mut scopes)?;
             name_measurements(&mut namer, pipeline_setting, step, &mut expanded, &scopes)?;
             let mut debug = if breakpoints.is_empty() {
                 Vec::new()
@@ -716,10 +723,11 @@ fn generate_job_from_project_settings_intenal(
                 scope,
                 uses,
                 command,
+                script,
                 ..
             } in expanded
             {
-                let debug = debug.next().flatten();
+                let mut debug = debug.next().flatten();
                 // A Threshold without an ID measures nothing (one a script or
                 // another command runs) - no name to check.
                 let unmeasured =
@@ -733,6 +741,7 @@ fn generate_job_from_project_settings_intenal(
                     role: Some(roles.run(&command)),
                     kept: None,
                     debug: None,
+                    line: script.as_ref().map_or(0, |s| s.place.line),
                 };
                 match into_pipeline_step(command)? {
                     // Kept with its id: what a breakpoint targets.
@@ -747,12 +756,20 @@ fn generate_job_from_project_settings_intenal(
                                 )));
                             }
                             needs_image = false;
-                            // Breakpoints act in the tile pass only.
-                            if let Some(debug) = debug {
-                                place.debug = Some(pipeline_pre_process.debug.len() as u32);
-                                pipeline_pre_process.debug.push(debug);
-                            }
                             pipeline_pre_process.add_step(step_id, place, algo);
+                            let shows = script.as_ref().map_or(&[][..], |s| &s.after);
+                            add_shows(&mut pipeline_pre_process, scope, shows);
+                            // After what the script shows there, before an
+                            // image a variable stands for is freed.
+                            if let Some(debug) = debug.take() {
+                                let index = pipeline_pre_process.debug.len() as u32;
+                                pipeline_pre_process.debug.push(debug);
+                                if let Some((_, place, _)) =
+                                    pipeline_pre_process.commands.last_mut()
+                                {
+                                    place.debug = Some(index);
+                                }
+                            }
                             let index = pipeline_pre_process.commands.len() - 1;
                             last_tile.extend(uses.iter().map(|id| (*id, index)));
                         }
@@ -790,6 +807,9 @@ fn generate_job_from_project_settings_intenal(
                     // Runs once after every image, whatever its place in the pipeline.
                     PipelineStep::Dataset(step) => job.add_dataset_step(step),
                 }
+                if let Some(script) = script {
+                    add_frees(&mut pipeline_pre_process, scope, &script.after);
+                }
             }
         }
 
@@ -806,6 +826,42 @@ fn generate_job_from_project_settings_intenal(
     check_measurement_ids(&measurement_ids)?;
 
     Ok(job)
+}
+
+/// Adds what a script's `show` shows after its last command.
+fn add_shows(pipeline: &mut Pipeline, scope: Scope, after: &[After]) {
+    for after in after {
+        if let After::Show { image, line, label } = after {
+            let place = StepPlace {
+                scope,
+                ..StepPlace::GLOBAL
+            };
+            let show = ShowImage {
+                slot: image.slot,
+                line: *line,
+                label: label.clone(),
+            };
+            pipeline.add_step(StepId::UNASSIGNED, place, Box::new(show));
+        }
+    }
+}
+
+/// Frees the images a script doesn't read after its last command any more -
+/// in the tile pass, where they are.
+fn add_frees(pipeline: &mut Pipeline, scope: Scope, after: &[After]) {
+    for after in after {
+        if let After::Free(slot) = after {
+            let place = StepPlace {
+                scope,
+                ..StepPlace::GLOBAL
+            };
+            pipeline.add_step(
+                StepId::UNASSIGNED,
+                place,
+                Box::new(FreeImage { slot: *slot }),
+            );
+        }
+    }
 }
 
 /// Refuses a run with a measurement ID that isn't valid or is used twice
@@ -877,62 +933,153 @@ fn end_uses(
 }
 
 /// What each of `expanded` (the commands of pipeline step `step_id`) does
-/// about `breakpoints`: the step places that end after it, deepest first,
-/// with whether the Show is there, and a Script step's Show line. `None`
-/// for a command that ends no place.
+/// about `breakpoints`: the places that end after it, deepest first, with
+/// whether the Show is there. Breakpoints act in the tile pass, so a place
+/// ends after its last tile command. `None` for a command that ends none.
 fn commands_debug(
     pipeline_id: PipelineId,
     step_id: StepId,
     expanded: &[ExpandedCommand],
     breakpoints: &[Breakpoint],
 ) -> Vec<Option<CommandDebug>> {
-    let full = |c: &ExpandedCommand| {
-        let mut path = vec![step_id];
-        path.extend_from_slice(&c.path);
-        path
-    };
-    let paths: Vec<Vec<StepId>> = expanded.iter().map(full).collect();
     let show = breakpoints
         .iter()
-        .find(|b| b.kind == BreakKind::Show && b.place.pipeline_id == pipeline_id);
-    paths
+        .find(|b| b.kind == BreakKind::Show && b.place.pipeline_id == pipeline_id)
+        .map(|b| &b.place);
+    let in_tiles: Vec<bool> = expanded
         .iter()
-        .enumerate()
-        .map(|(i, path)| {
-            // A place ends here when no later command is inside it.
-            let ends: Vec<(Vec<StepId>, bool)> = (1..=path.len())
-                .rev()
-                .map(|len| &path[..len])
-                .filter(|prefix| !paths[i + 1..].iter().any(|p| p.starts_with(prefix)))
-                .map(|prefix| {
-                    let shown = show.is_some_and(|b| b.place.path == prefix);
-                    (prefix.to_vec(), shown)
-                })
-                .collect();
-            let script =
-                matches!(expanded[i].command, PipelineCommand::Script(_)).then(|| ScriptBreaks {
-                    show_line: show
-                        .filter(|b| b.place.path == *path)
-                        .and_then(|b| b.place.line),
-                });
-            (!ends.is_empty() || script.is_some()).then_some(CommandDebug { ends, script })
+        .map(|c| command_phase(&c.command).is_ok_and(|p| p == CommandPhase::Tile))
+        .collect();
+    let paths: Vec<Vec<StepId>> = expanded
+        .iter()
+        .map(|c| {
+            let mut path = vec![step_id];
+            path.extend_from_slice(&c.path);
+            path
+        })
+        .collect();
+    let mut ends: Vec<Vec<PlaceEnd>> = line_ends(expanded, &in_tiles, &paths);
+    for (i, path) in paths.iter().enumerate().filter(|(i, _)| in_tiles[*i]) {
+        // A step ends here when no later tile command is inside it.
+        for len in (1..=path.len()).rev() {
+            let prefix = &path[..len];
+            let later = paths[i + 1..].iter().zip(&in_tiles[i + 1..]);
+            if !later
+                .into_iter()
+                .any(|(p, tile)| *tile && p.starts_with(prefix))
+            {
+                ends[i].push(PlaceEnd::step(prefix.to_vec(), false));
+            }
+        }
+    }
+    ends.into_iter()
+        .map(|mut ends| {
+            for end in &mut ends {
+                end.show = show.is_some_and(|place| end.at(pipeline_id).has(place));
+            }
+            (!ends.is_empty()).then_some(CommandDebug { ends })
         })
         .collect()
+}
+
+/// Per command of `expanded` the lines of its script that end after it,
+/// deepest first: the line that called it, then the lines whose function
+/// calls are over.
+fn line_ends(
+    expanded: &[ExpandedCommand],
+    in_tiles: &[bool],
+    paths: &[Vec<StepId>],
+) -> Vec<Vec<PlaceEnd>> {
+    let mut ends: Vec<Vec<PlaceEnd>> = expanded.iter().map(|_| Vec::new()).collect();
+    // Each call of a script and the tile command its line ends after: the
+    // command itself, else the last one that belongs to the call (a module's
+    // whose last command runs on the whole image).
+    let mut calls: Vec<(usize, &ScriptOrigin)> = Vec::new();
+    for (i, command) in expanded.iter().enumerate() {
+        let Some(origin) = command.script.as_deref().filter(|s| s.is_call) else {
+            continue;
+        };
+        let at = if in_tiles[i] {
+            Some(i)
+        } else {
+            (0..i)
+                .rev()
+                .take_while(|k| {
+                    expanded[*k]
+                        .script
+                        .as_deref()
+                        .is_some_and(|s| Arc::ptr_eq(&s.place, &origin.place))
+                })
+                .find(|k| in_tiles[*k])
+        };
+        calls.extend(at.map(|at| (at, origin)));
+    }
+    // The lines that end, per script: a breakpoint on another line acts at
+    // the next of these, after the last one at that.
+    let mut lines: BTreeMap<&[StepId], BTreeSet<u32>> = BTreeMap::new();
+    for (at, origin) in &calls {
+        let of_script = lines.entry(paths[*at].as_slice()).or_default();
+        of_script.insert(origin.place.line);
+        of_script.extend(origin.place.frames.iter().map(|f| f.line));
+    }
+    for (n, (at, origin)) in calls.iter().enumerate() {
+        let path = &paths[*at];
+        let of_script = &lines[path.as_slice()];
+        let frames = &origin.place.frames;
+        for level in (0..=frames.len()).rev() {
+            let line = match frames.get(level) {
+                None => origin.place.line,
+                Some(frame) => {
+                    // Over when no later call is made in it.
+                    let goes_on = calls[n + 1..].iter().any(|(later, o)| {
+                        paths[*later] == *path
+                            && o.place.frames.get(level).map(|f| f.call) == Some(frame.call)
+                    });
+                    if goes_on {
+                        break;
+                    }
+                    frame.line
+                }
+            };
+            let after = of_script.range(..line).next_back().copied().unwrap_or(0);
+            let until = if of_script.last() == Some(&line) {
+                u32::MAX
+            } else {
+                line
+            };
+            ends[*at].push(PlaceEnd {
+                path: path.clone(),
+                line: Some(LineEnd {
+                    line,
+                    lines: (after, until),
+                    level,
+                    function: match level.checked_sub(1) {
+                        None => "<script>".to_string(),
+                        Some(outer) => frames[outer].function.to_string(),
+                    },
+                    variables: origin.variables.get(level).cloned().unwrap_or_default(),
+                }),
+                show: false,
+            });
+        }
+    }
+    ends
 }
 
 /// The commands `step` runs, with their scopes (see [`expand_step`]) - a
 /// module's error says which pipeline and step it is.
 fn step_commands(
-    pipeline_name: &str,
+    pipeline: &PipelineSettings,
     step: &PipelineStepSettings,
     definitions: &[ModuleDefinition],
     scopes: &mut ScopeCounter,
 ) -> Result<Vec<ExpandedCommand>, InternalErrors> {
     expand_step(step, definitions, scopes).map_err(|e| {
         InternalErrors::InvalidArgument(format!(
-            "Pipeline \"{pipeline_name}\", step {}: {e}",
-            step.id
+            "Pipeline \"{}\", step {}: {e}",
+            pipeline.name, step.id
         ))
+        .in_step(pipeline.id, step.id)
     })
 }
 
@@ -966,7 +1113,7 @@ pub(crate) fn dataset_steps_from_project_settings(
     let mut namer = MeasurementNamer::new(config.classification.classes());
     for pipeline in config.pipelines.iter().filter(|p| p.enabled) {
         for step in pipeline.steps.iter().filter(|s| s.enabled) {
-            let mut expanded = step_commands(&pipeline.name, step, &config.modules, &mut scopes)?;
+            let mut expanded = step_commands(pipeline, step, &config.modules, &mut scopes)?;
             name_measurements(&mut namer, pipeline, step, &mut expanded, &scopes)?;
             for ExpandedCommand { command, .. } in expanded {
                 if !matches!(command.category(), CommandCategory::Dataset) {
@@ -1843,7 +1990,11 @@ mod tests {
             .map(|(_, place, _)| {
                 place
                     .debug
-                    .map(|i| pipeline.debug[i as usize].ends.clone())
+                    .map(|i| {
+                        let ends = &pipeline.debug[i as usize].ends;
+                        assert!(ends.iter().all(|e| e.line.is_none()));
+                        ends.iter().map(|e| (e.path.clone(), e.show)).collect()
+                    })
                     .unwrap_or_default()
             })
             .collect();

@@ -5401,23 +5401,24 @@ impl Default for SaveImageSettings {
 fn _serde_default_script_values() -> BTreeMap<String, ParamValue> {
     <BTreeMap<String, ParamValue>>::default()
 }
-/// Runs a user-written Python script as a pipeline step.
+/// Builds a part of the pipeline with a Python script.
 ///
-/// The script imports the `evanalyzer` module: one function per pipeline
-/// command (`eva.gaussian_blur(img, kernel_size=5)`), the current image
-/// (`eva.image()`, `eva.set_image(img)`), the image's channels
-/// (`eva.channel(0)`), the object count (`eva.instance_count()`) and the
-/// step's own settings (`rounds = eva.param(10)`). `print(...)` writes to
-/// the log.
+/// The script runs once, before any image is opened, and its commands
+/// (`eva.gaussian_blur(kernel_size=5)`) take the step's place in the
+/// pipeline - with the loops, conditions and calculations of Python around
+/// them, and the step's own settings (`size = eva.param(5)`). They run as
+/// fast as the same steps. An image stands for what a command makes of it;
+/// its pixels and what is measured on it aren't known to the script.
 ///
 /// # Examples
 ///
 /// ```python
 /// import evanalyzer as eva
 ///
-/// img = eva.image()
-/// print(f"Hello world from a {img.width}x{img.height} tile")
-/// img = eva.gaussian_blur(img, kernel_size=5)
+/// size = eva.param(3)
+/// img = eva.gaussian_blur(kernel_size=size)
+/// background = eva.gaussian_blur(kernel_size=size * 5)
+/// img - background
 /// ```
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone)]
 #[serde(default)]
@@ -5437,7 +5438,7 @@ impl Default for ScriptSettings {
     fn default() -> Self {
         Self {
             source: String::from(
-                "import evanalyzer as eva\n\nimg = eva.image()\nprint(f\"Hello world from a {img.width}x{img.height} tile\")\n",
+                "import evanalyzer as eva\n\nsize = eva.param(3)\neva.gaussian_blur(kernel_size=size)\n",
             ),
             values: <BTreeMap<String, ParamValue>>::default(),
         }

@@ -39,8 +39,9 @@ pub struct BreakPlace {
     /// are inserted, moved or removed. A step place means after the step
     /// (after a whole module on a module step).
     pub path: Vec<StepId>,
-    /// A line of the Script step at `path` (before it runs); `None`: the
-    /// step itself.
+    /// A line of the Script step at `path`: after the commands it calls
+    /// (one that calls none: after those of the next line that does);
+    /// `None`: the step itself.
     #[serde(default)]
     pub line: Option<u32>,
 }
@@ -55,7 +56,7 @@ impl BreakPlace {
         }
     }
 
-    /// Before line `line` of the Script step at `path`.
+    /// After line `line` of the Script step at `path`.
     pub fn line(pipeline_id: PipelineId, path: Vec<StepId>, line: u32) -> Self {
         Self {
             pipeline_id,

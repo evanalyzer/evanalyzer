@@ -3,7 +3,8 @@
 //! The code editor's live check (R10): every problem the use's check finds,
 //! placed for drawing - a bar at the line's left edge, a line under the
 //! token, its message after the line, a mark on the scrollbar - and the
-//! status line naming the first one.
+//! status line naming the first one. A pipeline script is recorded for it,
+//! as for a run: that also says which commands it runs, and when.
 //!
 //! **Author:** Joachim Danmayr
 //! **Date:** 2026-12-11
@@ -12,7 +13,9 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
-use crate::{CodeCheck, CodeEditorUse, CodeProblem};
+use crate::{CodeCheck, CodeEditorUse, CodeLine, CodeProblem, UiState};
+use evanalyzer_app::modules::script_outline::{self, ScriptLine};
+use evanalyzer_cfg::settings::pipeline_command_settings::ScriptSettings;
 use slint::{ModelRc, VecModel};
 
 /// One problem, placed: byte range, 0-based line, column and length in
@@ -50,14 +53,51 @@ impl From<&Problem> for CodeProblem {
     }
 }
 
-/// The problems of `src` for `use_`, in source order.
-pub(super) fn problems(src: &str, use_: CodeEditorUse) -> Vec<Problem> {
-    let found = match use_ {
-        CodeEditorUse::PipelineScript => evanalyzer_app::modules::script_problems(src),
-        CodeEditorUse::ExportScript => {
-            evanalyzer_app::exports::internal_script::editor_problems(src)
+/// What the check finds.
+#[derive(Debug, Default)]
+pub(super) struct Checked {
+    /// In source order.
+    pub problems: Vec<Problem>,
+    /// What a pipeline script records; nothing with problems.
+    pub commands: usize,
+    pub lines: Vec<ScriptLine>,
+}
+
+/// Checks `src` for `use_` - a pipeline script with the open project's
+/// modules and the edited step's values, as it would run.
+pub(super) fn checked(src: &str, use_: CodeEditorUse, project: Option<&UiState>) -> Checked {
+    let (found, commands, lines) = match (use_, project) {
+        (CodeEditorUse::ExportScript, _) => (
+            evanalyzer_app::exports::internal_script::editor_problems(src),
+            0,
+            Vec::new(),
+        ),
+        (CodeEditorUse::PipelineScript, None) => {
+            (evanalyzer_app::modules::script_problems(src), 0, Vec::new())
+        }
+        (CodeEditorUse::PipelineScript, Some(state)) => {
+            let settings = ScriptSettings {
+                source: src.to_string(),
+                values: state.edited_script_values(),
+            };
+            let outline = script_outline::outline(&settings, &state.get_project().modules);
+            (outline.problems, outline.commands, outline.lines)
         }
     };
+    Checked {
+        problems: placed(src, found),
+        commands,
+        lines,
+    }
+}
+
+/// The problems of `src` for `use_`, in source order - where the project
+/// isn't known (a Script step's card).
+pub(super) fn problems(src: &str, use_: CodeEditorUse) -> Vec<Problem> {
+    checked(src, use_, None).problems
+}
+
+fn placed(src: &str, found: Vec<evanalyzer_app::modules::ScriptProblem>) -> Vec<Problem> {
     let mut out: Vec<Problem> = found
         .into_iter()
         .map(|p| Problem {
@@ -113,7 +153,31 @@ pub(super) fn next_problem(problems: &[Problem], cursor: usize) -> Option<&Probl
         .or(problems.first())
 }
 
-pub(super) fn to_slint(problems: &[Problem]) -> CodeCheck {
+/// The editor's head: what a run of the script is.
+fn summary(commands: usize) -> String {
+    match commands {
+        0 => String::new(),
+        1 => "Records 1 command".to_string(),
+        n => format!("Records {n} commands"),
+    }
+}
+
+pub(super) fn to_slint(found: &Checked) -> CodeCheck {
+    use evanalyzer_app::modules::CommandPhase;
+    let problems = &found.problems;
+    let lines: Vec<CodeLine> = found
+        .lines
+        .iter()
+        .map(|l| CodeLine {
+            line: l.line as i32,
+            phase: match l.phase {
+                CommandPhase::Tile => 0,
+                CommandPhase::WholeImage => 1,
+                CommandPhase::Dataset => 2,
+            },
+            runs_before: l.runs_before.unwrap_or(0) as i32,
+        })
+        .collect();
     let shown: Vec<CodeProblem> = problems
         .iter()
         .enumerate()
@@ -126,6 +190,8 @@ pub(super) fn to_slint(problems: &[Problem]) -> CodeCheck {
         ok: problems.is_empty(),
         status: status(problems).into(),
         problems: ModelRc::new(VecModel::from(shown)),
+        summary: summary(found.commands).into(),
+        lines: ModelRc::new(VecModel::from(lines)),
     }
 }
 
@@ -156,6 +222,34 @@ mod tests {
             "{}",
             status(&found)
         );
+    }
+
+    #[test]
+    fn a_checked_script_says_what_it_records() {
+        use evanalyzer_app::modules::CommandPhase;
+        use slint::Model as _;
+        let line = |line, phase, runs_before| ScriptLine {
+            line,
+            phase,
+            runs_before,
+        };
+        let shown = to_slint(&Checked {
+            problems: Vec::new(),
+            commands: 2,
+            lines: vec![
+                line(2, CommandPhase::WholeImage, None),
+                line(3, CommandPhase::Tile, Some(2)),
+            ],
+        });
+        assert_eq!(shown.summary, "Records 2 commands");
+        let lines: Vec<(i32, i32, i32)> = shown
+            .lines
+            .iter()
+            .map(|l| (l.line, l.phase, l.runs_before))
+            .collect();
+        assert_eq!(lines, [(2, 1, 0), (3, 0, 2)]);
+        assert_eq!(summary(1), "Records 1 command");
+        assert_eq!(summary(0), "");
     }
 
     #[test]

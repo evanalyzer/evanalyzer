@@ -64,6 +64,7 @@ pub use self::filters::wavelet_spots::{WaveletNoise, WaveletOutput, WaveletSpots
 pub use self::filters::weighted_deviation::WeightedDeviation;
 pub(crate) use self::flow_control::end_scope::EndScope;
 pub(crate) use self::flow_control::keep_image::KeepImage;
+pub(crate) use self::flow_control::script_images::{FreeImage, ShowImage};
 pub use self::math::image_cache::ImageCache;
 pub use self::math::image_cache::ImageCacheMode;
 pub use self::math::image_math::ImageMath;
@@ -134,8 +135,8 @@ pub use self::script::script_executor::{
     command_local_classes, command_parameters, declared_script_params, module_functions,
     script_functions, script_problems, script_problems_with,
 };
-pub use self::script::script_module::IMAGE_MEMBERS as SCRIPT_IMAGE_MEMBERS;
 pub use self::script::script_params::{ParamDecl, ParamKind, ScriptValue};
+pub use self::script::script_recorder::{CommandPhase, command_phase};
 pub use self::segmentation::connected_components::ConnectedComponents;
 pub use self::segmentation::find_maxima::FindMaxima;
 pub use self::segmentation::find_maxima::MaximaCutoff;

@@ -12,9 +12,11 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
+use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 
-use evanalyzer_cfg::core_types::{PipelineId, StepId};
+use evanalyzer_cfg::core_types::{MemoryId, PipelineId, StepId};
+use evanalyzer_cfg::settings::modules::ModuleDefinition;
 use evanalyzer_cfg::settings::pipeline_command::PipelineCommand;
 use evanalyzer_cfg::settings::pipeline_command_settings::ScriptSettings;
 use evanalyzer_cfg::settings::pipeline_settings::{
@@ -22,8 +24,9 @@ use evanalyzer_cfg::settings::pipeline_settings::{
 };
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
 use evanalyzer_core::script_convert::{
-    PyBlock, PythonText, blocks_to_python, not_in_script, python_to_blocks,
+    PyBlock, PythonText, ScriptSteps, blocks_to_python, module_call, script_to_blocks,
 };
+use evanalyzer_core::{ScopeCounter, expand_step, pipeline_memory_slots};
 
 use crate::project::sections;
 
@@ -31,17 +34,13 @@ use crate::project::sections;
 /// a setting's value as a Python literal - for the script editor's Insert.
 pub use evanalyzer_core::script_convert::{command_call, literal};
 
-/// How deep modules inside modules are written out.
-const MAX_MODULE_DEPTH: usize = 8;
-
 /// Pipeline `pipeline_id` as Python, every step written out: sections,
-/// notes, steps that are off, modules as their steps. `None`: no such
-/// pipeline.
+/// notes, steps that are off, modules as `eva.use_module(...)`. `None`: no
+/// such pipeline.
 pub fn pipeline_python(project: &ProjectSettings, pipeline_id: PipelineId) -> Option<PythonText> {
     let pipeline = project.pipelines.iter().find(|p| p.id == pipeline_id)?;
     let places = sections::step_sections(pipeline);
     let mut blocks = Vec::new();
-    let mut warnings = Vec::new();
     let mut in_section = false;
     for (step, place) in pipeline.steps.iter().zip(&places) {
         match place {
@@ -60,66 +59,24 @@ pub fn pipeline_python(project: &ProjectSettings, pipeline_id: PipelineId) -> Op
             }
             None => {}
         }
-        step_blocks(project, step, step.enabled, 0, &mut blocks, &mut warnings);
+        blocks.push(step_block(step));
     }
-    let mut out = blocks_to_python(&blocks);
-    out.warnings.splice(0..0, warnings);
-    Some(out)
+    Some(blocks_to_python(&blocks, &project.modules))
 }
 
-/// `step` as blocks: a command, or a module's steps under its name.
-fn step_blocks(
-    project: &ProjectSettings,
-    step: &PipelineStepSettings,
-    enabled: bool,
-    depth: usize,
-    blocks: &mut Vec<PyBlock>,
-    warnings: &mut Vec<String>,
-) {
+/// `step` as a piece of a script.
+fn step_block(step: &PipelineStepSettings) -> PyBlock {
     match &step.content {
-        StepContent::Command(command) => blocks.push(PyBlock::Step {
+        StepContent::Command(command) => PyBlock::Step {
             command: command.clone(),
-            enabled,
+            enabled: step.enabled,
             note: step.note.clone(),
-        }),
-        StepContent::Module(instance) => {
-            let name = project
-                .modules
-                .iter()
-                .find(|m| m.key == instance.key)
-                .map_or(instance.key.as_str(), |m| m.meta.name.as_str());
-            let inner = if depth < MAX_MODULE_DEPTH {
-                evanalyzer_core::module_steps_with_values(instance, &project.modules)
-            } else {
-                Err(evanalyzer_cfg::core_types::InternalErrors::InvalidArgument(
-                    "modules nested too deep".into(),
-                ))
-            };
-            let mut header = format!("Module \"{name}\"");
-            if !step.note.is_empty() {
-                header.push('\n');
-                header.push_str(&step.note);
-            }
-            match inner {
-                Ok(steps) => {
-                    blocks.push(PyBlock::Comment(header));
-                    for inner in &steps {
-                        step_blocks(
-                            project,
-                            inner,
-                            enabled && inner.enabled,
-                            depth + 1,
-                            blocks,
-                            warnings,
-                        );
-                    }
-                }
-                Err(e) => {
-                    blocks.push(PyBlock::Comment(format!("{header}\n(its steps: {e})")));
-                    warnings.push(format!("module \"{name}\": {e}"));
-                }
-            }
-        }
+        },
+        StepContent::Module(instance) => PyBlock::Module {
+            instance: instance.clone(),
+            enabled: step.enabled,
+            note: step.note.clone(),
+        },
     }
 }
 
@@ -138,37 +95,12 @@ pub fn convert_range(pipeline: &PipelineSettings, index: usize) -> Option<RangeI
     Some(index..=end)
 }
 
-/// Why steps `range` of `pipeline` can't become one Script step; `None`:
-/// they can.
-pub fn script_step_problem(
-    pipeline: &PipelineSettings,
-    range: &RangeInclusive<usize>,
-) -> Option<String> {
-    let steps = pipeline.steps.get(range.clone())?;
-    for (i, step) in steps.iter().enumerate() {
-        let at = range.start() + i + 1;
-        match &step.content {
-            StepContent::Module(_) => {
-                return Some(format!(
-                    "step {at} is a module - expand it first (its ⋯ › Expand)"
-                ));
-            }
-            StepContent::Command(command) => {
-                if let Some(why) = not_in_script(command) {
-                    return Some(format!("step {at} ({}): {why}", command.key()));
-                }
-            }
-        }
-    }
-    None
-}
-
 /// Turns steps `range` of pipeline `pipeline_id` into one Script step in
 /// their place (in their section): the code every setting written out.
 /// Returns the new step's index.
 ///
 /// # Errors
-/// No such pipeline or steps, or [`script_step_problem`].
+/// No such pipeline or steps, or a module that can't be used.
 pub fn convert_to_script_step(
     project: &mut ProjectSettings,
     pipeline_id: PipelineId,
@@ -186,22 +118,15 @@ pub fn convert_to_script_step(
     {
         return Err("no such steps".into());
     }
-    if let Some(problem) = script_step_problem(pipeline, &range) {
-        return Err(problem);
-    }
     let taken = &pipeline.steps[range.clone()];
-    let blocks: Vec<PyBlock> = taken
-        .iter()
-        .filter_map(|s| match &s.content {
-            StepContent::Command(c) => Some(PyBlock::Step {
-                command: c.clone(),
-                enabled: s.enabled,
-                note: s.note.clone(),
-            }),
-            StepContent::Module(_) => None,
-        })
-        .collect();
-    let code = blocks_to_python(&blocks);
+    for (i, step) in taken.iter().enumerate() {
+        if let StepContent::Module(instance) = &step.content {
+            module_call(instance, &project.modules)
+                .map_err(|e| format!("step {}: {e}", range.start() + i + 1))?;
+        }
+    }
+    let blocks: Vec<PyBlock> = taken.iter().map(step_block).collect();
+    let code = blocks_to_python(&blocks, &project.modules);
     let section = sections::section_at(pipeline, *range.start());
     let new_step = PipelineStepSettings {
         id: StepId::UNASSIGNED,
@@ -228,33 +153,71 @@ pub fn convert_to_script_step(
     Ok(at)
 }
 
-/// Why the Script step `command` can't become steps (shown under the
-/// greyed menu item); `None`: it can, or it is no Script step.
-pub fn script_to_steps_problem(command: &PipelineCommand) -> Option<String> {
+/// What "Convert to steps" makes of a Script step - for the menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScriptConversion {
+    /// The steps as they are written, with sections and notes.
+    AsWritten,
+    /// The steps the script runs: its loops, params and comments are gone.
+    Recorded,
+}
+
+/// How the Script step `command` becomes steps; `None`: it is no Script
+/// step. `modules`: the project's.
+///
+/// # Errors
+/// Why it can't (shown under the greyed menu item): the script has a
+/// problem or runs no command.
+pub fn script_conversion(
+    command: &PipelineCommand,
+    modules: &[ModuleDefinition],
+) -> Option<Result<ScriptConversion, String>> {
     let PipelineCommand::Script(settings) = command else {
         return None;
     };
-    match python_to_blocks(&settings.source) {
-        Err(problem) => Some(problem.to_string()),
-        Ok(blocks) if !blocks.iter().any(|b| matches!(b, PyBlock::Step { .. })) => {
-            Some("the script runs no command".into())
+    let steps = script_to_blocks(settings, modules, || MemoryId::PipelineContext(0));
+    Some(match steps {
+        Err(problem) => Err(problem.to_string()),
+        Ok(ScriptSteps { recorded: true, .. }) => Ok(ScriptConversion::Recorded),
+        Ok(_) => Ok(ScriptConversion::AsWritten),
+    })
+}
+
+/// Hands out the memory slots no step of `pipeline` uses.
+fn free_slots(
+    pipeline: &PipelineSettings,
+    modules: &[ModuleDefinition],
+) -> impl FnMut() -> MemoryId + use<> {
+    let mut used: BTreeSet<u64> = BTreeSet::new();
+    for step in &pipeline.steps {
+        let commands = expand_step(step, modules, &mut ScopeCounter::default());
+        for command in commands.unwrap_or_default() {
+            used.extend(pipeline_memory_slots(&command.command));
         }
-        Ok(_) => None,
+    }
+    let mut next = 0;
+    move || {
+        next += 1;
+        while used.contains(&u64::from(next)) {
+            next += 1;
+        }
+        MemoryId::PipelineContext(next)
     }
 }
 
 /// Replaces the Script step at `index` of pipeline `pipeline_id` by the
-/// steps its code calls - with their notes and, outside a section, the
-/// sections its comments mark; inside one, they stay in it. Returns how
-/// many steps it became.
+/// steps it is (see [`ScriptConversion`]) - written as they are, with their
+/// notes and, outside a section, the sections its comments mark; inside one,
+/// they stay in it. Returns how many steps it became.
 ///
 /// # Errors
-/// No such pipeline or Script step, or [`script_to_steps_problem`].
+/// No such pipeline or Script step, or what [`script_conversion`] says.
 pub fn convert_script_to_steps(
     project: &mut ProjectSettings,
     pipeline_id: PipelineId,
     index: usize,
 ) -> Result<usize, String> {
+    let modules = &project.modules;
     let pipeline = project
         .pipelines
         .iter_mut()
@@ -264,7 +227,9 @@ pub fn convert_script_to_steps(
     let Some(PipelineCommand::Script(settings)) = script.command() else {
         return Err("the step is no Script step".into());
     };
-    let blocks = python_to_blocks(&settings.source).map_err(|p| p.to_string())?;
+    let blocks = script_to_blocks(settings, modules, free_slots(pipeline, modules))
+        .map_err(|p| p.to_string())?
+        .blocks;
     let own_section = sections::section_at(pipeline, index);
 
     let mut steps = Vec::new();
@@ -272,29 +237,37 @@ pub fn convert_script_to_steps(
     let mut marked: Vec<(String, String, Vec<usize>)> = Vec::new();
     let mut open = false;
     for block in blocks {
-        match block {
+        let (content, enabled, note) = match block {
             PyBlock::Section { title, note } => {
                 marked.push((title, note, Vec::new()));
                 open = true;
+                continue;
             }
-            PyBlock::SectionEnd => open = false,
-            PyBlock::Comment(_) => {}
+            PyBlock::SectionEnd => {
+                open = false;
+                continue;
+            }
+            PyBlock::Comment(_) => continue,
             PyBlock::Step {
                 command,
                 enabled,
                 note,
-            } => {
-                if open && let Some(last) = marked.last_mut() {
-                    last.2.push(steps.len());
-                }
-                steps.push(PipelineStepSettings {
-                    id: StepId::UNASSIGNED,
-                    enabled: enabled && script.enabled,
-                    content: StepContent::Command(command),
-                    note,
-                });
-            }
+            } => (StepContent::Command(command), enabled, note),
+            PyBlock::Module {
+                instance,
+                enabled,
+                note,
+            } => (StepContent::Module(instance), enabled, note),
+        };
+        if open && let Some(last) = marked.last_mut() {
+            last.2.push(steps.len());
         }
+        steps.push(PipelineStepSettings {
+            id: StepId::UNASSIGNED,
+            enabled: enabled && script.enabled,
+            content,
+            note,
+        });
     }
     if steps.is_empty() {
         return Err("the script runs no command".into());
@@ -418,7 +391,7 @@ mod tests {
     }
 
     #[test]
-    fn a_module_is_written_as_its_steps_or_a_comment_why_not() {
+    fn a_module_the_project_lacks_is_copied_with_a_warning_and_not_converted() {
         let mut p = project();
         p.pipelines[0].steps.push(PipelineStepSettings {
             id: StepId(5),
@@ -431,18 +404,15 @@ mod tests {
         });
         let out = pipeline_python(&p, PipelineId(1)).unwrap();
         assert!(
-            out.text.contains("# Module \"missing\"\n# (its steps: "),
+            out.text.contains("eva.use_module(\"missing\")"),
             "{}",
             out.text
         );
         assert_eq!(out.warnings.len(), 1, "{:?}", out.warnings);
-        // Not into a Script step.
         let range = convert_range(pipeline(&p), 4).unwrap();
-        assert!(
-            script_step_problem(pipeline(&p), &range)
-                .unwrap()
-                .contains("expand it first")
-        );
+        let why = convert_to_script_step(&mut p, PipelineId(1), range).unwrap_err();
+        assert!(why.starts_with("step 5: "), "{why}");
+        assert_eq!(pipeline(&p).steps.len(), 5, "nothing changed");
     }
 
     #[test]
@@ -475,7 +445,10 @@ mod tests {
         // Still the section's.
         assert_eq!(pl.sections.len(), 1);
         assert_eq!(pl.sections[0].steps, vec![pl.steps[1].id]);
-        assert!(script_to_steps_problem(pl.steps[1].command().unwrap()).is_none());
+        assert_eq!(
+            script_conversion(pl.steps[1].command().unwrap(), &[]),
+            Some(Ok(ScriptConversion::AsWritten))
+        );
 
         let count = convert_script_to_steps(&mut p, PipelineId(1), 1).unwrap();
         assert_eq!(count, 2);
@@ -515,32 +488,63 @@ mod tests {
         assert_eq!(ids.len(), unique.len(), "{ids:?}");
     }
 
+    fn script(source: &str) -> PipelineCommand {
+        PipelineCommand::Script(ScriptSettings {
+            source: format!("import evanalyzer as eva\n{source}"),
+            values: Default::default(),
+        })
+    }
+
     #[test]
     fn what_cannot_be_converted_says_why() {
-        let mut p = project();
-        p.pipelines[0]
-            .steps
-            .push(step(5, command("voronoi", &[("output_class", "3")])));
-        let range = convert_range(pipeline(&p), 4).unwrap();
-        let why = convert_to_script_step(&mut p, PipelineId(1), range).unwrap_err();
-        assert!(why.starts_with("step 5 (voronoi): "), "{why}");
-        assert_eq!(pipeline(&p).steps.len(), 5, "nothing changed");
+        let why = |c: &PipelineCommand| script_conversion(c, &[]).unwrap().unwrap_err();
+        let pixels = why(&script("if eva.image():\n    eva.fill_holes()\n"));
+        assert!(pixels.starts_with("line 2: "), "{pixels}");
+        assert!(why(&script("")).contains("runs no command"));
+        assert!(script_conversion(&command("fill_holes", &[]), &[]).is_none());
+    }
 
-        let logic = PipelineCommand::Script(ScriptSettings {
-            source: "import evanalyzer as eva\nfor _ in range(2):\n    eva.fill_holes()\n".into(),
-            values: Default::default(),
-        });
-        let why = script_to_steps_problem(&logic).unwrap();
-        assert!(why.starts_with("line 2: "), "{why}");
-        let empty = PipelineCommand::Script(ScriptSettings {
-            source: "import evanalyzer as eva\n".into(),
-            values: Default::default(),
-        });
+    /// A script with logic becomes what it records; the images it keeps get
+    /// memory slots no other step uses.
+    #[test]
+    fn a_script_with_logic_becomes_the_steps_it_runs() {
+        let mut p = project();
+        let slot = ImageAddress::Memory(MemoryId::PipelineContext(1)).to_param_value();
+        let source = "raw = eva.image()
+for size in (3, 5):
+    eva.gaussian_blur(raw, kernel_size=size)
+eva.voronoi()
+";
+        let pl = &mut p.pipelines[0];
+        pl.sections.clear();
+        pl.steps = vec![
+            step(1, command("image_cache", &[("address", &slot)])),
+            step(2, script(source)),
+        ];
         assert_eq!(
-            script_to_steps_problem(&empty).as_deref(),
-            Some("the script runs no command")
+            script_conversion(pl.steps[1].command().unwrap(), &[]),
+            Some(Ok(ScriptConversion::Recorded))
         );
-        assert!(script_to_steps_problem(&command("fill_holes", &[])).is_none());
+        assert_eq!(convert_script_to_steps(&mut p, PipelineId(1), 1), Ok(5));
+        let commands: Vec<_> = pipeline(&p)
+            .steps
+            .iter()
+            .map(|s| s.command().unwrap())
+            .collect();
+        let keys: Vec<&str> = commands.iter().map(|c| c.key()).collect();
+        assert_eq!(
+            keys,
+            [
+                "image_cache",
+                "image_cache",
+                "gaussian_blur",
+                "image_cache",
+                "gaussian_blur",
+                "voronoi"
+            ]
+        );
+        assert_eq!(pipeline_memory_slots(commands[1]), [2]);
+        assert_eq!(pipeline_memory_slots(commands[3]), [2]);
     }
 
     #[test]

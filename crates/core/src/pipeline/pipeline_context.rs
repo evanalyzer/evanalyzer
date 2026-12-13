@@ -17,7 +17,7 @@ use crate::{
     image::{ImageContainer, ImageTypeMarker, ManagedImage, PixelSizes},
     pipeline::pipeline::PipelineImageMeta,
 };
-use evanalyzer_cfg::core_types::{InternalErrors, PipelineId, StepId};
+use evanalyzer_cfg::core_types::InternalErrors;
 use evanalyzer_cfg::settings::pipeline_command::CommandCategory;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -55,29 +55,9 @@ pub struct PipelineContext {
     /// (`ImageAlgorithm::kept_image`) - set by the pipeline before each
     /// command; `None` for every other command.
     pub kept_image: Option<KeptImage>,
-    /// The images the Script step's `show()` calls handed over (R40) -
-    /// `Some` only while the step a preview's Show is at runs, so `show()`
-    /// keeps nothing in an analysis.
+    /// The images a script's `show()` calls handed over (R40) - `Some` only
+    /// in a preview of a pipeline with a Show.
     pub shown: Option<Vec<ShownImage>>,
-    /// The running Script step's breakpoints in a preview
-    /// (docs/breakpoints_plan.md) - `None` otherwise (the script then runs
-    /// without a debugger, at no cost).
-    pub script_debug: Option<Box<ScriptDebug>>,
-}
-
-/// A Script step's breakpoints, while it runs in a preview.
-#[derive(Clone, Debug, Default)]
-pub struct ScriptDebug {
-    pub pipeline_id: PipelineId,
-    /// The step's place (see `BreakPlace::path`).
-    pub path: Vec<StepId>,
-    /// The lines to pause the interpreter before: the Stops (on the tile
-    /// that pauses) and the Show.
-    pub lines: Vec<u32>,
-    /// The Show line: its image variables go to `shown`.
-    pub show_line: Option<u32>,
-    /// The debugger steps into the script: pause before its first line.
-    pub step_first: bool,
 }
 
 /// An image a script's `show(img, "label")` handed to the preview (R40).
@@ -128,7 +108,6 @@ impl PipelineContext {
             role: None,
             kept_image: None,
             shown: None,
-            script_debug: None,
             image_meta,
             image: Arc::new(T::create_container(size, tile_offset, plane)?),
             scratch_pad: Arc::new(T::create_container(size, tile_offset, plane)?),
@@ -162,7 +141,6 @@ impl PipelineContext {
             role: None,
             kept_image: None,
             shown: None,
-            script_debug: None,
             image_meta,
             image,
             scratch_pad: Arc::new(empty_image),
@@ -215,7 +193,6 @@ impl PipelineContext {
             role: None,
             kept_image: None,
             shown: None,
-            script_debug: None,
             image: placeholder()?,
             scratch_pad: placeholder()?,
             segmentation_map: Some(Arc::new(Image::<u32, 1>::new(
@@ -257,7 +234,6 @@ impl PipelineContext {
             role: None,
             kept_image: None,
             shown: None,
-            script_debug: None,
             image_meta: self.image_meta.clone(),
             image: placeholder(),
             scratch_pad: placeholder(),
@@ -780,7 +756,6 @@ mod tests {
                 role: None,
                 kept_image: None,
                 shown: None,
-                script_debug: None,
                 image: Arc::new(image),
                 scratch_pad: Arc::new(empty_image),
                 segmentation_map: Some(Arc::new(Image::<u32, 1>::new(
@@ -830,7 +805,6 @@ mod tests {
                 role: None,
                 kept_image: None,
                 shown: None,
-                script_debug: None,
                 image: Arc::new(image),
                 scratch_pad: Arc::new(empty_image),
                 segmentation_map: Some(Arc::new(Image::<u32, 1>::new(
@@ -880,7 +854,6 @@ mod tests {
                 role: None,
                 kept_image: None,
                 shown: None,
-                script_debug: None,
                 image: Arc::new(image),
                 scratch_pad: Arc::new(empty_image),
                 segmentation_map: Some(Arc::new(Image::<u32, 1>::new(
@@ -923,7 +896,6 @@ mod tests {
                 role: None,
                 kept_image: None,
                 shown: None,
-                script_debug: None,
                 image: Arc::new(T::create_container(
                     size,
                     Point2d { x: 0, y: 0 },
@@ -976,7 +948,6 @@ mod tests {
                 role: None,
                 kept_image: None,
                 shown: None,
-                script_debug: None,
                 image: Arc::new(T::create_container(
                     size,
                     offset,

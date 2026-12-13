@@ -1,6 +1,9 @@
 # Plan: one breakpoint mechanism for pipeline steps and script lines
 
-Status: built 2026-12-12 (steps 1-6, protocol 84, uncommitted). Canvas "Debugging: buttons, breakpoints, pipeline steps"
+Status: built 2026-12-12 (steps 1-6, protocol 84). Since scripts record their pipeline
+(2026-12-13, R55), a script line works like a step: the run pauses **after** the commands
+recorded from it, not before the line, and no Python runs at a pause. The parts below about
+the interpreter's `pause` hook are history; see [script_engine.md](script_engine.md). Canvas "Debugging: buttons, breakpoints, pipeline steps"
 (boards A, B, B-try, C).
 
 ## Why

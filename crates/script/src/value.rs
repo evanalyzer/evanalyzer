@@ -13,6 +13,7 @@
 
 use crate::ast::FuncDef;
 use crate::host::{ModuleDef, NativeFunction, NativeObject};
+use crate::memory;
 use indexmap::IndexMap;
 use std::cell::RefCell;
 use std::fmt;
@@ -257,19 +258,28 @@ impl fmt::Debug for Value {
 
 impl Value {
     pub fn str(s: &str) -> Value {
+        memory::text(s.len());
         Value::Str(Rc::from(s))
     }
 
     pub fn list(items: Vec<Value>) -> Value {
+        memory::items(items.len());
         Value::List(Rc::new(RefCell::new(items)))
     }
 
     pub fn tuple(items: Vec<Value>) -> Value {
+        memory::items(items.len());
         Value::Tuple(Rc::from(items))
     }
 
     pub fn dict(d: Dict) -> Value {
+        memory::entries(d.len());
         Value::Dict(Rc::new(RefCell::new(d)))
+    }
+
+    pub fn set(s: Set) -> Value {
+        memory::entries(s.len());
+        Value::Set(Rc::new(RefCell::new(s)))
     }
 
     pub fn ty(&self) -> Ty {
@@ -327,6 +337,17 @@ impl Value {
             Value::Object(o) => o.truthy(),
             _ => true,
         }
+    }
+
+    /// [`Self::truthy`], or why it can't be asked
+    /// ([`crate::NativeObject::refused`]).
+    pub fn truth(&self) -> Result<bool, crate::NativeError> {
+        if let Value::Object(o) = self
+            && let Some(e) = o.refused(&crate::Asked::Truth)
+        {
+            return Err(e);
+        }
+        Ok(self.truthy())
     }
 
     /// The integer value of an int or bool.
@@ -423,6 +444,7 @@ impl Key {
                 for item in t.iter() {
                     keys.push(Key::of(item)?);
                 }
+                memory::items(keys.len());
                 Key::Tuple(Rc::from(keys))
             }
             Value::Function(f) => Key::Ptr(Rc::as_ptr(f) as *const u8 as usize),

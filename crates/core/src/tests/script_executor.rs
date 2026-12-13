@@ -11,19 +11,14 @@
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
 use crate::algos::script::script_executor::*;
+use crate::algos::script::script_module::KnownModules;
 use crate::algos::{ImageAlgorithm, ParamDecl, ParamKind, ScriptValue};
-use crate::image::{Image, ImageSize};
-use crate::pipeline::pipeline_cache::GlobalPipelineCache;
-use crate::pipeline::pipeline_context::PipelineContext;
 use evanalyzer_cfg::core_types::{ImageChannelIdx, InternalErrors, ObjectClass};
 use evanalyzer_cfg::settings::modules::ParamValue;
+use evanalyzer_cfg::settings::pipeline_command::PipelineCommand;
+use evanalyzer_cfg::settings::pipeline_command_settings::ScriptSettings;
 use std::collections::BTreeMap;
 use std::rc::Rc;
-
-fn context(width: usize, height: usize, values: Vec<f32>) -> PipelineContext {
-    let image = Image::<f32, 1>::new(ImageSize { width, height }, values).unwrap();
-    PipelineContext::new_from_image_test(image).unwrap()
-}
 
 fn script(source: &str) -> Script {
     Script {
@@ -40,14 +35,15 @@ fn param(name: &str, value: ParamValue) -> (String, ParamValue) {
     (name.to_string(), value)
 }
 
+/// Runs a step's script as a job does (nothing is computed).
 fn run_with(source: &str, values: Vec<(String, ParamValue)>) -> Result<(), InternalErrors> {
-    let mut ctx = context(4, 3, vec![0.0; 12]);
-    let mut cache = GlobalPipelineCache::default();
-    Script {
+    let settings = ScriptSettings {
         source: source.into(),
         values: values.into_iter().collect(),
-    }
-    .execute(&mut ctx, &mut cache)
+    };
+    record_script(&settings, KnownModules::of(&settings, &[]), false)
+        .map(|_| ())
+        .map_err(|problems| script_error(&problems))
 }
 
 #[test]
@@ -208,19 +204,11 @@ fn a_class_param_is_a_number_or_a_modules_class_and_may_be_used_by_commands() {
 
 #[test]
 fn a_modules_own_class_from_a_param_reaches_a_command() {
-    // Extract Objects needs a segmentation the test doesn't have - what
-    // matters is that the class got past the checks.
-    let result = run_with(
+    run_with(
         "import evanalyzer as eva\ncell = eva.param_class(1)\neva.extract_objects(class_mapping=[{'object_class': cell}])\n",
         vec![param("cell", ParamValue::Text("L1".into()))],
-    );
-    if let Err(e) = result {
-        let e = e.to_string();
-        assert!(
-            !e.contains("class"),
-            "\"L1\" must be a class a command takes: {e}"
-        );
-    }
+    )
+    .expect("\"L1\" is a class a command takes");
 }
 
 #[test]
@@ -241,18 +229,12 @@ fn hello_world_runs() {
     let default =
         evanalyzer_cfg::settings::pipeline_command_settings::ScriptSettings::default().source;
     assert!(default.contains("import evanalyzer"), "{default}");
-    script(&default)
-        .execute(
-            &mut context(4, 3, vec![0.0; 12]),
-            &mut GlobalPipelineCache::default(),
-        )
-        .expect("the default script runs");
-}
-
-#[test]
-fn script_sees_the_tile_size() {
-    run("import evanalyzer as eva\nimg = eva.image()\nif img.width != 4 or img.height != 3:\n    raise ValueError('wrong size')\n")
-        .expect("the script must see the 4x3 test tile");
+    run(&default).expect("the default script runs");
+    assert_eq!(
+        script_works(&ScriptSettings::default(), &[]).len(),
+        1,
+        "and does something"
+    );
 }
 
 #[test]
@@ -319,15 +301,20 @@ fn the_editor_lists_the_module_functions_by_category() {
             .iter()
             .any(|(p, _)| p.starts_with("kernel_size="))
     );
-    // Whole-image commands can't run in a script.
-    assert!(all.iter().all(|f| f.name != "voronoi"));
+    // Every command, those on the whole image and all images too.
+    for key in PipelineCommand::KEYS.iter().filter(|k| **k != "script") {
+        assert!(
+            all.iter().any(|f| f.command_key == Some(*key)),
+            "{key} is missing"
+        );
+    }
     let image = all.iter().find(|f| f.name == "image").unwrap();
     assert_eq!(
         (image.category.as_str(), image.command_key),
         ("Images", None)
     );
     assert!(!image.summary.is_empty());
-    for category in ["Images", "Objects", "Step settings"] {
+    for category in ["Images", "Modules", "Step settings"] {
         assert!(all.iter().any(|f| f.category == category), "{category}");
     }
 }
@@ -356,52 +343,6 @@ fn endless_loop_is_stopped_by_the_operation_limit() {
     assert!(!matches!(err, InternalErrors::Cancelled), "{err:?}");
 }
 
-/// A cancelled analysis (the user, a server's job time limit) stops a
-/// script that would otherwise run up to its operation limit - each
-/// operation may run an expensive command.
-#[test]
-fn a_cancelled_analysis_stops_the_script() {
-    let mut ctx = context(4, 3, vec![0.0; 12]);
-    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let mut cache = GlobalPipelineCache {
-        cancel: Some(cancel.clone()),
-        ..Default::default()
-    };
-    let source = "n = 0\nwhile n < 10000:\n    n += 1\n";
-    // Not cancelled: runs as before.
-    script(source).execute(&mut ctx, &mut cache).unwrap();
-    cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-    let started = std::time::Instant::now();
-    let err = script(source).execute(&mut ctx, &mut cache).unwrap_err();
-    assert!(matches!(err, InternalErrors::Cancelled), "{err:?}");
-    assert!(started.elapsed() < std::time::Duration::from_secs(1));
-    // The context is back for the next step.
-    assert!(cache.cancel.is_some());
-}
-
-#[test]
-fn script_runs_commands() {
-    run("import evanalyzer as eva\neva.gaussian_blur(kernel_size=3)\neva.gaussian_blur()\nfrom evanalyzer import gaussian_blur\ngaussian_blur()\n")
-        .expect("commands must run from a script");
-}
-
-#[test]
-fn conditional_rerun_from_a_kept_image() {
-    run(r#"
-import evanalyzer as eva
-raw = eva.image()
-blurred = eva.gaussian_blur(raw, kernel_size=3)
-if blurred.max() < 100.0:
-    blurred = eva.gaussian_blur(raw, kernel_size=5)
-if blurred.width != raw.width:
-    raise ValueError("size changed")
-eva.set_image(raw)
-eva.connected_components()
-print(f"objects: {eva.instance_count()}, mean: {raw.mean()}")
-"#)
-    .expect("image values must work in scripts");
-}
-
 #[test]
 fn command_errors_report_the_script_line() {
     let err = run("import evanalyzer as eva\na = 1\neva.gaussian_blur(kernel_sise=3)")
@@ -422,37 +363,19 @@ fn command_errors_report_the_script_line() {
     );
 }
 
+/// What is written wrong is found without running the script: also behind a
+/// condition, and all of it at once.
 #[test]
-fn bad_command_fails_before_the_script_runs() {
-    // The first command would change the image; the typo in the second, a
-    // wrong literal setting or a whole-image command must stop the step
-    // before that.
-    for source in [
-        "import evanalyzer as eva\neva.gaussian_blur()\neva.gausian_blur()",
-        "import evanalyzer as eva\neva.gaussian_blur()\neva.gaussian_blur(kernel_size=99)",
-        "import evanalyzer as eva\neva.gaussian_blur()\neva.voronoi()",
-    ] {
-        let mut ctx = context(3, 3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]);
-        let before = ctx.get_f32_gray_image().unwrap().data.as_slice().to_vec();
-        let err = script(source)
-            .execute(&mut ctx, &mut GlobalPipelineCache::default())
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains("line 3"), "{err}");
-        assert_eq!(
-            ctx.get_f32_gray_image().unwrap().data.as_slice(),
-            &before[..],
-            "{source}"
-        );
-    }
-}
-
-#[test]
-fn whole_image_commands_name_the_reason() {
-    let first = script_problems("import evanalyzer as eva\n\neva.voronoi()").remove(0);
-    let (line, err) = (Some(first.line), first.message);
-    assert_eq!(line, Some(3));
-    assert!(err.contains("per tile"), "{err}");
+fn the_check_finds_bad_commands_the_run_would_not_get_to() {
+    let problems = script_problems(
+        "import evanalyzer as eva\nif 1 > 2:\n    eva.gaussian_blur(kernel_size=99)\neva.rolling_ball(nothing=3)\n",
+    );
+    assert!(problems.iter().any(|p| p.line == 4), "{problems:?}");
+    let problems = script_problems(
+        "import evanalyzer as eva\nif 1 > 2:\n    eva.gaussian_blur(kernel_size=99)\neva.gaussian_blur(sigma='x')\n",
+    );
+    let lines: Vec<usize> = problems.iter().map(|p| p.line).collect();
+    assert_eq!(lines, [3, 4], "{problems:?}");
 }
 
 #[test]
@@ -479,17 +402,6 @@ fn compiled_scripts_are_reused() {
     run(source).unwrap();
     let second = COMPILED.with_borrow(|c| c.get(source).cloned()).unwrap();
     assert!(Rc::ptr_eq(&first, &second));
-}
-
-#[test]
-fn context_is_restored_after_a_failing_script() {
-    let mut ctx = context(4, 3, vec![0.5; 12]);
-    let mut cache = GlobalPipelineCache::default();
-    let result = script("import evanalyzer as eva\neva.gaussian_blur()\nraise ValueError('stop')")
-        .execute(&mut ctx, &mut cache);
-    assert!(result.is_err());
-    assert_eq!(ctx.image.size().width, 4, "the real context is back");
-    assert!(ctx.instance_map.is_some());
 }
 
 /// `print` writes a log entry, never to stdout; a script runs as
@@ -545,7 +457,7 @@ fn the_classes_are_read_from_the_code() {
 #[test]
 fn a_class_params_value_in_the_step_counts_not_its_default() {
     let mut command = settings(
-        "cells = eva.param_class(7)\neva.threshold(thresholds=[{'segmentation_class': cells}])",
+        "cells = eva.param_class(7)\neva.extract_objects(class_mapping=[{'object_class': cells}])",
     );
     crate::apply_command_param(&mut command, "values.cells", "2");
     assert_eq!(crate::command_classes(&command), [ObjectClass::Global(2)]);
@@ -558,17 +470,14 @@ fn a_class_params_value_in_the_step_counts_not_its_default() {
 }
 
 #[test]
-fn a_computed_class_is_marked_at_its_setting() {
-    let source = "import evanalyzer as eva\nfor c in (1, 2):\n    eva.threshold(thresholds=[{'segmentation_class': c}])\n";
-    let problems = crate::script_problems(source);
-    assert_eq!(problems.len(), 1, "{problems:?}");
-    assert_eq!(problems[0].line, 3);
-    assert!(problems[0].message.contains("param_class"), "{problems:?}");
-    assert_eq!(&source[problems[0].start..problems[0].end], "thresholds");
-    // A constant changed later is no constant.
+fn a_computed_class_counts_like_a_written_one() {
     assert_eq!(
-        crate::script_problems("import evanalyzer as eva\nc = 1\nc = 2\neva.threshold(thresholds=[{'segmentation_class': c}])\n").len(),
-        1
+        classes("for c in (1, 2):\n    eva.threshold(thresholds=[{'segmentation_class': c + 1}])"),
+        [2, 3]
+    );
+    assert_eq!(
+        classes("more = {'thresholds': [{'segmentation_class': 4}]}\neva.threshold(**more)"),
+        [4]
     );
 }
 
@@ -582,16 +491,5 @@ fn a_text_given_as_the_image_is_marked() {
     assert_eq!(
         crate::script_problems("import evanalyzer as eva\neva.blur(5)\n").len(),
         1
-    );
-}
-
-#[test]
-fn a_class_the_check_cannot_see_is_refused_when_the_call_runs() {
-    let err = run("import evanalyzer as eva\nmore = {'thresholds': [{'segmentation_class': 4}]}\neva.threshold(**more)\n")
-        .unwrap_err()
-        .to_string();
-    assert!(
-        err.contains("class 4") && err.contains("param_class"),
-        "{err}"
     );
 }

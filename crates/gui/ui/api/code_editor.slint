@@ -101,9 +101,22 @@ export struct CodeCard {
     problems: [CodeProblem],
 }
 
+// When the commands of a script's line run: `phase` 0 on the tiles, 1 on
+// the whole image, 2 once after all images. `runs-before`: a line above
+// that runs only after this one (0: none).
+export struct CodeLine {
+    line: int,
+    phase: int,
+    runs-before: int,
+}
+
 export struct CodeCheck {
     ok: bool,
     problems: [CodeProblem],
+    // What a pipeline script records: "Records 5 commands", and its lines
+    // with commands. Nothing with problems.
+    summary: string,
+    lines: [CodeLine],
     // The first problem and how many more ("" when ok).
     status: string,
 }
@@ -292,9 +305,6 @@ export global CodeEditorState {
     in-out property <bool> run-after-apply: false;
     // The text passes the check (its problems would stop a run).
     in-out property <bool> text-ok: true;
-    // How the edited Script step runs on the shown image (R51): "Runs on
-    // the whole image (…)" or "Runs per tile (…)"; empty without one.
-    in-out property <string> scope-note;
     // The edited step's `step-id` (its preview snapshot).
     in-out property <string> edited-step;
 
@@ -367,7 +377,7 @@ export global CodeEditorState {
     // Where the Show is now ("step 3", "line 6"), "" for none.
     in-out property <string> show-from;
     callback set-line-break(int, int);
-    // The preview paused before `paused-line` (R49, Stop); `paused-where`
+    // The preview paused after the commands of `paused-line` (R49, Stop); `paused-where`
     // " in f()" inside a function. `debug(action)` answers: 0 continue
     // (F5), 1 step over (F10), 2 step into (F11), 4 step out (Shift+F11),
     // 3 stop (Shift+F5).
@@ -376,7 +386,7 @@ export global CodeEditorState {
     in-out property <string> paused-where;
     in-out property <[CodeVariable]> variables;
     callback debug(int);
-    // Run to cursor (R47, Ctrl+F10): pause before this line - from a
+    // Run to cursor (R47, Ctrl+F10): pause after this line - from a
     // pause the run steps on to it, else the next preview pauses there.
     callback run-to(int);
     in-out property <[CodeShown]> shown;

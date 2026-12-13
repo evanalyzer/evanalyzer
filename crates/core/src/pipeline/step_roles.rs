@@ -4,9 +4,9 @@
 //! pipeline. A command of one category always runs as that category; a
 //! command of several (Morphological: Preprocess and Instance Seg.) runs as
 //! the first of them the step before it lets follow - after a Threshold on
-//! the segmentation mask, after a blur on the image. A utility step (Script,
-//! Save Image, Image Cache) has no role of its own: the step after it looks
-//! past it.
+//! the segmentation mask, after a blur on the image. A utility step (Save
+//! Image, Image Cache) has no role of its own: the step after it looks past
+//! it. A Script step has none either, but the commands it records count.
 //!
 //! The runner (what a command works on), the step's colour and the picker's
 //! suggestion all use this one rule, so the colour always tells what runs.
@@ -18,11 +18,13 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
+use crate::algos::script::{script_executor::script_works, script_recorder::Work};
 use evanalyzer_cfg::settings::{
     modules::ModuleDefinition,
     pipeline_command::{CommandCategory, PipelineCommand},
     pipeline_settings::{PipelineStepSettings, StepContent},
 };
+use std::borrow::Cow;
 
 /// Walks the commands of a pipeline in the order they run and knows what may
 /// follow the last one (utility steps skipped).
@@ -71,14 +73,14 @@ impl RoleTracker {
 }
 
 /// The commands `steps` run, in order: disabled steps left out, a module
-/// opened up (one nested in it too) - the order a run executes them in
+/// (one nested in it too) and a script opened up - the order a run executes them in
 /// (core's `expand_step`). Only the commands' kinds count here, so a
 /// module's values aren't applied; an unknown or self-containing module adds
 /// nothing (a run refuses it anyway).
 pub fn run_commands<'a>(
     steps: &'a [PipelineStepSettings],
     modules: &'a [ModuleDefinition],
-) -> Vec<&'a PipelineCommand> {
+) -> Vec<Cow<'a, PipelineCommand>> {
     let mut commands = Vec::new();
     collect_commands(steps, modules, &mut Vec::new(), &mut commands);
     commands
@@ -88,22 +90,49 @@ fn collect_commands<'a>(
     steps: &'a [PipelineStepSettings],
     modules: &'a [ModuleDefinition],
     open: &mut Vec<&'a str>,
-    out: &mut Vec<&'a PipelineCommand>,
+    out: &mut Vec<Cow<'a, PipelineCommand>>,
 ) {
     for step in steps.iter().filter(|s| s.enabled) {
         match &step.content {
-            StepContent::Command(command) => out.push(command),
-            StepContent::Module(instance) => {
-                if open.contains(&instance.key.as_str()) {
-                    continue;
-                }
-                if let Some(definition) = modules.iter().find(|d| d.key == instance.key) {
-                    open.push(&definition.key);
-                    collect_commands(&definition.steps, modules, open, out);
-                    open.pop();
+            StepContent::Command(PipelineCommand::Script(settings)) => {
+                for work in script_works(settings, modules) {
+                    match work {
+                        Work::Command(command) => out.push(Cow::Owned(command)),
+                        Work::Module(instance) => {
+                            collect_module(&instance.key, modules, open, out);
+                        }
+                    }
                 }
             }
+            StepContent::Command(command) => out.push(Cow::Borrowed(command)),
+            StepContent::Module(instance) => collect_module(&instance.key, modules, open, out),
         }
+    }
+}
+
+/// The commands module `key` of `modules` runs, nested modules opened.
+pub(crate) fn module_commands<'a>(
+    key: &str,
+    modules: &'a [ModuleDefinition],
+) -> Vec<Cow<'a, PipelineCommand>> {
+    let mut out = Vec::new();
+    collect_module(key, modules, &mut Vec::new(), &mut out);
+    out
+}
+
+fn collect_module<'a>(
+    key: &str,
+    modules: &'a [ModuleDefinition],
+    open: &mut Vec<&'a str>,
+    out: &mut Vec<Cow<'a, PipelineCommand>>,
+) {
+    if open.contains(&key) {
+        return;
+    }
+    if let Some(definition) = modules.iter().find(|d| d.key == key) {
+        open.push(&definition.key);
+        collect_commands(&definition.steps, modules, open, out);
+        open.pop();
     }
 }
 
@@ -118,11 +147,18 @@ pub fn step_roles(
     steps
         .iter()
         .map(|step| match &step.content {
+            StepContent::Command(command @ PipelineCommand::Script(_)) => {
+                let role = tracker.role_of(command);
+                for command in run_commands(std::slice::from_ref(step), modules) {
+                    tracker.run(&command);
+                }
+                Some(role)
+            }
             StepContent::Command(command) if step.enabled => Some(tracker.run(command)),
             StepContent::Command(command) => Some(tracker.role_of(command)),
             StepContent::Module(_) => {
                 for command in run_commands(std::slice::from_ref(step), modules) {
-                    tracker.run(command);
+                    tracker.run(&command);
                 }
                 None
             }
@@ -140,7 +176,7 @@ pub fn tracker_after(
     let mut tracker = RoleTracker::new();
     let count = count.min(steps.len());
     for command in run_commands(&steps[..count], modules) {
-        tracker.run(command);
+        tracker.run(&command);
     }
     tracker
 }

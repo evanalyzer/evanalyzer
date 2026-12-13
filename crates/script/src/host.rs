@@ -330,6 +330,7 @@ pub(crate) trait Calls {
     fn call(&mut self, f: &Value, args: Args) -> Result<Value, NativeError>;
     fn collect(&mut self, v: &Value) -> Result<Vec<Value>, NativeError>;
     fn limits(&self) -> &Limits;
+    fn frames(&self) -> &[CallFrame];
 }
 
 /// What a native function gets besides its arguments.
@@ -365,6 +366,12 @@ impl CallCtx<'_> {
     /// The run's limits (for size caps of what a function builds).
     pub fn limits(&self) -> &Limits {
         self.calls.limits()
+    }
+
+    /// The script's own functions running around the call, outermost first
+    /// (empty at the top level).
+    pub fn frames(&self) -> &[CallFrame] {
+        self.calls.frames()
     }
 
     /// The script line of the call.
@@ -489,6 +496,28 @@ impl Modules {
     }
 }
 
+/// What a script asks of a native object, see [`NativeObject::refused`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asked<'a> {
+    /// Whether it is true: `if x`, `not x`, `x and y`, `bool(x)`.
+    Truth,
+    /// `x.name`, also as a method.
+    Attribute(&'a str),
+    /// Whether it is (in) something else by value: `x in items`.
+    Equality,
+}
+
+/// One call of a script's own function around a native call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallFrame {
+    /// The line the function was called from.
+    pub line: u32,
+    /// Which call it is: the calls of a run numbered from 1.
+    pub call: u32,
+    /// The function called.
+    pub function: Rc<str>,
+}
+
 /// An object a native module hands to scripts (an image, a data frame).
 #[allow(clippy::len_without_is_empty)]
 pub trait NativeObject: Any {
@@ -505,6 +534,13 @@ pub trait NativeObject: Any {
 
     fn truthy(&self) -> bool {
         true
+    }
+
+    /// Why a script can't ask for `what` of this object (`None`: it can) -
+    /// for an object that stands for something not known yet, where
+    /// Python's own rule (every object is true) would give a wrong answer.
+    fn refused(&self, _what: &Asked<'_>) -> Option<NativeError> {
+        None
     }
 
     /// `obj.name`; `None`: no such attribute.
@@ -617,6 +653,9 @@ pub struct Pause {
     pub function: Rc<str>,
     /// How many calls deep (0 at the top level).
     pub depth: usize,
+    /// Which call of one of the script's functions it is
+    /// ([`CallFrame::call`]; 0 at the top level).
+    pub call: u32,
     /// The names bound where it paused, with their values.
     pub variables: Vec<(Rc<str>, Value)>,
 }
@@ -639,6 +678,20 @@ pub trait Host {
     /// After a pause: the lines to pause before from now on, when they
     /// changed meanwhile (`None`: the same).
     fn stop_lines(&mut self) -> Option<Vec<u32>> {
+        None
+    }
+
+    /// `a op b` of two native objects, on `line` inside the script's
+    /// functions `frames` - for a host that has to know of it; `None`:
+    /// [`NativeObject::binary_op`] answers.
+    fn binary_op(
+        &mut self,
+        _op: crate::ast::BinOp,
+        _a: &Value,
+        _b: &Value,
+        _line: u32,
+        _frames: &[CallFrame],
+    ) -> Option<Result<Value, NativeError>> {
         None
     }
 
@@ -716,6 +769,9 @@ pub struct Limits {
     pub max_call_depth: usize,
     pub max_string_len: usize,
     pub max_collection_len: usize,
+    /// Bytes of all the strings and collections the run creates, also those
+    /// dropped again (`None`: no cap). The process needs no more for them.
+    pub max_memory: Option<usize>,
     /// How often (in operations) [`Host::cancelled`] is asked.
     pub cancel_check_every: u64,
 }
@@ -727,6 +783,7 @@ impl Default for Limits {
             max_call_depth: 64,
             max_string_len: 1 << 20,
             max_collection_len: 1_000_000,
+            max_memory: Some(256 << 20),
             cancel_check_every: 256,
         }
     }
@@ -740,6 +797,7 @@ impl Limits {
             max_call_depth: 200,
             max_string_len: 64 << 20,
             max_collection_len: 50_000_000,
+            max_memory: None,
             cancel_check_every: 256,
         }
     }
