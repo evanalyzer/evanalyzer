@@ -1,6 +1,6 @@
 # Exports: project file and table format 2
 
-Status: specification, agreed 2026-11-24. Not built yet.
+Status: built. Agreed 2026-11-24, table format 2 since 2026-12-10.
 
 An **export** is a named recipe kept in the project file: which tables,
 images and scripts to produce from a run's results, where to write them and
@@ -385,8 +385,7 @@ Flat, in the output folder: `{name}_{part}.{ext}`, e.g.
   `image` column with the full relative path.
 - **Group** - the group, e.g. `A01` or `sample`.
 - **Folder** - the image folder, sanitized; `_root_` for the images directly
-  in the image root (the folder `(root)` in the tables - see the README's
-  "How results are grouped and summed up").
+  in the image root (the folder `(root)` in the tables - see §3.6).
 - **Class** - the class name, sanitized; the class id is added only where
   two classes would get the same name.
 - **Planes** - where the results have several z-planes or time points,
@@ -491,3 +490,23 @@ the file `groups` (was `wells`), the column `group` (was `well`) in rows
 per group, a time course's and a profile's group lines and the tracks.
 Project schema 6 moves existing exports to it (the project's grouping
 moved out of `plate` into `grouping` at the same time).
+
+### 3.6 Groups, folders and statistics
+
+The same rules apply to the results in the app.
+
+- **Groups** (for example the wells of a plate) come from the image name: the
+  first capture group of the project's grouping, or of the export's
+  `groupRegex`. An image the pattern doesn't fit has no group: it is left out
+  of group lines (time course, profile, charts) and is in the row "No group"
+  of the rows per group.
+- **Folders** come from the image's path below the image root. An image
+  directly in the image root is in the folder `(root)`: its own row, time
+  course line and split file part (`_root_`).
+- **Statistics** (mean, SD, median, quartiles, min, max, sum, skewness)
+  are taken over the objects that have the value. A value that can't be
+  computed is stored empty, never as NaN or infinity. Results files
+  analysed before 2026-11-25 can hold NaN in `minor_axis` and `min_feret`
+  (and eccentricity 0 instead of 1) for objects that are a line of pixels:
+  statistics over those columns fail there until the images are analysed
+  again.

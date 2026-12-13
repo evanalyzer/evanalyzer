@@ -44,21 +44,33 @@ Everything the server creates is in one folder, `data_dir` (`--data-dir`):
 <data_dir>/              /var/lib/evanalyzer        as a system service (root, Linux)
                          ~/.evanalyzer/server       otherwise, Linux
                          ~/evanalyzer/server        otherwise, macOS and Windows
-├── tls/                 self-signed certificate and key - back it up
+├── tls/                 self-signed certificate and key - back it up, or
+│                        clients have to trust a new fingerprint
 ├── sessions.json        the running workers
 └── single-user/         the single user's default home
 ```
 
-The config file, the users file and your own certificate stay where you
-put them (`/etc/evanalyzer/` is the usual place). Each user's settings and
+Files you write yourself are not in this folder. The server reads them from
+the path you give it, so you can keep them anywhere (`/etc/evanalyzer/` is the
+usual place):
+
+| File | Path given by |
+|---|---|
+| server config | `evanalyzer server --config /etc/evanalyzer/server.toml` |
+| users file (optional) | `[users.file] path = "..."` in the server config |
+| your own TLS certificate and key (optional) | `[tls] cert = "..."` and `key = "..."` in the server config |
+
+Each user's settings and
 templates are in the EVAnalyzer folder in their home - the same layout the
 desktop app uses on the user's own machine:
 
 ```
 <home>/.evanalyzer/      Linux (evanalyzer/ on macOS and Windows)
 ├── settings.json        app settings, incl. pinned server fingerprints
+├── trust.json           the export scripts the user allowed to run
 ├── templates/           the user's templates and modules
-└── logs/crash.log
+├── logs/crash.log
+└── cache/gpu/           prepared AI code for the GPU; can be deleted
 ```
 
 ## Users

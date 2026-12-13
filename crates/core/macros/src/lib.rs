@@ -15,7 +15,7 @@ use syn::{Data, DeriveInput, parse_macro_input};
 /// `...Settings`/`to_parameters()`/`apply_param_change()` code is generated
 /// by `crates/cfg/build/pipeline_commands_generator.rs`, which re-parses
 /// every `#[derive(CommandsMeta)]` struct across the workspace at build time.
-/// See `README.md`'s "Adding a new pipeline command" section for the full
+/// See `CONTRIBUTING.md`'s "Adding a pipeline command" section for the full
 /// picture of what declaring a field a certain way gets you for free.
 ///
 /// A `pub field: PathBuf` is one such case worth calling out here: the build

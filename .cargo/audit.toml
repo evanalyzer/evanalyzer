@@ -1,5 +1,5 @@
 # Config for `cargo audit` (see .github/workflows/ci.yml's `audit` job and
-# README.md's "Dependency Audit" section). Read automatically from this path
+# CONTRIBUTING.md's "Coverage, audit, SBOM and licenses" section). Read automatically from this path
 # - no `-c` flag needed.
 [advisories]
 ignore = [

@@ -184,7 +184,7 @@ fn file_path_changes(
 /// `#[derive(CommandsMeta)]` struct already makes it a `ParamType::FilePath`
 /// (that's what drives the "Browse…" button in the pipeline editor too), and
 /// that alone is now enough to make it project-relative on save - no edit
-/// needed here. See `README.md`'s "Adding a new pipeline command" section and
+/// needed here. See `CONTRIBUTING.md`'s "Adding a pipeline command" section and
 /// the `file_extensions` doc comment in `crates/core/macros/src/lib.rs`.
 ///
 /// A path that can't be related to `project_dir` (e.g. a different drive on

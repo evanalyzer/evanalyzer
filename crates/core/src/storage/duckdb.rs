@@ -403,8 +403,8 @@ impl DuckDbExporter {
         // These two log lines bracket the DuckDB DDL.  On the Windows (MinGW /
         // x86_64-pc-windows-gnu) build the bundled DuckDB C++ core can crash
         // natively during the first query: if the log shows "opened, running DDL"
-        // but never "DDL complete" the crash is inside DuckDB itself - see the
-        // build note in the README about using the MSVC toolchain on Windows.
+        // but never "DDL complete" the crash is inside DuckDB itself - build with
+        // the MSVC toolchain on Windows (`cargo build-win`).
         log::info!("DuckDB: opening {} and running DDL ...", path.display());
         let conn = shared_connection(&path)?;
         conn.execute_batch(CREATE_TABLES)
