@@ -615,6 +615,398 @@ fn a_track_table_has_a_row_per_track() {
     assert_eq!(lines.len(), 3, "two tracks: {lines:?}");
 }
 
+/// Track 1 over three time points, divided into 2 and 3; 1 has its motion
+/// measured. `sql` runs on the database last.
+fn moving_tracks(dir: &Path, sql: &str) -> LocalResults {
+    let path = dir.join("results.evadb");
+    let at = |track: u64, t: i32, area: u64| {
+        ObjectSpec::new("img.tif", "Cell", 1, area)
+            .in_track(track)
+            .at_plane(0, t)
+    };
+    seed_db(
+        &path,
+        &[
+            at(1, 0, 10),
+            at(1, 1, 20),
+            at(1, 2, 60),
+            at(2, 3, 5),
+            at(3, 3, 7),
+        ],
+    );
+    let conn = duckdb::Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "ALTER TABLE images ADD COLUMN frame_interval_s DOUBLE;
+         ALTER TABLE objects ADD COLUMN parent_track_ids UBIGINT[];
+         UPDATE objects SET parent_track_ids = [1] WHERE track_id IN (2, 3);
+         CREATE TABLE measurements (image_name VARCHAR, image_rel_path VARCHAR, \
+             z_stack INTEGER, t_stack INTEGER, region VARCHAR, object_id UUID, \
+             related_object_id UUID, object_class_name VARCHAR, object_class_id INTEGER[], \
+             step VARCHAR, measurement VARCHAR, unit VARCHAR, key VARCHAR, value DOUBLE, \
+             position DOUBLE, track_id UBIGINT);",
+    )
+    .unwrap();
+    for (key, value) in [
+        ("path_length", 12.0),
+        ("vcl", 6.0),
+        ("lin", 0.25),
+        ("turning", 90.0),
+        ("angular_speed", 45.0),
+        ("bcf", 0.5),
+        ("msd_d", 8.0),
+    ] {
+        conn.execute(
+            "INSERT INTO measurements VALUES ('img.tif', 'img.tif', 0, 0, 'track', NULL, NULL, \
+             NULL, [1], 'motion_01', '', '', ?, ?, NULL, 1)",
+            duckdb::params![format!("motion_01/{key}"), value],
+        )
+        .unwrap();
+    }
+    conn.execute_batch(sql).unwrap();
+    drop(conn);
+    LocalResults::open(path, LocalFileSystem::default()).unwrap()
+}
+
+/// The cells of track `id` in a written track table, by column name.
+fn track_cells(path: &Path, id: &str) -> std::collections::BTreeMap<String, String> {
+    let lines = lines(path);
+    let header: Vec<&str> = lines[0].split(',').collect();
+    let at = header.iter().position(|h| *h == "track_id").unwrap();
+    let row = lines[1..]
+        .iter()
+        .map(|line| line.split(',').collect::<Vec<_>>())
+        .find(|cells| cells[at] == id)
+        .unwrap_or_else(|| panic!("track {id} in {lines:?}"));
+    assert_eq!(row.len(), header.len(), "a cell per column");
+    header
+        .into_iter()
+        .map(String::from)
+        .zip(row.into_iter().map(String::from))
+        .collect()
+}
+
+/// 0.5 µm per pixel and 30 s per time point: lengths and speeds in the
+/// units asked for - the values worked out by hand.
+#[test]
+fn a_tracks_motion_is_written_in_the_units_asked_for() {
+    const CALIBRATED: &str = "UPDATE objects SET pixel_size_x_nm = 500; \
+                              UPDATE images SET frame_interval_s = 30;";
+    for (sql, length, speed, expected) in [
+        (
+            CALIBRATED,
+            "UM",
+            "UM_MIN",
+            vec![
+                ("path_length_um", "6"),
+                ("vcl_um_per_min", "6"),
+                ("lin", "0.25"),
+                ("turning_deg", "90"),
+                ("angular_speed_deg_per_min", "90"),
+                ("bcf_per_min", "1"),
+                ("msd_d_um2_per_min", "4"),
+                ("duration_min", "1"),
+            ],
+        ),
+        (
+            CALIBRATED,
+            "NM",
+            "UM_S",
+            vec![
+                ("path_length_nm", "6000"),
+                ("vcl_um_per_s", "0.1"),
+                ("angular_speed_deg_per_s", "1.5"),
+            ],
+        ),
+        (
+            CALIBRATED,
+            "UM",
+            "PX_FRAME",
+            vec![
+                ("path_length_um", "6"),
+                ("vcl_px_per_time_point", "6"),
+                ("msd_d_px2_per_time_point", "8"),
+            ],
+        ),
+        // No pixel size and no interval: pixels and time points, whatever
+        // is asked for.
+        (
+            "UPDATE objects SET pixel_size_x_nm = NULL;",
+            "UM",
+            "UM_MIN",
+            vec![
+                ("path_length_px", "12"),
+                ("vcl_px_per_time_point", "6"),
+                ("bcf_per_time_point", "0.5"),
+                ("duration_time_points", "2"),
+            ],
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let results = moving_tracks(dir.path(), sql);
+        let run_ = run_of(
+            dir.path(),
+            json!({ "id": 1, "name": "Tracks", "lengthUnit": length, "entries": [
+                { "kind": "DATA", "outputs": ["TRACKS"], "columns": [],
+                  "tracks": { "speedUnit": speed } }
+            ]}),
+        );
+        let report = run(&results, &run_);
+        assert!(report.all_written(), "{report:?}");
+        let cells = track_cells(&dir.path().join("tracks.csv"), "1");
+        for (column, value) in expected {
+            assert_eq!(
+                cells.get(column).map(String::as_str),
+                Some(value),
+                "{column} ({length}, {speed}) in {cells:?}"
+            );
+        }
+        // Not measured: an empty cell, not a 0.
+        let second = track_cells(&dir.path().join("tracks.csv"), "2");
+        let path = second
+            .keys()
+            .find(|k| k.starts_with("path_length"))
+            .unwrap();
+        assert_eq!(second[path], "");
+    }
+}
+
+/// Divisions: parents, children, generation and how a track starts and
+/// ends.
+#[test]
+fn a_track_table_has_the_tracks_family() {
+    let dir = tempfile::tempdir().unwrap();
+    let results = moving_tracks(dir.path(), "");
+    let run_ = run_of(
+        dir.path(),
+        json!({ "id": 1, "name": "Tracks", "entries": [
+            { "kind": "DATA", "outputs": ["TRACKS"] }
+        ]}),
+    );
+    assert!(run(&results, &run_).all_written());
+    let file = dir.path().join("tracks.csv");
+    let parent = track_cells(&file, "1");
+    assert_eq!(parent["child_track_ids"], "2;3");
+    assert_eq!(parent["parent_track_ids"], "");
+    assert_eq!(parent["generation"], "0");
+    assert_eq!(parent["ends_with"].to_lowercase(), "division");
+    let child = track_cells(&file, "3");
+    assert_eq!(child["parent_track_ids"], "1");
+    assert_eq!(child["lineage"], "1");
+    assert_eq!(child["generation"], "1");
+    assert_eq!(child["starts_with"].to_lowercase(), "division");
+    assert_eq!(child["from_start"], "FALSE");
+}
+
+/// Every statistic over a track's areas 10, 20, 60; what tracks don't have
+/// is noted, short tracks are left out, and the workbook says what each
+/// column is.
+#[test]
+fn a_track_table_has_every_statistic_and_notes_what_is_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let results = moving_tracks(dir.path(), "");
+    let entry = |format: &str| {
+        json!({ "kind": "DATA", "outputs": ["TRACKS"], "format": format,
+            "name": format.to_lowercase(),
+            "columns": ["area_px", "track_id", "measurement:gone"],
+            "aggregations": ["AVG", "MEDIAN", "STDDEV", "SUM", "MIN", "MAX", "Q1", "Q3", "SKEWNESS"],
+            "tracks": { "minPoints": 2 } })
+    };
+    let run_ = run_of(
+        dir.path(),
+        json!({ "id": 1, "name": "Tracks", "entries": [entry("CSV"), entry("XLSX")] }),
+    );
+    let report = run(&results, &run_);
+    assert!(report.all_written(), "{report:?}");
+    let notes = report.entries[0].notes.join("\n");
+    assert!(notes.contains("no skewness"), "{notes}");
+    assert!(notes.contains("measurement:gone"), "{notes}");
+    let file = dir.path().join("csv_tracks.csv");
+    assert_eq!(lines(&file).len(), 2, "only the track of three points");
+    let cells = track_cells(&file, "1");
+    for (suffix, value) in [
+        ("avg", 30.0),
+        ("median", 20.0),
+        ("stddev", 700f64.sqrt()),
+        ("sum", 90.0),
+        ("min", 10.0),
+        ("max", 60.0),
+        ("q1", 15.0),
+        ("q3", 40.0),
+    ] {
+        let got: f64 = cells[&format!("area_px_{suffix}")].parse().unwrap();
+        assert!((got - value).abs() < 1e-9, "{suffix}: {got}, not {value}");
+    }
+    assert!(!cells.contains_key("area_px_skewness"));
+
+    let about = sheet(&dir.path().join("xlsx_tracks.xlsx"), "About");
+    assert!(
+        about
+            .iter()
+            .any(|row| row[0] == "time_points" && row[1] == "Time points with an object"),
+        "{about:?}"
+    );
+}
+
+/// The texts of sheet `name` of a workbook.
+fn sheet(path: &Path, name: &str) -> Vec<Vec<String>> {
+    use calamine::Reader;
+    let mut book: calamine::Xlsx<_> = calamine::open_workbook(path).expect("a workbook");
+    let names = book.sheet_names();
+    let range = book
+        .worksheet_range(name)
+        .unwrap_or_else(|e| panic!("sheet {name} of {names:?}: {e}"));
+    range
+        .rows()
+        .map(|row| row.iter().map(ToString::to_string).collect())
+        .collect()
+}
+
+/// Image rows with every statistic an image table has; q1 and q3 are for
+/// tracks and time courses.
+#[test]
+fn image_rows_have_every_statistic() {
+    let dir = tempfile::tempdir().unwrap();
+    let results = results(dir.path());
+    let run_ = run_of(
+        dir.path(),
+        json!({ "id": 1, "name": "Images", "entries": [
+            { "kind": "DATA", "outputs": ["IMAGES"], "columns": ["area_px"], "classes": [1],
+              "aggregations": ["MEDIAN", "STDDEV", "SUM", "MIN", "SKEWNESS", "Q1"] }
+        ]}),
+    );
+    let report = run(&results, &run_);
+    assert!(report.all_written(), "{report:?}");
+    let lines = lines(&dir.path().join("images.csv"));
+    assert_eq!(
+        lines[0],
+        "image,class,area_px_median,area_px_stddev,area_px_sum,area_px_min,area_px_skewness,marker,note"
+    );
+    let row: Vec<&str> = lines
+        .iter()
+        .find(|l| l.starts_with("A1/img.tif"))
+        .unwrap()
+        .split(',')
+        .collect();
+    // Areas 100 and 300.
+    assert_eq!((row[2], row[4], row[5]), ("200", "400", "100"));
+    let sd: f64 = row[3].parse().unwrap();
+    assert!((sd - 20_000f64.sqrt()).abs() < 1e-4, "sample sd: {sd}");
+}
+
+/// A file per folder, images outside any in a file of their own; a row per
+/// folder.
+#[test]
+fn a_file_and_a_row_per_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let results = results(dir.path());
+    let run_ = run_of(
+        dir.path(),
+        json!({ "id": 1, "name": "Folders", "entries": [
+            { "kind": "DATA", "outputs": ["OBJECTS"], "split": "FOLDER", "columns": ["area_px"] },
+            { "kind": "DATA", "outputs": ["FOLDERS"], "columns": ["area_px"], "classes": [1] }
+        ]}),
+    );
+    let report = run(&results, &run_);
+    assert!(report.all_written(), "{report:?}");
+    assert_eq!(report.entries[0].files.len(), 3, "{report:?}");
+    assert_eq!(lines(&dir.path().join("objects_A1.csv")).len(), 4);
+    assert_eq!(lines(&dir.path().join("objects_B1.csv")).len(), 2);
+    let folders = lines(&dir.path().join("folders.csv"));
+    assert_eq!(folders[0], "folder,class,area_px_avg");
+    assert!(
+        folders.contains(&"A1,Nucleus,200".to_string()),
+        "{folders:?}"
+    );
+    assert!(
+        folders.contains(&"B1,Nucleus,200".to_string()),
+        "{folders:?}"
+    );
+}
+
+/// Results with several z-planes and time points say which one a row is of
+/// - also with the classes side by side.
+#[test]
+fn rows_of_several_planes_say_which() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("results.evadb");
+    seed_db(
+        &path,
+        &[
+            ObjectSpec::new("img.tif", "Cell", 1, 10).at_plane(0, 0),
+            ObjectSpec::new("img.tif", "Cell", 1, 20).at_plane(1, 0),
+            ObjectSpec::new("img.tif", "Cell", 1, 40).at_plane(1, 1),
+        ],
+    );
+    let results = LocalResults::open(path, LocalFileSystem::default()).unwrap();
+    let run_ = run_of(
+        dir.path(),
+        json!({ "id": 1, "name": "Planes", "entries": [
+            { "kind": "DATA", "outputs": ["IMAGES"], "columns": ["area_px"] },
+            { "kind": "DATA", "outputs": ["IMAGES"], "columns": ["area_px"], "name": "wide",
+              "transposed": true }
+        ]}),
+    );
+    let report = run(&results, &run_);
+    assert!(report.all_written(), "{report:?}");
+    for file in ["images.csv", "wide_images.csv"] {
+        let lines = lines(&dir.path().join(file));
+        let header: Vec<&str> = lines[0].split(',').collect();
+        let at = |name: &str| {
+            header
+                .iter()
+                .position(|h| *h == name)
+                .unwrap_or_else(|| panic!("{name} in {header:?}"))
+        };
+        let area = header
+            .iter()
+            .position(|h| h.starts_with("area_px"))
+            .unwrap();
+        let mut rows: Vec<(String, String, String)> = lines[1..]
+            .iter()
+            .map(|line| line.split(',').map(String::from).collect::<Vec<_>>())
+            .map(|c| (c[at("t")].clone(), c[at("z")].clone(), c[area].clone()))
+            .filter(|(.., area)| !area.is_empty())
+            .collect();
+        rows.sort();
+        let text = |t: &str, z: &str, a: &str| (t.to_string(), z.to_string(), a.to_string());
+        assert_eq!(
+            rows,
+            [
+                text("0", "0", "10"),
+                text("0", "1", "20"),
+                text("1", "1", "40")
+            ],
+            "{file}"
+        );
+    }
+}
+
+/// Cancelled before the first row: no table is left behind.
+#[test]
+fn a_cancelled_export_leaves_no_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let results = results(dir.path());
+    for output in ["OBJECTS", "IMAGES", "TRACKS", "PLATE", "WELL_LIST"] {
+        let run_ = run_of(
+            dir.path(),
+            json!({ "id": 1, "name": "Stopped", "output": { "folder": output },
+                "entries": [{ "kind": "DATA", "outputs": [output] }] }),
+        );
+        let cancel = AtomicBool::new(true);
+        let stopped = results.run_export(&run_, &cancel, &mut |_, _, _| {});
+        assert!(
+            matches!(stopped, Err(InternalErrors::Cancelled)),
+            "{output}: {stopped:?}"
+        );
+        let left = std::fs::read_dir(dir.path().join(output)).map_or(0, |d| {
+            d.flatten()
+                .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+                .count()
+        });
+        assert_eq!(left, 0, "{output}");
+    }
+}
+
 /// The measurement values one by one, only the asked-for keys, the unit as
 /// a column.
 #[test]

@@ -750,6 +750,112 @@ mod tests {
         assert_eq!(errors(&prefixed), Vec::<String>::new());
     }
 
+    /// Each combination that can't work, or not as meant, with its own
+    /// message - and nothing else about it.
+    #[test]
+    fn every_wrong_table_setting_has_its_message() {
+        use Severity::{Error, Warning};
+        for (entry, severity, expected) in [
+            (json!({ "outputs": [] }), Error, "tick at least one output"),
+            (
+                json!({ "outputs": ["OBJECTS"], "classes": [] }),
+                Error,
+                "no class picked",
+            ),
+            (
+                json!({ "outputs": ["OBJECTS"], "transposed": true, "split": "CLASS" }),
+                Warning,
+                "each file has a single class",
+            ),
+            (
+                json!({ "outputs": ["OBJECTS"], "planes": { "z": { "from": 4, "to": 2 } } }),
+                Error,
+                "a plane range from 4 to 2 is empty",
+            ),
+            (
+                json!({ "outputs": ["PROFILE"] }),
+                Error,
+                "pick the profile measurement",
+            ),
+            (
+                json!({ "outputs": ["TIME_COURSE"],
+                    "timeCourse": { "layout": "WIDE", "lines": "TRACK" } }),
+                Error,
+                "a column per track",
+            ),
+            (
+                json!({ "outputs": ["TIME_COURSE"], "split": "IMAGE",
+                    "timeCourse": { "layout": "WIDE" } }),
+                Error,
+                "a wide time course is one file",
+            ),
+            (
+                json!({ "outputs": ["IMAGES"], "aggregations": ["Q1"] }),
+                Warning,
+                "q1/q3 are for time courses and tracks",
+            ),
+            (
+                json!({ "outputs": ["GROUPS"], "groupRegex": "(" }),
+                Error,
+                "the group regex “(” doesn't work",
+            ),
+            (
+                json!({ "outputs": ["FOLDERS"], "split": "GROUP" }),
+                Error,
+                "can't be split by group",
+            ),
+        ] {
+            let mut entry = entry;
+            entry["kind"] = json!("DATA");
+            let shown = entry.to_string();
+            let project = project(json!([{ "id": 1, "name": "a", "entries": [entry] }]));
+            let found = messages(&project);
+            assert_eq!(found.len(), 1, "{shown}: {found:?}");
+            assert_eq!(found[0].0, severity, "{shown}");
+            assert!(found[0].1.contains(expected), "{shown}: {found:?}");
+        }
+    }
+
+    /// Linked classes the project doesn't have, and links where rows have
+    /// none; images too small to draw.
+    #[test]
+    fn links_and_drawn_images_are_checked() {
+        let project = project(json!([{ "id": 1, "name": "a", "entries": [
+            { "kind": "DATA", "outputs": ["TRACKS"],
+              "children": [{ "parent": 41, "child": 42 }], "parents": [43] },
+            { "kind": "DRAWN_IMAGES", "maxSide": 8 }
+        ]}]));
+        let found = messages(&project);
+        assert!(
+            found.iter().any(|(s, m)| *s == Severity::Warning
+                && m.contains("children and linked objects are for tables")),
+            "{found:?}"
+        );
+        assert!(
+            found.contains(&(
+                Severity::Warning,
+                "the project has no class 41, 42, 43".into()
+            )),
+            "{found:?}"
+        );
+        assert_eq!(
+            errors(&project),
+            ["the images can't be smaller than 16 px (max side 8)"]
+        );
+    }
+
+    /// A script with many mistakes says the first three and how many more.
+    #[test]
+    fn a_script_with_many_mistakes_says_the_first() {
+        let code = "import numpy\nimport os2\nimport tkinter\nimport socket\nimport flask\n";
+        let project = project(json!([{ "id": 1, "name": "a", "entries": [
+            { "kind": "SCRIPT", "runner": "INTERNAL", "code": code }
+        ]}]));
+        let errors = errors(&project);
+        assert_eq!(errors.len(), 4, "{errors:?}");
+        assert_eq!(errors[3], "script: 2 more problems");
+    }
+
     #[test]
     fn unknown_classes_and_columns_are_warnings() {
         let project = project(json!([{ "id": 1, "name": "a", "entries": [

@@ -448,4 +448,127 @@ mod tests {
             "{check:?}"
         );
     }
+
+    /// A project template with one pipeline of `steps`, reading channel 0.
+    fn project_template(steps: serde_json::Value) -> ProjectTemplate {
+        ProjectTemplate {
+            pipelines: vec![PipelineSettings {
+                id: PipelineId(1),
+                name: "P".into(),
+                description: None,
+                image_source: ImageAddress::Channel(0),
+                enabled: true,
+                steps: serde_json::from_value(steps).unwrap(),
+                sections: Vec::new(),
+            }],
+            ..Default::default()
+        }
+    }
+
+    fn blur() -> serde_json::Value {
+        serde_json::json!([{"id": 1, "enabled": true, "command": {"type": "BLUR", "kernelSize": 3}}])
+    }
+
+    /// A sound template: no problem, and a preview of it runs.
+    #[test]
+    fn a_project_template_is_checked_and_previewed() {
+        let check = check_project_template(
+            &project_template(blur()),
+            Some(&fixture_image()),
+            &LocalBackend::default(),
+        );
+        assert_eq!(check, TemplateCheck::default());
+    }
+
+    /// What can't be previewed says why - and isn't a problem.
+    #[test]
+    fn a_template_that_cant_be_previewed_says_why() {
+        let backend = LocalBackend::default();
+        let model = project_template(
+            serde_json::json!([{"id": 1, "enabled": true, "command": {"type": "CELLPOSE"}}]),
+        );
+        let mut settings = ProjectWithRuntime::default();
+        settings.apply_project_template(&model);
+        assert!(ai_command(&settings.settings).is_some());
+
+        let mut channel = project_template(blur());
+        channel.pipelines[0].image_source = ImageAddress::Channel(40);
+        let check = check_project_template(&channel, Some(&fixture_image()), &backend);
+        assert!(check.problems.is_empty(), "{check:?}");
+        let why = check.not_run.expect("no preview");
+        assert!(why.contains("channels"), "{why}");
+    }
+
+    /// A step using a module the template doesn't have.
+    #[test]
+    fn a_template_without_its_module_is_not_usable() {
+        let template = project_template(
+            serde_json::json!([{"id": 1, "enabled": true, "module": {"key": "GONE"}}]),
+        );
+        let check = check_project_template(&template, None, &LocalBackend::default());
+        assert!(!check.problems.is_empty());
+        assert_eq!(check.not_run, None);
+    }
+
+    /// A file that can't be read, or holds something else, says so.
+    #[test]
+    fn a_broken_template_file_says_whats_wrong() {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = LocalBackend::default();
+        for (name, content, expected) in [
+            ("gone.evatemplate", None, "can't be read"),
+            ("a.evatemplate", Some("{"), "isn't a project template"),
+            ("a.evamodule", Some("[]"), "isn't a module"),
+        ] {
+            let path = dir.path().join(name);
+            if let Some(content) = content {
+                std::fs::write(&path, content).unwrap();
+            }
+            let check = check_template_file(&path, None, &backend);
+            assert_eq!(check.problems.len(), 1, "{name}");
+            assert!(check.problems[0].contains(expected), "{name}: {check:?}");
+        }
+    }
+
+    /// `project validate` on a folder: every template below it, not what
+    /// git keeps; one that isn't usable fails the whole.
+    #[test]
+    fn a_folder_of_templates_is_validated() {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = LocalBackend::default();
+        let root = dir.path();
+        let refused =
+            |path: &Path, image: Option<&Path>| match validate_templates(path, image, &backend) {
+                Err(InternalErrors::InvalidArgument(message)) => message,
+                other => panic!("{other:?}"),
+            };
+        assert!(refused(root, None).contains("no .evatemplate or .evamodule"));
+        assert!(refused(root, Some(&root.join("no.tif"))).contains("no such file"));
+
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::write(root.join("readme.txt"), "x").unwrap();
+        std::fs::write(root.join(".git/old.evatemplate"), "{").unwrap();
+        let good = root.join("good.evatemplate");
+        std::fs::write(
+            &good,
+            serde_json::to_string(&project_template(blur())).unwrap(),
+        )
+        .unwrap();
+        let module = detection_module(serde_json::json!({"type": "BLUR", "kernelSize": 3}));
+        std::fs::write(
+            root.join("sub/ev.evamodule"),
+            serde_json::to_string(&module).unwrap(),
+        )
+        .unwrap();
+        validate_templates(root, None, &backend).expect("both are usable");
+        validate_templates(&good, None, &backend).expect("a single file");
+
+        std::fs::write(root.join("sub/bad.evatemplate"), "{").unwrap();
+        assert!(refused(root, None).contains("1 template(s) not usable"));
+
+        assert!(is_template_path(root) && is_template_path(&good));
+        assert!(is_template_path(Path::new("x.evamodule")));
+        assert!(!is_template_path(Path::new("x.evaproj")));
+    }
 }

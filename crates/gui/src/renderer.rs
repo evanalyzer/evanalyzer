@@ -106,7 +106,19 @@ static SOFTWARE: AtomicBool = AtomicBool::new(false);
 
 /// See [`SOFTWARE`].
 pub(crate) fn is_software() -> bool {
-    SOFTWARE.load(Ordering::Relaxed)
+    // Tests run in parallel: one that starts a window must not change how the
+    // others draw.
+    #[cfg(test)]
+    let software = SOFTWARE_HERE.get();
+    #[cfg(not(test))]
+    let software = SOFTWARE.load(Ordering::Relaxed);
+    software
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test drawing on its own thread as if for the software renderer.
+    pub(crate) static SOFTWARE_HERE: Cell<bool> = const { Cell::new(false) };
 }
 
 /// How long after the start a GPU renderer that never reported its
@@ -254,7 +266,58 @@ fn gl_string(
 
 #[cfg(test)]
 mod tests {
-    use super::is_cpu_gl_renderer;
+    use super::*;
+    use std::ffi::{CStr, c_char, c_void};
+
+    extern "system" fn llvmpipe(name: u32) -> *const c_char {
+        match name {
+            GL_RENDERER => c"llvmpipe (LLVM 19)".as_ptr(),
+            GL_VERSION => c"4.5 Mesa".as_ptr(),
+            _ => std::ptr::null(),
+        }
+    }
+
+    extern "system" fn silent(_: u32) -> *const c_char {
+        std::ptr::null()
+    }
+
+    /// The log line of an OpenGL renderer: the driver's own names, and
+    /// whether it computes on the CPU; a driver that doesn't say: "?".
+    #[test]
+    fn an_opengl_renderer_is_described_by_its_driver() {
+        let with = |f: *const c_void| {
+            let load = move |name: &CStr| {
+                assert_eq!(name, c"glGetString");
+                f
+            };
+            describe(&GraphicsAPI::NativeOpenGL {
+                get_proc_address: &load,
+            })
+        };
+        assert_eq!(
+            with(llvmpipe as *const c_void),
+            (
+                "OpenGL - llvmpipe (LLVM 19) (CPU emulation), 4.5 Mesa".into(),
+                true
+            )
+        );
+        assert_eq!(
+            with(silent as *const c_void),
+            ("OpenGL - ?, ?".into(), false)
+        );
+        assert_eq!(with(std::ptr::null()), ("OpenGL - ?, ?".into(), false));
+    }
+
+    #[test]
+    fn the_log_line_says_why_a_renderer_was_asked_for() {
+        assert!(Request::SlintBackend.reason().starts_with("SLINT_BACKEND="));
+        assert!(
+            Request::SoftwareSetting
+                .reason()
+                .contains("Draw in software")
+        );
+        assert_eq!(Request::Default.reason(), "default");
+    }
 
     #[test]
     fn cpu_gl_renderers_are_recognised() {

@@ -1624,12 +1624,17 @@ mod tests {
         }
 
         /// The address of a free port on this machine.
+        /// A port of this test only: each is handed out once, and below the
+        /// ones the system gives the other tests' "any port" listeners.
         fn free_port() -> u16 {
-            TcpListener::bind("127.0.0.1:0")
-                .unwrap()
-                .local_addr()
-                .unwrap()
-                .port()
+            static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+            let first = 20_000 + (std::process::id() % 10_000) as u16;
+            loop {
+                let port = first + NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if TcpListener::bind(("127.0.0.1", port)).is_ok() {
+                    return port;
+                }
+            }
         }
 
         fn wait_for(addr: SocketAddr) {

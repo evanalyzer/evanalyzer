@@ -1284,6 +1284,84 @@ fn every_parameter_keeps_a_changed_value() {
     );
 }
 
+/// Every option of every drop-down - also the ones only an earlier choice
+/// shows - can be picked, reads back as picked, and the settings it brings
+/// keep a changed value, in the step and in the project file.
+#[test]
+fn every_option_of_every_dropdown_can_be_picked() {
+    use evanalyzer_cfg::settings::parameter_def::{ParamType, ParameterDef};
+    /// The settings by the name they are changed under, a list entry's too.
+    fn flat(cmd: &PipelineCommand) -> Vec<(String, ParameterDef)> {
+        let mut all = Vec::new();
+        for p in cmd.to_parameters() {
+            for (row, fields) in p.groups.iter().enumerate() {
+                for f in fields {
+                    all.push((format!("{}.{row}.{}", p.name, f.name), f.clone()));
+                }
+            }
+            all.push((p.name.clone(), p));
+        }
+        all
+    }
+    fn value(cmd: &PipelineCommand, key: &str) -> Option<String> {
+        flat(cmd)
+            .into_iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, p)| p.value)
+    }
+    let mut picked = 0usize;
+    for meta in all_command_meta() {
+        let mut start = default_command(meta.id).expect("valid id");
+        for p in start.to_parameters() {
+            if p.groups.is_empty() {
+                start.add_group_item(&p.name);
+            }
+        }
+        // The commands to look at, with the settings a choice brought.
+        let mut todo: Vec<(PipelineCommand, Vec<String>)> = vec![(
+            start.clone(),
+            flat(&start).into_iter().map(|(k, _)| k).collect(),
+        )];
+        while let Some((cmd, fresh)) = todo.pop() {
+            let known: Vec<String> = flat(&cmd).into_iter().map(|(k, _)| k).collect();
+            for (key, p) in flat(&cmd) {
+                if p.param_type != ParamType::Dropdown || !fresh.contains(&key) {
+                    continue;
+                }
+                for option in &p.options {
+                    let shown = format!("{}: {key} = {option:?}", meta.name);
+                    let mut other = cmd.clone();
+                    other.apply_param_change(&key, option);
+                    assert_eq!(value(&other, &key).as_deref(), Some(&**option), "{shown}");
+                    let json = serde_json::to_value(&other).unwrap();
+                    let read: PipelineCommand = serde_json::from_value(json).unwrap();
+                    assert_eq!(value(&read, &key).as_deref(), Some(&**option), "{shown}");
+                    other.to_summary();
+                    picked += 1;
+
+                    let brought: Vec<(String, ParameterDef)> = flat(&other)
+                        .into_iter()
+                        .filter(|(k, _)| !known.contains(k))
+                        .collect();
+                    for (k, setting) in &brought {
+                        let Some(v) = changed_value(setting) else {
+                            continue;
+                        };
+                        let mut changed = other.clone();
+                        changed.apply_param_change(k, &v);
+                        let now = value(&changed, k).unwrap_or_default();
+                        assert!(values_match(&now, &v), "{shown}: {k} = {v:?} reads {now:?}");
+                    }
+                    if !brought.is_empty() {
+                        todo.push((other, brought.into_iter().map(|(k, _)| k).collect()));
+                    }
+                }
+            }
+        }
+    }
+    assert!(picked > 200, "only {picked} options picked");
+}
+
 /// The same value, allowing a number's formatting ("2" vs "2.0").
 fn values_match(a: &str, b: &str) -> bool {
     a == b || matches!((a.parse::<f64>(), b.parse::<f64>()), (Ok(x), Ok(y)) if (x - y).abs() < 1e-4)

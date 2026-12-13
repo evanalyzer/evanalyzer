@@ -2603,6 +2603,88 @@ mod tests {
         assert_eq!(marker(&state), None);
     }
 
+    /// The review popover: opened for a row or the open image, every change
+    /// lands in the project and in all the places it shows.
+    #[test]
+    fn the_review_popover_changes_the_image_and_every_place_showing_it() {
+        use crate::ImageReviewState;
+        use crate::helper::ui_thread::drain_ui_queue;
+        use evanalyzer_cfg::settings::images_settings::{LeaveOutReason, TrainingRole};
+        let ui = test_ui_window();
+        let controller = Arc::new(make_controller_with_ui(ui.as_weak()));
+        let state = controller.app_state.clone();
+        *state.get_project_write() = crate::editor::test_support::project_with_one_image();
+        controller.init_review_callbacks();
+        let s = ui.global::<ImageReviewState>();
+        let row = |path: &str| ImageItemData {
+            path: path.into(),
+            ..Default::default()
+        };
+        let list = ui.global::<ImagesListState>();
+        list.set_images_list(slint::ModelRc::new(slint::VecModel::from(vec![
+            row("other.tif"),
+            row("img.tif"),
+        ])));
+
+        s.invoke_open_popup("".into());
+        assert_eq!(
+            (s.get_popup_path().as_str(), s.get_popup_name().as_str()),
+            ("img.tif", "img.tif"),
+            "the open image"
+        );
+        s.invoke_set_marker("".into(), 4);
+        s.invoke_set_note("img.tif".into(), "Bubble".into());
+        s.invoke_set_left_out("img.tif".into(), true);
+        s.invoke_set_reason("img.tif".into(), 1);
+        s.invoke_set_training("img.tif".into(), 2);
+        drain_ui_queue();
+
+        let review = state
+            .get_project()
+            .images
+            .list
+            .get(std::path::Path::new("img.tif"))
+            .unwrap()
+            .review
+            .clone();
+        assert_eq!(review.marker.map(|m| m.number()), Some(4));
+        assert_eq!(review.note, "Bubble");
+        assert_eq!(
+            review.leave_out.as_ref().and_then(|l| l.reason),
+            Some(LeaveOutReason::ALL[1])
+        );
+        assert_eq!(review.training, Some(TrainingRole::Validation));
+        for shown in [s.get_popup(), s.get_current()] {
+            assert_eq!(
+                (shown.marker, shown.note.as_str(), shown.left_out),
+                (4, "Bubble", true)
+            );
+            assert_eq!((shown.reason, shown.training), (1, 2));
+        }
+        let rows: Vec<ImageItemData> = list.get_images_list().iter().collect();
+        assert_eq!(
+            (rows[0].marker, rows[0].left_out),
+            (0, false),
+            "not its row"
+        );
+        assert_eq!(
+            (rows[1].marker, rows[1].has_note, rows[1].left_out),
+            (4, true, true)
+        );
+        assert!(list.get_any_marker(), "the marker filter is offered");
+
+        // Taken back: nothing left to filter.
+        s.invoke_set_marker("".into(), 0);
+        s.invoke_set_training("".into(), 0);
+        drain_ui_queue();
+        assert!(!list.get_any_marker());
+
+        // An image that isn't in the project: nothing opens or changes.
+        s.invoke_open_popup("gone.tif".into());
+        s.invoke_set_marker("gone.tif".into(), 1);
+        assert_eq!(s.get_popup_path(), "img.tif");
+    }
+
     /// The rows carry the review's marks, and the search finds notes too.
     #[test]
     fn rows_show_the_review_and_the_search_finds_notes() {

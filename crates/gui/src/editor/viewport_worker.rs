@@ -3069,6 +3069,167 @@ mod tests {
         assert_eq!(r.ui.get_display_image().size(), file_size);
     }
 
+    /// Draws as for Slint's software renderer while `f` runs.
+    fn in_software<T>(f: impl FnOnce() -> T) -> T {
+        struct Off;
+        impl Drop for Off {
+            fn drop(&mut self) {
+                crate::renderer::SOFTWARE_HERE.set(false);
+            }
+        }
+        crate::renderer::SOFTWARE_HERE.set(true);
+        let _off = Off;
+        f()
+    }
+
+    /// The shown image and where it lies in the image (full-image pixels).
+    fn shown(r: &Render) -> (SharedPixelBuffer<Rgb8Pixel>, [f32; 4]) {
+        let v = r.view();
+        (
+            r.ui.get_display_image().to_rgb8().expect("an RGB image"),
+            [
+                v.get_hr_img_x(),
+                v.get_hr_img_y(),
+                v.get_hr_img_w(),
+                v.get_hr_img_h(),
+            ],
+        )
+    }
+
+    /// The software renderer gets a magnified image as the screen shows it:
+    /// only the visible part, one buffer pixel per screen pixel, each the
+    /// image pixel that lies there - at every edge of the view.
+    #[test]
+    fn the_software_renderer_gets_a_magnified_image_in_screen_pixels() {
+        let mut r = render_fixture(project_with_fixture_image());
+        r.draw(TaskDispatch::HighRes, new_image_task());
+        let (full_w, full_h) = full_image_size(&mut r);
+        let zoom = 7.5;
+        for (offset_x, offset_y) in [
+            (0.0, 0.0),
+            (-333.0, -222.0),
+            // The image starts inside the view, and ends inside it.
+            (120.5, 80.25),
+            (300.0 - full_w * zoom, 200.0 - full_h * zoom),
+        ] {
+            set_view(&r, zoom, offset_x, offset_y);
+            r.draw(TaskDispatch::HighRes, DrawingTask::default());
+            let (native, [nx, ny, nw, nh]) = shown(&r);
+            in_software(|| r.draw(TaskDispatch::HighRes, DrawingTask::default()));
+            let (screen, [x, y, w, h]) = shown(&r);
+
+            assert!(screen.width() <= 400 && screen.height() <= 300);
+            assert!((w * zoom - screen.width() as f32).abs() < 0.01, "unscaled");
+            assert!((h * zoom - screen.height() as f32).abs() < 0.01, "unscaled");
+            let black = Rgb8Pixel { r: 0, g: 0, b: 0 };
+            let mut compared = 0;
+            for sy in 0..screen.height() {
+                for sx in 0..screen.width() {
+                    let tx = (x + sx as f32 / zoom - nx) * native.width() as f32 / nw;
+                    let ty = (y + sy as f32 / zoom - ny) * native.height() as f32 / nh;
+                    // On a pixel's edge rounding decides.
+                    let edge = |v: f32| (v - v.round()).abs() < 0.01;
+                    if edge(tx) || edge(ty) {
+                        continue;
+                    }
+                    let inside = tx >= 0.0
+                        && ty >= 0.0
+                        && tx < native.width() as f32
+                        && ty < native.height() as f32;
+                    let want = if inside {
+                        native.as_slice()[ty as usize * native.width() as usize + tx as usize]
+                    } else {
+                        black
+                    };
+                    let got = screen.as_slice()[(sy * screen.width() + sx) as usize];
+                    assert_eq!(got, want, "({sx}, {sy}) at {offset_x}, {offset_y}");
+                    compared += 1;
+                }
+            }
+            assert!(compared > 10_000, "{compared}");
+        }
+        // Not magnified: the native image, the renderer may shrink it.
+        set_view(&r, 0.5, 0.0, 0.0);
+        r.draw(TaskDispatch::HighRes, DrawingTask::default());
+        let (native, rect) = shown(&r);
+        in_software(|| r.draw(TaskDispatch::HighRes, DrawingTask::default()));
+        let (screen, screen_rect) = shown(&r);
+        assert_eq!((screen.width(), screen_rect), (native.width(), rect));
+    }
+
+    /// Compare for the software renderer: one frame in screen pixels, every
+    /// breakpoint tile where it lies, black elsewhere - rendered once, put
+    /// together again after a pan.
+    #[test]
+    fn the_software_renderer_gets_the_compared_tiles_in_one_frame() {
+        let mut r = render_fixture(project_with_fixture_image());
+        r.draw(TaskDispatch::HighRes, new_image_task());
+        let vc = r.worker.viewport_controller.clone();
+        vc.set_breakpoint_channel(
+            gray_container(vec![0.1, 0.9]),
+            None,
+            None,
+            2,
+            3,
+            2,
+            1,
+            8,
+            Some(0),
+        );
+        vc.set_compare(true);
+        drain_ui_queue();
+        for (offset_x, offset_y) in [(0.0, 0.0), (-25.0, 12.0)] {
+            set_view(&r, 10.0, offset_x, offset_y);
+            in_software(|| r.draw(TaskDispatch::HighRes, DrawingTask::default()));
+            let frame = compare_image(&r).to_rgb8().unwrap();
+            assert_eq!((frame.width(), frame.height()), (400, 300));
+            let at = |x: f32, y: f32| frame.as_slice()[y as usize * 400 + x as usize];
+            // The tile: 20 x 10 screen pixels from image (2, 3).
+            let (x, y) = (20.0 + offset_x, 30.0 + offset_y);
+            let black = Rgb8Pixel { r: 0, g: 0, b: 0 };
+            let bright = at(x + 15.0, y + 5.0);
+            assert!(bright.r > 200 && bright.r == bright.g, "{bright:?}");
+            if x >= 0.0 {
+                assert!(at(x + 5.0, y + 5.0).r < bright.r);
+            }
+            assert_eq!(at(x + 25.0, y + 5.0), black);
+            assert_eq!(at(x + 15.0, y - 2.0), black);
+            assert_eq!(at(x + 15.0, y + 12.0), black);
+        }
+        assert_eq!(vc.compare_renders.load(Ordering::Relaxed), 1);
+    }
+
+    /// A colour image's red, green and blue share one window: the widest of
+    /// the three; a gray channel beside them doesn't count.
+    #[test]
+    fn linked_colours_share_the_widest_window() {
+        let channel = |is_rgb: bool, low: f32, high: f32| {
+            ViewChannel::wrap(&ImageChannel {
+                image: Arc::new(gray_container(
+                    (0..1000)
+                        .map(|i| if i % 2 == 0 { low } else { high })
+                        .collect(),
+                )),
+                color: [1.0; 3],
+                c_stack: 0,
+                name: "C".into(),
+                is_rgb,
+                is_visible: true,
+            })
+        };
+        let channels = [
+            channel(true, 0.2, 0.5),
+            channel(true, 0.3, 0.8),
+            channel(false, 0.0, 1.0),
+        ];
+        let (min, max, min_limit, max_limit) = linked_rgb_range(&channels);
+        let alone = |c: &ViewChannel| auto_adjust_range(c.slice(), false);
+        assert_eq!(min, alone(&channels[0]).0);
+        assert_eq!(max, alone(&channels[1]).1);
+        assert!(min_limit <= min && max_limit >= max);
+        assert_eq!(linked_rgb_range(&channels[2..]), (0.0, 1.0, 0.0, 1.0));
+    }
+
     /// The compare is rendered once per picture: a pan only moves it, a
     /// new view mode renders it again.
     #[test]

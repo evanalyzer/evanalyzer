@@ -271,7 +271,7 @@ impl ResultsStateController {
                     };
                     let manager = manager.clone();
                     // Off the UI thread: a large PNG takes a moment.
-                    std::thread::spawn(move || {
+                    crate::helper::ui_thread::spawn(move || {
                         let name = path
                             .file_name()
                             .map(|n| n.to_string_lossy().into_owned())

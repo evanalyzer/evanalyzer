@@ -13992,6 +13992,152 @@ pub(crate) mod tests {
         assert_eq!(task.breakpoints[0].place.path.len(), 1, "the moved Show");
     }
 
+    /// The floating bar's overview: every breakpoint in run order; a click
+    /// selects its step; all Stops and the Show go separately.
+    #[test]
+    fn the_overview_lists_goes_to_and_removes_the_breakpoints() {
+        use evanalyzer_cfg::core_types::BreakKind;
+        let (ui, _ui_state, controller) =
+            selected(vec![step("Threshold"), step("Blur"), step("Blur")]);
+        let panel = ui.global::<PipelinesPanelState>();
+        let debug = ui.global::<crate::DebugState>();
+        let step_id = |i: usize| panel.get_active_commands().row_data(i).unwrap().step_id;
+        panel.invoke_set_step_break(step_id(2), 1);
+        panel.invoke_set_step_break(step_id(0), 1);
+        panel.invoke_set_step_break(step_id(1), 2);
+        drain_ui_queue();
+        let marks: Vec<crate::DebugMark> = debug.get_marks().iter().collect();
+        assert_eq!(
+            marks.iter().map(|m| m.stop).collect::<Vec<_>>(),
+            [true, false, true],
+            "in run order"
+        );
+        assert_eq!((debug.get_stops(), debug.get_shows()), (2, 1));
+        assert!(marks[1].text.contains("Blur"), "{}", marks[1].text);
+
+        panel.set_selected_step_id(0);
+        debug.invoke_go_to_mark(marks[2].key.clone());
+        assert_eq!(panel.get_selected_step_id(), 2);
+        debug.invoke_go_to_mark("9:9:0".into());
+        assert_eq!(panel.get_selected_step_id(), 2, "no such breakpoint");
+
+        debug.invoke_remove_all_stops();
+        let left = controller.breakpoints();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].kind, BreakKind::Show);
+        assert_eq!(
+            panel.get_step_marks().iter().collect::<Vec<i32>>(),
+            [0, 2, 0]
+        );
+        debug.invoke_remove_show();
+        assert!(controller.breakpoints().is_empty());
+        assert_eq!(debug.get_marks().row_count(), 0);
+    }
+
+    /// The run waits at a Stop after a step: the bar says so, its row is
+    /// marked, its image is the one compared. At a script's line with the
+    /// editor closed, the Script step's card opens and asks for it, and the
+    /// line's variables are there.
+    #[test]
+    fn a_pause_shows_its_place_its_image_and_its_variables() {
+        use evanalyzer_app::images::{Image, ImageContainer, ImageSize, ManagedImage, Point2d};
+        use evanalyzer_app::jobs::{Paused, PausedVariable};
+        use evanalyzer_cfg::core_types::BreakPlace;
+        use evanalyzer_cfg::core_types::ImageDimensionality;
+        let (ui, _ui_state, controller) = selected(vec![step("Blur"), step("Script")]);
+        let panel = ui.global::<PipelinesPanelState>();
+        let debug = ui.global::<crate::DebugState>();
+        let editor = ui.global::<crate::CodeEditorState>();
+        let path = |i: usize| {
+            let id = panel.get_active_commands().row_data(i).unwrap().step_id;
+            vec![id.parse::<u32>().map(StepId).unwrap()]
+        };
+        let after_blur = BreakPlace::step(PipelineId(1), path(0));
+        let in_script = BreakPlace::line(PipelineId(1), path(1), 3);
+        let paused = |place: &BreakPlace| Paused {
+            place: place.clone(),
+            function: String::new(),
+            at_breakpoint: true,
+            variables: vec![PausedVariable {
+                name: "sigma".into(),
+                type_name: "float".into(),
+                value: "1.5".into(),
+            }],
+            images: Vec::new(),
+            image: Arc::new(ImageContainer::F32Gray(ManagedImage {
+                data: Image::new(
+                    ImageSize {
+                        width: 2,
+                        height: 2,
+                    },
+                    vec![0.25; 4],
+                )
+                .unwrap(),
+                tile_offset: Point2d { x: 0, y: 0 },
+                plane: None,
+                dimensionality: ImageDimensionality::Planar,
+            })),
+            segmentation: None,
+            instances: None,
+            objects: None,
+            channel_idx: Some(0),
+            tile_offset_x: 0,
+            tile_offset_y: 0,
+            tile_width: 2,
+            tile_height: 2,
+            nr_bits: 8,
+        };
+        let pause = |place: &BreakPlace| {
+            breakpoints::show_pause(
+                &ui.as_weak(),
+                &controller.viewport_controller,
+                &Arc::downgrade(&controller),
+                paused(place),
+            );
+            drain_ui_queue();
+        };
+
+        pause(&after_blur);
+        assert!(debug.get_paused() && !debug.get_paused_at_line());
+        assert_eq!(panel.get_paused_row(), 0);
+        assert!(!editor.get_paused(), "no line");
+        assert!(
+            controller
+                .viewport_controller
+                .breakpoint_value_at(0.5, 0.5)
+                .is_some(),
+            "its image"
+        );
+        debug.invoke_debug(0);
+        assert!(!debug.get_paused(), "Continue");
+        assert_eq!(panel.get_paused_row(), -1);
+
+        pause(&in_script);
+        assert!(debug.get_paused_at_line(), "the editor is closed");
+        assert_eq!(panel.get_paused_row(), 1);
+        assert_eq!(editor.get_paused_line(), 3);
+        let variable = editor.get_variables().row_data(0).expect("sigma");
+        assert_eq!(
+            (
+                variable.name.as_str(),
+                variable.value.as_str(),
+                variable.image
+            ),
+            ("sigma", "1.5", -1)
+        );
+        let asked = debug.get_open_script_count();
+        assert_eq!(
+            debug.get_open_script_step(),
+            step_id_text(in_script.path[0])
+        );
+        assert_eq!(panel.get_selected_step_id(), 1);
+        assert!(panel.get_active_commands().row_data(1).unwrap().expanded);
+        debug.invoke_open_in_editor();
+        assert_eq!(debug.get_open_script_count(), asked + 1, "asked again");
+        debug.invoke_debug(3);
+        assert!(!debug.get_paused() && !editor.get_paused(), "Stop");
+    }
+
     /// A Stop set while the run waits joins the running session: no new
     /// run (the user keeps their place); Continue then pauses there.
     #[test]

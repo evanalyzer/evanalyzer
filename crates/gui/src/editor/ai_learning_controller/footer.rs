@@ -21,11 +21,7 @@ use log::warn;
 use slint::ComponentHandle;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-
-/// The newest name check asked for: an older one's answer (the file system
-/// can be a remote one, slower than typing) is dropped.
-static NAME_CHECK: AtomicU64 = AtomicU64::new(0);
+use std::sync::atomic::Ordering;
 
 /// The file a training with `name` writes: a network's `.safetensors`
 /// (Deep-Learning tab), else a classifier's model file. `None` without a
@@ -133,13 +129,14 @@ impl AiLearningController {
             .and_then(|dir| output_path(&dir, settings.mode == 2, settings.model_name.as_str()));
         let Some(path) = path else {
             // No project saved yet, or no name: nothing to replace.
-            NAME_CHECK.fetch_add(1, Ordering::Relaxed);
+            self.name_check.fetch_add(1, Ordering::Relaxed);
             state.set_name_warning("".into());
             return;
         };
-        let check = NAME_CHECK.fetch_add(1, Ordering::Relaxed) + 1;
+        let check = self.name_check.fetch_add(1, Ordering::Relaxed) + 1;
         let backend = self.app_state.backend();
         let ui_weak = self.ui.clone();
+        let manager = self.clone();
         crate::helper::ui_thread::spawn(move || {
             let warning = match backend.files().stat(&path) {
                 Ok(Some(entry)) if !entry.is_dir => replace_warning(&path),
@@ -150,7 +147,7 @@ impl AiLearningController {
                 }
             };
             if let Err(e) = crate::helper::ui_thread::invoke_from_event_loop(move || {
-                if NAME_CHECK.load(Ordering::Relaxed) != check {
+                if manager.name_check.load(Ordering::Relaxed) != check {
                     return;
                 }
                 if let Some(ui) = ui_weak.upgrade() {

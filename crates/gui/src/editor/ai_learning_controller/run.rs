@@ -743,4 +743,79 @@ mod tests {
         assert!(!other.out_of_memory);
         assert_eq!(other.fail_details, "disk full");
     }
+
+    /// Not checked: the card says why, and how to get an F1.
+    #[test]
+    fn a_network_without_a_check_says_why() {
+        let stats = |epochs_run, check| TrainingStats::Network {
+            epochs_run,
+            total_epochs: 10,
+            final_train_loss: 0.1,
+            final_val_loss: None,
+            check,
+        };
+        let minute = Duration::from_secs(60);
+        for (check, expected) in [
+            (NetworkCheck::Off, "the last epoch is kept"),
+            (
+                NetworkCheck::TooFewImages { images: 2 },
+                "2 images are too few",
+            ),
+            (
+                NetworkCheck::NoAnnotations { images: 1 },
+                "have no marked spots",
+            ),
+        ] {
+            let view = network_result("m", Some(&stats(10, check)), &[], false, minute);
+            assert!(view.score.is_empty() && view.bars.is_empty());
+            assert!(view.score_text.contains(expected), "{}", view.score_text);
+            assert!(view.result_subtitle.starts_with("10 epochs"));
+        }
+        let stopped = network_result("m", Some(&stats(3, NetworkCheck::Off)), &[], true, minute);
+        assert!(
+            stopped
+                .result_subtitle
+                .starts_with("stopped by you at epoch 3 of 10")
+        );
+        let unknown = network_result("m", None, &[], false, minute);
+        assert_eq!(unknown.result_subtitle, duration_text(minute));
+    }
+
+    /// Two sets, one found worse: its bar is marked, the hint names it.
+    #[test]
+    fn the_weaker_set_is_named() {
+        let count = |matched| HeldBackCount {
+            annotated: 10,
+            found: 10,
+            matched,
+        };
+        let stats = TrainingStats::Network {
+            epochs_run: 6,
+            total_epochs: 10,
+            final_train_loss: 0.1,
+            final_val_loss: None,
+            check: NetworkCheck::Scored {
+                epoch: 4,
+                annotated: 20,
+                found: 20,
+                matched: 15,
+                sets: vec![count(10), count(5)],
+            },
+        };
+        let labels = [
+            ("CY5".to_string(), slint::Color::default()),
+            ("CY7".to_string(), slint::Color::default()),
+        ];
+        let view = network_result("m", Some(&stats), &labels, false, Duration::from_secs(5));
+        assert!(
+            view.result_subtitle
+                .starts_with("kept epoch 5 of 6 · stopped early")
+        );
+        assert_eq!(view.score, "0.75");
+        assert!(view.score_text.starts_with("mean F1"));
+        let weak: Vec<bool> = view.bars.iter().map(|b| b.weak).collect();
+        assert_eq!(weak, [false, true]);
+        assert!(view.hint.starts_with("CY7 is weaker"), "{}", view.hint);
+        assert!(view.note.contains("adds 2 pipelines"));
+    }
 }

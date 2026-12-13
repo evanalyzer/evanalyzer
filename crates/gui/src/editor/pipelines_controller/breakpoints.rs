@@ -685,7 +685,7 @@ pub(super) fn set_breakpoint_marks(state: &PipelinesPanelState<'_>, marks: Break
 /// Shows a pause (on the paused tile's thread): its image to compare; a
 /// line's image variables and variables in the code editor; then the rest
 /// on the UI thread.
-fn show_pause(
+pub(super) fn show_pause(
     ui: &slint::Weak<crate::AppWindow>,
     viewport: &Arc<crate::editor::viewport_controller::ViewportController>,
     me: &Weak<PipelinesController>,

@@ -10332,6 +10332,302 @@ pub(crate) mod tests {
         assert!(s.get_chart_histogram_object_count() > 0);
     }
 
+    /// The Charts rail with a drawing area - without one nothing is drawn.
+    fn opened_charts() -> Opened {
+        let o = opened();
+        let s = o.state();
+        s.invoke_rail_mode_selected(ResultsRailMode::Charts);
+        s.invoke_chart_resized(800.0, 500.0, false);
+        s.invoke_chart_column_selected("area_px".into());
+        drain_ui_queue();
+        o
+    }
+
+    fn pick_chart(o: &Opened, kind: ResultsChartKind2) {
+        o.state().set_chart_kind(kind);
+        o.state().invoke_chart_kind_selected(kind);
+        drain_ui_queue();
+        assert_eq!(o.state().get_chart_error(), "");
+    }
+
+    /// The rows of the numbers copied (tab-separated, the heads first).
+    fn copied_numbers(o: &Opened) -> Vec<Vec<String>> {
+        o.state()
+            .get_chart_stats_tsv()
+            .lines()
+            .map(|l| l.split('\t').map(str::to_string).collect())
+            .collect()
+    }
+
+    #[test]
+    fn boxes_and_bars_are_drawn_with_a_click_area_and_numbers_each() {
+        let o = opened_charts();
+        let s = o.state();
+        for kind in [ResultsChartKind2::Boxplot, ResultsChartKind2::Bar] {
+            pick_chart(&o, kind);
+            assert_eq!(s.get_chart_picture().size().width, 800);
+            let hits: Vec<crate::ChartHit> = s.get_chart_hits().iter().collect();
+            let labels: Vec<&str> = hits.iter().map(|h| h.label.as_str()).collect();
+            assert_eq!(labels, ["ClassA", "ClassB"], "{kind:?}");
+            assert!(hits[0].x < hits[1].x && hits.iter().all(|h| h.width > 1.0 && h.height > 1.0));
+            assert!(
+                hits[0].lines.iter().any(|l| l.label == "Mean ± SD"),
+                "{kind:?}: {:?}",
+                hits[0].lines.iter().map(|l| l.label).collect::<Vec<_>>()
+            );
+            // ClassA's areas are 10 and 20, ClassB's is 30.
+            assert_eq!(s.get_chart_stats_rows().row_count(), 2);
+            let rows = copied_numbers(&o);
+            let mean = rows[0].iter().position(|h| h == "Mean").unwrap();
+            assert_eq!((&*rows[1][0], &*rows[1][mean]), ("ClassA", "15"));
+            assert_eq!((&*rows[2][0], &*rows[2][mean]), ("ClassB", "30"));
+        }
+        // The same canvas again draws nothing new, another one does.
+        s.invoke_chart_resized(800.0, 500.0, false);
+        s.invoke_chart_resized(400.0, 300.0, true);
+        drain_ui_queue();
+        assert_eq!(s.get_chart_picture().size().width, 400);
+    }
+
+    #[test]
+    fn the_look_in_percent_of_the_control_changes_the_drawn_numbers() {
+        let o = opened_charts();
+        let s = o.state();
+        pick_chart(&o, ResultsChartKind2::Bar);
+        let mut look = s.get_chart_box_look();
+        look.relative = true;
+        for (error, name) in [(1, "Mean ± SEM"), (2, "Mean ± 95 % CI")] {
+            look.error = error;
+            s.invoke_chart_box_look_changed(look.clone());
+            drain_ui_queue();
+            let rows = copied_numbers(&o);
+            let mean = rows[0].iter().position(|h| h == "Mean").unwrap();
+            assert_eq!(rows[1][mean], "100", "the first group is the control");
+            assert_eq!(rows[2][mean], "200");
+            let hit = s.get_chart_hits().row_data(0).unwrap();
+            assert!(
+                hit.lines.iter().any(|l| l.label == name),
+                "{:?}",
+                hit.lines.iter().map(|l| l.label).collect::<Vec<_>>()
+            );
+        }
+        // Kept for the chart and saved with the view.
+        assert!(o.controller.chart_look.lock().unwrap().relative);
+    }
+
+    #[test]
+    fn a_box_takes_a_colour_and_a_group_can_be_hidden() {
+        let o = opened_charts();
+        let s = o.state();
+        pick_chart(&o, ResultsChartKind2::Boxplot);
+        let color = |row: usize| s.get_chart_stats_rows().row_data(row).unwrap().color;
+        let before = color(0);
+        s.invoke_chart_box_color_picked("ClassA".into(), 3);
+        drain_ui_queue();
+        assert_eq!(color(0), s.get_chart_box_palette().row_data(3).unwrap());
+        s.invoke_chart_box_color_picked("ClassA".into(), -1);
+        drain_ui_queue();
+        assert_eq!(color(0), before, "back to the look's colour");
+
+        s.invoke_chart_group_shown("ClassA".into(), false);
+        drain_ui_queue();
+        let labels = || -> Vec<String> {
+            s.get_chart_hits()
+                .iter()
+                .map(|h| h.label.to_string())
+                .collect()
+        };
+        assert_eq!(labels(), ["ClassB"]);
+        s.invoke_chart_group_shown("ClassA".into(), true);
+        drain_ui_queue();
+        assert_eq!(labels(), ["ClassA", "ClassB"]);
+        s.invoke_chart_groups_all(false);
+        drain_ui_queue();
+        assert!(o.controller.chart_look.lock().unwrap().hidden_boxes.len() >= 2);
+        s.invoke_chart_groups_all(true);
+        drain_ui_queue();
+        assert_eq!(labels(), ["ClassA", "ClassB"]);
+    }
+
+    #[test]
+    fn a_click_on_a_scatter_dot_opens_its_object_on_the_image() {
+        let o = opened_charts();
+        let s = o.state();
+        s.invoke_chart_y_column_selected("perimeter_px".into());
+        pick_chart(&o, ResultsChartKind2::Scatter);
+        let marks = o.controller.chart_marks.lock().unwrap().clone();
+        assert_eq!(marks.len(), 3);
+        let dialog = || o.ui.global::<crate::GlobalAppState>().get_active_dialog();
+        let click = |x: f64, y: f64| {
+            s.invoke_chart_picture_clicked(x as f32, y as f32);
+            drain_ui_queue();
+        };
+        // Far from every dot nothing happens.
+        let closed = dialog();
+        click(-500.0, -500.0);
+        assert!(!s.get_peek() && dialog() == closed);
+        // Its image is not among the project's: said.
+        click(marks[0].x, marks[0].y);
+        assert!(!s.get_peek());
+        assert_eq!(dialog(), crate::DialogType::Warning);
+
+        {
+            use evanalyzer_cfg::settings::images_settings::ImageEntry;
+            let mut project = o.controller._app_state.get_project_write();
+            project.images.root = Some(PathBuf::from("/data/images"));
+            for name in ["A1_01.tif", "A1_02.tif", "A2_01.tif"] {
+                let image = ImageEntry::default();
+                project.images.list.insert(PathBuf::from(name), image);
+            }
+        }
+        click(marks[0].x, marks[0].y);
+        assert!(s.get_peek());
+        assert!(s.get_peek_label().starts_with("Point in A"));
+        assert!(!s.get_peek_can_step());
+    }
+
+    /// Saves the chart shown through the dialog as `name`; the file's bytes.
+    fn saved_chart(o: &Opened, format: i32, name: &str) -> Vec<u8> {
+        let s = o.state();
+        s.set_chart_export_message("".into());
+        s.set_chart_export_format(format);
+        s.set_chart_export_width(8.5);
+        s.set_chart_export_height(6.0);
+        s.set_chart_export_dpi(150);
+        s.invoke_chart_export_save();
+        let path = o._dir.path().join(name);
+        crate::editor::test_support::choose_file(&o.ui, &path);
+        let message = s.get_chart_export_message().to_string();
+        let written = if path.extension().is_none() {
+            path.with_extension(["png", "svg", "csv"][format as usize])
+        } else {
+            path
+        };
+        let name = written.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(message, format!("Saved {name}"));
+        std::fs::read(written).unwrap()
+    }
+
+    fn saved_table(o: &Opened, name: &str) -> Vec<String> {
+        String::from_utf8(saved_chart(o, 2, name))
+            .unwrap()
+            .trim_start_matches('\u{feff}')
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn the_chart_is_saved_as_a_picture_of_the_size_on_paper() {
+        let o = opened_charts();
+        pick_chart(&o, ResultsChartKind2::Histogram);
+        let png = saved_chart(&o, 0, "chart.png");
+        assert_eq!(&png[1..4], b"PNG");
+        let side = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
+        // 8.5 cm x 6 cm at 150 dpi.
+        assert_eq!((side(16), side(20)), (502, 354));
+        // Without an ending the format's is added.
+        let svg = String::from_utf8(saved_chart(&o, 1, "drawing")).unwrap();
+        assert!(
+            svg.contains("<svg") && svg.contains("width=\"8.50cm\""),
+            "{svg}"
+        );
+        o.state().set_chart_export_transparent(true);
+        let see_through = String::from_utf8(saved_chart(&o, 1, "clear.svg")).unwrap();
+        assert!(see_through.len() < svg.len(), "no ground behind it");
+    }
+
+    #[test]
+    fn every_charts_plotted_numbers_are_saved_as_a_table() {
+        let o = opened_charts();
+        let s = o.state();
+        pick_chart(&o, ResultsChartKind2::Boxplot);
+        let rows = saved_table(&o, "box.csv");
+        assert_eq!(rows[0], "Group,n,Median,Q1,Q3,Mean,SD,Min,Max");
+        assert!(rows[1].starts_with("ClassA,2,15,12.5,17.5,15,"), "{rows:?}");
+        assert!(rows[2].starts_with("ClassB,1,30,30,30,30,"), "{rows:?}");
+
+        // In % of the control the heads say so.
+        let mut look = s.get_chart_box_look();
+        look.relative = true;
+        s.invoke_chart_box_look_changed(look.clone());
+        pick_chart(&o, ResultsChartKind2::Bar);
+        let rows = saved_table(&o, "bar.csv");
+        assert!(
+            rows[0].starts_with("Group,n,Median (% of control)"),
+            "{rows:?}"
+        );
+        assert!(rows[2].starts_with("ClassB,1,200,"), "{rows:?}");
+        look.relative = false;
+        s.invoke_chart_box_look_changed(look);
+
+        // A value per image: a row per image.
+        s.invoke_chart_per_image_changed(true);
+        drain_ui_queue();
+        let rows = saved_table(&o, "images.csv");
+        assert_eq!(rows.len(), 4, "{rows:?}");
+        assert_eq!(&rows[1..], ["ClassA,10", "ClassA,20", "ClassB,30"]);
+        s.invoke_chart_per_image_changed(false);
+
+        pick_chart(&o, ResultsChartKind2::Histogram);
+        let rows = saved_table(&o, "histogram.csv");
+        assert!(rows[0].ends_with(",Objects"), "{rows:?}");
+        let objects: u64 = rows[1..]
+            .iter()
+            .map(|r| r.rsplit(',').next().unwrap().parse::<u64>().unwrap())
+            .sum();
+        assert_eq!(objects as i32, s.get_chart_histogram_object_count());
+
+        s.invoke_chart_y_column_selected("perimeter_px".into());
+        pick_chart(&o, ResultsChartKind2::Scatter);
+        let mut rows = saved_table(&o, "scatter.csv");
+        assert!(rows.remove(0).ends_with(",Image"));
+        rows.sort();
+        assert_eq!(
+            rows,
+            ["10,40,A1_01.tif", "20,40,A1_02.tif", "30,40,A2_01.tif"]
+        );
+    }
+
+    #[test]
+    fn the_lines_over_time_are_drawn_and_saved_with_their_spread() {
+        let o = opened_time_series();
+        let s = o.state();
+        s.invoke_rail_mode_selected(ResultsRailMode::Charts);
+        s.invoke_chart_resized(600.0, 400.0, true);
+        s.invoke_chart_column_selected("area_px".into());
+        pick_chart(&o, ResultsChartKind2::OverTime);
+        assert_eq!(s.get_chart_picture().size().width, 600);
+        let rows = saved_table(&o, "time.csv");
+        assert!(rows[0].starts_with("Line,") && rows[0].ends_with(",Low,High"));
+        let class_a: Vec<&String> = rows.iter().filter(|r| r.starts_with("ClassA,")).collect();
+        assert_eq!(class_a.len(), 2, "a row per time point: {rows:?}");
+        // ClassB has one object: no spread.
+        assert!(
+            rows.iter()
+                .any(|r| r.starts_with("ClassB,") && r.ends_with(",,"))
+        );
+    }
+
+    #[test]
+    fn without_a_chart_there_is_nothing_to_save() {
+        let o = opened();
+        let s = o.state();
+        for format in 0..3 {
+            s.set_chart_export_message("".into());
+            s.set_chart_export_format(format);
+            s.invoke_chart_export_save();
+            crate::editor::test_support::choose_file(&o.ui, &o._dir.path().join("none"));
+            assert_eq!(s.get_chart_export_message(), "Not saved: No chart to save");
+        }
+        assert!(
+            std::fs::read_dir(o._dir.path())
+                .unwrap()
+                .flatten()
+                .all(|f| !f.file_name().to_string_lossy().starts_with("none"))
+        );
+    }
+
     #[test]
     fn matrix_and_list_controls_refresh_the_window() {
         let o = opened();

@@ -95,6 +95,9 @@ pub struct AiLearningController {
     gpu_looked_up: std::sync::atomic::AtomicBool,
     /// "Stop and keep best" was pressed for the running network training.
     stop_requested: std::sync::atomic::AtomicBool,
+    /// The newest check of the name in "Save as": an older one's answer (the
+    /// file system can be a remote one, slower than typing) is dropped.
+    name_check: std::sync::atomic::AtomicU64,
     /// Opens an image and points at an object ("Show" of an example); set
     /// once the images list exists (`set_images_list`).
     images_list:
@@ -112,6 +115,7 @@ impl AiLearningController {
             training_stop: std::sync::Mutex::new(None),
             gpu_looked_up: std::sync::atomic::AtomicBool::new(false),
             stop_requested: std::sync::atomic::AtomicBool::new(false),
+            name_check: std::sync::atomic::AtomicU64::new(0),
             images_list: std::sync::OnceLock::new(),
             features: std::sync::Mutex::new(Features {
                 pixel: PixelFeatureTable::preset(Preset::Recommended),
@@ -3450,6 +3454,486 @@ mod tests {
             "Not ready – no image to learn from: mark images for training."
         );
         assert_eq!(s.get_images_summary(), "Marked");
+    }
+
+    // -- training a network, on a backend that plays a script ---------------
+
+    use evanalyzer_app::backend::{Backend, SystemInfo};
+    use evanalyzer_app::training::{
+        NetworkTrainingRequest, RunningTraining, StartTrainingError, TrainedArtifact,
+        TrainedNetworkModel, TrainingItems,
+    };
+    use evanalyzer_cfg::core_types::{HeldBackCount, InternalErrors, NetworkCheck, TrainingStats};
+    use std::sync::Mutex;
+
+    /// How a scripted training goes: its events, then its end.
+    struct Script {
+        events: Vec<TrainingProgressEvent>,
+        /// The events' channel stays open until this handle is used.
+        until: Until,
+        result: Result<Vec<u8>, InternalErrors>,
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Until {
+        Done,
+        Stopped,
+        Cancelled,
+    }
+
+    /// A server whose network trainings play [`Script`]s and which records
+    /// what was asked for; the rest is a local backend.
+    struct TrainingServer {
+        local: evanalyzer_app::backend::local::LocalBackend,
+        scripts: Mutex<std::collections::VecDeque<Script>>,
+        requests: Mutex<Vec<NetworkTrainingRequest>>,
+    }
+
+    impl Backend for TrainingServer {
+        fn start_network_training(
+            &self,
+            request: NetworkTrainingRequest,
+        ) -> Result<RunningTraining<TrainedNetworkModel>, StartTrainingError> {
+            self.requests.lock().unwrap().push(request);
+            let script = self
+                .scripts
+                .lock()
+                .unwrap()
+                .pop_front()
+                .ok_or(StartTrainingError::NoTrainingData)?;
+            let (tx, rx) = std::sync::mpsc::channel();
+            for event in script.events {
+                tx.send(event).unwrap();
+            }
+            let open = Arc::new(Mutex::new(Some(tx)));
+            let ends_on = |handle: Until| {
+                let open = Arc::clone(&open);
+                let ends = script.until == handle;
+                CancelHandle::with_callback(move || {
+                    if ends {
+                        open.lock().unwrap().take();
+                    }
+                })
+            };
+            let (cancel, stop) = (ends_on(Until::Cancelled), ends_on(Until::Stopped));
+            if script.until == Until::Done {
+                open.lock().unwrap().take();
+            }
+            Ok(RunningTraining::from_parts(
+                rx,
+                cancel,
+                TrainingItems::Images(1),
+                Box::new(move || {
+                    script
+                        .result
+                        .and_then(|bytes: Vec<u8>| TrainedNetworkModel::from_bytes(&bytes))
+                }),
+            )
+            .with_stop(stop))
+        }
+        fn is_remote(&self) -> bool {
+            true
+        }
+        fn start_analysis(
+            &self,
+            req: evanalyzer_app::jobs::AnalysisRequest,
+        ) -> Result<evanalyzer_app::jobs::RunningJob, InternalErrors> {
+            self.local.start_analysis(req)
+        }
+        fn start_preview(
+            &self,
+            req: evanalyzer_app::jobs::PreviewRequest,
+        ) -> Result<evanalyzer_app::jobs::RunningJob, evanalyzer_app::jobs::StartPreviewError>
+        {
+            self.local.start_preview(req)
+        }
+        fn start_training(
+            &self,
+            req: TrainingRequest,
+        ) -> Result<RunningTraining, StartTrainingError> {
+            self.local.start_training(req)
+        }
+        fn open_image(
+            &self,
+            path: &std::path::Path,
+        ) -> Result<Arc<dyn evanalyzer_app::images::ImageSource>, InternalErrors> {
+            self.local.open_image(path)
+        }
+        fn open_results(
+            &self,
+            path: &std::path::Path,
+        ) -> Result<Arc<dyn evanalyzer_app::results::ResultsSource>, InternalErrors> {
+            self.local.open_results(path)
+        }
+        fn read_image_meta(
+            &self,
+            path: &std::path::Path,
+        ) -> Result<evanalyzer_app::images::ImageMeta, InternalErrors> {
+            self.local.read_image_meta(path)
+        }
+        fn template_folders(
+            &self,
+        ) -> Result<evanalyzer_app::templates::TemplateFolders, InternalErrors> {
+            self.local.template_folders()
+        }
+        fn files(&self) -> &dyn evanalyzer_app::files::FileSystem {
+            self.local.files()
+        }
+        fn description(&self) -> String {
+            "scripted server".into()
+        }
+        fn system_info(&self) -> Result<SystemInfo, InternalErrors> {
+            Err(InternalErrors::Internal("not asked".into()))
+        }
+        fn image_formats(&self) -> Vec<String> {
+            self.local.image_formats()
+        }
+        fn load_app_settings(&self) -> Result<evanalyzer_app::user::AppSettings, InternalErrors> {
+            Ok(Default::default())
+        }
+        fn save_app_settings(
+            &self,
+            _: &evanalyzer_app::user::AppSettings,
+        ) -> Result<(), InternalErrors> {
+            Ok(())
+        }
+        fn load_script_trust(&self) -> Result<evanalyzer_app::user::ScriptTrust, InternalErrors> {
+            Ok(Default::default())
+        }
+        fn save_script_trust(
+            &self,
+            _: &evanalyzer_app::user::ScriptTrust,
+        ) -> Result<(), InternalErrors> {
+            Ok(())
+        }
+    }
+
+    /// The Deep-Learning tab of a saved project in `dir`, finding the
+    /// nuclei on the marked image; its trainings play `scripts`.
+    fn network_dialog(
+        dir: &std::path::Path,
+        scripts: Vec<Script>,
+    ) -> (Dialog, Arc<TrainingServer>) {
+        let ui = test_ui_window();
+        let server = Arc::new(TrainingServer {
+            local: evanalyzer_app::backend::local::LocalBackend::default(),
+            scripts: Mutex::new(scripts.into()),
+            requests: Mutex::default(),
+        });
+        let owner = evanalyzer_app::project::ProjectOwner::with_backend(server.clone());
+        let ui_state =
+            crate::editor::test_support::ui_state_with_window_on(&ui, labeled_project(), owner);
+        ui_state.get_project_write().tmp_settings.current_project = Some(dir.join("study.evaproj"));
+        let controller = make_controller_with_ui(ui.as_weak(), ui_state.clone());
+        controller.attach_callbacks();
+        ui.global::<AiLearningState>().invoke_open_requested();
+        drain_ui_queue();
+        let s = ui.global::<AiLearningState>();
+        let mut settings = s.get_settings();
+        settings.mode = 2;
+        settings.model_name = "spots".into();
+        s.set_settings(settings);
+        let sets = s.get_dl_sets();
+        let mut row = sets.row_data(0).unwrap();
+        row.class = 2; // Nucleus (after Background, Cell)
+        sets.set_row_data(0, row);
+        s.invoke_dl_changed();
+        drain_ui_queue();
+        let dialog = Dialog {
+            ui: ui.clone_strong(),
+            ui_state,
+            controller,
+        };
+        (dialog, server)
+    }
+
+    fn count(annotated: usize, found: usize, matched: usize) -> HeldBackCount {
+        HeldBackCount {
+            annotated,
+            found,
+            matched,
+        }
+    }
+
+    /// Epoch `n` (from 1) of 4, its check finding `matched` of 10 spots.
+    fn epoch(n: usize, matched: usize) -> TrainingProgressEvent {
+        let check = count(10, 10, matched);
+        TrainingProgressEvent::Epoch {
+            epoch: n - 1,
+            total_epochs: 4,
+            train_loss: 1.0 / n as f32,
+            val_loss: Some(1.5 / n as f32),
+            held_back: Some(check),
+            held_back_sets: vec![check],
+        }
+    }
+
+    /// Ended after `epochs`, the model of epoch `best` kept.
+    fn finished(epochs: usize, best: usize, matched: usize) -> TrainingProgressEvent {
+        TrainingProgressEvent::Finished {
+            stats: TrainingStats::Network {
+                epochs_run: epochs,
+                total_epochs: 4,
+                final_train_loss: 0.25,
+                final_val_loss: Some(0.4),
+                check: NetworkCheck::Scored {
+                    epoch: best - 1,
+                    annotated: 10,
+                    found: 10,
+                    matched,
+                    sets: vec![count(10, 10, matched)],
+                },
+            },
+            check: None,
+        }
+    }
+
+    /// Trained to the end: the request holds the tab's choices, the model
+    /// is saved in the project, the result card shows the best epoch's F1,
+    /// and the network can become a pipeline or be trained on.
+    #[test]
+    fn a_network_is_trained_saved_and_scored() {
+        let dir = tempfile::tempdir().unwrap();
+        let (d, server) = network_dialog(
+            dir.path(),
+            vec![Script {
+                events: vec![
+                    TrainingProgressEvent::Started { total: 1 },
+                    epoch(1, 4),
+                    epoch(2, 8),
+                    epoch(3, 9),
+                    epoch(4, 7),
+                    finished(4, 3, 9),
+                ],
+                until: Until::Done,
+                result: Ok(b"weights".to_vec()),
+            }],
+        );
+        d.train();
+        let s = d.state();
+        assert_eq!(s.get_training_status(), "");
+        assert_eq!(s.get_run_phase(), 2, "{}", s.get_fail_details());
+
+        let request = server.requests.lock().unwrap()[0].clone();
+        assert_eq!(request.settings.sets[0].objects, NUCLEUS);
+        let to = request.save_to.expect("where it goes");
+        assert_eq!(
+            (to.project_dir.as_path(), to.model_name.as_str()),
+            (dir.path(), "spots")
+        );
+
+        let file = dir.path().join("models/spots.safetensors");
+        assert_eq!(std::fs::read(&file).unwrap(), b"weights");
+        assert_eq!(s.get_result_file(), file.to_string_lossy().as_ref());
+        assert_eq!(s.get_result_title(), "spots is trained");
+        assert!(s.get_result_subtitle().starts_with("kept epoch 3 of 4"));
+        assert_eq!(s.get_result_score(), "0.90");
+        assert_eq!(
+            s.get_result_score_text(),
+            "F1 on held-back spots · 9 of 10 found, 1 wrongly"
+        );
+        // The progress as the last epoch left it.
+        assert_eq!((s.get_dl_epoch(), s.get_dl_total_epochs()), (4, 4));
+        assert_eq!(
+            (s.get_dl_found().as_str(), s.get_dl_wrong().as_str()),
+            ("7 of 10", "3")
+        );
+        assert!(!s.get_dl_train_curve().is_empty() && !s.get_dl_held_curve().is_empty());
+        assert!(
+            s.get_run_eta().contains("best: epoch 3"),
+            "{}",
+            s.get_run_eta()
+        );
+        assert!(!s.get_training_in_progress());
+        assert!(s.get_name_warning().starts_with("Replaces spots."));
+        assert!(s.get_can_add_to_pipeline());
+        assert_eq!(s.get_done_toast(), "", "the dialog is open");
+
+        // "Fine-tune" goes on from this file.
+        s.invoke_fine_tune_result();
+        drain_ui_queue();
+        assert_eq!(s.get_run_phase(), 0);
+        assert_eq!(s.get_dl().start, 1);
+        assert_eq!(s.get_dl().start_file, s.get_result_file());
+        assert_eq!(s.get_dl_start_name(), "spots.safetensors");
+        // On a server its folder opens in the app's own file browser.
+        s.invoke_show_result_file();
+        drain_ui_queue();
+        assert!(d.ui.global::<crate::FileBrowserState>().get_visible());
+    }
+
+    /// "Stop and keep best": offered, the model saved, the card says where
+    /// it stopped. The dialog closed meanwhile: a toast.
+    #[test]
+    fn a_stopped_network_training_keeps_the_best_epoch() {
+        let dir = tempfile::tempdir().unwrap();
+        let (d, _) = network_dialog(
+            dir.path(),
+            vec![Script {
+                events: vec![epoch(1, 8), epoch(2, 5), finished(2, 1, 8)],
+                until: Until::Stopped,
+                result: Ok(b"best".to_vec()),
+            }],
+        );
+        let s = d.state();
+        s.invoke_train_clicked(s.get_settings(), s.get_class_selection());
+        s.invoke_dl_stop_clicked();
+        assert!(s.get_dl_stopping());
+        d.ui.global::<GlobalAppState>()
+            .set_active_dialog(DialogType::None);
+        drain_ui_queue();
+        assert_eq!(s.get_run_phase(), 3);
+        assert_eq!(s.get_result_title(), "spots is saved");
+        assert!(
+            s.get_result_subtitle()
+                .starts_with("stopped by you at epoch 2 of 4 · kept epoch 1"),
+            "{}",
+            s.get_result_subtitle()
+        );
+        assert_eq!(s.get_done_toast(), "spots trained · F1 0.80");
+        assert!(dir.path().join("models/spots.safetensors").is_file());
+    }
+
+    /// Cancelled: nothing saved, the setup as it was, and how far it got.
+    #[test]
+    fn a_cancelled_network_training_saves_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let cancelled = |events| Script {
+            events,
+            until: Until::Cancelled,
+            result: Err(InternalErrors::Cancelled),
+        };
+        let (d, _) = network_dialog(
+            dir.path(),
+            vec![cancelled(vec![epoch(1, 8)]), cancelled(vec![])],
+        );
+        let s = d.state();
+        for expected in ["Training cancelled at epoch 1 –", "Training cancelled –"] {
+            s.invoke_train_clicked(s.get_settings(), s.get_class_selection());
+            s.invoke_cancel_training_clicked();
+            drain_ui_queue();
+            assert_eq!(s.get_run_phase(), 0);
+            assert!(
+                s.get_cancel_note().starts_with(expected),
+                "{}",
+                s.get_cancel_note()
+            );
+            assert!(!s.get_training_in_progress());
+            assert!(!dir.path().join("models").exists());
+        }
+    }
+
+    /// Out of the GPU's memory: the card offers smaller crops and the CPU -
+    /// both start the training again with that changed.
+    #[test]
+    fn out_of_memory_is_tried_again_with_the_offered_fixes() {
+        let dir = tempfile::tempdir().unwrap();
+        let out_of_memory = || Script {
+            events: vec![],
+            until: Until::Done,
+            result: Err(InternalErrors::Internal("Out of memory".into())),
+        };
+        let (d, server) = network_dialog(
+            dir.path(),
+            vec![out_of_memory(), out_of_memory(), out_of_memory()],
+        );
+        let s = d.state();
+        let mut dl = s.get_dl();
+        dl.gpu = true;
+        dl.patch_size = 256;
+        s.set_dl(dl);
+        d.train();
+        assert_eq!(s.get_run_phase(), 4);
+        assert!(s.get_fail_out_of_memory(), "{}", s.get_fail_details());
+        assert!(
+            s.get_fail_text().contains("in epoch 1"),
+            "{}",
+            s.get_fail_text()
+        );
+        let smaller = s.get_fail_smaller_crops();
+        assert!(smaller < 256);
+
+        s.invoke_retry_smaller_crops();
+        drain_ui_queue();
+        s.invoke_retry_on_cpu();
+        drain_ui_queue();
+        let requests = server.requests.lock().unwrap();
+        assert_eq!(requests.len(), 3);
+        assert_eq!(requests[0].settings.training.patch_size, 256);
+        assert_eq!(requests[1].settings.training.patch_size, smaller as usize);
+        use evanalyzer_cfg::settings::deep_learning_settings::DeepLearningDevice;
+        assert_ne!(requests[1].settings.device, DeepLearningDevice::Cpu);
+        assert_eq!(requests[2].settings.device, DeepLearningDevice::Cpu);
+        drop(requests);
+        s.invoke_back_to_setup();
+        assert_eq!(s.get_run_phase(), 0);
+    }
+
+    /// Trained, but the model can't be written: the card says both. And a
+    /// training that doesn't start says why.
+    #[test]
+    fn a_network_that_cant_be_saved_or_started_says_why() {
+        let dir = tempfile::tempdir().unwrap();
+        // A file where the models folder should go.
+        std::fs::write(dir.path().join("models"), "x").unwrap();
+        let (d, _) = network_dialog(
+            dir.path(),
+            vec![Script {
+                events: vec![finished(4, 3, 9)],
+                until: Until::Done,
+                result: Ok(b"weights".to_vec()),
+            }],
+        );
+        let s = d.state();
+        d.train();
+        assert_eq!(s.get_run_phase(), 4);
+        let said = format!("{} {}", s.get_fail_text(), s.get_fail_details());
+        assert!(said.contains("It trained, but saving failed"), "{said}");
+        assert!(!s.get_can_add_to_pipeline());
+
+        d.train();
+        assert!(s.get_training_status_is_error());
+        assert!(s.get_training_status().starts_with("No training data"));
+    }
+
+    /// A network without a name or a saved project isn't trained.
+    #[test]
+    fn a_network_needs_a_name_and_a_saved_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let (d, server) = network_dialog(dir.path(), vec![]);
+        let s = d.state();
+        let mut settings = s.get_settings();
+        settings.model_name = " ".into();
+        s.set_settings(settings.clone());
+        d.train();
+        assert!(s.get_training_status().contains("model name"));
+        settings.model_name = "spots".into();
+        s.set_settings(settings);
+        d.ui_state.get_project_write().tmp_settings.current_project = None;
+        d.train();
+        assert!(s.get_training_status().contains("Save the project"));
+        assert!(server.requests.lock().unwrap().is_empty());
+    }
+
+    /// A file picked to fine-tune: named and described on the card, the
+    /// result under a name of its own.
+    #[test]
+    fn the_model_to_fine_tune_is_picked_from_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (d, _) = network_dialog(dir.path(), vec![]);
+        let path = dir.path().join("old.safetensors");
+        std::fs::write(&path, "not a network").unwrap();
+        let s = d.state();
+        let mut settings = s.get_settings();
+        settings.model_name = "".into();
+        s.set_settings(settings);
+        s.invoke_dl_browse_start_clicked();
+        choose_file(&d.ui, &path);
+        assert_eq!(s.get_dl().start, 1);
+        assert_eq!(s.get_dl().start_file, path.to_string_lossy().as_ref());
+        assert_eq!(s.get_dl_start_name(), "old.safetensors");
+        assert!(!s.get_dl_start_summary().is_empty(), "why it can't be used");
+        assert_eq!(s.get_settings().model_name, "old-v2");
     }
 
     #[test]

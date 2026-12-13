@@ -506,6 +506,140 @@ mod tests {
         assert!(run("nothing").is_err());
     }
 
+    /// `export run` where an entry fails: the others are written, the
+    /// command fails with the number; scripts left out with `--no-scripts`
+    /// or not allowed are no failure, with `--allow-scripts` they run.
+    #[test]
+    fn run_fails_when_an_entry_failed_and_runs_scripts_only_if_allowed() {
+        let settings = ProjectSettings {
+            exports: serde_json::from_value(json!([
+                { "id": 1, "name": "Tables", "entries": [
+                    { "kind": "DATA", "outputs": ["OBJECTS"] },
+                    { "kind": "DATA", "outputs": ["IMAGES"],
+                      "columns": ["count", "measurement:gone"] }
+                ] },
+                { "id": 2, "name": "Scripted", "entries": [
+                    { "kind": "SCRIPT", "runner": "INTERNAL",
+                      "code": "import sys\nprint('seen')\nsys.exit(3)\n" }
+                ] }
+            ]))
+            .unwrap(),
+            ..Default::default()
+        };
+        let file = TempProjectFile::new(&settings);
+        let db = crate::commands::test_support::TempResultsDb::seeded();
+        let out = tempfile::tempdir().unwrap();
+        // A folder where the objects' table goes: it can't be written.
+        std::fs::create_dir(out.path().join("objects.csv")).unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let backend = LocalBackend::default().with_home(home.path()).unwrap();
+        let run = |export: &str, allow_scripts: bool, no_scripts: bool| {
+            run_run(
+                ExportRunArgs {
+                    export: export.into(),
+                    project: file.path.clone(),
+                    results: Some(db.path.clone()),
+                    output: Some(out.path().to_path_buf()),
+                    allow_scripts,
+                    no_scripts,
+                },
+                &backend,
+            )
+        };
+        let one_failed = |result: Result<(), InternalErrors>| match result {
+            Err(InternalErrors::Internal(message)) => assert_eq!(message, "1 entries failed"),
+            other => panic!("{other:?}"),
+        };
+        one_failed(run("Tables", false, false));
+        assert!(out.path().join("images.csv").is_file(), "the other one");
+
+        run("Scripted", false, true).expect("left out");
+        one_failed(run("Scripted", true, false));
+    }
+
+    /// The list and one export as text or JSON, from a project file.
+    #[test]
+    fn exports_are_listed_and_shown_from_a_project_file() {
+        let settings = ProjectSettings {
+            exports: exports(),
+            ..Default::default()
+        };
+        let file = TempProjectFile::new(&settings);
+        let backend = LocalBackend::default();
+        for json in [false, true] {
+            run_list(
+                ExportListArgs {
+                    project: file.path.clone(),
+                    json,
+                },
+                &backend,
+            )
+            .unwrap();
+            run_view(
+                ExportViewArgs {
+                    export: "4".into(),
+                    project: file.path.clone(),
+                    json,
+                },
+                &backend,
+            )
+            .unwrap();
+        }
+        let gone = run_list(
+            ExportListArgs {
+                project: file.path.with_file_name("gone.evaproj"),
+                json: false,
+            },
+            &backend,
+        );
+        assert!(gone.is_err());
+    }
+
+    /// Every setting that isn't the default is in the text.
+    #[test]
+    fn the_view_names_what_is_set() {
+        let export: ExportSettings = serde_json::from_value(json!({
+            "id": 7, "name": "All", "lengthUnit": "NM",
+            "output": { "folder": "tables", "ifExists": "RENAME" },
+            "entries": [
+                { "kind": "DATA", "outputs": ["IMAGES", "TRACKS"], "format": "XLSX",
+                  "classes": [1, 2], "columns": ["count", "area_px"], "transposed": true,
+                  "split": "CLASS", "splitInto": "SHEETS",
+                  "planes": { "z": { "from": 1, "to": 2 } },
+                  "children": [{ "parent": 1, "child": 2 }], "parents": [3] },
+                { "kind": "SCRIPT", "runner": "INTERNAL", "code": "print(1)\n" },
+                { "kind": "SCRIPT", "runner": "PYTHON", "file": "scripts/a.py" },
+                { "kind": "HOLOGRAM", "depth": 3 }
+            ]
+        }))
+        .unwrap();
+        let text = view_text(&export);
+        for expected in [
+            "the results folder/tables",
+            "Lengths in:  nm",
+            "_2, _3",
+            "1, 2",
+            "count, area_px",
+            "transposed: the classes side by side",
+            "planes: z",
+            "children: ",
+            "a sheet per class",
+            "internal (in the project, runs in the app)",
+            "Python file",
+            "HOLOGRAM",
+        ] {
+            assert!(text.contains(expected), "{expected:?} in\n{text}");
+        }
+        let empty: ExportSettings =
+            serde_json::from_value(json!({ "id": 8, "name": "Empty" })).unwrap();
+        assert!(view_text(&empty).contains("Writes nothing yet."));
+        assert!(list_text(&[empty]).contains("nothing yet"));
+        assert!(
+            matches!(no_such_export(&[], "x"), InternalErrors::InvalidArgument(m)
+                if m.contains("the project has no exports"))
+        );
+    }
+
     #[test]
     fn view_finds_an_export_by_id_or_name_and_names_the_others_if_not() {
         let settings = ProjectSettings {
