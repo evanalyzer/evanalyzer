@@ -293,6 +293,7 @@ struct AfterRun {
 struct PickedFrom {
     raw: Vec<ColumnEntry>,
     classes: Vec<Class>,
+    channel_names: std::collections::BTreeMap<u32, String>,
     /// The profile measurements (key, name) - what a profile table picks.
     profiles: Vec<(String, String)>,
 }
@@ -357,6 +358,7 @@ impl PickedFrom {
         PickerSource {
             raw: &self.raw,
             classes: &self.classes,
+            channel_names: &self.channel_names,
             settings,
             open,
             filter,
@@ -2526,6 +2528,8 @@ impl ExportsController {
                 Ok::<_, evanalyzer_cfg::core_types::InternalErrors>(PickedFrom {
                     classes: results.get_object_classes()?,
                     raw: results.get_available_columns()?,
+                    // Only labels: the picker works without them.
+                    channel_names: results.get_channel_names().unwrap_or_default(),
                     profiles: results
                         .profile_columns()
                         .unwrap_or_default()

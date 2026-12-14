@@ -125,7 +125,8 @@ use std::sync::Arc;
 // 84: `PreviewRequest::breakpoints` (`Breakpoint` place + Stop | Show)
 // replaces `breakpoint: Option<BreakpointSettings>`.
 // 85: `ScriptSettings::classes` removed (read from the script).
-pub const PROTOCOL_VERSION: u32 = 85;
+// 86: `ResultsQuery::ChannelNames` (the channels' names at the run).
+pub const PROTOCOL_VERSION: u32 = 86;
 
 pub(crate) const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 

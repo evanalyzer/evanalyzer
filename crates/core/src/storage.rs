@@ -19,6 +19,17 @@ pub mod mask_codec;
 pub mod memory;
 pub mod stored_object;
 
+/// A channel of an analysed image, as [`ImageSummary::channels`] lists it.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ChannelSummary<'a> {
+    /// Its index, from 0 - as the results number the intensities (`ch0`).
+    pub channel: u32,
+    /// `None`: the image has no name for it.
+    pub name: Option<&'a str>,
+    /// `None`: unknown.
+    pub emission_wavelength_nm: Option<f64>,
+}
+
 /// What an analysed image was, as [`PipelineResultExporter::finalize_image`]
 /// records it.
 #[derive(Debug, Clone, Copy, Default)]
@@ -29,6 +40,9 @@ pub struct ImageSummary<'a> {
     pub nr_c_stacks: u32,
     pub nr_z_stacks: u32,
     pub nr_t_stacks: u32,
+    /// The image's channels as the results number them - a colour image is
+    /// one.
+    pub channels: &'a [ChannelSummary<'a>],
     /// The time points and z-planes the run analysed of it (every time
     /// point × every z-plane) - also those where nothing was found, so the
     /// results tell an empty plane from one never analysed.

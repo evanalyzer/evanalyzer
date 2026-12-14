@@ -34,6 +34,7 @@ use crate::results::{
 };
 use evanalyzer_cfg::core_types::InternalErrors;
 use evanalyzer_cfg::settings::classification_settings::Class;
+use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 
@@ -160,6 +161,10 @@ impl ResultsSource for LocalResults {
 
     fn get_available_columns(&self) -> Result<Vec<ColumnEntry>, InternalErrors> {
         self.with(|db| db.get_available_columns())
+    }
+
+    fn get_channel_names(&self) -> Result<BTreeMap<u32, String>, InternalErrors> {
+        self.with(|db| db.get_channel_names())
     }
 
     fn get_nr_of_z_stacks(&self) -> u32 {

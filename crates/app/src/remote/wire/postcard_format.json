@@ -1,5 +1,5 @@
 {
-  "protocol_version": 85,
+  "protocol_version": 86,
   "postcard_types": {
     "Aggregation": {
       "ENUM": {
@@ -1821,11 +1821,21 @@
           }
         },
         "32": {
+          "ChannelNames": {
+            "NEWTYPE": {
+              "MAP": {
+                "KEY": "U32",
+                "VALUE": "STR"
+              }
+            }
+          }
+        },
+        "33": {
           "ZStacks": {
             "NEWTYPE": "U32"
           }
         },
-        "33": {
+        "34": {
           "TStacks": {
             "NEWTYPE": "U32"
           }
@@ -2156,9 +2166,14 @@
           }
         },
         "32": {
-          "ZStacks": "UNIT"
+          "ChannelNames": {
+            "STRUCT": []
+          }
         },
         "33": {
+          "ZStacks": "UNIT"
+        },
+        "34": {
           "TStacks": "UNIT"
         }
       }

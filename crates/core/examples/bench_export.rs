@@ -25,6 +25,7 @@
 // `--object-size N` (default 4: a solid 4 × 4 square): a round object with
 // a ragged edge in an N × N box, like a real cell or nucleus - what object
 // masks cost depends on their shape. `BENCH_MASKS=0` doesn't store masks.
+// `--channels N` (default 3): the images' channels (`image_channels`).
 // `--spread 0`: objects without intensity distributions (std, median, ...;
 // default 1: with, as a pipeline's objects have them).
 
@@ -32,7 +33,9 @@ use bitvec::prelude::*;
 use evanalyzer_cfg::core_types::{ObjectClass, ObjectId};
 use evanalyzer_cfg::settings::meta_data::MetaData;
 use evanalyzer_core::PipelineResultExporter;
-use evanalyzer_core::{DuckDbExporter, GlobalPipelineCache, Intensity, Object, ObjectInit};
+use evanalyzer_core::{
+    ChannelSummary, DuckDbExporter, GlobalPipelineCache, Intensity, Object, ObjectInit,
+};
 use indexmap::IndexMap;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -158,6 +161,7 @@ fn main() {
     let images = arg_value("--images", 1776);
     let per_image = arg_value("--objects-per-image", 2150);
     let size = arg_value("--object-size", 4) as u32;
+    let channel_count = arg_value("--channels", 3);
     let spread = arg_value("--spread", 1) != 0;
     let _ = std::fs::remove_file(&out);
     let _ = std::fs::remove_file(format!("{}.wal", out.display()));
@@ -183,6 +187,16 @@ fn main() {
     .expect("create exporter")
     .with_masks(std::env::var("BENCH_MASKS").as_deref() != Ok("0"));
 
+    let channel_names: Vec<String> = (0..channel_count).map(|c| format!("Alexa {c}")).collect();
+    let channels: Vec<ChannelSummary> = (0..)
+        .zip(&channel_names)
+        .map(|(channel, name)| ChannelSummary {
+            channel,
+            name: Some(name),
+            emission_wavelength_nm: Some(488.0),
+        })
+        .collect();
+
     // Objects are built outside the timed section; only writing is timed.
     let mut write_time = std::time::Duration::ZERO;
     let mut next_id: u128 = 1;
@@ -207,7 +221,8 @@ fn main() {
                     review: None,
                     width: 4096,
                     height: 4096,
-                    nr_c_stacks: 3,
+                    nr_c_stacks: channels.len() as u32,
+                    channels: &channels,
                     nr_z_stacks: 1,
                     nr_t_stacks: 1,
                     t_stacks_analyzed: &[0],

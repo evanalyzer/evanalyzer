@@ -34,6 +34,7 @@ use crate::results::{
 use evanalyzer_cfg::core_types::InternalErrors;
 use evanalyzer_cfg::settings::classification_settings::Class;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::sync::atomic::AtomicBool;
 
 /// The type of an argument on the trait: `borrowed` a reference, `text` a
@@ -194,6 +195,7 @@ results_calls! {
         HasTracks => fn has_tracks() -> bool;
         HasLineage => fn has_lineage() -> bool;
         ImageTracks => fn image_tracks(borrowed filter: ImageTracksFilter) -> ImageTracks;
+        ChannelNames => fn get_channel_names() -> BTreeMap<u32, String>;
     }
     counts {
         ZStacks => fn get_nr_of_z_stacks();

@@ -48,6 +48,27 @@ impl ResultsGenerator {
         Ok(classes)
     }
 
+    /// The name of each channel as the images had it at the run
+    /// (`image_channels`) - only where every image that names the channel
+    /// names it the same: a label never wrong for some of the images. Empty
+    /// for results from before the run recorded them.
+    pub fn get_channel_names(&self) -> Result<BTreeMap<u32, String>, InternalErrors> {
+        if !self.has_column("image_channels", "name")? {
+            return Ok(BTreeMap::new());
+        }
+        let err = |e: duckdb::Error| InternalErrors::Io(e.to_string());
+        self.database
+            .prepare(
+                "SELECT channel, min(name) FROM image_channels WHERE name IS NOT NULL \
+                 GROUP BY channel HAVING min(name) = max(name)",
+            )
+            .map_err(err)?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(err)?
+            .collect::<Result<_, _>>()
+            .map_err(err)
+    }
+
     /// Every class id that appears as a colocalization partner in at least
     /// one object's `coloc_partner_ids` — i.e. the candidates for a
     /// `Column::ColocCount(class)` column, mirroring how

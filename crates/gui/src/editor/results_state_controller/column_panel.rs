@@ -20,6 +20,7 @@ use super::*;
 use crate::{ColocColumnItem, ColocKind, ColumnPreset, IntensityCell};
 use evanalyzer_app::results::{ColocMatch, view_settings::DEFAULT_LIST_COLUMNS};
 use slint::SharedString;
+use std::collections::BTreeMap;
 
 /// A channel's intensity column of one value (e.g. `Column::IntensityAvg`).
 type IntensityOf = fn(u32) -> Column;
@@ -93,15 +94,26 @@ fn intensity_channels(available: &[ColumnEntry]) -> Vec<u32> {
     channels
 }
 
-/// The intensity grid: the channels' names and a cell per channel and
-/// value (row by row) - a value the results lack has no key.
+/// A channel's label in the intensity grid: its number (the exports' `ch0`)
+/// with its name - "0 · DAPI" - or "Ch 0" without one.
+fn channel_label(channel: u32, names: &BTreeMap<u32, String>) -> String {
+    match names.get(&channel) {
+        Some(name) => format!("{channel} · {name}"),
+        None => format!("Ch {channel}"),
+    }
+}
+
+/// The intensity grid: the channels' labels (`names`: the results'
+/// `get_channel_names`) and a cell per channel and value (row by row) - a
+/// value the results lack has no key.
 pub(crate) fn intensity_grid(
     available: &[ColumnEntry],
     selected: &[Column],
     classes: &[Class],
+    names: &BTreeMap<u32, String>,
 ) -> (Vec<String>, Vec<IntensityCell>) {
     let channels = intensity_channels(available);
-    let names = channels.iter().map(|c| format!("Ch {c}")).collect();
+    let labels = channels.iter().map(|c| channel_label(*c, names)).collect();
     let mut cells = Vec::with_capacity(channels.len() * INTENSITY_VALUES.len());
     for channel in &channels {
         for (_, make) in INTENSITY_VALUES {
@@ -117,7 +129,7 @@ pub(crate) fn intensity_grid(
             });
         }
     }
-    (names, cells)
+    (labels, cells)
 }
 
 /// The intensity grid's heads.
@@ -557,7 +569,8 @@ impl ResultsStateController {
         let filter = filter.to_lowercase();
         let (sections, _, _, _) =
             super::coloc::picker_sections(available, selected, &classes, &open, &filter, true);
-        let (_, cells) = intensity_grid(available, selected, &classes);
+        // The channels' labels are the List's (`push_list_columns`).
+        let (_, cells) = intensity_grid(available, selected, &classes, &BTreeMap::new());
         let intensity_section = sections.iter().find(|section| section.group == "intensity");
         SinglePicker {
             intensity_title: intensity_section
@@ -870,8 +883,9 @@ mod tests {
             entry(Column::IntensitySum(1), "intensity"),
             entry(Column::IntensityAvg(0), "intensity"),
         ];
-        let (names, cells) = intensity_grid(&available, &[Column::IntensityAvg(1)], &[]);
-        assert_eq!(names, ["Ch 0", "Ch 1"]);
+        let names = BTreeMap::from([(1, "DAPI".to_string())]);
+        let (labels, cells) = intensity_grid(&available, &[Column::IntensityAvg(1)], &[], &names);
+        assert_eq!(labels, ["Ch 0", "1 · DAPI"]);
         assert_eq!(cells.len(), 2 * INTENSITY_VALUES.len());
         // Channel 0: only its mean is offered.
         assert!(!cells[0].key.is_empty() && !cells[0].selected);

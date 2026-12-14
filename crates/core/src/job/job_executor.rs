@@ -25,13 +25,14 @@ use crate::{
             AnalysedPlane, CacheAddress, ChannelVariant, GlobalImageMeta, GlobalPipelineCache,
         },
     },
-    storage::{ImageSummary, PipelineResultExporter},
+    storage::{ChannelSummary, ImageSummary, PipelineResultExporter},
 };
 use evanalyzer_cfg::{
     core_types::{Breakpoint, ImageAddress, InternalErrors, ObjectClass, PipelineId},
     settings::{
         images_settings::{
-            GlobalImageSettings, ImageEntry, TStackHandling, ZStackHandling, ZStackSettings,
+            GlobalImageSettings, ImageEntry, SeriesSettings, TStackHandling, ZStackHandling,
+            ZStackSettings,
         },
         object_settings::ObjectMetricSettings,
     },
@@ -1281,6 +1282,13 @@ impl JobExecutor {
         // is passed through so it's recorded as failed rather than looking
         // identical to a genuinely complete image.
         let combined_error = analyze_result.as_ref().err().map(|e| e.to_string());
+        let series_idx = self.active_series(image_entry);
+        let channels = reader
+            .image_meta
+            .series
+            .get(&series_idx)
+            .map(|file| channel_summaries(file, image_entry.series.get(&series_idx), is_rgb))
+            .unwrap_or_default();
         // The planes the loop above ran (a projection's one z) are recorded
         // as analysed - also where nothing was found.
         let finalize_result = exporter.finalize_image(
@@ -1291,6 +1299,7 @@ impl JobExecutor {
                 nr_c_stacks,
                 nr_z_stacks,
                 nr_t_stacks,
+                channels: &channels,
                 t_stacks_analyzed: &t_stacks,
                 z_stacks_analyzed: &z_stacks,
                 frame_interval_s,
@@ -2071,6 +2080,44 @@ fn check_channel_variant_planes(
     }
 }
 
+/// How a colour (RGB) image's one channel is named.
+const RGB_CHANNEL_NAME: &str = "Image (RGB)";
+
+/// The channels of the series `file` for the results: the name `project`
+/// has for it, else the file's. The wavelength is the file's: the project's
+/// may only be a colour it assigned to a channel without one
+/// (`assign_missing_wavelengths`). A colour image is one channel (0), though
+/// the file lists its red, green and blue.
+fn channel_summaries<'a>(
+    file: &'a ImageInfo,
+    project: Option<&'a SeriesSettings>,
+    is_rgb: bool,
+) -> Vec<ChannelSummary<'a>> {
+    if is_rgb {
+        return vec![ChannelSummary {
+            channel: 0,
+            name: Some(RGB_CHANNEL_NAME),
+            emission_wavelength_nm: None,
+        }];
+    }
+    let named = |name: &'a str| Some(name.trim()).filter(|name| !name.is_empty());
+    file.channels
+        .iter()
+        .filter_map(|(idx, channel)| {
+            Some(ChannelSummary {
+                channel: u32::try_from(*idx).ok()?,
+                name: project
+                    .and_then(|series| series.channels.get(idx))
+                    .and_then(|channel| named(&channel.name))
+                    .or_else(|| named(&channel.name)),
+                // The reader's 0: unknown.
+                emission_wavelength_nm: Some(f64::from(channel.emission_wave_length))
+                    .filter(|nm| *nm > 1.0),
+            })
+        })
+        .collect()
+}
+
 /// Why the image is excluded (`None`: it isn't): the first plane's reason -
 /// with its plane and how many more planes, when there are several.
 fn exclusion_reason(exclusions: &[(i32, i32, String)], planes: usize) -> Option<String> {
@@ -2080,6 +2127,60 @@ fn exclusion_reason(exclusions: &[(i32, i32, String)], planes: usize) -> Option<
         (true, 0) => format!("t {t}, z {z}: {reason}"),
         (true, more) => format!("t {t}, z {z}: {reason} (and {more} more planes)"),
     })
+}
+
+#[cfg(test)]
+mod channel_summaries_tests {
+    use super::*;
+    use crate::image::ChannelInfo;
+    use evanalyzer_cfg::settings::images_settings::ChannelSettings;
+
+    /// The project's name of a channel goes before the file's; what neither
+    /// knows stays unknown. A colour image is one channel.
+    #[test]
+    fn the_channels_for_the_results_are_named_by_the_project_then_the_file() {
+        let channel = |name: &str, nm: f32| ChannelInfo {
+            name: name.into(),
+            emission_wave_length: nm,
+            ..Default::default()
+        };
+        let file = ImageInfo {
+            channels: [channel("A", 461.0), channel("B", 0.0), channel(" ", 0.0)]
+                .into_iter()
+                .zip(0..)
+                .map(|(channel, idx)| (idx, channel))
+                .collect(),
+            ..Default::default()
+        };
+        let project = SeriesSettings {
+            channels: [(
+                0,
+                ChannelSettings {
+                    name: "DAPI".into(),
+                    // Assigned by the project for display: not the image's.
+                    emission_wave_length: Some(500.0),
+                    ..Default::default()
+                },
+            )]
+            .into(),
+            ..Default::default()
+        };
+        let found: Vec<_> = channel_summaries(&file, Some(&project), false)
+            .iter()
+            .map(|c| (c.channel, c.name, c.emission_wavelength_nm))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (0, Some("DAPI"), Some(461.0)),
+                (1, Some("B"), None),
+                (2, None, None)
+            ]
+        );
+        let rgb = channel_summaries(&file, Some(&project), true);
+        assert_eq!(rgb.len(), 1);
+        assert_eq!((rgb[0].channel, rgb[0].name), (0, Some(RGB_CHANNEL_NAME)));
+    }
 }
 
 #[cfg(test)]

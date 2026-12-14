@@ -521,7 +521,12 @@ component IntensityGrid inherits VerticalLayout {
             Rectangle {
                 width: root.label-w;
                 height: root.cell-h;
-                Text {
+                // A name cut short: whole on hover.
+                InkTipZone {
+                    wanted: row-ta.has-hover && label.preferred-width > label.width;
+                    text: channel;
+                }
+                label := Text {
                     width: 100%;
                     text: channel;
                     font-size: Ink.fs-secondary;
@@ -529,11 +534,13 @@ component IntensityGrid inherits VerticalLayout {
                     vertical-alignment: center;
                     overflow: elide;
                 }
+                // Enabled also with `single`, for the tip.
                 row-ta := TouchArea {
-                    enabled: !root.single;
                     mouse-cursor: root.single ? default : pointer;
                     clicked => {
-                        root.line(true, i);
+                        if !root.single {
+                            root.line(true, i);
+                        }
                     }
                 }
             }

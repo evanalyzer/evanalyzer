@@ -17,7 +17,7 @@ use evanalyzer_cfg::{
     settings::{classification_settings::Class, images_settings::ImageMarker},
 };
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
 /// How a query extracts the well of an image (see [`Grouping`]): a regex

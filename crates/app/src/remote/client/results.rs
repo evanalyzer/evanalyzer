@@ -676,6 +676,11 @@ mod tests {
         fn get_available_columns(&self) -> Result<Vec<ColumnEntry>, InternalErrors> {
             Err(broken("columns"))
         }
+        fn get_channel_names(
+            &self,
+        ) -> Result<std::collections::BTreeMap<u32, String>, InternalErrors> {
+            Err(broken("channel names"))
+        }
         fn get_nr_of_z_stacks(&self) -> u32 {
             4
         }
@@ -866,6 +871,7 @@ mod tests {
         failed_with(db.enable_image(image, true), "enable image");
         failed_with(db.get_object_classes(), "classes");
         failed_with(db.get_available_columns(), "columns");
+        failed_with(db.get_channel_names(), "channel names");
         failed_with(db.get_planes(), "planes");
         failed_with(db.run_status(), "run status");
         failed_with(db.grouping_regex(&Grouping::Auto), "grouping regex");
@@ -1232,6 +1238,7 @@ mod tests {
         unexpected(db.get_images(), "images");
         unexpected(db.get_object_classes(), "classes");
         unexpected(db.get_available_columns(), "columns");
+        unexpected(db.get_channel_names(), "channel names");
         unexpected(db.get_planes(), "planes");
         unexpected(db.run_status(), "run status");
         unexpected(db.grouping_regex(&Grouping::Auto), "grouping regex");

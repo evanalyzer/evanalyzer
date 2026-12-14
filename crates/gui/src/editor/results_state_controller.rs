@@ -594,6 +594,8 @@ pub struct ResultsStateController {
     available_columns: Mutex<Vec<ColumnEntry>>,
     /// The results' own columns (`get_available_columns`).
     raw_columns: Mutex<Vec<ColumnEntry>>,
+    /// The channels' names at the run (`get_channel_names`).
+    channel_names: Mutex<std::collections::BTreeMap<u32, String>>,
     coloc_settings: Mutex<coloc::ColocSettings>,
     /// The sidebar's column sections folded (false) or opened by hand, by
     /// group - else open while one of its columns is chosen.
@@ -720,6 +722,7 @@ impl ResultsStateController {
             images: Mutex::new(Vec::new()),
             available_columns: Mutex::new(Vec::new()),
             raw_columns: Mutex::new(Vec::new()),
+            channel_names: Mutex::default(),
             coloc_settings: Mutex::new(coloc::ColocSettings::default()),
             column_sections_open: Mutex::new(HashMap::new()),
             column_filter: Mutex::new(String::new()),
@@ -2842,6 +2845,7 @@ impl ResultsStateController {
         self.images.lock().expect("Poisoned").clear();
         self.available_columns.lock().expect("Poisoned").clear();
         self.raw_columns.lock().expect("Poisoned").clear();
+        self.channel_names.lock().expect("Poisoned").clear();
         self.matrix_cells.lock().expect("Poisoned").clear();
         self.well_cells.lock().expect("Poisoned").clear();
         self.image_heatmap_cells.lock().expect("Poisoned").clear();
@@ -2987,6 +2991,11 @@ impl ResultsStateController {
                     }
                 };
 
+                *self.channel_names.lock().expect("Poisoned") =
+                    results.get_channel_names().unwrap_or_else(|err| {
+                        error!("{err}");
+                        Default::default()
+                    });
                 match results.get_available_columns() {
                     Ok(raw) => {
                         let columns = self.set_raw_columns(raw);

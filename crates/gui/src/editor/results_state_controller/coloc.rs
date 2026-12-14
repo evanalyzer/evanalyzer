@@ -488,6 +488,7 @@ impl ResultsStateController {
         let available = self.available_columns.lock().expect("Poisoned").clone();
         let raw = self.raw_columns.lock().expect("Poisoned").clone();
         let classes = self.classes.lock().expect("Poisoned").clone();
+        let channel_names = self.channel_names.lock().expect("Poisoned").clone();
         let selected = self.list_filter.lock().expect("Poisoned").columns.clone();
         let settings = self.coloc_settings.lock().expect("Poisoned").clone();
         let open = self.column_sections_open.lock().expect("Poisoned").clone();
@@ -500,6 +501,7 @@ impl ResultsStateController {
         let parts = crate::editor::column_picker::PickerSource {
             raw: &raw,
             classes: &classes,
+            channel_names: &channel_names,
             settings: &settings,
             open: &open,
             filter: &filter,
@@ -621,6 +623,8 @@ impl ResultsStateController {
         let in_section = crate::editor::column_picker::PickerSource {
             raw: &raw,
             classes: &classes,
+            // Labels only.
+            channel_names: &Default::default(),
             settings: &settings,
             open: &open,
             filter: &filter,

@@ -188,6 +188,7 @@ fn main() {
             .finalize_image(
                 Path::new(&name),
                 &ImageSummary {
+                    channels: &[],
                     review: None,
                     width: 4096,
                     height: 4096,

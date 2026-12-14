@@ -14,7 +14,8 @@ use crate::pipeline::pipeline_cache::GlobalPipelineCache;
 use crate::pipeline::pipeline_measure::{Measurement, MeasurementRegion, MeasurementValues};
 use crate::storage::stored_object::{ObjectFilter, StoredObject, TrackAssignment};
 use crate::storage::{
-    DatasetStore, DatasetValue, DatasetValueAbout, ImageSummary, PipelineResultExporter,
+    ChannelSummary, DatasetStore, DatasetValue, DatasetValueAbout, ImageSummary,
+    PipelineResultExporter,
 };
 use duckdb::arrow::array::{
     ArrayBuilder, ArrayRef, BinaryBuilder, BooleanBuilder, FixedSizeBinaryBuilder, Float64Builder,
@@ -390,7 +391,42 @@ pub struct DuckDbExporter {
     /// otherwise every image pays a prepared statement per measurement.
     /// Filled after a commit, so a rolled back export describes them again.
     described: Mutex<std::collections::HashSet<String>>,
+    /// The channels of the images since the last write to `image_channels` -
+    /// see [`Self::keep_channels`].
+    channels: Mutex<ChannelRows>,
 }
+
+/// Rows for `image_channels`, column by column for the Appender's Arrow path.
+#[derive(Default)]
+struct ChannelRows {
+    image_rel_path: StringBuilder,
+    channel: UInt32Builder,
+    name: StringBuilder,
+    emission_wavelength_nm: Float64Builder,
+}
+
+impl ChannelRows {
+    /// The collected rows as one batch, in the table's column order; leaves
+    /// the builders empty.
+    fn finish(&mut self) -> Result<RecordBatch, InternalErrors> {
+        RecordBatch::try_from_iter([
+            (
+                "image_rel_path",
+                Arc::new(self.image_rel_path.finish()) as ArrayRef,
+            ),
+            ("channel", Arc::new(self.channel.finish())),
+            ("name", Arc::new(self.name.finish())),
+            (
+                "emission_wavelength_nm",
+                Arc::new(self.emission_wavelength_nm.finish()),
+            ),
+        ])
+        .map_err(|e| InternalErrors::Io(e.to_string()))
+    }
+}
+
+/// The rows of `image_channels` written at once (~100 KB of RAM).
+const CHANNEL_ROWS: usize = 1024;
 
 impl DuckDbExporter {
     /// Opens (or creates) the output file, runs DDL once, and returns a ready exporter.
@@ -499,6 +535,7 @@ impl DuckDbExporter {
             intermediate: Intermediate::default(),
             object_indices: Mutex::new(HashMap::new()),
             described: Mutex::default(),
+            channels: Mutex::default(),
         })
     }
 
@@ -564,6 +601,7 @@ impl DuckDbExporter {
             intermediate: Intermediate::default(),
             object_indices: Mutex::new(object_indices),
             described: Mutex::default(),
+            channels: Mutex::default(),
         })
     }
 
@@ -694,6 +732,51 @@ impl DuckDbExporter {
             .map_err(err)?;
         }
         Ok(())
+    }
+
+    /// Keeps an image's channels for `image_channels`, written
+    /// [`CHANNEL_ROWS`] at a time and when the run ends
+    /// ([`PipelineResultExporter::finish_run`]): a statement per image costs
+    /// ~0.2 ms however few its rows, a batch next to nothing. A run killed in
+    /// between lacks the channels of its last images.
+    fn keep_channels(&self, image_rel_path: &str, channels: &[ChannelSummary]) {
+        let full = {
+            let mut rows = self.channels.lock().unwrap_or_else(|e| e.into_inner());
+            for channel in channels {
+                rows.image_rel_path.append_value(image_rel_path);
+                rows.channel.append_value(channel.channel);
+                rows.name.append_option(channel.name);
+                rows.emission_wavelength_nm
+                    .append_option(channel.emission_wavelength_nm);
+            }
+            rows.channel.len() >= CHANNEL_ROWS
+        };
+        if full {
+            self.write_channels();
+        }
+    }
+
+    /// Writes the channels kept so far (see [`Self::keep_channels`]). A
+    /// failure is logged only: they are labels, no image fails for them.
+    fn write_channels(&self) {
+        if let Err(e) = self.try_write_channels() {
+            log::warn!("Could not write the images' channels: {e}");
+        }
+    }
+
+    fn try_write_channels(&self) -> Result<(), InternalErrors> {
+        let batch = {
+            let mut rows = self.channels.lock().unwrap_or_else(|e| e.into_inner());
+            if rows.channel.is_empty() {
+                return Ok(());
+            }
+            rows.finish()?
+        };
+        let io = |e: duckdb::Error| InternalErrors::Io(e.to_string());
+        let conn = self.lock_conn();
+        let mut app = conn.appender("image_channels").map_err(io)?;
+        app.append_record_batch(batch).map_err(io)?;
+        app.flush().map_err(io)
     }
 
     /// `classes`' names as a JSON list of strings (as `json_string_array`
@@ -1688,6 +1771,17 @@ CREATE TABLE IF NOT EXISTS images (
     disabled_by       VARCHAR
 );
 
+-- The channels of each image as they were at the run, one row each - what
+-- the `chN` of the intensities is. Files written before it don't have it
+-- (no format bump: an older build just doesn't see it). Without a primary
+-- key: its index would cost time and RAM, and an image is written once.
+CREATE TABLE IF NOT EXISTS image_channels (
+    image_rel_path         VARCHAR NOT NULL,
+    channel                UINTEGER NOT NULL,  -- from 0; a colour image has one
+    name                   VARCHAR,            -- NULL: the image has none
+    emission_wavelength_nm DOUBLE              -- NULL: unknown
+);
+
 CREATE TABLE IF NOT EXISTS classes (
     class_id  INTEGER NOT NULL PRIMARY KEY,
     name      VARCHAR NOT NULL,
@@ -2012,6 +2106,7 @@ impl PipelineResultExporter for DuckDbExporter {
             Err(InternalErrors::Cancelled) => ("cancelled", None),
             Err(e) => ("failed", Some(e.to_string())),
         };
+        self.write_channels();
         let conn = self
             .conn
             .lock()
@@ -2160,6 +2255,8 @@ impl PipelineResultExporter for DuckDbExporter {
             ],
         )
         .map_err(|e| InternalErrors::Io(e.to_string()))?;
+        drop(conn);
+        self.keep_channels(&image_rel, summary.channels);
         Ok(())
     }
 }
@@ -2854,11 +2951,77 @@ mod tests {
             nr_c_stacks: 1,
             nr_z_stacks: 30,
             nr_t_stacks: 3,
+            channels: &[],
             t_stacks_analyzed: t_stacks,
             z_stacks_analyzed: z_stacks,
             frame_interval_s: None,
             excluded: None,
         }
+    }
+
+    /// Every image's channels are in the results - written in batches while
+    /// the run goes on, the rest when it ends; an unknown name or wavelength
+    /// is NULL.
+    #[test]
+    fn the_channels_of_each_image_are_written_in_batches_and_at_the_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let exporter = DuckDbExporter::new(
+            dir.path().join("r.evadb"),
+            HashMap::new(),
+            &MetaData::default(),
+        )
+        .unwrap();
+        let channels = [
+            ChannelSummary {
+                channel: 0,
+                name: Some("DAPI"),
+                emission_wavelength_nm: Some(461.0),
+            },
+            ChannelSummary {
+                channel: 1,
+                ..Default::default()
+            },
+        ];
+        let written = || -> usize {
+            exporter
+                .lock_conn()
+                .query_row("SELECT count(*) FROM image_channels", [], |r| r.get(0))
+                .unwrap()
+        };
+        let images = CHANNEL_ROWS / channels.len() + 1;
+        for image in 0..images {
+            exporter
+                .finalize_image(
+                    Path::new(&format!("{image}.tif")),
+                    &ImageSummary {
+                        channels: &channels,
+                        ..summary(&[0], &[0])
+                    },
+                    None,
+                )
+                .unwrap();
+        }
+        assert_eq!(written(), CHANNEL_ROWS);
+        exporter
+            .finish_run(&Err(InternalErrors::Cancelled))
+            .unwrap();
+        assert_eq!(written(), images * channels.len());
+
+        let rows: Vec<(u32, Option<String>, Option<f64>)> = exporter
+            .lock_conn()
+            .prepare(
+                "SELECT channel, name, emission_wavelength_nm FROM image_channels \
+                 WHERE image_rel_path = '0.tif' ORDER BY channel",
+            )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            rows,
+            [(0, Some("DAPI".into()), Some(461.0)), (1, None, None)]
+        );
     }
 
     /// An image Exclude Image left out: disabled, with why - the others

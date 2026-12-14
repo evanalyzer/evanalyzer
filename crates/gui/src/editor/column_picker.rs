@@ -26,7 +26,7 @@ use crate::{ColumnPreset, IntensityCell, MultiSelectItem};
 use evanalyzer_app::results::{Column, ColumnEntry};
 use evanalyzer_cfg::core_types::ObjectClass;
 use evanalyzer_cfg::settings::classification_settings::Class;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// What the picker is made of: the results' own columns, the classes, the
 /// coloc settings, the sections folded by hand and the search.
@@ -34,6 +34,8 @@ pub(crate) struct PickerSource<'a> {
     /// The results' own columns (`get_available_columns`).
     pub raw: &'a [ColumnEntry],
     pub classes: &'a [Class],
+    /// The channels' names (`get_channel_names`).
+    pub channel_names: &'a BTreeMap<u32, String>,
     pub settings: &'a ColocSettings,
     pub open: &'a HashMap<String, bool>,
     /// The search, lower case.
@@ -114,7 +116,7 @@ impl PickerSource<'_> {
             .join(", ");
         let presets = preset_cards(&presets(available, self.raw), selected);
         let (intensity_channels, intensity_cells) =
-            intensity_grid(available, selected, self.classes);
+            intensity_grid(available, selected, self.classes, self.channel_names);
         let intensity_section = sections.iter().find(|section| section.group == "intensity");
         let intensity_title = intensity_section
             .map(|section| section.title.clone())

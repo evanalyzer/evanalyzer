@@ -5681,3 +5681,26 @@ fn an_older_file_offers_only_the_intensity_columns_it_stores() {
     assert!(columns.contains(&Column::IntensityAvg(0)));
     assert!(columns.contains(&Column::IntensityMedian(0)));
 }
+
+/// A channel is named where every image that names it agrees - images
+/// without a name for it don't count. Results from before the run recorded
+/// the channels have no names.
+#[test]
+fn a_channel_has_a_name_only_where_the_images_agree() {
+    let generator = generator_with_c_stacks(&[3, 3]);
+    assert!(generator.get_channel_names().unwrap().is_empty());
+    generator
+        .database
+        .execute_batch(
+            "CREATE TABLE image_channels (image_rel_path VARCHAR, channel UINTEGER, \
+                 name VARCHAR, emission_wavelength_nm DOUBLE);
+             INSERT INTO image_channels VALUES
+                 ('a.tif', 0, 'DAPI', 461), ('a.tif', 1, 'GFP', 509), ('a.tif', 2, NULL, NULL),
+                 ('b.tif', 0, 'DAPI', 461), ('b.tif', 1, 'Cy5', 670), ('b.tif', 2, 'Cy3', 570);",
+        )
+        .unwrap();
+    assert_eq!(
+        generator.get_channel_names().unwrap(),
+        [(0, "DAPI".to_string()), (2, "Cy3".to_string())].into()
+    );
+}

@@ -19,6 +19,7 @@ use super::{
 use crate::backend::ExportProgressFn;
 use evanalyzer_cfg::core_types::InternalErrors;
 use evanalyzer_cfg::settings::classification_settings::Class;
+use std::collections::BTreeMap;
 use std::sync::atomic::AtomicBool;
 
 pub trait ResultsSource: Send + Sync {
@@ -65,6 +66,11 @@ pub trait ResultsSource: Send + Sync {
     ) -> Result<(), InternalErrors>;
     fn get_object_classes(&self) -> Result<Vec<Class>, InternalErrors>;
     fn get_available_columns(&self) -> Result<Vec<ColumnEntry>, InternalErrors>;
+    /// The name of each channel (its index from 0, as in `..._ch0`) as the
+    /// images had it at the run - only where every image that names the
+    /// channel names it the same. Empty for results from before the run
+    /// recorded them.
+    fn get_channel_names(&self) -> Result<BTreeMap<u32, String>, InternalErrors>;
     fn get_nr_of_z_stacks(&self) -> u32;
     fn get_nr_of_t_stacks(&self) -> u32;
     /// The planes (time point, z-plane) the results have objects in, time

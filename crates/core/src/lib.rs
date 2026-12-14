@@ -146,7 +146,7 @@ pub use crate::job::pipeline_step::PipelineStep;
 pub use crate::storage::duckdb::DuckDbExporter;
 pub use crate::storage::file::CsvExporter;
 pub use crate::storage::memory::MemoryExporter;
-pub use crate::storage::{ImageSummary, PipelineResultExporter};
+pub use crate::storage::{ChannelSummary, ImageSummary, PipelineResultExporter};
 
 // Dataset
 pub use crate::dataset::DatasetAlgorithm;
