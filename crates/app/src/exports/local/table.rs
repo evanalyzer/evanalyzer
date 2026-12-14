@@ -21,7 +21,7 @@ use crate::results::present::{channel_ending, label_with_channel};
 use crate::results::view_settings::resolve_columns;
 use crate::results::{
     Aggregation, Cell, CellValue, Column, GroupedByImageFilter, Grouping, ImageSet, ListFilter,
-    Pagination, PlaneFilter, ResultsSource,
+    ObjectColumnsFilter, ObjectValues, Pagination, PlaneFilter, ResultsSource,
 };
 use evanalyzer_cfg::core_types::{InternalErrors, ObjectClass};
 use evanalyzer_cfg::settings::classification_settings::Class;
@@ -39,6 +39,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// Rows per query page.
 const PAGE_SIZE: i32 = 20_000;
 
+/// Objects per piece read column by column (`ObjectColumns`): few pieces,
+/// as each looks for its range among all objects, but none too large - the
+/// database sorts it in memory.
+const PIECE_SIZE: i32 = 500_000;
+
 /// The value columns a table has without `columns`.
 pub(crate) const DEFAULT_OBJECT_COLUMNS: [Column; 3] =
     [Column::AreaSizePx, Column::AreaSizeNm, Column::Circularity];
@@ -55,48 +60,77 @@ pub(super) fn write(
     report: &mut EntryReport,
     cancel: &AtomicBool,
 ) -> Result<(), InternalErrors> {
-    let rows: Box<dyn Rows> = match table.rows {
-        TableRows::Track => Box::new(super::tracks::TrackRows::new(
+    if table.rows == TableRows::TimePoint {
+        let rows = super::series::TimeCourseRows::new(
             results,
             export,
             table,
             grouping,
             &mut report.notes,
+        )?;
+        let layout = rows.layout();
+        if layout != TimeCourseTableLayout::Long {
+            let name = naming::with_prefix(export, &naming::table_name(table));
+            rows.write_wide(results, &name, table.format, output, report, cancel)?;
+        }
+        if layout == TimeCourseTableLayout::Wide {
+            return Ok(());
+        }
+        return write_files(
+            results, export, table, grouping, &rows, output, report, cancel,
+        );
+    }
+    let rows = rows_of(results, export, table, grouping, &mut report.notes)?;
+    write_files(
+        results,
+        export,
+        table,
+        grouping,
+        rows.as_ref(),
+        output,
+        report,
+        cancel,
+    )
+}
+
+/// The rows of `table` (of a time course: the long layout).
+pub(super) fn rows_of(
+    results: &dyn ResultsSource,
+    export: &ExportSettings,
+    table: &TableExport,
+    grouping: &Grouping,
+    notes: &mut Vec<String>,
+) -> Result<Box<dyn Rows>, InternalErrors> {
+    let rows: Box<dyn Rows> = match table.rows {
+        TableRows::Track => Box::new(super::tracks::TrackRows::new(
+            results, export, table, grouping, notes,
         )?),
         TableRows::Measurement => Box::new(super::measurements::MeasurementTable::new(
-            results,
-            table,
-            &mut report.notes,
+            results, table, notes,
         )?),
         TableRows::ProfilePosition => {
             Box::new(super::series::ProfileRows::new(results, table, grouping)?)
         }
-        TableRows::TimePoint => {
-            let rows = super::series::TimeCourseRows::new(
-                results,
-                export,
-                table,
-                grouping,
-                &mut report.notes,
-            )?;
-            let name = naming::with_prefix(export, &naming::table_name(table));
-            let layout = rows.layout();
-            if layout != TimeCourseTableLayout::Long {
-                rows.write_wide(results, &name, table.format, output, report, cancel)?;
-            }
-            if layout == TimeCourseTableLayout::Wide {
-                return Ok(());
-            }
-            Box::new(rows)
-        }
-        _ => Box::new(Plan::new(
-            results,
-            export,
-            table,
-            grouping,
-            &mut report.notes,
+        TableRows::TimePoint => Box::new(super::series::TimeCourseRows::new(
+            results, export, table, grouping, notes,
         )?),
+        _ => Box::new(Plan::new(results, export, table, grouping, notes)?),
     };
+    Ok(rows)
+}
+
+/// `rows` as the files `table` asks for, into `report`.
+#[allow(clippy::too_many_arguments)]
+fn write_files(
+    results: &dyn ResultsSource,
+    export: &ExportSettings,
+    table: &TableExport,
+    grouping: &Grouping,
+    rows: &dyn Rows,
+    output: &Output,
+    report: &mut EntryReport,
+    cancel: &AtomicBool,
+) -> Result<(), InternalErrors> {
     let name = naming::with_prefix(export, &naming::table_name(table));
     let parts = parts(results, table, grouping, rows.images(), rows.classes())?;
 
@@ -116,7 +150,7 @@ pub(super) fn write(
                 let file = output.file(&format!("{}.xlsx", part.file_name(&name)));
                 write_workbook(
                     &output.path(&file),
-                    rows.as_ref(),
+                    rows,
                     results,
                     std::slice::from_ref(part),
                     cancel,
@@ -126,7 +160,7 @@ pub(super) fn write(
         }
         (TableFileFormat::Xlsx, SplitInto::Sheets) => {
             let file = output.file(&format!("{name}.xlsx"));
-            write_workbook(&output.path(&file), rows.as_ref(), results, &parts, cancel)?;
+            write_workbook(&output.path(&file), rows, results, &parts, cancel)?;
             report.files.push(file);
         }
     }
@@ -875,9 +909,14 @@ impl Plan {
         if part.images.is_empty() {
             return Ok(());
         }
+        let units = self.units(part);
+        if self.rows == TableRows::Object
+            && self.write_objects(results, part, &units, &values, sink, cancel)?
+        {
+            return Ok(());
+        }
         let layout = self.layout();
         let mut line = Vec::new();
-        let units = self.units(part);
         for (plane, (images, limit)) in self
             .planes
             .iter()
@@ -949,6 +988,96 @@ impl Plan {
             }
         }
         Ok(())
+    }
+
+    /// The rows of `part`, an object each, read column by column into `sink`.
+    /// `false`, nothing written: the results can't give a column this way.
+    fn write_objects(
+        &self,
+        results: &dyn ResultsSource,
+        part: &Part,
+        units: &[(ImageSet, i32)],
+        values: &[ValueColumn],
+        sink: &mut dyn Sink,
+        cancel: &AtomicBool,
+    ) -> Result<bool, InternalErrors> {
+        let ids = sink.object_ids();
+        let mut columns = vec![Column::ObjectClass];
+        // Per column, its cell in the line and its factor.
+        let mut cells = vec![(1, 1.0)];
+        if ids {
+            columns.push(Column::ObjectId);
+            cells.push((2, 1.0));
+        }
+        if self.track_id {
+            columns.push(Column::TrackId);
+            cells.push((3, 1.0));
+        }
+        let leading = self.leading_header().len();
+        for (i, (column, v)) in self.values.iter().zip(values).enumerate() {
+            columns.push(column.clone());
+            cells.push((leading + i, v.factor));
+        }
+        let mut line = vec![Out::Empty; leading + values.len()];
+        for (plane, (images, _)) in self
+            .planes
+            .iter()
+            .flat_map(|plane| units.iter().map(move |unit| (plane, unit)))
+        {
+            let mut place = leading;
+            if self.several_z {
+                place -= 1;
+                line[place] = Out::Number(f64::from(plane.z_stack));
+            }
+            if self.several_t {
+                place -= 1;
+                line[place] = Out::Number(f64::from(plane.t_stack));
+            }
+            let mut after = None;
+            loop {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(InternalErrors::Cancelled);
+                }
+                let Some(mut piece) = results.get_object_columns(&ObjectColumnsFilter {
+                    plane: *plane,
+                    images: images.clone(),
+                    object_classes: part.classes.clone(),
+                    columns: columns.clone(),
+                    page: Pagination {
+                        limit: PIECE_SIZE,
+                        after,
+                    },
+                })?
+                else {
+                    return Ok(false);
+                };
+                if let ObjectValues::Texts { texts, .. } = &mut piece.images {
+                    for path in texts {
+                        *path = path.replace('\\', "/");
+                    }
+                }
+                let rows = piece.images.len();
+                if piece.columns.len() != columns.len()
+                    || piece.columns.iter().any(|c| c.len() != rows)
+                {
+                    return Err(InternalErrors::Internal(
+                        "the objects' columns don't have a value per object".into(),
+                    ));
+                }
+                for row in 0..rows {
+                    set_cell(&mut line[0], &piece.images, row, 1.0);
+                    for (column, (cell, factor)) in piece.columns.iter().zip(&cells) {
+                        set_cell(&mut line[*cell], column, row, *factor);
+                    }
+                    sink.row(&line)?;
+                }
+                after = piece.next;
+                if after.is_none() {
+                    break;
+                }
+            }
+        }
+        Ok(true)
     }
 
     /// Where in a query's row the leading cells and each value column are:
@@ -1179,13 +1308,50 @@ pub(super) fn value(cell: &Cell, factor: f64) -> Out {
         CellValue::Class((name, _)) => Out::Text(name.clone()),
         CellValue::Float(v) if v.is_finite() => Out::Single(f64::from(*v) * factor),
         CellValue::Float(_) => Out::Empty,
-        CellValue::Integer(v) => Out::Number(f64::from(*v) * factor),
+        CellValue::Integer(v) => Out::Number(*v as f64 * factor),
     }
+}
+
+/// `cell` as the value `column` has in `row` ([`value`] of the list's cell).
+/// `cell` holds the value of the row before (none in row 0 of a piece), so
+/// a repeated text isn't copied again.
+fn set_cell(cell: &mut Out, column: &ObjectValues, row: usize, factor: f64) {
+    *cell = match column {
+        ObjectValues::Texts { texts, rows } => {
+            if row > 0 && rows[row] == rows[row - 1] {
+                return;
+            }
+            match rows[row] {
+                Some(at) => Out::Text(texts[at as usize].clone()),
+                None => Out::Empty,
+            }
+        }
+        ObjectValues::Ids(ids) => {
+            let at = row * ObjectValues::ID_LEN;
+            let id = ids.get(at..at + ObjectValues::ID_LEN).unwrap_or_default();
+            if let Out::Text(text) = cell {
+                text.clear();
+                text.push_str(id);
+                return;
+            }
+            Out::Text(id.to_string())
+        }
+        ObjectValues::Numbers(values) if values[row].is_nan() => Out::Empty,
+        ObjectValues::Numbers(values) => Out::Number(values[row] * factor),
+        ObjectValues::Singles(values) if values[row].is_finite() => {
+            Out::Single(f64::from(values[row]) * factor)
+        }
+        ObjectValues::Singles(_) => Out::Empty,
+    };
 }
 
 /// Where a table's rows go.
 pub(super) trait Sink {
     fn row(&mut self, cells: &[Out]) -> Result<(), InternalErrors>;
+    /// Whether it uses the objects' ids - else their cells may be empty.
+    fn object_ids(&self) -> bool {
+        true
+    }
 }
 
 /// A CSV file: UTF-8, `,`, `.` decimals, `"` quoting where needed, `\n`.
@@ -1266,8 +1432,8 @@ fn single_text(v: f64) -> String {
 /// The number [`single_text`] prints: 0.1 for 0.1f32, not the
 /// 0.10000000149011612 it is as f64 - so a workbook holds the numbers the
 /// CSV does.
-fn as_printed(v: f64) -> f64 {
-    if v.fract() == 0.0 {
+pub(super) fn as_printed(v: f64) -> f64 {
+    if v.fract() == 0.0 && v.abs() < 1e15 {
         v
     } else {
         single_text(v).parse().unwrap_or(v)

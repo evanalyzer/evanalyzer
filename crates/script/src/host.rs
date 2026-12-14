@@ -726,6 +726,17 @@ pub trait Host {
         Err(no_files(path))
     }
 
+    /// The file at `path` to be read piece by piece (a large table).
+    fn open_file<'a>(&'a mut self, path: &str) -> Result<Box<dyn std::io::Read + 'a>, NativeError> {
+        Ok(Box::new(std::io::Cursor::new(self.read_file(path)?)))
+    }
+
+    /// The table `pd.read_csv(path)` gets without a file - one the host
+    /// holds or makes; `None`: it reads the file.
+    fn table(&mut self, _path: &str) -> Option<Result<crate::Table, NativeError>> {
+        None
+    }
+
     /// Writes (replaces) the file at `path` - only where the use allows.
     fn write_file(&mut self, path: &str, _data: &[u8]) -> Result<(), NativeError> {
         Err(no_files(path))

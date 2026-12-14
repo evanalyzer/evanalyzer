@@ -1052,10 +1052,10 @@ impl ExportPlanes {
     fn cells(&self, plane: PlaneFilter) -> Vec<Cell> {
         let mut cells = Vec::new();
         if self.by_t {
-            cells.push(plain_cell(CellValue::Integer(plane.t_stack as i32)));
+            cells.push(plain_cell(CellValue::Integer(i64::from(plane.t_stack))));
         }
         if self.by_z {
-            cells.push(plain_cell(CellValue::Integer(plane.z_stack as i32)));
+            cells.push(plain_cell(CellValue::Integer(i64::from(plane.z_stack))));
         }
         cells
     }

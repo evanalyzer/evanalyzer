@@ -721,7 +721,10 @@ fn object_rust_to_object_slint(
         // Set by the caller, which knows the list the object is in.
         editable: false,
         label_count,
-        area: object.area as i32,
+        area: match object.area {
+            0 => "".into(),
+            area => area.to_string().into(),
+        },
         area_nm2: if full_metrics && object.area > 0 {
             format_area_nm2(object.area, &pixel_sizes)
         } else {
@@ -1327,7 +1330,7 @@ mod tests {
             row.intensity_avgs.row_data(0),
             full.intensity_avgs.row_data(0)
         );
-        assert_eq!(row.area, 500);
+        assert_eq!(row.area, "500");
         // The selected object's extras.
         assert!(!full.area_nm2.is_empty());
         assert_eq!(row.area_nm2.as_str(), "");

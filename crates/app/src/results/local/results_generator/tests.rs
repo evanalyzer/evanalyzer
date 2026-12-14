@@ -2266,7 +2266,7 @@ fn coloc_combinations() -> TestResults {
 
 /// The combinations of the fixture: (column, value per object by area,
 /// their sum).
-fn coloc_combination_cases() -> Vec<(Column, [i32; 4], f64)> {
+fn coloc_combination_cases() -> Vec<(Column, [i64; 4], f64)> {
     let b = ObjectClass::Global(2);
     let c = ObjectClass::Global(3);
     let at_least = |partners| Column::coloc(ColocMatch::AtLeast, vec![b, c], vec![], partners);
@@ -2306,7 +2306,7 @@ fn coloc_combinations_per_object() {
                 sort: None,
             })
             .unwrap();
-        let mut values: Vec<(i32, i32)> = result
+        let mut values: Vec<(i64, i64)> = result
             .rows
             .iter()
             .map(|row| match (&row[0].value, &row[1].value) {
@@ -2315,7 +2315,7 @@ fn coloc_combinations_per_object() {
             })
             .collect();
         values.sort();
-        let got: Vec<i32> = values.iter().map(|(_, v)| *v).collect();
+        let got: Vec<i64> = values.iter().map(|(_, v)| *v).collect();
         assert_eq!(got, expected, "{column:?}");
     }
 }
@@ -4168,7 +4168,7 @@ fn the_object_list_sorts_by_a_column_across_pages() {
             .rows
             .iter()
             .map(|row| match &row[0].value {
-                CellValue::Integer(v) => f64::from(*v),
+                CellValue::Integer(v) => *v as f64,
                 other => as_float(other).unwrap(),
             })
             .collect::<Vec<_>>()
@@ -4928,7 +4928,7 @@ fn the_object_list_shows_the_images_and_the_objects_own_value() {
             sort: None,
         })
         .unwrap();
-    let mut rows: Vec<(i32, Option<f64>, Option<f64>)> = result
+    let mut rows: Vec<(i64, Option<f64>, Option<f64>)> = result
         .rows
         .iter()
         .map(|row| {
@@ -5142,7 +5142,7 @@ fn a_spread_column_is_read_in_every_view() {
             sort: None,
         })
         .unwrap();
-    let mut rows: Vec<(i32, Option<f64>)> = list
+    let mut rows: Vec<(i64, Option<f64>)> = list
         .rows
         .iter()
         .map(|row| {
@@ -5250,7 +5250,7 @@ fn centroid_columns_are_read() {
             let CellValue::Integer(area) = row[0].value else {
                 panic!("area")
             };
-            std::iter::once(Some(f64::from(area)))
+            std::iter::once(Some(area as f64))
                 .chain(row[1..].iter().map(|cell| rounded(as_float(&cell.value))))
                 .collect()
         })
@@ -5310,7 +5310,7 @@ fn shape_columns_are_read_and_computed() {
             sort: None,
         })
         .unwrap();
-    let mut rows: Vec<(i32, Option<f64>, Option<f64>)> = list
+    let mut rows: Vec<(i64, Option<f64>, Option<f64>)> = list
         .rows
         .iter()
         .map(|row| {
@@ -5391,9 +5391,12 @@ fn the_object_a_value_names_is_a_column_and_can_be_listed() {
                  ('A1_01.tif', 0, 0, 'object', '{a}', '{b}', 'n_01/first', 3.0),
                  ('A1_01.tif', 0, 0, 'object', '{b}', '{a}', 'n_01/first', 3.0),
                  ('A1_01.tif', 0, 0, 'object', '{c}', '{b}', 'n_01/first', 5.0);
-             UPDATE objects SET parent_ids = MAP {{1: '{c}'::UUID}} WHERE object_id = '{a}';"
+             UPDATE objects SET parent_ids = MAP {{1: '{c}'::UUID}} WHERE object_id = '{a}';
+             UPDATE objects SET measurement_values = \
+                 [CASE WHEN area_px = 30 THEN 5.0 ELSE 3.0 END];"
         ))
         .unwrap();
+    assert!(assert_columns_are_the_lists(&generator, 3, &[]).is_empty());
     let first = generator
         .get_available_columns()
         .unwrap()
@@ -5423,7 +5426,7 @@ fn the_object_a_value_names_is_a_column_and_can_be_listed() {
         vec![Column::AreaSizePx, Column::MeasurementObject(first.clone())],
         None,
     );
-    let named: Vec<(i32, String)> = rows
+    let named: Vec<(i64, String)> = rows
         .rows
         .iter()
         .map(|row| {
@@ -5703,4 +5706,171 @@ fn a_channel_has_a_name_only_where_the_images_agree() {
         generator.get_channel_names().unwrap(),
         [(0, "DAPI".to_string()), (2, "Cy3".to_string())].into()
     );
+}
+
+/// The columns hold what the list's cells hold - every column the results
+/// have, in pieces of any size - or say they can't.
+#[track_caller]
+fn assert_columns_are_the_lists(
+    generator: &TestResults,
+    objects: usize,
+    more: &[Column],
+) -> Vec<Column> {
+    use crate::results::{ImageSet, ObjectColumnsFilter, ObjectValues};
+    let mut refused = Vec::new();
+    let mut columns: Vec<Column> = vec![Column::ObjectId, Column::ObjectClass];
+    let available = generator.get_available_columns().unwrap();
+    for column in available.into_iter().map(|c| c.key) {
+        if !columns.contains(&column) {
+            columns.push(column);
+        }
+    }
+    columns.push(Column::IntensityMax(7));
+    columns.extend_from_slice(more);
+    columns.retain(|column| {
+        let answer = generator.get_object_columns(&ObjectColumnsFilter {
+            plane: plane(),
+            images: ImageSet::All,
+            object_classes: None,
+            columns: vec![column.clone()],
+            page: no_page(),
+        });
+        let given = answer.unwrap().is_some();
+        if !given {
+            refused.push(column.clone());
+        }
+        given
+    });
+    // As the list orders them.
+    columns.sort();
+    let mut seen = 0;
+    for images in [
+        ImageSet::All,
+        ImageSet::Enabled,
+        ImageSet::Listed(vec!["img1.tif".into()]),
+        ImageSet::Listed(Vec::new()),
+    ] {
+        for object_classes in [None, Some(vec![ObjectClass::Global(2)]), Some(Vec::new())] {
+            let list = generator
+                .get_object_list(&ListFilter {
+                    plane: plane(),
+                    images: images.clone(),
+                    object_classes: object_classes.clone(),
+                    columns: columns.clone(),
+                    with_coloc_details: false,
+                    related_to: None,
+                    page: no_page(),
+                    transpond_table: false,
+                    sort: None,
+                })
+                .unwrap();
+            let expected: Vec<Vec<String>> = list
+                .rows
+                .iter()
+                .zip(&list.row_locations)
+                .map(|(row, (path, _))| {
+                    let cells = row.iter().map(|cell| match &cell.value {
+                        CellValue::Empty => "-".to_string(),
+                        CellValue::Float(v) if v.is_nan() => "-".to_string(),
+                        CellValue::Float(v) => format!("{v}f"),
+                        CellValue::Integer(v) => format!("{v}"),
+                        CellValue::String(text) | CellValue::Class((text, _)) => {
+                            format!("{text:?}")
+                        }
+                    });
+                    std::iter::once(format!("{path:?}")).chain(cells).collect()
+                })
+                .collect();
+            seen = seen.max(expected.len());
+            for limit in [1, 2, 3, 1000] {
+                let mut rows: Vec<Vec<String>> = Vec::new();
+                let mut after = None;
+                loop {
+                    let piece = generator
+                        .get_object_columns(&ObjectColumnsFilter {
+                            plane: plane(),
+                            images: images.clone(),
+                            object_classes: object_classes.clone(),
+                            columns: columns.clone(),
+                            page: Pagination { limit, after },
+                        })
+                        .unwrap()
+                        .unwrap();
+                    assert!(piece.images.len() <= limit as usize);
+                    for row in 0..piece.images.len() {
+                        let cell = |values: &ObjectValues| match values {
+                            ObjectValues::Texts { texts, rows } => rows[row]
+                                .map_or("-".to_string(), |at| format!("{:?}", texts[at as usize])),
+                            ObjectValues::Ids(ids) => {
+                                let at = row * ObjectValues::ID_LEN;
+                                format!("{:?}", &ids[at..at + ObjectValues::ID_LEN])
+                            }
+                            ObjectValues::Numbers(v) if v[row].is_nan() => "-".to_string(),
+                            ObjectValues::Numbers(v) => format!("{}", v[row]),
+                            ObjectValues::Singles(v) if v[row].is_nan() => "-".to_string(),
+                            ObjectValues::Singles(v) => format!("{}f", v[row]),
+                        };
+                        rows.push(
+                            std::iter::once(&piece.images)
+                                .chain(&piece.columns)
+                                .map(cell)
+                                .collect(),
+                        );
+                    }
+                    after = piece.next;
+                    if after.is_none() {
+                        break;
+                    }
+                }
+                assert_eq!(rows, expected, "{images:?} {object_classes:?} {limit}");
+            }
+        }
+    }
+    assert_eq!(seen, objects);
+    refused
+}
+
+#[test]
+fn the_object_columns_are_the_lists_cells() {
+    use super::super::test_support::CH0_INTENSITIES_JSON;
+    let refused = assert_columns_are_the_lists(&coloc_combinations(), 7, &[]);
+    assert!(refused.is_empty(), "{refused:?}");
+
+    let generator = open(&[
+        ObjectSpec::new("img1.tif", "ClassA", 1, 10).in_track(3),
+        ObjectSpec::new("b/img2.tif", "Class, B", 2, 20).with_intensities(CH0_INTENSITIES_JSON),
+        // A region of a whole slide: more pixels than 32 bits count.
+        ObjectSpec::new("img1.tif", "Class, B", 2, 5_000_000_000),
+        ObjectSpec::new("img1.tif", "Class, B", 2, 30).at_plane(0, 1),
+        ObjectSpec::new("img3.tif", "ClassA", 1, 40),
+        ObjectSpec::new("img3.tif", "ClassA", 1, 50),
+    ]);
+    // Without a class: the list holds a NULL only, or nothing.
+    generator
+        .database
+        .execute_batch(
+            "UPDATE objects SET object_class_name = [NULL], seg_class_name = '04' \
+             WHERE area_px = 40;
+             UPDATE objects SET object_class_name = [], seg_class_name = NULL \
+             WHERE area_px = 50;",
+        )
+        .unwrap();
+    assert_columns_are_the_lists(&generator, 5, &[]);
+    generator.enable_image("img3.tif", true).unwrap();
+    assert_columns_are_the_lists(&generator, 5, &[]);
+
+    let of = |aggregation| ChildValue::Of(aggregation, Box::new(Column::AreaSizePx));
+    let related = [
+        children(ChildValue::Count),
+        children(of(Aggregation::Avg)),
+        children(of(Aggregation::Stddev)),
+        parent(ParentValue::Id),
+        parent(ParentValue::Of(Box::new(Column::AreaSizePx))),
+        parent(ParentValue::Of(Box::new(Column::Circularity))),
+    ];
+    let refused = assert_columns_are_the_lists(&cells_with_spots(), 6, &related);
+    assert!(refused.is_empty(), "{refused:?}");
+
+    let (generator, ..) = with_measurements();
+    assert!(assert_columns_are_the_lists(&generator, 4, &[]).is_empty());
 }

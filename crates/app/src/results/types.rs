@@ -460,6 +460,71 @@ pub struct ListFilter {
     pub sort: Option<SortBy>,
 }
 
+/// The object list's rows column by column (`ResultsSource::get_object_columns`).
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ObjectColumnsFilter {
+    pub plane: PlaneFilter,
+    pub images: ImageSet,
+    pub object_classes: Option<Vec<ObjectClass>>,
+    pub columns: Vec<Column>,
+    /// The rows of one answer; `after`: the answer's `next` before it.
+    pub page: Pagination,
+}
+
+/// A piece of the object list, in the order of the object ids.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ObjectColumns {
+    /// Each object's image (its relative path as stored).
+    pub images: ObjectValues,
+    /// Per column asked for, in that order, its values.
+    pub columns: Vec<ObjectValues>,
+    /// Where the next piece goes on; `None`: this was the last.
+    pub next: Option<String>,
+}
+
+/// A value per object, as the object list's cells hold them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum ObjectValues {
+    /// Each different text once, per object its place in `texts`.
+    Texts {
+        texts: Vec<String>,
+        rows: Vec<Option<u32>>,
+    },
+    /// The object ids one after the other, [`ObjectValues::ID_LEN`] bytes each.
+    Ids(String),
+    /// Whole numbers; NaN: no value.
+    Numbers(Vec<f64>),
+    /// Single precision; NaN: no value.
+    Singles(Vec<f32>),
+}
+
+impl Default for ObjectValues {
+    fn default() -> Self {
+        ObjectValues::Texts {
+            texts: Vec::new(),
+            rows: Vec::new(),
+        }
+    }
+}
+
+impl ObjectValues {
+    pub const ID_LEN: usize = 36;
+
+    /// The number of objects.
+    pub fn len(&self) -> usize {
+        match self {
+            ObjectValues::Texts { rows, .. } => rows.len(),
+            ObjectValues::Ids(ids) => ids.len() / Self::ID_LEN,
+            ObjectValues::Numbers(values) => values.len(),
+            ObjectValues::Singles(values) => values.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
 /// The objects of a list related to one object (by its id).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum RelatedTo {
@@ -500,7 +565,7 @@ pub enum CellValue {
     Empty,
     String(String),
     Float(f32),
-    Integer(i32),
+    Integer(i64),
     /// Object class with color
     Class((String, u32)),
 }

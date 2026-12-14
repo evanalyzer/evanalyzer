@@ -18,6 +18,7 @@
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
 mod col;
+mod csv_reader;
 mod fmt;
 mod frame;
 mod groupby;
@@ -25,6 +26,7 @@ mod index;
 mod io;
 mod series;
 mod strings;
+mod table;
 
 use crate::host::{
     Args, CallCtx, ModuleDef, Modules, NativeError, NativeObject, ParamKind, ParamSpec, Signature,
@@ -42,6 +44,7 @@ use std::rc::Rc;
 pub(crate) use col::Col;
 
 pub(crate) use frame::new_frame;
+pub use table::{Table, TableBuilder};
 
 /// Registers `pandas` (and `pandas.api.types`).
 pub fn register_pandas(modules: &mut Modules) {

@@ -6273,7 +6273,7 @@ fn cell_to_string(cell: &Cell) -> slint::SharedString {
         CellValue::Empty => NO_VALUE.into(),
         CellValue::String(value) => short_object_id(value).into(),
         CellValue::Float(value) => format_number(f64::from(*value)).into(),
-        CellValue::Integer(value) => format_number(f64::from(*value)).into(),
+        CellValue::Integer(value) => format_number(*value as f64).into(),
         CellValue::Class((name, _color)) => name.as_str().into(),
     }
 }

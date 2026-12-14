@@ -2102,3 +2102,140 @@ print("mean:", objects["intensity_mean_gray_ch0"].max())
         assert!(report.entries[1].log.contains("mean: 1000"), "{report:?}");
     }
 }
+
+/// A host giving a script the table `0` directly, or the CSV text `1`.
+struct TableHost(Option<evanalyzer_script::Table>, Vec<u8>, String);
+
+impl evanalyzer_script::Host for TableHost {
+    fn print(&mut self, text: &str, _line: u32) {
+        self.2.push_str(text);
+    }
+    fn read_file(&mut self, _: &str) -> Result<Vec<u8>, evanalyzer_script::NativeError> {
+        Ok(self.1.clone())
+    }
+    fn table(
+        &mut self,
+        _: &str,
+    ) -> Option<Result<evanalyzer_script::Table, evanalyzer_script::NativeError>> {
+        self.0.take().map(Ok)
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+/// What a script sees of a table: its types, every value in full.
+fn seen(table: Option<evanalyzer_script::Table>, csv: Vec<u8>) -> String {
+    let modules = crate::exports::internal_script::modules(Vec::new());
+    let program = evanalyzer_script::compile(
+        "import pandas as pd\nt = pd.read_csv('chart.csv')\nprint(t.dtypes)\nprint(t.to_csv())\n",
+        &modules,
+    )
+    .unwrap();
+    let mut host = TableHost(table, csv, String::new());
+    program
+        .run(&mut host, &modules, &Default::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    host.2
+}
+
+/// The table a script gets without a file is the one it reads from the
+/// exported CSV: names, types, values, order - for every kind of row.
+#[test]
+fn a_scripts_table_is_the_exported_csv() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("results.evadb");
+    let values = |v: f64| {
+        format!(
+            r#"{{"0":{{"sum":{v},"avg":{},"min":0.1,"max":1e9}}}}"#,
+            v / 3.0
+        )
+    };
+    let object = |image, class, id, area, t| {
+        ObjectSpec::new(image, class, id, area)
+            .at_plane(0, t)
+            .with_intensities(&values(area as f64 + 0.25))
+    };
+    seed_db(
+        &path,
+        &[
+            object("A1/img, \"1\".tif", "NA", 1, 100, 0),
+            object("A1/img, \"1\".tif", "NA", 1, 300, 1),
+            object("A1/img, \"1\".tif", "7", 2, 5, 0),
+            object("B1/img.tif", "Nucleus, large", 3, 16_777_217, 0),
+            ObjectSpec::new("other.tif", "7", 2, 7),
+        ],
+    );
+    let results = LocalResults::open(path, LocalFileSystem::default()).unwrap();
+    let mut images = results.get_images().unwrap().into_iter();
+    results
+        .change_image_review(
+            &images.next().unwrap().rel_path.to_string_lossy(),
+            crate::results::ImageReviewChange::Note("two\nlines".into()),
+        )
+        .unwrap();
+
+    for unit in ["UM", "NM"] {
+        for (output, transposed) in [
+            ("OBJECTS", false),
+            ("IMAGES", false),
+            ("GROUPS", false),
+            ("FOLDERS", false),
+            ("OBJECTS", true),
+            ("IMAGES", true),
+        ] {
+            for classes in [json!(null), json!([2])] {
+                let what = format!("{unit} {output} {transposed} {classes}");
+                let run_ = run_of(
+                    dir.path(),
+                    json!({ "id": 1, "name": "Table", "lengthUnit": unit, "entries": [
+                        { "kind": "DATA", "outputs": [output], "transposed": transposed,
+                          "classes": classes, "emptyClasses": true,
+                          "columns": ["count", "area_px", "area_nm2", "circularity",
+                                      "intensity_mean_gray_ch0", "intensity_sum_gray_ch0",
+                                      "intensity_max_gray_ch0", "intensity_mean_gray_ch5"],
+                          "aggregations": ["AVG", "STDDEV"] }
+                    ]}),
+                );
+                let report = run(&results, &run_);
+                assert!(report.all_written(), "{what}: {report:?}");
+                let csv = std::fs::read(report.folder.join(&report.entries[0].files[0])).unwrap();
+                let ExportEntry::Data(data) = &run_.export.entries[0] else {
+                    unreachable!()
+                };
+                let Some((_, crate::exports::jobs::Job::Table(table))) =
+                    crate::exports::jobs::jobs_of(data).into_iter().next()
+                else {
+                    unreachable!()
+                };
+                let cancel = AtomicBool::new(false);
+                let direct = |object_id| {
+                    crate::exports::script_table(
+                        &results,
+                        &run_.export,
+                        &table,
+                        &run_.grouping,
+                        object_id,
+                        &cancel,
+                    )
+                    .unwrap()
+                };
+                let from_file = seen(None, csv);
+                assert_eq!(seen(Some(direct(true)), Vec::new()), from_file, "{what}");
+                assert!(from_file.lines().count() > 8, "{what}: {from_file}");
+                assert!(!direct(false).names().contains(&"object_id".to_string()));
+
+                cancel.store(true, Ordering::Relaxed);
+                let stopped = crate::exports::script_table(
+                    &results,
+                    &run_.export,
+                    &table,
+                    &run_.grouping,
+                    false,
+                    &cancel,
+                );
+                assert!(matches!(stopped, Err(InternalErrors::Cancelled)), "{what}");
+            }
+        }
+    }
+}

@@ -127,7 +127,8 @@ use std::sync::Arc;
 // 85: `ScriptSettings::classes` removed (read from the script).
 // 86: `ResultsQuery::ChannelNames` (the channels' names at the run).
 // 87: `ExportSettings::channel_names`.
-pub const PROTOCOL_VERSION: u32 = 87;
+// 88: `ResultsQuery::ObjectColumns`; `CellValue::Integer` holds an `i64`.
+pub const PROTOCOL_VERSION: u32 = 88;
 
 pub(crate) const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -729,6 +730,9 @@ mod tests {
             .unwrap();
         tracer
             .trace_simple_type::<crate::results::BoxplotGroup>()
+            .unwrap();
+        tracer
+            .trace_simple_type::<crate::results::ObjectValues>()
             .unwrap();
         tracer
             .trace_simple_type::<crate::results::CellValue>()

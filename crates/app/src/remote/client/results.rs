@@ -218,6 +218,46 @@ mod tests {
         RemoteBackend::connect(&url, TOKEN).unwrap()
     }
 
+    /// A script's table - the object list column by column - is the same
+    /// from a server as from the file.
+    #[test]
+    fn a_scripts_table_comes_from_the_server_as_from_the_file() {
+        use crate::results::local::test_support::{ObjectSpec, seed_db};
+        let dir = tempfile::tempdir().unwrap();
+        let database = dir.path().join("results.evadb");
+        seed_db(
+            &database,
+            &[
+                ObjectSpec::new("a.tif", "Cell", 1, 10),
+                ObjectSpec::new("b/b.tif", "Nucleus", 2, 20).in_track(4),
+            ],
+        );
+        let filter = ObjectColumnsFilter {
+            plane: plane(),
+            images: crate::results::ImageSet::All,
+            object_classes: None,
+            columns: vec![
+                Column::ObjectId,
+                Column::ObjectClass,
+                Column::TrackId,
+                Column::AreaSizePx,
+                Column::Circularity,
+            ],
+            page: Pagination {
+                limit: 1,
+                after: None,
+            },
+        };
+        let columns = |backend: &dyn Backend| {
+            let results = backend.open_results(&database).unwrap();
+            results.get_object_columns(&filter).unwrap().unwrap()
+        };
+        let there = columns(&connect(LocalBackend::default()));
+        assert_eq!(there, columns(&LocalBackend::default()));
+        assert_eq!(there.images.len(), 1);
+        assert!(there.next.is_some());
+    }
+
     /// An export runs on the server, next to the results: its table is
     /// written there; a script only where the worker allows scripts.
     #[test]
@@ -627,6 +667,12 @@ mod tests {
         fn get_object_list(&self, _: &ListFilter) -> Result<DatabaseResult, InternalErrors> {
             Err(broken("object list"))
         }
+        fn get_object_columns(
+            &self,
+            _: &crate::results::ObjectColumnsFilter,
+        ) -> Result<Option<crate::results::ObjectColumns>, InternalErrors> {
+            Err(broken("object columns"))
+        }
         fn object_list_page_starts(
             &self,
             _: &ListFilter,
@@ -872,6 +918,19 @@ mod tests {
         failed_with(db.get_object_classes(), "classes");
         failed_with(db.get_available_columns(), "columns");
         failed_with(db.get_channel_names(), "channel names");
+        failed_with(
+            db.get_object_columns(&crate::results::ObjectColumnsFilter {
+                plane: plane(),
+                images: crate::results::ImageSet::All,
+                object_classes: None,
+                columns: vec![Column::AreaSizePx],
+                page: Pagination {
+                    limit: 10,
+                    after: None,
+                },
+            }),
+            "object columns",
+        );
         failed_with(db.get_planes(), "planes");
         failed_with(db.run_status(), "run status");
         failed_with(db.grouping_regex(&Grouping::Auto), "grouping regex");
@@ -1239,6 +1298,19 @@ mod tests {
         unexpected(db.get_object_classes(), "classes");
         unexpected(db.get_available_columns(), "columns");
         unexpected(db.get_channel_names(), "channel names");
+        unexpected(
+            db.get_object_columns(&crate::results::ObjectColumnsFilter {
+                plane: plane(),
+                images: crate::results::ImageSet::All,
+                object_classes: None,
+                columns: vec![Column::AreaSizePx],
+                page: Pagination {
+                    limit: 10,
+                    after: None,
+                },
+            }),
+            "object columns",
+        );
         unexpected(db.get_planes(), "planes");
         unexpected(db.run_status(), "run status");
         unexpected(db.grouping_regex(&Grouping::Auto), "grouping regex");

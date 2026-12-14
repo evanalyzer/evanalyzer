@@ -54,7 +54,7 @@ pub use host::{
 pub use interp::{FatalKind, ScriptError, ScriptErrorKind};
 pub use matplotlib::register_matplotlib;
 pub use memory::charge_memory;
-pub use pandas::register_pandas;
+pub use pandas::{Table, TableBuilder, register_pandas};
 pub use resolve::{CallSite, Lit, Reference};
 pub use scipy::register_scipy;
 pub use span::Span;

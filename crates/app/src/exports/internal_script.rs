@@ -414,6 +414,12 @@ impl Host for ExportHost<'_> {
         std::fs::read(p).map_err(|e| os_error(e, path))
     }
 
+    fn open_file<'b>(&'b mut self, path: &str) -> Result<Box<dyn std::io::Read + 'b>, NativeError> {
+        let p = self.readable(path)?;
+        let file = std::fs::File::open(p).map_err(|e| os_error(e, path))?;
+        Ok(Box::new(file))
+    }
+
     fn write_file(&mut self, path: &str, data: &[u8]) -> Result<(), NativeError> {
         let p = self.writable(path)?;
         std::fs::write(p, data).map_err(|e| os_error(e, path))

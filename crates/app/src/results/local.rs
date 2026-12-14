@@ -29,8 +29,8 @@ use crate::backend::ExportProgressFn;
 use crate::results::{
     BoxplotFilter, BoxplotResult, ColumnEntry, DatabaseResult, GroupedByImageFilter,
     HistogramFilter, HistogramResult, ImageEntry, ImageHeatmapFilter, ImageReviewChange,
-    ListFilter, PlateFilter, ResultsSource, ScatterFilter, ScatterResult, TimeCourseFilter,
-    TimeCourseResult, View, WellFilter,
+    ListFilter, ObjectColumns, ObjectColumnsFilter, PlateFilter, ResultsSource, ScatterFilter,
+    ScatterResult, TimeCourseFilter, TimeCourseResult, View, WellFilter,
 };
 use evanalyzer_cfg::core_types::InternalErrors;
 use evanalyzer_cfg::settings::classification_settings::Class;
@@ -68,6 +68,13 @@ impl LocalResults {
 impl ResultsSource for LocalResults {
     fn get_object_list(&self, filter: &ListFilter) -> Result<DatabaseResult, InternalErrors> {
         self.with(|db| db.get_object_list(filter))
+    }
+
+    fn get_object_columns(
+        &self,
+        filter: &ObjectColumnsFilter,
+    ) -> Result<Option<ObjectColumns>, InternalErrors> {
+        self.with(|db| db.get_object_columns(filter))
     }
 
     fn object_list_page_starts(

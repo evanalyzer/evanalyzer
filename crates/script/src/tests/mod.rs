@@ -19,3 +19,4 @@ mod parser;
 mod run;
 mod scipy;
 mod stdlib;
+mod table;

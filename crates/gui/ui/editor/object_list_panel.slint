@@ -277,7 +277,7 @@ component ObjectRow inherits Rectangle {
                 horizontal-stretch: 1;
                 min-width: 0px;
                 preferred-width: 0px;
-                text: root.data.area > 0 ? root.data.area : "–";
+                text: root.data.area != "" ? root.data.area : "–";
             }
             NumberCell {
                 horizontal-stretch: 1;
@@ -421,7 +421,7 @@ component ObjectRow inherits Rectangle {
 
             NumberCell {
                 width: TableCols.shown("area") ? TableCols.area : 0px;
-                text: root.data.area > 0 ? root.data.area : "–";
+                text: root.data.area != "" ? root.data.area : "–";
             }
 
             NumberCell {

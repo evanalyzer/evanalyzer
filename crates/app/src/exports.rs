@@ -28,6 +28,7 @@ pub mod naming;
 mod types;
 
 pub use from_view::entry_from_view;
+pub use local::script_table::script_table;
 
 /// Why a script didn't run: the user hasn't allowed it (its content) on
 /// this computer - `EntryStatus::Skipped` says so in these words.

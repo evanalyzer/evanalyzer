@@ -2774,6 +2774,8 @@ graphics driver).
 |---|---|---|---|
 | App idle after start (AI not loaded) | 207 MB | 2026-10-19 | The real app above |
 | Analysis of 50 images 2048², 1 / 2 / 4 threads | 226 / 326 / 499 MB | 2026-10-29 | Everyday images on a small computer |
+| Script reading a CSV of 5.5M objects (345 MB) | 841 MB | 2026-12-14 | `read_csv` column by column |
+| Script table of 5.5M objects without a file (not in the app yet) | 767 MB | 2026-12-14 | The object list column by column |
 | AI engine itself (burn), CPU / per NVIDIA GPU (driver) | +10 MB / +380-506 MB | 2026-11-26 | libtorch removed, the AI engine's own RAM on burn |
 | Image viewer, whole slide, default caches | ~280 MB above start | 2026-10-17 | Image viewer |
 | Image viewer, 2 threads, small caches | ~190 MB above start | 2026-10-17 | Image viewer |
@@ -3431,3 +3433,57 @@ The app, 2-4 rounds, the last three 10-14:
 - A box chart takes about 1.2 ms longer (30 → 31 ms): its values per image are now sorted
   by image, before they came in a different order each time.
 - Not measured: writing an analysis' exports (`bench_export`) and time courses.
+
+## `read_csv` column by column, and a script's table without a file (2026-12-14)
+
+`read_csv` kept the file and a text per cell in memory, then made the columns. Now it reads
+record by record into typed columns; a text repeated in a column is stored once. Old and new
+app alternated (`cli export run` of a script that reads the file), medians:
+
+| File | time old → new | CPU old → new | peak RAM old → new |
+|---|---|---|---|
+| 5.5M objects, 345 MB (2 rounds) | 5.57 → 1.54 s | 5.53 → 1.55 s | 2618 → 841 MB |
+| 15,103 rows, 660 KB (30 rounds) | 39 → 29 ms | 43 → 32 ms | 74-75 → 68 MB |
+| 2,870 rows, 166 KB (30 rounds) | 28 → 26 ms | 31 → 30 ms | 69 → 68 MB |
+
+Real pandas 2.2.3 on a file of the same shape: 2.9 s, 831 MB.
+
+- Where the 2.6 GB were (a replica of the old reader): the file 0.4 GB, every cell its own
+  text in a list per row 1.8 GB more, turned into columns 0.5 GB more.
+- Peak RAM of a small run: compare only programs copied the same way - how much of the program
+  file the system already holds changes it by 20 MB.
+
+## The object list column by column: object tables and scripts (2026-12-14)
+
+An export of object rows, and a script's table, read `get_object_columns` (only the columns
+asked for, 500,000 objects per piece) instead of the object list's pages of 20,000 rows with
+about 20 values each. `bench_script_table` (app example), 5.5M objects, image, class and area,
+1-2 runs each; the CSV also has the object id and is byte for byte the same:
+
+| | time old → new | peak RAM old → new |
+|---|---|---|
+| CSV export, 22 threads | 11.2-11.8 → 2.3-3.0 s | 873-960 → 633-682 MB |
+| CSV export, 8 cores | 12.0 → 2.9 s | 709 → 458-470 MB |
+| CSV export, 4 cores | 12.8 → 3.4 s | 630 → 400-405 MB |
+| script's table, 22 threads | 10.3 → 1.6-1.9 s | 1187 → 748-767 MB |
+| script's table, 4 cores | 12.7 → 2.7 s | 893 → 650 MB |
+| CSV of 1 image (2,870 objects), 3 runs | 0.08-0.09 → 0.07-0.08 s | 144-147 → 138-140 MB |
+| script's table of 1 image, 3 runs | 0.08-0.09 → 0.07 s | 146-149 → 141 MB |
+
+Columns of other objects (the children's count, the parent's id and values; 5.5M objects with
+made-up links, CSV byte for byte the same), pages → columns:
+
+| | time | peak RAM |
+|---|---|---|
+| 2 values, CSV, 22 threads | 62-67 → 8.6-9.7 s | 735 → 995-1032 MB |
+| 2 values, CSV, 4 cores | 80 → 10.2 s | 512 → 556 MB |
+| 2 values, script's table, 22 threads | 63 → 7.8 s | 1348-1373 → 1476-1501 MB |
+| 2 values, script's table, 4 cores | 79 → 8.9 s | 1133 → 1146 MB |
+| 10 values, CSV, 22 threads | 110 → 27 s | 1343 → 1430 MB |
+| 2 values, CSV, 1 image, 3 runs | 0.17-0.18 → 0.15-0.17 s | 215-217 → 207-208 MB |
+
+Each of these columns is a query of its own: all in one query took 3.8 GB and 35 s for the 10
+values.
+
+Size of a piece, script's table: 50,000 6.9 s, 100,000 4.0 s, 200,000 2.8 s, 500,000 2.0 s,
+1 million 1.7 s; peak 753-771 MB, 821 MB with 1 million.

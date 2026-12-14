@@ -13,8 +13,8 @@
 use super::{
     BoxplotFilter, BoxplotResult, ColumnEntry, DatabaseResult, GroupedByImageFilter,
     HistogramFilter, HistogramResult, ImageEntry, ImageHeatmapFilter, ImageReviewChange,
-    ListFilter, PlateFilter, RunStatus, ScatterFilter, ScatterResult, TimeCourseFilter,
-    TimeCourseResult, View, WellFilter,
+    ListFilter, ObjectColumns, ObjectColumnsFilter, PlateFilter, RunStatus, ScatterFilter,
+    ScatterResult, TimeCourseFilter, TimeCourseResult, View, WellFilter,
 };
 use crate::backend::ExportProgressFn;
 use evanalyzer_cfg::core_types::InternalErrors;
@@ -24,6 +24,14 @@ use std::sync::atomic::AtomicBool;
 
 pub trait ResultsSource: Send + Sync {
     fn get_object_list(&self, filter: &ListFilter) -> Result<DatabaseResult, InternalErrors>;
+    /// The rows of [`ResultsSource::get_object_list`] column by column, only
+    /// the columns asked for: for a table of all objects, many times faster
+    /// than its pages. `None`: these results (older ones) don't have
+    /// one of the columns in this form - read the pages.
+    fn get_object_columns(
+        &self,
+        filter: &ObjectColumnsFilter,
+    ) -> Result<Option<ObjectColumns>, InternalErrors>;
     /// Where object `object_id` lies in the object list `filter` asks for:
     /// the start (the `object_id` a page comes after) of every page before
     /// its own - it is on page `len()`, 0 the first. `None`: the list

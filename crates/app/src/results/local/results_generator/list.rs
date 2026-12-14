@@ -1353,7 +1353,7 @@ pub(super) fn cell_for_column(column: &Column, object: &ObjectRow, classes: &[Cl
             ..no_bg
         },
         Column::AreaSizePx => Cell {
-            value: CellValue::Integer(object.area_px as i32),
+            value: CellValue::Integer(object.area_px as i64),
             ..no_bg
         },
         Column::AreaSizeNm => Cell {
@@ -1394,14 +1394,14 @@ pub(super) fn cell_for_column(column: &Column, object: &ObjectRow, classes: &[Cl
         },
         Column::ColocCount(class) => Cell {
             value: CellValue::Integer(
-                coloc_partners(object, *class).map_or(0, |ids| ids.len() as i32),
+                coloc_partners(object, *class).map_or(0, |ids| ids.len() as i64),
             ),
             ..no_bg
         },
         Column::Coloc(c) => Cell {
             value: CellValue::Integer(coloc_value(c, |class| {
                 coloc_partners(object, class).map_or(0, |ids| ids.len())
-            }) as i32),
+            }) as i64),
             ..no_bg
         },
         Column::IntensitySum(channel) => Cell {
@@ -1463,7 +1463,7 @@ pub(super) fn cell_for_column(column: &Column, object: &ObjectRow, classes: &[Cl
             );
             Cell {
                 value: match object.related.get(&column.as_key(&[])).cloned().flatten() {
-                    Some(RelatedValue::Number(v)) if count => CellValue::Integer(v as i32),
+                    Some(RelatedValue::Number(v)) if count => CellValue::Integer(v as i64),
                     Some(RelatedValue::Number(v)) => CellValue::Float(v as f32),
                     Some(RelatedValue::Text(text)) => CellValue::String(text),
                     None if count => CellValue::Integer(0),

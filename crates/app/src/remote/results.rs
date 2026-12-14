@@ -26,10 +26,11 @@ use crate::results::{
     BoxplotFilter, BoxplotResult, ColumnEntry, DatabaseResult, GroupedByImageFilter, Grouping,
     HistogramFilter, HistogramResult, ImageEntry, ImageHeatmapFilter, ImageObjectsFilter,
     ImageReviewChange, ImageTracks, ImageTracksFilter, ListFilter, MeasurementColumn,
-    MeasurementRow, MeasurementRowsFilter, PlaneFilter, PlateFilter, ProfileFilter, ProfileResult,
-    ProfileStep, ProfileStepFilter, ResultObject, ResultsSource, RunStatus, ScatterFilter,
-    ScatterResult, TimeCourseFilter, TimeCourseResult, TrackPaths, TrackPathsFilter, TrackSummary,
-    TrackSummaryFilter, TreeNeurons, TreeSegment, View, WellFilter,
+    MeasurementRow, MeasurementRowsFilter, ObjectColumns, ObjectColumnsFilter, PlaneFilter,
+    PlateFilter, ProfileFilter, ProfileResult, ProfileStep, ProfileStepFilter, ResultObject,
+    ResultsSource, RunStatus, ScatterFilter, ScatterResult, TimeCourseFilter, TimeCourseResult,
+    TrackPaths, TrackPathsFilter, TrackSummary, TrackSummaryFilter, TreeNeurons, TreeSegment, View,
+    WellFilter,
 };
 use evanalyzer_cfg::core_types::InternalErrors;
 use evanalyzer_cfg::settings::classification_settings::Class;
@@ -196,6 +197,8 @@ results_calls! {
         HasLineage => fn has_lineage() -> bool;
         ImageTracks => fn image_tracks(borrowed filter: ImageTracksFilter) -> ImageTracks;
         ChannelNames => fn get_channel_names() -> BTreeMap<u32, String>;
+        /// See `ResultsSource::get_object_columns`.
+        ObjectColumns => fn get_object_columns(borrowed filter: ObjectColumnsFilter) -> Option<ObjectColumns>;
     }
     counts {
         ZStacks => fn get_nr_of_z_stacks();
