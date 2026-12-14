@@ -383,7 +383,7 @@ fn real(path: &Path) -> PathBuf {
 }
 
 /// An I/O error as Python names it.
-fn os_error(e: std::io::Error, path: &str) -> NativeError {
+pub(crate) fn os_error(e: std::io::Error, path: &str) -> NativeError {
     use std::io::ErrorKind::*;
     match e.kind() {
         NotFound => NativeError::new(

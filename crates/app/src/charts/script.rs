@@ -3,9 +3,10 @@
 //! A Script chart: the user's Python code draws the chosen data with pandas
 //! and matplotlib, run by the app's own interpreter. The code reads its
 //! table with `pd.read_csv("chart.csv")` - handed over directly, no file is
-//! written - and shows its figures with `plt.show()`. It reaches nothing
-//! else: no other file, no network. The same code runs in an installed
-//! Python beside the table saved as `chart.csv`.
+//! written - and shows its figures with `plt.show()`. Beside it, it reads
+//! the files below the project folder ([`ProjectFiles`]) and reaches
+//! nothing else: it writes no file, there is no network. The same code runs
+//! in an installed Python beside the table saved as `chart.csv`.
 //!
 //! Works on any [`ResultsSource`]: from a server only the table comes, the
 //! code runs here.
@@ -16,6 +17,8 @@
 //! ## License
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
+
+mod project_files;
 
 use super::export::plot_png;
 use crate::exports::internal_script::{Outcome, add_to_log, modules, more_memory, options};
@@ -32,9 +35,11 @@ use evanalyzer_script::{
     ExcKind, FatalKind, FileKind, Host, NativeError, ScriptErrorKind, Table, compile,
 };
 use std::any::Any;
+use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use evanalyzer_script::Figure;
+pub use project_files::ProjectFiles;
 
 /// The file name the code reads its table by.
 pub const TABLE_FILE: &str = "chart.csv";
@@ -143,6 +148,8 @@ pub struct ChartRun {
     pub hint: Option<String>,
     /// The table the code read; `None`: it ended before.
     pub table: Option<TablePreview>,
+    /// The files of the project folder it read, by their path below it.
+    pub files: Vec<String>,
 }
 
 /// A table's first rows and its size.
@@ -162,6 +169,7 @@ pub fn run(
     results: &dyn ResultsSource,
     code: &str,
     data: &ChartData,
+    files: &ProjectFiles,
     cancel: &AtomicBool,
 ) -> ChartRun {
     let mut done = ChartRun {
@@ -171,6 +179,7 @@ pub fn run(
         error_line: None,
         hint: None,
         table: None,
+        files: Vec::new(),
     };
     let modules = modules(vec![CODE_FILE.to_string()]);
     let program = match compile(code, &modules) {
@@ -185,6 +194,7 @@ pub fn run(
     let mut host = ChartHost {
         results,
         data,
+        files,
         cancel,
         run: &mut done,
         no_downcast: (),
@@ -201,6 +211,14 @@ pub fn run(
                 && let Some(table) = &done.table
             {
                 done.hint = column_hint(&e.message, &table.columns);
+            }
+            if e.kind == ScriptErrorKind::Exception(ExcKind::FileNotFoundError)
+                && let Some(folder) = files.folder()
+            {
+                done.hint = Some(format!(
+                    "A file's path starts at the project folder, {}.",
+                    folder.display()
+                ));
             }
             done.outcome = Outcome::Failed(e.to_string());
         }
@@ -267,14 +285,25 @@ fn column_hint(message: &str, columns: &[String]) -> Option<String> {
     })
 }
 
-/// What the code may reach: its table and the screen.
+/// What the code may reach: its table, the project's files and the screen.
 struct ChartHost<'a> {
     results: &'a dyn ResultsSource,
     data: &'a ChartData<'a>,
+    files: &'a ProjectFiles<'a>,
     cancel: &'a AtomicBool,
     run: &'a mut ChartRun,
     /// What `as_any_mut` hands out (as `ExportHost`'s).
     no_downcast: (),
+}
+
+impl ChartHost<'_> {
+    fn was_read(&mut self, path: &str) {
+        if let Some(name) = self.files.name(path)
+            && !self.run.files.contains(&name)
+        {
+            self.run.files.push(name);
+        }
+    }
 }
 
 /// Whether `path` is the chart's table.
@@ -345,21 +374,32 @@ impl Host for ChartHost<'_> {
     }
 
     fn read_file(&mut self, path: &str) -> Result<Vec<u8>, NativeError> {
-        Err(if is_table(path) {
-            NativeError::new(
+        if is_table(path) {
+            return Err(NativeError::new(
                 ExcKind::PermissionError,
                 format!("read the chart's data with pd.read_csv(\"{TABLE_FILE}\")"),
-            )
-        } else {
-            NativeError::new(
-                ExcKind::PermissionError,
-                format!("a chart's script reads only \"{TABLE_FILE}\", the chosen data: '{path}'"),
-            )
-        })
+            ));
+        }
+        let bytes = self.files.read(path)?;
+        self.was_read(path);
+        Ok(bytes)
+    }
+
+    fn open_file<'b>(&'b mut self, path: &str) -> Result<Box<dyn Read + 'b>, NativeError> {
+        let file = self.files.open(path)?;
+        self.was_read(path);
+        Ok(file)
+    }
+
+    fn list_dir(&mut self, path: &str) -> Result<Vec<String>, NativeError> {
+        self.files.list(path)
     }
 
     fn file_kind(&mut self, path: &str) -> Option<FileKind> {
-        is_table(path).then_some(FileKind::File)
+        if is_table(path) {
+            return Some(FileKind::File);
+        }
+        self.files.kind(path)
     }
 
     fn write_file(&mut self, _path: &str, _data: &[u8]) -> Result<(), NativeError> {
@@ -436,9 +476,15 @@ mod tests {
     use crate::results::local::LocalResults;
     use crate::results::local::test_support::{ObjectSpec, seed_db};
     use evanalyzer_cfg::settings::export_settings::ExportEntry;
+    use std::path::Path;
 
     /// Runs `code` on a table with a row per `rows` ("OBJECTS", "IMAGES").
     fn run_on(code: &str, rows: &str, cancelled: bool) -> ChartRun {
+        run_beside(None, code, rows, cancelled)
+    }
+
+    /// [`run_on`] in the project saved as `project`.
+    fn run_beside(project: Option<&Path>, code: &str, rows: &str, cancelled: bool) -> ChartRun {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("results.evadb");
         seed_db(
@@ -467,7 +513,8 @@ mod tests {
             grouping: &Default::default(),
             object_id: false,
         };
-        run(&results, code, &data, &AtomicBool::new(cancelled))
+        let files = ProjectFiles::beside(project);
+        run(&results, code, &data, &files, &AtomicBool::new(cancelled))
     }
 
     fn failed(run: &ChartRun) -> &str {
@@ -538,6 +585,7 @@ mod tests {
                 &results,
                 "import pandas as pd\npd.read_csv('chart.csv')\n",
                 &table.data(&Grouping::default()),
+                &ProjectFiles::beside(None),
                 &AtomicBool::new(false),
             );
             let table = run.table.expect("the table was read");
@@ -662,10 +710,47 @@ mod tests {
     }
 
     #[test]
-    fn the_script_reaches_nothing_but_its_table() {
+    fn the_script_reads_the_projects_files_beside_its_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("p.evaproj");
+        std::fs::create_dir(dir.path().join("data")).unwrap();
+        std::fs::write(
+            dir.path().join("data/layout.csv"),
+            "image,treatment\na.tif,control\nb.tif,drug\n",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("note.txt"), "hello").unwrap();
+        // The project's own chart.csv is not the chart's table.
+        std::fs::write(dir.path().join("chart.csv"), "x\n").unwrap();
+        let done = run_beside(
+            Some(&project),
+            "import pandas as pd\nfrom pathlib import Path\n\
+             df = pd.read_csv('chart.csv')\n\
+             for path in sorted(Path('data').glob('*.csv')):\n    \
+                 df = df.merge(pd.read_csv(path), on='image')\n\
+             pd.read_csv('./data/layout.csv')\n\
+             print(df.groupby('treatment')['area_px'].sum().to_dict())\n\
+             print(Path('note.txt').read_text(), Path('no.txt').exists())\n\
+             pd.read_csv('no.csv')\n",
+            "OBJECTS",
+            false,
+        );
+        assert!(
+            failed(&done).contains("FileNotFoundError"),
+            "{}",
+            failed(&done)
+        );
+        assert_eq!(done.log, "{'control': 250, 'drug': 7}\nhello False\n");
+        assert_eq!(done.files, ["data/layout.csv", "note.txt"]);
+        let hint = done.hint.unwrap();
+        assert!(hint.contains(dir.path().to_str().unwrap()), "{hint}");
+    }
+
+    #[test]
+    fn the_script_reaches_nothing_else_and_writes_nothing() {
         let import = "import matplotlib.pyplot as plt\nimport pandas as pd\n";
         for (code, want) in [
-            ("pd.read_csv('/etc/passwd')", "reads only \"chart.csv\""),
+            ("pd.read_csv('/etc/passwd')", "save the project first"),
             (
                 "from pathlib import Path\nPath('chart.csv').read_text()",
                 "pd.read_csv",

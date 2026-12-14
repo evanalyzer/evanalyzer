@@ -3,7 +3,8 @@
 //! "Save chart…" of a Script chart: its figures as they are on screen, at
 //! the size the code gives them, as PNG or SVG (several: numbered) - or
 //! the code and its table as `chart.py` and `chart.csv` in a new folder,
-//! where an installed Python runs it unchanged.
+//! with the project's files it reads, where an installed Python runs it
+//! unchanged.
 //!
 //! **Author:** Joachim Danmayr
 //! **Date:** 2026-12-14
@@ -17,9 +18,12 @@ use super::chart_script::LARGE_TABLE;
 use super::*;
 use crate::file_browser::FileRequest;
 use crate::helper::ui_thread;
-use evanalyzer_app::charts::script::{self, CODE_FILE, ChartTable, Figure, TABLE_FILE};
+use evanalyzer_app::charts::script::{
+    self, CODE_FILE, ChartTable, Figure, ProjectFiles, TABLE_FILE,
+};
 use evanalyzer_app::files::FileSystem;
 use evanalyzer_app::memory::return_freed_memory_to_os;
+use evanalyzer_app::results::view_settings::ScriptView;
 use std::path::Path;
 use std::thread::JoinHandle;
 
@@ -133,6 +137,7 @@ impl ResultsStateController {
     /// written into.
     fn save_script_with_data(self: &Arc<Self>) {
         let view = self.script_view();
+        let (own_files, all) = self.script_files(&view.code);
         let file_request = FileRequest::save_file("Save the script and its data in a new folder")
             .file_name("chart");
         let manager = self.clone();
@@ -155,13 +160,23 @@ impl ResultsStateController {
                 if let Some(previous) = previous {
                     previous.thread.join().ok();
                 }
-                let saved =
-                    this.write_script_folder(&folder, &view.code, &ChartTable::of(&view), &stop);
+                let saved = this.write_script_folder(&folder, &view, &own_files, &stop);
                 this.set_export_message(match saved {
-                    Ok(()) => format!(
-                        "Saved {CODE_FILE} and {TABLE_FILE} in {}",
-                        file_name(&folder)
-                    ),
+                    Ok(()) => {
+                        let what = match own_files.as_slice() {
+                            [] => format!("{CODE_FILE} and {TABLE_FILE}"),
+                            [one] => format!("{CODE_FILE}, {TABLE_FILE} and {one}"),
+                            more => {
+                                format!("{CODE_FILE}, {TABLE_FILE} and {} files", more.len())
+                            }
+                        };
+                        let note = match all {
+                            true => "",
+                            // Which files it reads is known from a run.
+                            false => " - without files only a finished run reads",
+                        };
+                        format!("Saved {what} in {}{note}", file_name(&folder))
+                    }
                     Err(error) => format!("Not saved: {error}"),
                 });
             });
@@ -172,13 +187,14 @@ impl ResultsStateController {
     fn write_script_folder(
         &self,
         folder: &Path,
-        code: &str,
-        table: &ChartTable,
+        view: &ScriptView,
+        own_files: &[String],
         cancel: &AtomicBool,
     ) -> Result<(), String> {
         let results = self.result_generator.lock().expect("Poisoned").clone();
         let results = results.ok_or("no results are open")?;
         let grouping = self.current_grouping();
+        let table = ChartTable::of(view);
         let csv = script::table_file(results.as_ref(), &table.data(&grouping), cancel)
             .map_err(|e| e.to_string())?;
         drop(results);
@@ -186,14 +202,24 @@ impl ResultsStateController {
         let files = backend.files();
         let written = files
             .write_file(&folder.join(TABLE_FILE), &csv)
-            .and_then(|()| files.write_file(&folder.join(CODE_FILE), code.as_bytes()))
             .map_err(|e| e.to_string());
         let large = csv.len() >= LARGE_TABLE;
         drop(csv);
         if large {
             return_freed_memory_to_os();
         }
-        written
+        written?;
+        let project = self.project_file();
+        let own = ProjectFiles::of(backend.as_ref(), project.as_deref());
+        for name in own_files {
+            let bytes = own.read(name).map_err(|e| e.message)?;
+            files
+                .write_file(&folder.join(name), &bytes)
+                .map_err(|e| e.to_string())?;
+        }
+        files
+            .write_file(&folder.join(CODE_FILE), view.code.as_bytes())
+            .map_err(|e| e.to_string())
     }
 
     /// The results close: reading them for a save ends first - it holds
@@ -312,6 +338,34 @@ plt.show()
         let rows = o.ui.global::<ScriptChartState>().get_output();
         assert_eq!((csv.lines().count() - 1).to_string(), rows.as_str());
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2);
+    }
+
+    /// The project's files a script reads come along, in their folders.
+    #[test]
+    fn the_projects_files_are_saved_with_the_script() {
+        let code = "import pandas as pd\nprint(pd.read_csv(\"data/layout.csv\")[\"n\"].sum())\n";
+        let o = script_chart("x = 1\n");
+        let dir = o._dir.path();
+        std::fs::create_dir(dir.join("data")).unwrap();
+        std::fs::write(dir.join("data/layout.csv"), "n\n2\n3\n").unwrap();
+        let mut project = o.controller._app_state.get_project_write();
+        project.tmp_settings.current_project = Some(dir.join("p.evaproj"));
+        drop(project);
+        let chart = o.ui.global::<ScriptChartState>();
+        chart.invoke_edited(code.into());
+        // Not run yet: it isn't known what it reads.
+        let message = save(&o, 2, "early");
+        assert!(message.contains("only a finished run reads"), "{message}");
+
+        chart.invoke_run(code.into(), true);
+        drain_ui_queue();
+        assert_eq!(chart.get_output(), "5", "{}", chart.get_message());
+        assert_eq!(
+            save(&o, 2, "mine"),
+            "Saved chart.py, chart.csv and data/layout.csv in mine"
+        );
+        let copy = std::fs::read(dir.join("mine/data/layout.csv")).unwrap();
+        assert_eq!(copy, b"n\n2\n3\n");
     }
 
     #[test]

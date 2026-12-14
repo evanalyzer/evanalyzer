@@ -4,7 +4,7 @@ A sixth chart type in Results › Charts, beside Histogram, Boxplot, Bar, Scatte
 time: the user picks the data in the side panel and draws it with Python (pandas and
 matplotlib, run by our own engine). The other chart types stay as they are.
 
-**Status (2026-12-14):** agreed. Steps 1 to 5 are done; next is step 6. Design:
+**Status (2026-12-14):** agreed. All steps are done. Design:
 [canvas, page "Script chart"](https://claude.ai/artifact/L4kFsbF7Cm4BAH89UDgW7j).
 
 ## Requirements
@@ -32,8 +32,8 @@ matplotlib, run by our own engine). The other chart types stay as they are.
   *Beside*, *Below* or *Hidden*.
 - **R8** A new Script chart starts with a working example for the project's classes. The
   list of examples is above the code: histogram, scatter, box plot.
-- **R9** The script reaches nothing but its table: no other files (until step 6), no
-  network. So there is no trust question.
+- **R9** The script reaches nothing but its table and the files below the project folder
+  (step 6, read only): it writes nothing, there is no network. So there is no trust question.
 
 ### Running
 
@@ -157,6 +157,12 @@ Each step is usable and committed on its own.
      not slower.
 6. **Own files.** Scripts may read files below the project folder, read only, e.g.
    `layout.csv` with the treatment per well. Saving the script with its data copies them too.
+   - **State: done 2026-12-14.** `app::charts::script::ProjectFiles`. Paths start at the
+     project folder, `..` and links don't lead out of it; with a server the folder is there.
+     `chart.csv` is always the chart's table. The project has to be saved. A changed file is
+     read by the next run (Draw or Ctrl+Enter); nothing watches it. Which files a script
+     reads is known from its last run: saving it before a run has finished leaves them out,
+     and says so.
 
 ## Later
 

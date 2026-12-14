@@ -1,6 +1,7 @@
 import matplotlib.pyplot as plt
 import pandas as pd
 
+# Files of your own are read from the project folder: pd.read_csv("layout.csv")
 df = pd.read_csv("chart.csv")
 value = "area_px"
 

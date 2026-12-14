@@ -1123,7 +1123,7 @@ component ChartsBar inherits ViewBar {
             }
             InkHint {
                 text: root.script ? (ResultsState.chart-export-format == 2
-                        ? "A new folder with chart.py and its table chart.csv. Started in that folder, it runs in Python with pandas and matplotlib."
+                        ? "A new folder with chart.py, its table chart.csv and the project's files it reads. Started in that folder, it runs in Python with pandas and matplotlib."
                     : ScriptChartState.figures.length == 0 ? "The script has drawn no figure yet."
                     : (ScriptChartState.outdated ? "The last run failed: this is the picture of the run before. " : "")
                         + "The size is the code's: plt.subplots(figsize=(6, 4)), in inches."

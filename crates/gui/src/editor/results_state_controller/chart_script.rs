@@ -7,7 +7,7 @@
 //! replaces the one before, and typing starts it after a pause - unless it
 //! took a second or more, then Ctrl+Enter does. A table that needs much
 //! memory is asked about first. On a server's results the table comes from
-//! there; the code always runs here.
+//! there, as do the project's own files; the code always runs here.
 //!
 //! **Author:** Joachim Danmayr
 //! **Date:** 2026-12-14
@@ -24,7 +24,9 @@ use crate::editor::column_picker::{self, ColocSettings, PickerSource};
 use crate::helper::ui_thread;
 use crate::{CodeTemplate, ScriptChartState, ScriptFigure, ScriptTableColumn};
 use evanalyzer_app::charts::export::plot_pixels;
-use evanalyzer_app::charts::script::{self, ChartRun, ChartTable, Example, TablePreview};
+use evanalyzer_app::charts::script::{
+    self, ChartRun, ChartTable, Example, ProjectFiles, TablePreview,
+};
 use evanalyzer_app::exports::internal_script::Outcome;
 use evanalyzer_app::memory::{format_binary_bytes, return_freed_memory_to_os};
 use evanalyzer_app::results::view_settings::{CodePlace, ScriptRows, ScriptView};
@@ -80,6 +82,10 @@ struct Run {
     /// The code of the last run, without comments and spacing.
     code: String,
     slow: bool,
+    /// The files of the project folder it read.
+    files: Vec<String>,
+    /// It ran to its end, so `files` are all it reads.
+    finished: bool,
     /// The large table the user said yes to.
     allowed: Option<ChartTable>,
     figures: Arc<Vec<script::Figure>>,
@@ -257,6 +263,22 @@ impl ResultsStateController {
     /// The figures on screen.
     pub(super) fn script_figures(&self) -> Arc<Vec<script::Figure>> {
         self.script.run.lock().expect("Poisoned").figures.clone()
+    }
+
+    /// The files of the project folder `code` reads, as far as it ran, and
+    /// whether that was to its end.
+    pub(super) fn script_files(&self, code: &str) -> (Vec<String>, bool) {
+        let run = self.script.run.lock().expect("Poisoned");
+        match run.code == code_signature(code) {
+            true => (run.files.clone(), run.finished),
+            false => (Vec::new(), false),
+        }
+    }
+
+    /// The project's file (`None`: not saved yet).
+    pub(super) fn project_file(&self) -> Option<PathBuf> {
+        let project = self._app_state.get_project();
+        project.tmp_settings.current_project.clone()
     }
 
     /// The columns ticked that this analysis has.
@@ -479,6 +501,8 @@ impl ResultsStateController {
         run.allowed = None;
         run.code = String::new();
         run.slow = false;
+        run.files.clear();
+        run.finished = false;
         self.script_state(|state| {
             state.set_run_state(NOT_RUN);
             state.set_figures(ModelRc::default());
@@ -566,6 +590,8 @@ impl ResultsStateController {
         let cancel = Arc::new(AtomicBool::new(false));
         run.cancel = Some(cancel.clone());
         run.code = code_signature(&code);
+        run.files.clear();
+        run.finished = false;
         self.script_state(|state| {
             state.set_large("".into());
             state.set_run_state(RUNNING);
@@ -573,6 +599,8 @@ impl ResultsStateController {
         let previous = run.thread.take();
         let shared = self.script.run.clone();
         let grouping = self.current_grouping();
+        let project = self.project_file();
+        let backend = self._app_state.backend();
         let ui = self.ui.clone();
         run.thread = Some(ui_thread::spawn(move || {
             // Two tables are never in memory at once.
@@ -580,7 +608,9 @@ impl ResultsStateController {
                 previous.join().ok();
             }
             let started = Instant::now();
-            let done = script::run(results.as_ref(), &code, &table.data(&grouping), &cancel);
+            let files = ProjectFiles::of(backend.as_ref(), project.as_deref());
+            let data = table.data(&grouping);
+            let done = script::run(results.as_ref(), &code, &data, &files, &cancel);
             drop(results);
             let took = started.elapsed();
             if done.table.as_ref().is_some_and(|t| t.bytes >= LARGE_TABLE) {
@@ -807,6 +837,8 @@ fn show_run(
     run.cancel = None;
     let slow = took >= SLOW;
     run.slow = slow;
+    run.files = done.files;
+    run.finished = state_now == DONE;
     if replaces {
         run.figures = Arc::new(done.figures);
         run.drawn += 1;

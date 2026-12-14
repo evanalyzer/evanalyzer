@@ -1,0 +1,14 @@
+[['A1', '01.tif'], ['B12', '02.tif'], None, ['C3']]
+['A1', 'B12', None, 'C3'] ['01.tif', '02.tif', None, nan] ['01.tif', '02.tif', None, 'C3']
+['A1', 'B12', None, 'C3'] [nan, nan, nan, nan]
+[['A1'], ['B12'], None, ['C3']] [['01.tif', 'A1'], ['02.tif', 'B12'], None, ['C3']]
+['A', 'B', None, 'C'] ['t', 't', None, nan] ['i', 't', None, nan]
+['A1', 'B1', None, 'C3'] ['1_01.tif', '12_02.tif', None, '3'] ['A_1tf', 'B20.i', None, 'C']
+        image  n well treatment
+0   A1_01.tif  1   A1   control
+1  B12_02.tif  2  B12      drug
+2          C3  4   C3      drug
+treatment
+control    1
+drug       6
+Name: n, dtype: int64
