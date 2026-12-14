@@ -394,13 +394,14 @@ pub fn script_problems(source: &str) -> Vec<ScriptProblem> {
         .unwrap_or_default()
 }
 
-/// `command`'s settings as the editor shows them: the generated ones, and
-/// for a Script step one per param of its script (`values.<name>`, see
+/// `command`'s settings as the editor shows them: the generated ones (sizes with
+/// the range of their unit), and for a Script step one per param of its script (`values.<name>`, see
 /// [`script_params`]). Module parameters bind to these too.
 pub fn command_parameters(
     command: &evanalyzer_cfg::settings::pipeline_command::PipelineCommand,
 ) -> Vec<evanalyzer_cfg::settings::parameter_def::ParameterDef> {
     let mut parameters = command.to_parameters();
+    crate::utils::size_units::fit_ranges(&mut parameters);
     if let evanalyzer_cfg::settings::pipeline_command::PipelineCommand::Script(settings) = command
         && let Ok(decls) = declared_script_params(&settings.source)
     {

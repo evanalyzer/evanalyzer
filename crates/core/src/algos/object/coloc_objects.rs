@@ -20,6 +20,7 @@
 //! Objects' job.
 //!
 use crate::ImageDimensionality;
+use crate::utils::size_units::{SizeUnitsExt, absolute};
 use crate::{
     algos::libs::spatial_grid::BboxGrid,
     algos::{ExecutionScope, ImageAlgorithm},
@@ -522,14 +523,10 @@ impl ImageAlgorithm for ColocalizeObjects {
 impl ColocalizeObjects {
     /// `min_coloc_size` in `size_unit`, resolved once per run.
     fn min_overlap(&self, ctx: &crate::pipeline::pipeline_context::PipelineContext) -> MinOverlap {
-        match self.size_unit {
-            SizeUnitsRel::Percent => MinOverlap::PercentOfSmaller(self.min_coloc_size),
-            SizeUnitsRel::Pixels | SizeUnitsRel::NanoMeter => {
-                let px_sizes = ctx.pixel_sizes();
-                let pixel_area_nm2 = px_sizes.px_size_x * px_sizes.px_size_y;
-                MinOverlap::Pixels(
-                    self.size_unit.to_pixel(self.min_coloc_size, pixel_area_nm2) as usize
-                )
+        match absolute(self.size_unit) {
+            None => MinOverlap::PercentOfSmaller(self.min_coloc_size),
+            Some(unit) => {
+                MinOverlap::Pixels(unit.area_px(self.min_coloc_size, ctx.pixel_sizes()) as usize)
             }
         }
     }

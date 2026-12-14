@@ -530,7 +530,7 @@
           "minimum": 0
         },
         "maxSize": {
-          "description": "Maximum size\n\nMaximum size of the object in the selected unit: its area in 2D\n(px² or nm²), its volume in 3D (px³ or nm³).",
+          "description": "Maximum size\n\nMaximum size of the object in the selected unit: its area in 2D\n(px², nm² or µm²), its volume in 3D (px³, nm³ or µm³).",
           "type": "number",
           "format": "float",
           "default": 2147483648.0,
@@ -578,7 +578,7 @@
           "minimum": 0
         },
         "minIntersectionSize": {
-          "description": "Minimum intersection size with an `overlapping_with` object, in `size_unit`\n\nAn area in 2D (px² or nm²), a volume in 3D (px³ or nm³).\nHas no effect while `overlapping_with` is Unset.",
+          "description": "Minimum intersection size with an `overlapping_with` object, in `size_unit`\n\nAn area in 2D (px², nm² or µm²), a volume in 3D (px³, nm³ or µm³).\nHas no effect while `overlapping_with` is Unset.",
           "type": "number",
           "format": "float",
           "default": 0.0,
@@ -586,7 +586,7 @@
           "minimum": 0
         },
         "minSize": {
-          "description": "Minimum size\n\nMinimum size of the object in the selected unit: its area in 2D\n(px² or nm²), its volume in 3D (px³ or nm³).",
+          "description": "Minimum size\n\nMinimum size of the object in the selected unit: its area in 2D\n(px², nm² or µm²), its volume in 3D (px³, nm³ or µm³).",
           "type": "number",
           "format": "float",
           "default": 0.0,
@@ -6238,6 +6238,7 @@
       "type": "string",
       "enum": [
         "NANO_METER",
+        "MICRO_METER",
         "PIXELS"
       ]
     },
@@ -6245,6 +6246,7 @@
       "type": "string",
       "enum": [
         "NANO_METER",
+        "MICRO_METER",
         "PIXELS",
         "PERCENT"
       ]

@@ -31,6 +31,8 @@ eva.gaussian_blur(kernel_size=3)
 - `img`, the first argument of every command, is the image it works on, if that isn't the
   current one: `eva.gaussian_blur(raw)`.
 - A setting marked "Only with …" can only be given if that choice is made in the same call.
+- The unit of a size is `"px"`, `"nm"` or `"um"` (µm). The ranges below are for pixels: in nm
+  the largest value is 1000 times as big, in µm a size can be as small as 0.001.
 - `id` names the measurements of a command in the results. Left out, it is named after the
   command, in the order of the script (`threshold_script_01`).
 - A list setting takes a list of dicts. Its keys are listed below the settings of the
@@ -111,7 +113,7 @@ eva.bandpass(img=None, *, sigma_small=1, sigma_large=15, unit="px")
 |---|---|---|---|---|
 | `sigma_small` | number | `1` | 0 to 10000 | σ of the narrower Gaussian: details finer than about this are smoothed away (noise). 0: no smoothing. |
 | `sigma_large` | number | `15` | 0 to 10000 | σ of the wider Gaussian, subtracted: structures coarser than about this are removed (uneven background). Must be larger than `sigma_small`; 0: nothing removed. |
-| `unit` | choice | `"px"` | `"nm"`, `"px"` | Unit both σ are expressed in. |
+| `unit` | choice | `"px"` | `"nm"`, `"um"`, `"px"` | Unit both σ are expressed in. |
 
 Step in the app: **Bandpass** (Preprocess)
 
@@ -220,7 +222,7 @@ eva.difference_of_gaussians(img=None, *, sigma=1.5, unit="px")
 | Setting | Type | Default | Range / choices | Description |
 |---|---|---|---|---|
 | `sigma` | number | `1.5` | 0.1 to 1000 | The scale σ of the spots to enhance (the narrower Gaussian; the wider one is 1.6 σ); as a guide, σ ≈ spot radius / √2 (1.4 for spots of 4 px). Smaller details count as noise, larger ones as background. |
-| `unit` | choice | `"px"` | `"nm"`, `"px"` | Unit `sigma` is expressed in. |
+| `unit` | choice | `"px"` | `"nm"`, `"um"`, `"px"` | Unit `sigma` is expressed in. |
 
 Step in the app: **Difference of Gaussians** (Preprocess)
 
@@ -455,7 +457,7 @@ eva.laplacian_of_gaussian(img=None, *, sigma=1.5, unit="px")
 | Setting | Type | Default | Range / choices | Description |
 |---|---|---|---|---|
 | `sigma` | number | `1.5` | 0.1 to 1000 | The scale σ of the spots to enhance (Lindeberg's `t = σ²`). A Gaussian spot of standard deviation σ responds most; as a guide, σ ≈ spot radius / √2 (1.4 for spots of 4 px). Smaller details count as noise, larger ones as background. |
-| `unit` | choice | `"px"` | `"nm"`, `"px"` | Unit `sigma` is expressed in. |
+| `unit` | choice | `"px"` | `"nm"`, `"um"`, `"px"` | Unit `sigma` is expressed in. |
 
 Step in the app: **Laplacian of Gaussian** (Preprocess)
 
@@ -755,7 +757,7 @@ eva.vesselness(img=None, *, min_width=2, max_width=6, width_steps=3, width_unit=
 | `min_width` | number | `2` | 0.5 to 1000 | The width of the thinnest lines to find. |
 | `max_width` | number | `6` | 0.5 to 1000 | The width of the widest lines to find. |
 | `width_steps` | number | `3` | 1 to 10 | How many widths between the thinnest and the widest are tried (spaced evenly on a log scale). More: steadier response over the widths, slower. |
-| `width_unit` | choice | `"px"` | `"nm"`, `"px"` | Unit the widths are expressed in. |
+| `width_unit` | choice | `"px"` | `"nm"`, `"um"`, `"px"` | Unit the widths are expressed in. |
 | `polarity` | choice | `"bright"` | `"bright"`, `"dark"` | Bright lines on a dark background (fluorescence) or dark lines on a bright one (brightfield). |
 | `blob_suppression` | number | `0.5` | 0.1 to 5 | How strongly blobs are suppressed (Frangi's β): lower suppresses more, so only clearly elongated structures stay. |
 | `noise_level` | number | `0` | 0 to 1 | Structures much weaker than this count as noise (Frangi's c, on the relative 0..1 scale of the image's second derivatives). 0: automatic - half the strongest structure in the image (on a whole slide: in each tile). |
@@ -877,7 +879,7 @@ eva.find_maxima(img=None, *, radius=2, radius_unit="px", cutoff="manual", min_qu
 | Setting | Type | Default | Range / choices | Description |
 |---|---|---|---|---|
 | `radius` | number | `2` | 1 to 1000 | A pixel is a maximum only if no pixel within this radius is brighter. About half the spot diameter: smaller finds several maxima per spot, larger merges neighbouring spots into one. |
-| `radius_unit` | choice | `"px"` | `"nm"`, `"px"` | Unit `radius` is expressed in. |
+| `radius_unit` | choice | `"px"` | `"nm"`, `"um"`, `"px"` | Unit `radius` is expressed in. |
 | `cutoff` | choice | `"manual"` | `"manual"`, `"otsu"`, `"noise"` | How the quality cut-off is chosen. A maximum's quality is the image's value at it.<br>Manual: maxima above `min_quality` are kept. Otsu: Otsu's method on the qualities of all maxima of the image splits spots from noise peaks. Noise: maxima more than `noise_factor` times the image's noise above its background are kept - the same factor fits every exposure.<br>With Otsu and Noise `min_quality` stays the lowest cut-off, so an image without spots doesn't turn its noise into spots. |
 | `min_quality` | number | `0` | 0 to 65535 | Maxima with a quality at or below this value are dropped (with Otsu and Noise: the lowest cut-off). |
 | `quality_unit` | choice | `"bit"` | `"bit"`, `"%"`, `"rel"` | Unit used for `min_quality`.<br>bit: 0 - 255/65535 %: 0 - 100.0 rel: 0 - 1.0 |
@@ -1241,10 +1243,10 @@ eva.classify_objects(img=None, *, origin_segmentation="", input_classes="", matc
 | `match_handling` | choice | `"remove_all_classes_if_not_match"` | `"add_output_class_if_match"`, `"add_output_class_if_not_match"`, `"remove_output_class_if_match"`, `"remove_output_class_if_not_match"`, `"remove_all_classes_if_match"`, `"remove_all_classes_if_not_match"`, `"reclassify_if_match"`, `"reclassify_if_not_match"` | What to do with object class labels after criteria evaluation<br>Controls whether the output class is added or existing classes are removed, and whether the action is triggered on a criteria **match** or a **non-match**:<br>- **AddOutputClassIfMatch** - append the output class to objects that pass the criteria.<br>- **AddOutputClassIfNotMatch** - append the output class to objects that fail the criteria.<br>- **RemoveInputClassIfMatch / NotMatch** - strip all input classes from matching / non-matching objects.<br>- **RemoveOutputClassIfMatch / NotMatch** - strip the output class from matching / non-matching objects.<br>- **RemoveAllClassesIfMatch / NotMatch** - clear every class label from matching / non-matching objects.<br>With no criterion set (every range at its default, edge touching allowed, no intensity filter, `overlapping_with` Unset) every object matches - except for the three remove-on-match operations, where then nothing matches and nothing is removed. |
 | `output_class` | object class | `-1` | class id, -1: none | Class label assigned to (or removed from) objects by the chosen operation<br>Used as the target class for `AddOutputClass*` and `RemoveOutputClass*` operations. Has no effect when the selected operation only manipulates input classes or clears all classes. |
 | `overlapping_with` | object class | `-1` | class id, -1: none | Additional criterion: the object must intersect an object carrying this class<br>If unset (the default) this filter is not applied - with a remove-on-match operation and no other criterion the step then removes nothing: how a module switches an optional removal off (e.g. spots on tetraspecks, for images without them). When set, an object only satisfies the overall criteria if it also overlaps at least one object carrying this class by at least `min_intersection_size`. Combine with e.g. `RemoveAllClassesIfMatch` to drop objects that intersect another class's objects, or `AddOutputClassIfMatch` to tag objects that do. Unset with no other criterion set: the remove-on-match operations remove nothing. |
-| `min_intersection_size` | number | `0` | 0 to 2147483600 | Minimum intersection size with an `overlapping_with` object, in `size_unit`<br>An area in 2D (px² or nm²), a volume in 3D (px³ or nm³). Has no effect while `overlapping_with` is Unset. |
-| `size_unit` | choice | `"px"` | `"nm"`, `"px"` | Unit to use for object extraction |
-| `min_size` | number | `0` | 0 to 2147483600 | Minimum size<br>Minimum size of the object in the selected unit: its area in 2D (px² or nm²), its volume in 3D (px³ or nm³). |
-| `max_size` | number | `2147483600` | 0 to 2147483600 | Maximum size<br>Maximum size of the object in the selected unit: its area in 2D (px² or nm²), its volume in 3D (px³ or nm³). |
+| `min_intersection_size` | number | `0` | 0 to 2147483600 | Minimum intersection size with an `overlapping_with` object, in `size_unit`<br>An area in 2D (px², nm² or µm²), a volume in 3D (px³, nm³ or µm³). Has no effect while `overlapping_with` is Unset. |
+| `size_unit` | choice | `"px"` | `"nm"`, `"um"`, `"px"` | Unit to use for object extraction |
+| `min_size` | number | `0` | 0 to 2147483600 | Minimum size<br>Minimum size of the object in the selected unit: its area in 2D (px², nm² or µm²), its volume in 3D (px³, nm³ or µm³). |
+| `max_size` | number | `2147483600` | 0 to 2147483600 | Maximum size<br>Maximum size of the object in the selected unit: its area in 2D (px², nm² or µm²), its volume in 3D (px³, nm³ or µm³). |
 | `min_circularity` | number | `0` | 0 to 1 | Circularity range: 0 = elongated, 1 = perfect circle<br>Circularity (sometimes called Isoperimetric Quotient) measures how efficiently a shape encloses its area relative to the length of its perimeter. A circle is the mathematically perfect shape for maximizing area while minimizing perimeter. It is calculated with `4*Pi*AreaSize / Perimeter^2` |
 | `max_circularity` | number | `1` | 0 to 1 | Circularity range: 0 = elongated, 1 = perfect circle<br>Circularity (sometimes called Isoperimetric Quotient) measures how efficiently a shape encloses its area relative to the length of its perimeter. A circle is the mathematically perfect shape for maximizing area while minimizing perimeter. It is calculated with `4*Pi*AreaSize / Perimeter^2` |
 | `min_solidity` | number | `0` | 0 to 1 | Minimum Solidity/Compactness: 0 = hollow, 1 = perfect convex<br>Solidity is a structural metric used in shape analysis to measure how "solid" or compact an object is. It compares the actual area of an object to the area of its Convex Hull (the smallest convex polygon that can completely enclose the object, often visualized as a rubber band stretched around the shape).<br>Solidity = 1.0: The object is perfectly convex (e.g., a perfect circle, a solid square, or an ellipse). It has no holes, indentations, or deep recesses. Solidity < 1.0: The object has irregular boundaries, deep "bays," protrusions, or internal holes. The lower the value, the more jagged or structurally fragmented the object is. |
@@ -1289,7 +1291,7 @@ eva.colocalize_objects(img=None, *, classes_to_coloc="", all_combinations=False,
 | `all_combinations` | bool | `False` |  | Record every pair that overlaps, also of objects that don't overlap an object of each class: one step with A, B and C shows A∩B, A∩C, B∩C and A∩B∩C in the results' partner columns. Off: only the objects overlapping every other class record partners. "As" and the overlap regions always need every class. |
 | `exclude_classes` | list of object classes | `""` | class ids: `[1, 2]` | Classes an object must NOT overlap to be considered colocalized.<br>Exclude_classes is a blocklist — "even if an object matches everything else, throw it out if it also touches one of these classes." Concretely: you're looking for objects that overlap every class in classes_to_coloc (say Class 1 and Class 2). Without exclude_classes, any object satisfying that gets recorded as colocalized. With exclude_classes: an object that overlaps 1 and 2 but also touches Class 3 gets dropped entirely - no colocalization recorded for it at all, even though it passed the 1-and-2 check. So it's a "match A and B, but not C" filter<br>Example: "cells colocalizing with both a nucleus stain and a membrane stain, but exclude any that also overlap a dead-cell marker." |
 | `min_coloc_size` | number | `0` |  | Minimum overlap to count objects as coloc - an area in 2D, a volume in 3D |
-| `size_unit` | choice | `"px"` | `"nm"`, `"px"`, `"%"` | Size unit for the minimum coloc size |
+| `size_unit` | choice | `"px"` | `"nm"`, `"um"`, `"px"`, `"%"` | Size unit for the minimum coloc size |
 | `multiplicity` | choice | `"many_to_many"` | `"many_to_many"`, `"one_to_one"`, `"multi_for"` | Which overlapping objects count as partners. |
 | `class_for_overlapping_areas` | object class | `-1` | class id, -1: none | Class of the overlapping area if needed<br>If defined the overlapping coloc area is added as new object and labeled with this class. It is the area all the objects share (A∩B∩C with three classes) - only made where they really do: an A object overlapping a B and a C object that don't touch each other is colocalized, but gets no overlap region. |
 | `mark_objects_of` | object class | `-1` | class id, -1: none | Optional: the objects of this class that colocalize also get the class below (e.g. the ch1 spots overlapping a ch2 spot). `Unset`: the colocalizing objects of every class. |
@@ -1325,14 +1327,14 @@ eva.grow_regions(img=None, *, seeds=-1, growth_channel="pipeline_step", smoothin
 | `stop` | choice | `"relative"` | `"relative"`, `"tolerance"`, `"threshold"`, `"noise"` | Which pixels may join a region (the seed's own pixels always belong to it).<br>Relative, Noise: the background is the median of the pixels just beyond `max_distance` around the seed (2 px wide ring), the noise their median absolute deviation × 1.4826. |
 | `stop_fraction` | number | `0.5` | 0 to 1 | Only with `stop="relative"`. The level between the background (0) and the seed (1). |
 | `max_distance` | number | `10` | 1 to 1000 | How far a region reaches at most from its seed (from the nearest seed pixel). Also where the background is measured: a little more than the largest object's radius. |
-| `distance_unit` | choice | `"px"` | `"nm"`, `"px"` | Unit of `max_distance`. |
+| `distance_unit` | choice | `"px"` | `"nm"`, `"um"`, `"px"` | Unit of `max_distance`. |
 | `when_regions_meet` | choice | `"separate"` | `"separate"`, `"overlap"`, `"merge"` | What happens where regions of different seeds meet. |
 | `mask` | object class | `-1` | class id, -1: none | Regions only grow into pixels of objects carrying this class (e.g. the thresholded cells). `Unset`: everywhere. |
 | `output_class` | object class | `-1` | class id, -1: none | The class the grown regions get. |
 | `exclude_at_edges` | bool | `False` |  | Discard regions that touch the image border. |
 | `growth_channel_0` | channel | `0` |  | Only with `growth_channel="image_channel"` or `growth_channel="memory"`. An image channel as it was read. |
 | `smoothing_sigma` | number | `1` | 0.1 to 100 | Only with `smoothing="gaussian"`. The standard deviation of the Gaussian. |
-| `smoothing_unit` | choice | `"px"` | `"nm"`, `"px"` | Only with `smoothing="gaussian"`. Unit of `sigma`. |
+| `smoothing_unit` | choice | `"px"` | `"nm"`, `"um"`, `"px"` | Only with `smoothing="gaussian"`. Unit of `sigma`. |
 | `stop_tolerance` | number | `10` | 0 to 65535 | Only with `stop="tolerance"`. How far a pixel may lie from the peak or seed value. |
 | `stop_unit` | choice | `"bit"` | `"bit"`, `"%"`, `"rel"` | Only with `stop="tolerance"` or `stop="threshold"`. Unit of `tolerance` (bit: 0 - 255/65535, %: 0 - 100, rel: 0 - 1). |
 | `stop_level` | number | `0` | 0 to 65535 | Only with `stop="threshold"`. The level a pixel must lie above. |
@@ -1380,7 +1382,7 @@ eva.object_math(img=None, *, operation="and", input_class=-1, other_class=-1, ot
 | `input_class` | object class | `-1` | class id, -1: none | ROIs carrying this class are the left-hand operand ("A"). |
 | `other_class` | object class | `-1` | class id, -1: none | ROIs carrying this class are the right-hand operand ("B"). |
 | `other_filter_classes` | list of object classes | `""` | class ids: `[1, 2]` | Optional additional label filters applied to `other_class` objects.<br>Only `other_class` objects that carry all listed classes are used. |
-| `size_unit` | choice | `"px"` | `"nm"`, `"px"` | Size unit for `min_overlap_size` |
+| `size_unit` | choice | `"px"` | `"nm"`, `"um"`, `"px"` | Size unit for `min_overlap_size` |
 | `min_overlap_size` | number | `2` |  | Minimum overlap before an `other_class` object is treated as a partner of an input object; objects overlapping less than this are ignored. An area in 2D, a volume in 3D. |
 | `output_class` | object class | `-1` | class id, -1: none | If unset, the result replaces the input object in place.<br>If set, a new object carrying this class is created for each input object instead, leaving the input object untouched. |
 | `keep_unmatched` | bool | `True` |  | When an input object has no qualifying overlapping partner: keep it unchanged in the output (true), or drop it entirely - no output for it at all - (false).<br>Note this is a policy override, not the literal mathematical result: e.g. for `And`, the true result of "A and nothing" is empty, but `keep_unmatched = true` still leaves A untouched rather than emitting a zero-area object.<br>An input object that has partners but whose result is empty is not "unmatched": the result is empty, so there is nothing to keep regardless of this setting - no output object is created, and in place the input object is removed. Unlike CellProfiler, which keeps zero-area objects to keep its label numbers one-to-one, none are kept here, as they would leak NaN/zero measurements into statistics. |
@@ -1458,7 +1460,7 @@ eva.skeletonize_objects(img=None, *, input_class=-1, skeleton_class=-1, branch_p
 | `branch_point_class` | object class | `-1` | class id, -1: none | The class the branch points get (one 1-pixel object each). Unset: none are created. |
 | `end_point_class` | object class | `-1` | class id, -1: none | The class the end points get (one 1-pixel object each). Unset: none are created. |
 | `min_branch_length` | number | `5` | 0 to 100000 | Side branches shorter than this (from their end point to the branch point) are removed - the spurs a ragged outline leaves. 0: none are removed. |
-| `length_unit` | choice | `"px"` | `"nm"`, `"px"` | Unit `min_branch_length` is expressed in. |
+| `length_unit` | choice | `"px"` | `"nm"`, `"um"`, `"px"` | Unit `min_branch_length` is expressed in. |
 
 Step in the app: **Skeletonize Objects** (Object)
 
@@ -1486,7 +1488,7 @@ eva.trace_filaments(img=None, *, seeds=-1, targets=-1, output_class=-1, channel=
 | `max_width` | number | `6` | 0.5 to 1000 | The widest fibres to follow. |
 | `max_reach` | number | `300` | 1 to 100000 | How far from its soma a tip may be: the search window (soma box grown by this) - its RAM grows with its area (about 25 bytes per pixel, a window per thread). |
 | `min_branch_length` | number | `5` | 0 to 100000 | Side branches shorter than this are removed. |
-| `unit` | choice | `"px"` | `"nm"`, `"px"` | Unit of the widths, the reach and the branch length. |
+| `unit` | choice | `"px"` | `"nm"`, `"um"`, `"px"` | Unit of the widths, the reach and the branch length. |
 
 Step in the app: **Trace Filaments** (Object)
 
@@ -1513,7 +1515,7 @@ eva.transform_objects(img=None, *, function="scale", function_factor=1, input_cl
 | `input_class` | object class | `-1` | class id, -1: none | ROIs carrying this class are the input to the transform |
 | `output_class` | object class | `-1` | class id, -1: none | If unset, the transformed shape replaces the input object in place.<br>If set, a new object carrying this class is created for each transformed input object instead, leaving the input object untouched. |
 | `function_extra_size` | number | `0` | 0 to 65535 | Only with `function="snap_area"`. Size added on top of the object's bounding-box diameter |
-| `function_unit` | choice | `"nm"` | `"nm"`, `"px"` | Only with `function="snap_area"` or `function="min_circle"` or `function="draw_circle"` or `function="expand"` or `function="expand_without_overlap"` or `function="shrink"` or `function="bounding_box"` or `function="span"`. Unit `extra_size` is expressed in |
+| `function_unit` | choice | `"nm"` | `"nm"`, `"um"`, `"px"` | Only with `function="snap_area"` or `function="min_circle"` or `function="draw_circle"` or `function="expand"` or `function="expand_without_overlap"` or `function="shrink"` or `function="bounding_box"` or `function="span"`. Unit `extra_size` is expressed in |
 | `function_min_diameter` | number | `0` | 0 to 65535 | Only with `function="min_circle"`. Minimum circle diameter |
 | `function_diameter` | number | `0` | 0 to 65535 | Only with `function="draw_circle"`. Circle diameter (0 = use the object's bounding box) |
 | `function_scale` | number | `1` | 0 to 65535 | Only with `function="fitting_ellipse"`. Unitless scale factor for the fitted ellipse |
@@ -1552,7 +1554,7 @@ eva.voronoi(img=None, *, centers=-1, center_filter_classes="", mask=-1, mask_fil
 | `mask` | object class | `-1` | class id, -1: none | Object class used to spatially constrain the Voronoi areas.<br>Each computed Voronoi region is intersected with the union of all mask objects, discarding pixels that fall outside the mask. Set to `Unset` to expand to the full image boundary instead. |
 | `mask_filter_classes` | list of object classes | `""` | class ids: `[1, 2]` | Additional label filters applied to mask objects.<br>Only mask objects that carry all listed classes pass the filter. Leave empty to include all objects of `mask`. |
 | `output_class` | object class | `-1` | class id, -1: none | Object class assigned to the resulting Voronoi region ROIs. |
-| `unit` | choice | `"px"` | `"nm"`, `"px"` | Unit in which `max_radius` is expressed (e.g. pixels, nm, µm). |
+| `unit` | choice | `"px"` | `"nm"`, `"um"`, `"px"` | Unit in which `max_radius` is expressed (e.g. pixels, nm, µm). |
 | `max_radius` | number | `0` |  | Maximum expansion radius for a Voronoi region.<br>Pixels farther than this distance from the nearest seed center are excluded from the region. Use `0` or a negative value to disable the limit. |
 | `exclude_areas_at_the_edges` | bool | `False` |  | Discard Voronoi regions that touch the image border. |
 | `exclude_areas_with_no_center` | bool | `False` |  | Discard Voronoi regions whose originating center object was filtered out or missing. |
@@ -1819,7 +1821,7 @@ eva.measure_object_sholl(img=None, *, id="", objects=-1, centre_from=-1, ring_st
 | `ring_step` | number | `10` | 0.1 to 100000 | The distance between two circles. |
 | `first_radius` | number | `0` | 0 to 100000 | The radius of the first circle. 0: one step. |
 | `last_radius` | number | `0` | 0 to 100000 | The radius of the last circle. 0: up to the farthest skeleton pixel. Set it to compare neurons at the same radii. |
-| `unit` | choice | `"px"` | `"nm"`, `"px"` | Unit of the radii and the step. |
+| `unit` | choice | `"px"` | `"nm"`, `"um"`, `"px"` | Unit of the radii and the step. |
 
 Step in the app: **Measure Object Sholl** (Measure)
 
@@ -1885,7 +1887,7 @@ eva.measure_track_motion(img=None, *, id="", objects=-1, min_step=1, unit="px", 
 | `id` | text | `""` |  | The step's ID, unique in the project - its values' keys start with it ("motion_01/..."). |
 | `objects` | object class | `-1` | class id, -1: none | The tracked objects measured (a tracking step must come before). |
 | `min_step` | number | `1` | 0 to 100000 | Steps shorter than this are joined with the next ones before the turning angle is taken - jitter of the centre isn't turning. The path and speeds use every step. |
-| `unit` | choice | `"px"` | `"nm"`, `"px"` | Unit of the minimum step. |
+| `unit` | choice | `"px"` | `"nm"`, `"um"`, `"px"` | Unit of the minimum step. |
 | `average_over` | number | `2` | 0 to 100 | The average path (for VAP, STR, WOB, ALH, BCF): each position is the mean of the positions this many time points before and after it. |
 | `drift_reference` | object class | `-1` | class id, -1: none | Objects that don't move by themselves (e.g. immotile cells, beads), tracked too: their median step is the image's drift and is taken away first. Unset: no drift correction. |
 
@@ -1909,7 +1911,7 @@ eva.track_kalman(img=None, *, object_class=-1, unit="nm", initial_max_distance=1
 | Setting | Type | Default | Range / choices | Description |
 |---|---|---|---|---|
 | `object_class` | object class | `-1` | class id, -1: none | Object class to track. |
-| `unit` | choice | `"nm"` | `"nm"`, `"px"` | Unit of the distances (e.g. pixels, nm). |
+| `unit` | choice | `"nm"` | `"nm"`, `"um"`, `"px"` | Unit of the distances (e.g. pixels, nm). |
 | `initial_max_distance` | number | `15000` |  | How far a new track's second object may be from its first - the fastest an object moves per frame. |
 | `max_distance` | number | `5000` |  | How far an object may be from where its track predicts it - also the farthest a merge or split partner may be. |
 | `max_gap_frames` | number | `2` | 0 to 100 | How many frames in a row an object may be missing and its track still continue. 0: no gap closing. |
@@ -1942,7 +1944,7 @@ eva.track_lap(img=None, *, object_class=-1, unit="nm", max_distance=10000, max_g
 | Setting | Type | Default | Range / choices | Description |
 |---|---|---|---|---|
 | `object_class` | object class | `-1` | class id, -1: none | Object class to track. |
-| `unit` | choice | `"nm"` | `"nm"`, `"px"` | Unit of the distances (e.g. pixels, nm). |
+| `unit` | choice | `"nm"` | `"nm"`, `"um"`, `"px"` | Unit of the distances (e.g. pixels, nm). |
 | `max_distance` | number | `10000` |  | How far an object may move from one frame to the next - also the farthest a merge or split partner may be. |
 | `max_gap_frames` | number | `2` | 0 to 100 | How many frames in a row an object may be missing and its track still continue. 0: no gap closing. |
 | `max_gap_distance` | number | `15000` |  | How far an object may move while it is missing. |
@@ -1969,7 +1971,7 @@ eva.track_nearest_neighbor(img=None, *, object_class=-1, unit="nm", max_distance
 | Setting | Type | Default | Range / choices | Description |
 |---|---|---|---|---|
 | `object_class` | object class | `-1` | class id, -1: none | Object class to track. |
-| `unit` | choice | `"nm"` | `"nm"`, `"px"` | Unit in which `max_distance` is expressed (e.g. pixels, nm). |
+| `unit` | choice | `"nm"` | `"nm"`, `"um"`, `"px"` | Unit in which `max_distance` is expressed (e.g. pixels, nm). |
 | `max_distance` | number | `10000` |  | How far an object may move from one frame to the next.<br>Farther apart, it starts a new track. |
 
 Step in the app: **TrackNearestNeighbor** (Dataset)

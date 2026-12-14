@@ -56,20 +56,9 @@ pub enum SizeUnits {
     #[default]
     #[serde(alias = "nm")]
     NanoMeter,
+    MicroMeter,
     #[serde(alias = "px")]
     Pixels,
-}
-
-impl SizeUnits {
-    /// Convert a value in this unit to pixels.
-    /// `pixel_size_nm` is the size of one pixel in nanometers (nm/px), used only for `NanoMeter`.
-    #[allow(dead_code)]
-    pub fn to_pixel(self, value: f32, pixel_size_nm: f32) -> usize {
-        match self {
-            SizeUnits::Pixels => value as usize,
-            SizeUnits::NanoMeter => (value / pixel_size_nm) as usize,
-        }
-    }
 }
 
 #[allow(dead_code)]
@@ -79,23 +68,11 @@ pub enum SizeUnitsRel {
     #[default]
     #[serde(alias = "nm")]
     NanoMeter,
+    MicroMeter,
     #[serde(alias = "px")]
     Pixels,
     #[serde(alias = "%")]
     Percent,
-}
-
-impl SizeUnitsRel {
-    /// Convert a value in this unit to pixels.
-    /// `pixel_size_nm` is the size of one pixel in nanometers (nm/px), used only for `NanoMeter`.
-    #[allow(dead_code)]
-    pub fn to_pixel(self, value: f32, pixel_size_nm: f32) -> f32 {
-        match self {
-            SizeUnitsRel::Pixels => value,
-            SizeUnitsRel::NanoMeter => value / pixel_size_nm,
-            SizeUnitsRel::Percent => value / 100.0,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -138,17 +115,6 @@ mod tests {
     #[test]
     fn to_relative_passes_relative_through_unchanged() {
         assert_eq!(PixelUnits::Relative.to_relative(0.75, 8), 0.75);
-    }
-
-    #[test]
-    fn to_pixel_passes_pixels_through_unchanged() {
-        assert_eq!(SizeUnits::Pixels.to_pixel(10.0, 100.0), 10);
-    }
-
-    #[test]
-    fn to_pixel_divides_nanometers_by_the_pixel_size() {
-        // 200nm at 100nm/px = 2px
-        assert_eq!(SizeUnits::NanoMeter.to_pixel(200.0, 100.0), 2);
     }
 
     /// `SCREAMING_SNAKE_CASE` is the canonical on-disk shape, matching every
@@ -200,6 +166,7 @@ mod tests {
         for (json, expected) in [
             (serde_json::json!("NANO_METER"), SizeUnits::NanoMeter),
             (serde_json::json!("nm"), SizeUnits::NanoMeter),
+            (serde_json::json!("MICRO_METER"), SizeUnits::MicroMeter),
             (serde_json::json!("PIXELS"), SizeUnits::Pixels),
             (serde_json::json!("px"), SizeUnits::Pixels),
         ] {

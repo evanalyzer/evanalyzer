@@ -49,6 +49,7 @@ use crate::algos::libs::scale_space::{
 use crate::algos::{ExecutionScope, GlobalPipelineCache, ImageAlgorithm, PipelineContext};
 use crate::object::{Object, ObjectInit};
 use crate::pipeline::pipeline_cache::{CacheAddress, KeptSource};
+use crate::utils::size_units::SizeUnitsExt;
 use bitvec::prelude::*;
 use evanalyzer_cfg::core_types::{
     CitationMetadata, ImageChannelIdx, InternalErrors, MemoryId, ObjectClass, ObjectId, PixelUnits,
@@ -490,12 +491,10 @@ impl GrowRegions {
     /// (0..1), turned so that objects are bright.
     fn params(&self, ctx: &PipelineContext) -> Params {
         let sizes = ctx.pixel_sizes();
-        let pixel_size_nm = (sizes.px_size_x + sizes.px_size_y) / 2.0;
-        let reach = match self.distance_unit {
-            SizeUnits::NanoMeter if pixel_size_nm > 0.0 => self.max_distance / pixel_size_nm,
-            _ => self.max_distance,
-        }
-        .max(1.0);
+        let reach = self
+            .distance_unit
+            .length_px(self.max_distance, sizes)
+            .max(1.0);
         let bits = ctx.image_meta.nr_of_bits;
         let dark = self.objects_are == Polarity::Dark;
         let rule = match self.stop {
@@ -512,7 +511,7 @@ impl GrowRegions {
         let smoothing = match self.smoothing {
             Smoothing::None => None,
             Smoothing::Gaussian { sigma, unit } => {
-                let t = scale_of_sigma(sigma, unit, pixel_size_nm);
+                let t = scale_of_sigma(sigma, unit, sizes);
                 // t = 0 is the identity: nothing to smooth.
                 (t > 0.0).then(|| discrete_gaussian(t))
             }

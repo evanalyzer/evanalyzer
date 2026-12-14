@@ -1902,21 +1902,27 @@ fn stain_vector_settings_convert_and_custom_values_are_clamped_to_0_1() {
     assert_eq!([stain_3_red, stain_3_green, stain_3_blue], [1.0, 0.1, 0.0]);
 }
 
-/// Expand without overlap keeps its margin (clamped to 0-65535) and unit.
+/// Expand without overlap keeps its margin (clamped to 0-65535 px, in nm to
+/// 1000 times as much) and unit.
 #[test]
 fn transform_function_expand_without_overlap_setting_converts_and_clamps_margin() {
-    let convert = |margin| -> TransformFunction {
-        ObjectTransformObjectsTransformFunctionSettings::ExpandWithoutOverlap {
-            margin,
-            unit: SizeUnits::NanoMeter,
-        }
-        .into()
-    };
-    for (given, expected) in [(3.0, 3.0), (-1.0, 0.0), (70_000.0, 65535.0)] {
-        match convert(given) {
-            TransformFunction::ExpandWithoutOverlap { margin, unit } => {
-                assert_eq!(margin, expected);
-                assert_eq!(unit, SizeUnits::NanoMeter);
+    use SizeUnits::{MicroMeter, NanoMeter, Pixels};
+    for (given, unit, expected) in [
+        (3.0, NanoMeter, 3.0),
+        (-1.0, NanoMeter, 0.0),
+        (70_000.0, NanoMeter, 70_000.0),
+        (70_000_000.0, NanoMeter, 65_535_000.0),
+        (70_000.0, Pixels, 65_535.0),
+        (70_000.0, MicroMeter, 65_535.0),
+    ] {
+        let settings = ObjectTransformObjectsTransformFunctionSettings::ExpandWithoutOverlap {
+            margin: given,
+            unit,
+        };
+        match TransformFunction::from(settings) {
+            TransformFunction::ExpandWithoutOverlap { margin, unit: kept } => {
+                assert_eq!(margin, expected, "{given} {unit:?}");
+                assert_eq!(kept, unit);
             }
             _ => panic!("expected ExpandWithoutOverlap"),
         }

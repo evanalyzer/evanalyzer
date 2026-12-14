@@ -40,6 +40,7 @@
 use super::lap;
 use crate::dataset::DatasetContext;
 use crate::storage::stored_object::{ObjectFilter, StoredObject, TrackAssignment};
+use crate::utils::size_units::SizeUnitsExt;
 use evanalyzer_cfg::core_types::{
     CitationMetadata, ImageChannelIdx, InternalErrors, ObjectClass, SizeUnits,
 };
@@ -666,17 +667,17 @@ impl MergeSplitAmount {
 }
 
 /// `value` (in `unit`) in pixels of `object`'s image - an error for a
-/// length in nm when the image has no pixel size.
+/// physical length when the image has no pixel size.
 pub(crate) fn to_px(
     value: f32,
     unit: SizeUnits,
     object: &StoredObject,
     step: &str,
 ) -> Result<f64, InternalErrors> {
-    match unit {
-        SizeUnits::Pixels => Ok(value as f64),
-        SizeUnits::NanoMeter => match object.pixel_size_nm {
-            Some(nm_per_px) if nm_per_px > 0.0 => Ok(value as f64 / nm_per_px),
+    match unit.nanometers() {
+        None => Ok(value as f64),
+        Some(nm) => match object.pixel_size_nm {
+            Some(nm_per_px) if nm_per_px > 0.0 => Ok(value as f64 * nm as f64 / nm_per_px),
             _ => Err(InternalErrors::InvalidArgument(format!(
                 "{step}: {} has no pixel size - give the distances in pixels",
                 object.image_rel_path

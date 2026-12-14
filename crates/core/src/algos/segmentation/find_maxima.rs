@@ -22,6 +22,7 @@
 //! without the other.
 
 use crate::image::Image;
+use crate::utils::size_units::SizeUnitsExt;
 use evanalyzer_cfg::core_types::{
     CitationMetadata, InternalErrors, PixelUnits, SegmentationClass, SizeUnits,
 };
@@ -267,13 +268,9 @@ impl FindMaxima {
     /// `radius` in pixels (fractional: 2.5 px reaches the pixels within
     /// 2.5). At least 1, so the 4 direct neighbours always count.
     fn radius_px(&self, ctx: &PipelineContext) -> f32 {
-        let sizes = ctx.pixel_sizes();
-        let pixel_size_nm = (sizes.px_size_x + sizes.px_size_y) / 2.0;
-        let radius = match self.radius_unit {
-            SizeUnits::NanoMeter if pixel_size_nm > 0.0 => self.radius / pixel_size_nm,
-            _ => self.radius,
-        };
-        radius.max(1.0)
+        self.radius_unit
+            .length_px(self.radius, ctx.pixel_sizes())
+            .max(1.0)
     }
 }
 

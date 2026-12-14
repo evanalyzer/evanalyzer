@@ -2551,6 +2551,12 @@ impl PipelinesController {
                         }
                         let mut parameters =
                             evanalyzer_app::modules::command_parameters(command);
+                        // The ranges of the sizes beside a unit follow it.
+                        if parameters.iter().any(|p| {
+                            p.name == param_name && p.param_type == CfgParamType::SizeUnits
+                        }) {
+                            needs_full_resync = true;
+                        }
                         evanalyzer_app::modules::show_measurement_choices(
                             &mut parameters,
                             &measurements,
@@ -9851,6 +9857,27 @@ pub(crate) mod tests {
                 .model_problem,
             0
         );
+    }
+
+    /// Switching the unit keeps the number; the range the field takes is the
+    /// unit's (0.3 µm is below the smallest width in pixels).
+    #[test]
+    fn switching_the_unit_keeps_the_number_and_takes_the_units_range() {
+        let (ui, _ui_state, _controller) = selected(vec![step("Vesselness")]);
+        let panel = ui.global::<PipelinesPanelState>();
+        let change = |name: &str, value: &str| {
+            panel.invoke_param_changed(0, name.into(), value.into());
+            drain_ui_queue();
+            ui_param(&ui, 0, "min_width")
+        };
+        change("max_width", "5");
+        let px = change("min_width", "3");
+        assert_eq!((px.value.as_str(), px.min, px.max), ("3", 0.5, 1000.0));
+        let um = change("width_unit", "µm");
+        assert_eq!((um.value.as_str(), um.min, um.max), ("3", 0.001, 1000.0));
+        let nm = change("width_unit", "nm");
+        assert_eq!((nm.value.as_str(), nm.min, nm.max), ("3", 0.5, 1_000_000.0));
+        assert_eq!(ui_param(&ui, 0, "width_unit").value, "nm");
     }
 
     #[test]

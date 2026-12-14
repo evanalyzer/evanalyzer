@@ -601,7 +601,7 @@ fn add_modules(m: &mut ModuleDef) {
 fn module_use(
     definitions: &[ModuleDefinition],
     name: &str,
-    settings: Vec<(String, SettingValue)>,
+    mut settings: Vec<(String, SettingValue)>,
 ) -> Result<ModuleInstance, String> {
     let known = |d: &&ModuleDefinition| d.key == name;
     let definition = definitions
@@ -623,6 +623,13 @@ fn module_use(
         key: definition.key.clone(),
         values: Default::default(),
     };
+    // Units first: the range of a size depends on its unit.
+    let parameters = module_parameters(&instance, definitions).map_err(|e| e.to_string())?;
+    settings.sort_by_key(|(keyword, _)| {
+        !parameters
+            .iter()
+            .any(|p| &p.name == keyword && p.param_type == ParamType::SizeUnits)
+    });
     for (keyword, value) in settings {
         let parameters = module_parameters(&instance, definitions).map_err(|e| e.to_string())?;
         let parameter = parameters

@@ -702,7 +702,7 @@ impl From<ObjectGrowRegionsSmoothingSettings> for Smoothing {
         match _s {
             ObjectGrowRegionsSmoothingSettings::None => Smoothing::None,
             ObjectGrowRegionsSmoothingSettings::Gaussian { sigma, unit } => Smoothing::Gaussian {
-                sigma: sigma.clamp(0.1, 100.0),
+                sigma: crate::utils::size_units::clamp_size(sigma, 0.1, 100.0, unit),
                 unit,
             },
         }
@@ -959,19 +959,26 @@ impl From<ObjectTransformObjectsTransformFunctionSettings> for TransformFunction
             }
             ObjectTransformObjectsTransformFunctionSettings::SnapArea { extra_size, unit } => {
                 TransformFunction::SnapArea {
-                    extra_size: extra_size.clamp(0.0, 65535.0),
+                    extra_size: crate::utils::size_units::clamp_size(
+                        extra_size, 0.0, 65535.0, unit,
+                    ),
                     unit,
                 }
             }
             ObjectTransformObjectsTransformFunctionSettings::MinCircle { min_diameter, unit } => {
                 TransformFunction::MinCircle {
-                    min_diameter: min_diameter.clamp(0.0, 65535.0),
+                    min_diameter: crate::utils::size_units::clamp_size(
+                        min_diameter,
+                        0.0,
+                        65535.0,
+                        unit,
+                    ),
                     unit,
                 }
             }
             ObjectTransformObjectsTransformFunctionSettings::DrawCircle { diameter, unit } => {
                 TransformFunction::DrawCircle {
-                    diameter: diameter.clamp(0.0, 65535.0),
+                    diameter: crate::utils::size_units::clamp_size(diameter, 0.0, 65535.0, unit),
                     unit,
                 }
             }
@@ -982,7 +989,7 @@ impl From<ObjectTransformObjectsTransformFunctionSettings> for TransformFunction
             }
             ObjectTransformObjectsTransformFunctionSettings::Expand { margin, unit } => {
                 TransformFunction::Expand {
-                    margin: margin.clamp(0.0, 65535.0),
+                    margin: crate::utils::size_units::clamp_size(margin, 0.0, 65535.0, unit),
                     unit,
                 }
             }
@@ -990,18 +997,18 @@ impl From<ObjectTransformObjectsTransformFunctionSettings> for TransformFunction
                 margin,
                 unit,
             } => TransformFunction::ExpandWithoutOverlap {
-                margin: margin.clamp(0.0, 65535.0),
+                margin: crate::utils::size_units::clamp_size(margin, 0.0, 65535.0, unit),
                 unit,
             },
             ObjectTransformObjectsTransformFunctionSettings::Shrink { margin, unit } => {
                 TransformFunction::Shrink {
-                    margin: margin.clamp(0.0, 65535.0),
+                    margin: crate::utils::size_units::clamp_size(margin, 0.0, 65535.0, unit),
                     unit,
                 }
             }
             ObjectTransformObjectsTransformFunctionSettings::BoundingBox { margin, unit } => {
                 TransformFunction::BoundingBox {
-                    margin: margin.clamp(0.0, 65535.0),
+                    margin: crate::utils::size_units::clamp_size(margin, 0.0, 65535.0, unit),
                     unit,
                 }
             }
@@ -1027,8 +1034,8 @@ impl From<ObjectTransformObjectsTransformFunctionSettings> for TransformFunction
                 direction: SplitDirection::from(direction),
                 reach_class,
                 missing_side: SpanMissingSide::from(missing_side),
-                gap: gap.clamp(0.0, 65535.0),
-                margin: margin.clamp(0.0, 65535.0),
+                gap: crate::utils::size_units::clamp_size(gap, 0.0, 65535.0, unit),
+                margin: crate::utils::size_units::clamp_size(margin, 0.0, 65535.0, unit),
                 unit,
             },
         }
@@ -1088,8 +1095,18 @@ impl From<AiObjectClassifierSettings> for AiObjectClassifier {
 impl From<BandpassSettings> for Bandpass {
     fn from(_s: BandpassSettings) -> Self {
         Bandpass {
-            sigma_small: _s.sigma_small.clamp(0.0, 10000.0),
-            sigma_large: _s.sigma_large.clamp(0.0, 10000.0),
+            sigma_small: crate::utils::size_units::clamp_size(
+                _s.sigma_small,
+                0.0,
+                10000.0,
+                _s.unit,
+            ),
+            sigma_large: crate::utils::size_units::clamp_size(
+                _s.sigma_large,
+                0.0,
+                10000.0,
+                _s.unit,
+            ),
             unit: _s.unit,
         }
     }
@@ -1138,10 +1155,25 @@ impl From<ClassifyObjectsSettings> for ClassifyObjects {
             match_handling: ClassifyMatchHandling::from(_s.match_handling),
             output_class: _s.output_class,
             overlapping_with: _s.overlapping_with,
-            min_intersection_size: _s.min_intersection_size.clamp(0.0, 2147483600.0),
+            min_intersection_size: crate::utils::size_units::clamp_size(
+                _s.min_intersection_size,
+                0.0,
+                2147483600.0,
+                _s.size_unit,
+            ),
             size_unit: _s.size_unit,
-            min_size: _s.min_size.clamp(0.0, 2147483600.0),
-            max_size: _s.max_size.clamp(0.0, 2147483600.0),
+            min_size: crate::utils::size_units::clamp_size(
+                _s.min_size,
+                0.0,
+                2147483600.0,
+                _s.size_unit,
+            ),
+            max_size: crate::utils::size_units::clamp_size(
+                _s.max_size,
+                0.0,
+                2147483600.0,
+                _s.size_unit,
+            ),
             min_circularity: _s.min_circularity.clamp(0.0, 1.0),
             max_circularity: _s.max_circularity.clamp(0.0, 1.0),
             min_solidity: _s.min_solidity.clamp(0.0, 1.0),
@@ -1150,8 +1182,18 @@ impl From<ClassifyObjectsSettings> for ClassifyObjects {
             max_aspect_ratio: _s.max_aspect_ratio.clamp(0.0, 2147483600.0),
             min_eccentricity: _s.min_eccentricity.clamp(0.0, 1.0),
             max_eccentricity: _s.max_eccentricity.clamp(0.0, 1.0),
-            min_feret: _s.min_feret.clamp(0.0, 2147483600.0),
-            max_feret: _s.max_feret.clamp(0.0, 2147483600.0),
+            min_feret: crate::utils::size_units::clamp_size(
+                _s.min_feret,
+                0.0,
+                2147483600.0,
+                _s.size_unit,
+            ),
+            max_feret: crate::utils::size_units::clamp_size(
+                _s.max_feret,
+                0.0,
+                2147483600.0,
+                _s.size_unit,
+            ),
             allow_edge_touching: _s.allow_edge_touching,
             intensity_filters: _s.intensity_filters.into_iter().map(|v| v.into()).collect(),
         }
@@ -1212,7 +1254,7 @@ impl From<ConnectedComponentsSettings> for ConnectedComponents {
 impl From<DifferenceOfGaussiansSettings> for DifferenceOfGaussians {
     fn from(_s: DifferenceOfGaussiansSettings) -> Self {
         DifferenceOfGaussians {
-            sigma: _s.sigma.clamp(0.1, 1000.0),
+            sigma: crate::utils::size_units::clamp_size(_s.sigma, 0.1, 1000.0, _s.unit),
             unit: _s.unit,
         }
     }
@@ -1307,7 +1349,7 @@ impl From<FillObjectHolesSettings> for FillObjectHoles {
 impl From<FindMaximaSettings> for FindMaxima {
     fn from(_s: FindMaximaSettings) -> Self {
         FindMaxima {
-            radius: _s.radius.clamp(1.0, 1000.0),
+            radius: crate::utils::size_units::clamp_size(_s.radius, 1.0, 1000.0, _s.radius_unit),
             radius_unit: _s.radius_unit,
             cutoff: MaximaCutoff::from(_s.cutoff),
             min_quality: _s.min_quality.clamp(0.0, 65535.0),
@@ -1337,7 +1379,12 @@ impl From<GrowRegionsSettings> for GrowRegions {
             objects_are: Polarity::from(_s.objects_are),
             order: GrowthOrder::from(_s.order),
             stop: StopRule::from(_s.stop),
-            max_distance: _s.max_distance.clamp(1.0, 1000.0),
+            max_distance: crate::utils::size_units::clamp_size(
+                _s.max_distance,
+                1.0,
+                1000.0,
+                _s.distance_unit,
+            ),
             distance_unit: _s.distance_unit,
             when_regions_meet: Meeting::from(_s.when_regions_meet),
             mask: _s.mask,
@@ -1432,7 +1479,7 @@ impl From<LaplacianSettings> for Laplacian {
 impl From<LaplacianOfGaussianSettings> for LaplacianOfGaussian {
     fn from(_s: LaplacianOfGaussianSettings) -> Self {
         LaplacianOfGaussian {
-            sigma: _s.sigma.clamp(0.1, 1000.0),
+            sigma: crate::utils::size_units::clamp_size(_s.sigma, 0.1, 1000.0, _s.unit),
             unit: _s.unit,
         }
     }
@@ -1570,9 +1617,19 @@ impl From<MeasureObjectShollSettings> for MeasureObjectSholl {
             id: _s.id,
             objects: _s.objects,
             centre_from: _s.centre_from,
-            ring_step: _s.ring_step.clamp(0.1, 100000.0),
-            first_radius: _s.first_radius.clamp(0.0, 100000.0),
-            last_radius: _s.last_radius.clamp(0.0, 100000.0),
+            ring_step: crate::utils::size_units::clamp_size(_s.ring_step, 0.1, 100000.0, _s.unit),
+            first_radius: crate::utils::size_units::clamp_size(
+                _s.first_radius,
+                0.0,
+                100000.0,
+                _s.unit,
+            ),
+            last_radius: crate::utils::size_units::clamp_size(
+                _s.last_radius,
+                0.0,
+                100000.0,
+                _s.unit,
+            ),
             unit: _s.unit,
         }
     }
@@ -1606,7 +1663,7 @@ impl From<MeasureTrackMotionSettings> for MeasureTrackMotion {
         MeasureTrackMotion {
             id: _s.id,
             objects: _s.objects,
-            min_step: _s.min_step.clamp(0.0, 100000.0),
+            min_step: crate::utils::size_units::clamp_size(_s.min_step, 0.0, 100000.0, _s.unit),
             unit: _s.unit,
             average_over: _s.average_over,
             drift_reference: _s.drift_reference,
@@ -1736,7 +1793,12 @@ impl From<SkeletonizeObjectsSettings> for SkeletonizeObjects {
             skeleton_class: _s.skeleton_class,
             branch_point_class: _s.branch_point_class,
             end_point_class: _s.end_point_class,
-            min_branch_length: _s.min_branch_length.clamp(0.0, 100000.0),
+            min_branch_length: crate::utils::size_units::clamp_size(
+                _s.min_branch_length,
+                0.0,
+                100000.0,
+                _s.length_unit,
+            ),
             length_unit: _s.length_unit,
         }
     }
@@ -1834,10 +1896,15 @@ impl From<TraceFilamentsSettings> for TraceFilaments {
             output_class: _s.output_class,
             channel: _s.channel,
             follow_fibres: _s.follow_fibres,
-            min_width: _s.min_width.clamp(0.5, 1000.0),
-            max_width: _s.max_width.clamp(0.5, 1000.0),
-            max_reach: _s.max_reach.clamp(1.0, 100000.0),
-            min_branch_length: _s.min_branch_length.clamp(0.0, 100000.0),
+            min_width: crate::utils::size_units::clamp_size(_s.min_width, 0.5, 1000.0, _s.unit),
+            max_width: crate::utils::size_units::clamp_size(_s.max_width, 0.5, 1000.0, _s.unit),
+            max_reach: crate::utils::size_units::clamp_size(_s.max_reach, 1.0, 100000.0, _s.unit),
+            min_branch_length: crate::utils::size_units::clamp_size(
+                _s.min_branch_length,
+                0.0,
+                100000.0,
+                _s.unit,
+            ),
             unit: _s.unit,
         }
     }
@@ -1943,8 +2010,18 @@ impl From<UNetSettings> for UNet {
 impl From<VesselnessSettings> for Vesselness {
     fn from(_s: VesselnessSettings) -> Self {
         Vesselness {
-            min_width: _s.min_width.clamp(0.5, 1000.0),
-            max_width: _s.max_width.clamp(0.5, 1000.0),
+            min_width: crate::utils::size_units::clamp_size(
+                _s.min_width,
+                0.5,
+                1000.0,
+                _s.width_unit,
+            ),
+            max_width: crate::utils::size_units::clamp_size(
+                _s.max_width,
+                0.5,
+                1000.0,
+                _s.width_unit,
+            ),
             width_steps: _s.width_steps,
             width_unit: _s.width_unit,
             polarity: LinePolarity::from(_s.polarity),

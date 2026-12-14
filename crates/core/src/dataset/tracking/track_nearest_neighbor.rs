@@ -18,6 +18,7 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
+use crate::dataset::libs::linking;
 use crate::dataset::{DatasetAlgorithm, DatasetContext};
 use crate::storage::stored_object::{ObjectFilter, StoredObject, TrackAssignment};
 use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors, ObjectClass, SizeUnits};
@@ -99,16 +100,7 @@ impl DatasetAlgorithm for TrackNearestNeighbor {
 impl TrackNearestNeighbor {
     /// `max_distance` in pixels of `object`'s image.
     fn max_distance_px(&self, object: &StoredObject) -> Result<f64, InternalErrors> {
-        match self.unit {
-            SizeUnits::Pixels => Ok(self.max_distance as f64),
-            SizeUnits::NanoMeter => match object.pixel_size_nm {
-                Some(nm_per_px) if nm_per_px > 0.0 => Ok(self.max_distance as f64 / nm_per_px),
-                _ => Err(InternalErrors::InvalidArgument(format!(
-                    "Track Nearest Neighbor: {} has no pixel size - give the maximum distance in pixels",
-                    object.image_rel_path
-                ))),
-            },
-        }
+        linking::to_px(self.max_distance, self.unit, object, self.name())
     }
 }
 

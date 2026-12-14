@@ -65,8 +65,6 @@ const ALLOWED: &[&str] = &[
     "ImageDimensionality::depth",
     "ImageDimensionality::ndim",
     "PixelUnits::to_relative",
-    "SizeUnits::to_pixel",
-    "SizeUnitsRel::to_pixel",
     "fn max_gray_value",
     // Accessors.
     "Class::global",

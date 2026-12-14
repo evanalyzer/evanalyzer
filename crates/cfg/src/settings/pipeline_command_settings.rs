@@ -3959,7 +3959,7 @@ pub struct ClassifyObjectsSettings {
     pub overlapping_with: ObjectClass,
     /// Minimum intersection size with an `overlapping_with` object, in `size_unit`
     ///
-    /// An area in 2D (px² or nm²), a volume in 3D (px³ or nm³).
+    /// An area in 2D (px², nm² or µm²), a volume in 3D (px³, nm³ or µm³).
     /// Has no effect while `overlapping_with` is Unset.
     #[schemars(range(min = 0, max = 2147483600))]
     pub min_intersection_size: f32,
@@ -3968,13 +3968,13 @@ pub struct ClassifyObjectsSettings {
     /// Minimum size
     ///
     /// Minimum size of the object in the selected unit: its area in 2D
-    /// (px² or nm²), its volume in 3D (px³ or nm³).
+    /// (px², nm² or µm²), its volume in 3D (px³, nm³ or µm³).
     #[schemars(range(min = 0, max = 2147483600))]
     pub min_size: f32,
     /// Maximum size
     ///
     /// Maximum size of the object in the selected unit: its area in 2D
-    /// (px² or nm²), its volume in 3D (px³ or nm³).
+    /// (px², nm² or µm²), its volume in 3D (px³, nm³ or µm³).
     #[schemars(range(min = 0, max = 2147483600))]
     pub max_size: f32,
     /// Circularity range: 0 = elongated, 1 = perfect circle

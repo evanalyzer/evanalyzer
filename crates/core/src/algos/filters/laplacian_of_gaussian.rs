@@ -65,11 +65,7 @@ impl ImageAlgorithm for LaplacianOfGaussian {
         ctx: &mut PipelineContext,
         _cache: &mut GlobalPipelineCache,
     ) -> Result<(), InternalErrors> {
-        let pixel_size_nm = {
-            let sizes = ctx.pixel_sizes();
-            (sizes.px_size_x + sizes.px_size_y) / 2.0
-        };
-        let t = scale_of_sigma(self.sigma, self.unit, pixel_size_nm);
+        let t = scale_of_sigma(self.sigma, self.unit, ctx.pixel_sizes());
         match (ctx.image.as_ref(), Arc::make_mut(&mut ctx.scratch_pad)) {
             (ImageContainer::F32Gray(input), ImageContainer::F32Gray(output)) => {
                 let (width, height) = (input.width(), input.height());

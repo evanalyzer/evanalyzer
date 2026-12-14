@@ -270,15 +270,33 @@ fn field_default_expr(field: &FieldInfo, enums: &[EnumInfo], commands: &[Command
 /// The value expression converting one settings field into its core-side counterpart for a
 /// generated `From<...Settings> for ...` impl: clamps numeric fields to `min`/`max`, recurses
 /// into nested user enums/structs via `.into()`, and maps `Vec`/`Option`. Shared between a
-/// command struct's `From` impl and a rich enum variant's `From` impl.
+/// command struct's `From` impl and a rich enum variant's `From` impl. `unit_access` reads the
+/// size unit the field is given in, if it is a size: the unit decides its range.
 fn field_value_expr(
     field: &FieldInfo,
     field_access: String,
+    unit_access: Option<String>,
     enums: &[EnumInfo],
     commands: &[CommandInfo],
 ) -> String {
     let meta = &field.meta;
     if field.ty == "f32" || field.ty == "f64" {
+        if let Some(unit) = unit_access {
+            match (meta.min, meta.max) {
+                (Some(min), Some(max)) => {
+                    return format!(
+                        "crate::utils::size_units::clamp_size({field_access}, {min:?}, {max:?}, {unit})"
+                    );
+                }
+                // 0 is 0 in every unit.
+                (None | Some(0.0), None) => {}
+                _ => panic!(
+                    "cmdsmeta: the size `{}` needs both `min` and `max` (or only `min = 0`): its \
+                     range depends on the unit",
+                    field.name
+                ),
+            }
+        }
         match (meta.min, meta.max) {
             (Some(min), Some(max)) => format!("{}.clamp({:?}, {:?})", field_access, min, max),
             (Some(min), None) => format!("{}.max({:?})", field_access, min),
@@ -304,6 +322,14 @@ fn field_value_expr(
     } else {
         field_access
     }
+}
+
+/// The name of the size unit among `fields` that `field` is given in.
+fn size_unit_of<'a>(field: &FieldInfo, fields: &'a [FieldInfo]) -> Option<&'a str> {
+    fields
+        .iter()
+        .find(|f| f.meta.unit_of.contains(&field.name))
+        .map(|f| f.name.as_str())
 }
 
 /// Every field type referenced anywhere a settings/from-impl might need to
@@ -698,7 +724,13 @@ fn generate_from_impls(commands: &[CommandInfo], enums: &[EnumInfo]) -> String {
                     variant.name, enum_info.enum_name, variant.name
                 ));
                 for field in &variant.named_fields {
-                    let value = field_value_expr(field, field.name.clone(), enums, commands);
+                    let value = field_value_expr(
+                        field,
+                        field.name.clone(),
+                        size_unit_of(field, &variant.named_fields).map(str::to_string),
+                        enums,
+                        commands,
+                    );
                     if value == field.name {
                         out.push_str(&format!("                {},\n", field.name));
                     } else {
@@ -738,7 +770,8 @@ fn generate_from_impls(commands: &[CommandInfo], enums: &[EnumInfo]) -> String {
 
         for field in &cmd.fields {
             let field_access = format!("_s.{}", field.name);
-            let field_value = field_value_expr(field, field_access, enums, commands);
+            let unit_access = size_unit_of(field, &cmd.fields).map(|unit| format!("_s.{unit}"));
+            let field_value = field_value_expr(field, field_access, unit_access, enums, commands);
             out.push_str(&format!("            {}: {},\n", field.name, field_value));
         }
         out.push_str("        }\n    }\n}\n\n");
@@ -2147,6 +2180,12 @@ fn leaf_param_def_literal(
 /// `&["a", "b"]`: the snake_case names of the shown variants of enum `ty`
 /// when it is a dropdown (`ParameterDef::option_keys`), else `&[]`.
 fn option_keys_expr(ty: &str, param_type: &str, enums: &[EnumInfo]) -> String {
+    // "um" is easier to type than "µm".
+    match ty {
+        "SizeUnits" => return "&[\"nm\", \"um\", \"px\"]".to_string(),
+        "SizeUnitsRel" => return "&[\"nm\", \"um\", \"px\", \"%\"]".to_string(),
+        _ => {}
+    }
     if param_type != "ParamType::Dropdown" {
         return "&[]".into();
     }
@@ -2408,9 +2447,9 @@ fn leaf_parts(
         "SizeUnits" => (
             "ParamType::SizeUnits",
             format!(
-                "match {access} {{ SizeUnits::NanoMeter => \"nm\".to_string(), SizeUnits::Pixels => \"px\".to_string() }}"
+                "match {access} {{ SizeUnits::NanoMeter => \"nm\".to_string(), SizeUnits::MicroMeter => \"µm\".to_string(), SizeUnits::Pixels => \"px\".to_string() }}"
             ),
-            "vec![\"nm\".to_string(), \"px\".to_string()]".to_string(),
+            "vec![\"nm\".to_string(), \"µm\".to_string(), \"px\".to_string()]".to_string(),
             0.0_f32,
             0.0_f32,
         ),
@@ -2420,9 +2459,10 @@ fn leaf_parts(
         "SizeUnitsRel" => (
             "ParamType::SizeUnits",
             format!(
-                "match {access} {{ SizeUnitsRel::NanoMeter => \"nm\".to_string(), SizeUnitsRel::Pixels => \"px\".to_string(), SizeUnitsRel::Percent => \"%\".to_string() }}"
+                "match {access} {{ SizeUnitsRel::NanoMeter => \"nm\".to_string(), SizeUnitsRel::MicroMeter => \"µm\".to_string(), SizeUnitsRel::Pixels => \"px\".to_string(), SizeUnitsRel::Percent => \"%\".to_string() }}"
             ),
-            "vec![\"nm\".to_string(), \"px\".to_string(), \"%\".to_string()]".to_string(),
+            "vec![\"nm\".to_string(), \"µm\".to_string(), \"px\".to_string(), \"%\".to_string()]"
+                .to_string(),
             0.0_f32,
             0.0_f32,
         ),
@@ -3253,10 +3293,10 @@ fn leaf_apply_change_branch(
             "{assign} = match value {{ \"bit\" => PixelUnits::Bit, \"%\" => PixelUnits::Percent, _ => PixelUnits::Relative }};"
         ),
         "SizeUnits" => format!(
-            "{assign} = match value {{ \"nm\" => SizeUnits::NanoMeter, _ => SizeUnits::Pixels }};"
+            "{assign} = match value {{ \"nm\" => SizeUnits::NanoMeter, \"µm\" | \"um\" => SizeUnits::MicroMeter, _ => SizeUnits::Pixels }};"
         ),
         "SizeUnitsRel" => format!(
-            "{assign} = match value {{ \"nm\" => SizeUnitsRel::NanoMeter, \"%\" => SizeUnitsRel::Percent, _ => SizeUnitsRel::Pixels }};"
+            "{assign} = match value {{ \"nm\" => SizeUnitsRel::NanoMeter, \"µm\" | \"um\" => SizeUnitsRel::MicroMeter, \"%\" => SizeUnitsRel::Percent, _ => SizeUnitsRel::Pixels }};"
         ),
         _ => {
             {

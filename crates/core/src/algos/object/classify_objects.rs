@@ -14,6 +14,7 @@
 //! to regions of interest based on configurable criteria and machine learning models.
 
 use crate::ImageDimensionality;
+use crate::utils::size_units::SizeUnitsExt;
 use crate::{
     ImageChannel,
     algos::libs::spatial_grid::BboxGrid,
@@ -220,7 +221,7 @@ pub struct ClassifyObjects {
 
     /// Minimum intersection size with an `overlapping_with` object, in `size_unit`
     ///
-    /// An area in 2D (px² or nm²), a volume in 3D (px³ or nm³).
+    /// An area in 2D (px², nm² or µm²), a volume in 3D (px³, nm³ or µm³).
     /// Has no effect while `overlapping_with` is Unset.
     #[cmdsmeta(default = 0, min = 0.0, max = 2147483648.0, summary = false, visibility = Advanced)]
     pub min_intersection_size: f32,
@@ -233,14 +234,14 @@ pub struct ClassifyObjects {
     /// Minimum size
     ///
     /// Minimum size of the object in the selected unit: its area in 2D
-    /// (px² or nm²), its volume in 3D (px³ or nm³).
+    /// (px², nm² or µm²), its volume in 3D (px³, nm³ or µm³).
     #[cmdsmeta(default = 0, min = 0.0, max = 2147483648.0, summary = true)]
     pub min_size: f32,
 
     /// Maximum size
     ///
     /// Maximum size of the object in the selected unit: its area in 2D
-    /// (px² or nm²), its volume in 3D (px³ or nm³).
+    /// (px², nm² or µm²), its volume in 3D (px³, nm³ or µm³).
     #[cmdsmeta(default = 2147483648.0, min = 0.0, max = 2147483648.0, summary = false)]
     pub max_size: f32,
 
@@ -356,11 +357,15 @@ pub struct ClassifyObjects {
     pub intensity_filters: Vec<IntensityFilter>,
 }
 
+/// The default of the largest size and Feret diameter: no limit, whatever
+/// the unit.
+const NO_LIMIT: f32 = 2147483648.0;
+
 impl Default for ClassifyObjects {
     fn default() -> Self {
         Self {
             min_size: 0.0,
-            max_size: 2147483648.0,
+            max_size: NO_LIMIT,
             min_circularity: 0.0,
             max_circularity: 1.0,
             min_solidity: 0.0,
@@ -370,7 +375,7 @@ impl Default for ClassifyObjects {
             min_eccentricity: 0.0,
             max_eccentricity: 1.0,
             min_feret: 0.0,
-            max_feret: 2147483648.0,
+            max_feret: NO_LIMIT,
             allow_edge_touching: true,
             size_unit: SizeUnits::Pixels,
             origin_segmentation: vec![],
@@ -404,10 +409,8 @@ impl ImageAlgorithm for ClassifyObjects {
             return Ok(());
         }
         let px_size = ctx.pixel_sizes();
-        let pixel_area_size_nm = px_size.px_size_x * px_size.px_size_y;
-        let min_intersection_px = self
-            .size_unit
-            .to_pixel(self.min_intersection_size, pixel_area_size_nm);
+        let min_intersection_px =
+            self.size_unit.area_px(self.min_intersection_size, px_size) as usize;
 
         // ROIs carrying the class the overlap criterion checks against. Collected once
         // up front since evaluating it below needs to read other `object_cache` entries while
@@ -593,9 +596,11 @@ impl ClassifyObjects {
     /// # Returns
     /// `true` if the object matches all criteria, `false` otherwise
     fn matches_criteria(&self, object: &Object, pixel_sizes: &PixelSizes) -> bool {
-        let pixel_area_size_nm = pixel_sizes.px_size_x * pixel_sizes.px_size_y;
-        let min_area_px = self.size_unit.to_pixel(self.min_size, pixel_area_size_nm);
-        let max_area_px = self.size_unit.to_pixel(self.max_size, pixel_area_size_nm);
+        let min_area_px = self.size_unit.area_px(self.min_size, pixel_sizes) as usize;
+        let max_area_px = match self.max_size {
+            NO_LIMIT.. => usize::MAX,
+            size => self.size_unit.area_px(size, pixel_sizes) as usize,
+        };
 
         // Check area
         if object.area < min_area_px || object.area > max_area_px {
@@ -650,12 +655,10 @@ impl ClassifyObjects {
 
         // Check Feret diameter
         if self.min_feret != open.min_feret || self.max_feret != open.max_feret {
-            let mut feret = object.get_feret_diameter();
-            if self.size_unit == SizeUnits::NanoMeter {
-                // A length: the mean of the pixel's two sides.
-                feret *= (pixel_sizes.px_size_x + pixel_sizes.px_size_y) / 2.0;
-            }
-            if feret < self.min_feret || feret > self.max_feret {
+            let feret = self
+                .size_unit
+                .length_from_px(object.get_feret_diameter(), pixel_sizes);
+            if feret < self.min_feret || (feret > self.max_feret && self.max_feret < NO_LIMIT) {
                 return false;
             }
         }
@@ -809,6 +812,30 @@ mod tests {
         assert!(matches(NanoMeter, 350.0, no_limit));
         assert!(!matches(NanoMeter, 3.5, 4.5));
         assert!(!matches(NanoMeter, 450.0, no_limit));
+    }
+
+    #[test]
+    fn the_default_largest_size_is_no_limit_in_every_unit() {
+        // 16 px of 100 µm: 1.6e11 nm², more than the default's number.
+        let object = make_filled_object(ID_A, [0, 0, 4, 4], CLASS_A);
+        let sizes = PixelSizes {
+            px_size_x: 100_000.0,
+            px_size_y: 100_000.0,
+            px_size_z: 0.0,
+        };
+        for size_unit in [
+            SizeUnits::Pixels,
+            SizeUnits::NanoMeter,
+            SizeUnits::MicroMeter,
+        ] {
+            let mut cmd = ClassifyObjects {
+                size_unit,
+                ..Default::default()
+            };
+            assert!(cmd.matches_criteria(&object, &sizes), "{size_unit:?}");
+            cmd.max_size = 15.0;
+            assert!(!cmd.matches_criteria(&object, &sizes), "{size_unit:?}");
+        }
     }
 
     #[test]

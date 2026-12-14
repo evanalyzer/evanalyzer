@@ -39,6 +39,7 @@ use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
 
 use crate::image::ImageSize;
+use crate::utils::size_units::SizeUnitsExt;
 use bitvec::prelude::{BitVec, Lsb0};
 use evanalyzer_cfg::core_types::{
     CitationMetadata, ImageChannelIdx, ImageTile, InternalErrors, ObjectClass, ObjectId, SizeUnits,
@@ -134,7 +135,7 @@ impl ImageAlgorithm for TraceFilaments {
         }
         let channel = ChannelWindow::of(cache, self.channel.0 as i32)?;
         let scope = ctx.scope;
-        let px = self.to_px(ctx);
+        let px = |v: f32| self.unit.length_px(v, ctx.pixel_sizes());
         let settings = Settings {
             sigmas: self
                 .follow_fibres
@@ -267,16 +268,6 @@ static FRANGI_1998: CitationMetadata = CitationMetadata {
     url: Some("https://doi.org/10.1007/BFb0056195"),
     pages: Some("130-137"),
 };
-
-impl TraceFilaments {
-    /// A length in this command's unit to pixels.
-    fn to_px(&self, ctx: &PipelineContext) -> impl Fn(f32) -> f32 + use<> {
-        let sizes = ctx.pixel_sizes();
-        let pixel_size_nm = (sizes.px_size_x + sizes.px_size_y) / 2.0;
-        let nm = self.unit == SizeUnits::NanoMeter && pixel_size_nm > 0.0;
-        move |v: f32| if nm { v / pixel_size_nm } else { v }
-    }
-}
 
 /// What a trace needs, in pixels.
 struct Settings {

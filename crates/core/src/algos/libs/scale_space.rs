@@ -13,6 +13,8 @@
 //! (Lindeberg 1998, appendix A.4.1), a separable convolution with mirrored
 //! borders, and σ converted to pixels.
 
+use crate::image::PixelSizes;
+use crate::utils::size_units::SizeUnitsExt;
 use evanalyzer_cfg::core_types::{CitationMetadata, SizeUnits};
 
 /// The scale-space this module implements: the discrete Gaussian and the
@@ -45,13 +47,9 @@ pub(crate) static MARR_HILDRETH_1980: CitationMetadata = CitationMetadata {
 pub(crate) type Tap = (usize, f32);
 
 /// The scale-space parameter `t = σ²` (Lindeberg 1998, eq. 2-3) in pixels²
-/// for `sigma` given in `unit`. (nm without a pixel size never
-/// get here from a job, see `job/pixel_size.rs`; they count as pixels.)
-pub(crate) fn scale_of_sigma(sigma: f32, unit: SizeUnits, pixel_size_nm: f32) -> f64 {
-    let sigma_px = match unit {
-        SizeUnits::NanoMeter if pixel_size_nm > 0.0 => sigma / pixel_size_nm,
-        _ => sigma,
-    } as f64;
+/// for `sigma` given in `unit`.
+pub(crate) fn scale_of_sigma(sigma: f32, unit: SizeUnits, sizes: &PixelSizes) -> f64 {
+    let sigma_px = unit.length_px(sigma, sizes) as f64;
     sigma_px.max(0.0).powi(2)
 }
 
@@ -255,10 +253,13 @@ mod tests {
 
     #[test]
     fn the_scale_is_sigma_squared_in_pixels() {
-        assert_eq!(scale_of_sigma(2.0, SizeUnits::Pixels, 0.0), 4.0);
-        assert_eq!(scale_of_sigma(200.0, SizeUnits::NanoMeter, 100.0), 4.0);
-        // Without a pixel size nanometres count as pixels.
-        assert_eq!(scale_of_sigma(2.0, SizeUnits::NanoMeter, 0.0), 4.0);
+        let sizes = PixelSizes {
+            px_size_x: 100.0,
+            px_size_y: 100.0,
+            px_size_z: 0.0,
+        };
+        assert_eq!(scale_of_sigma(2.0, SizeUnits::Pixels, &sizes), 4.0);
+        assert_eq!(scale_of_sigma(200.0, SizeUnits::NanoMeter, &sizes), 4.0);
     }
 
     #[test]

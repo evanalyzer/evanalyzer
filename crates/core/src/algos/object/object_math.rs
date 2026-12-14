@@ -18,6 +18,7 @@
 //! spanned by the operands is ever touched, regardless of image or tile size.
 //!
 use crate::ImageDimensionality;
+use crate::utils::size_units::SizeUnitsExt;
 use crate::{
     algos::{ExecutionScope, ImageAlgorithm},
     object::{BooleanOp, Object, ObjectInit},
@@ -129,11 +130,9 @@ impl ImageAlgorithm for ObjectMath {
         }
 
         let image_size = ctx.full_image_size();
-        let px_sizes = ctx.pixel_sizes();
-        let pixel_area_nm2 = px_sizes.px_size_x * px_sizes.px_size_y;
         let min_area_px = self
             .size_unit
-            .to_pixel(self.min_overlap_size, pixel_area_nm2);
+            .area_px(self.min_overlap_size, ctx.pixel_sizes()) as usize;
         let op = BooleanOp::from(&self.operation);
 
         let other_ids: Vec<ObjectId> = cache

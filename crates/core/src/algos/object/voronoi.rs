@@ -18,6 +18,7 @@
 //!
 use crate::ImageDimensionality;
 use crate::algos::libs::row_runs::{Run, push_row_runs, regions_from_runs};
+use crate::utils::size_units::SizeUnitsExt;
 use crate::{
     ImagePlane,
     algos::{ExecutionScope, ImageAlgorithm},
@@ -268,10 +269,7 @@ impl ImageAlgorithm for Voronoi {
         // max_radius <= 0 means unlimited expansion.
         let px_sizes = ctx.pixel_sizes();
         let max_dist_sq: f64 = if self.max_radius > 0.0 {
-            let radius_px = match self.unit {
-                SizeUnits::Pixels => self.max_radius as f64,
-                SizeUnits::NanoMeter => (self.max_radius / px_sizes.px_size_x) as f64,
-            };
+            let radius_px = self.unit.length_px(self.max_radius, px_sizes) as f64;
             radius_px * radius_px
         } else {
             f64::MAX
@@ -679,6 +677,31 @@ mod tests {
     }
 
     // --- Tests ---
+
+    /// Like every length, the radius is converted with the mean of a pixel's
+    /// two sides (100 x 300 nm: 200 nm per pixel).
+    #[test]
+    fn the_radius_uses_the_mean_side_of_a_pixel() {
+        let area = |unit, max_radius| {
+            let mut cache = GlobalPipelineCache::default();
+            let center = make_filled_object(1000, center_bbox(20, 20), CENTER_CLASS);
+            cache.object_cache.insert(center.id.clone(), center);
+            let mut ctx = make_ctx(40, 40);
+            ctx.image_meta.pixel_sizes.px_size_x = 100.0;
+            ctx.image_meta.pixel_sizes.px_size_y = 300.0;
+            let voronoi = Voronoi {
+                unit,
+                max_radius,
+                ..default_voronoi()
+            };
+            run(&voronoi, &mut ctx, &mut cache);
+            voronoi_objects(&cache)[0].area
+        };
+        let in_px = area(SizeUnits::Pixels, 5.0);
+        assert_eq!(area(SizeUnits::NanoMeter, 1000.0), in_px);
+        assert_eq!(area(SizeUnits::MicroMeter, 1.0), in_px);
+        assert_ne!(area(SizeUnits::Pixels, 10.0), in_px);
+    }
 
     /// Pixel for pixel the regions of a brute-force nearest-center scan
     /// (every pixel, every center, every mask object), over several bands of

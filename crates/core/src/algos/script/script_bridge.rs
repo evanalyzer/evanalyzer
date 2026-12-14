@@ -31,6 +31,7 @@
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
 use crate::job::algos_from_config::into_pipeline_step;
+use crate::utils::size_units::fit_ranges;
 use evanalyzer_cfg::core_types::{CitationMetadata, ImageAddress, ObjectClass};
 use evanalyzer_cfg::settings::parameter_def::{ParamType, ParameterDef};
 use evanalyzer_cfg::settings::pipeline_command::PipelineCommand;
@@ -206,7 +207,8 @@ pub(crate) fn command_from_settings(
         )
     })?;
     // Parents before their dependents ("method" before "method.classes"),
-    // list items in index order ("thresholds.2" before "thresholds.10").
+    // list items in index order ("thresholds.2" before "thresholds.10"), a
+    // unit before the values in it (their range depends on it).
     settings.sort_by(|a, b| compare_param_names(&a.0, &b.0));
     // A list setting has the entries given, not more of the default's.
     let mut lists: BTreeMap<String, usize> = BTreeMap::new();
@@ -253,9 +255,9 @@ pub(crate) fn apply_checked(
     name: &str,
     value: &str,
 ) -> Result<(), String> {
-    let mut params = flatten(&cmd.to_parameters());
+    let mut params = checked_parameters(cmd);
     if !params.contains_key(name) && grow_list_for(cmd, &params, name)? {
-        params = flatten(&cmd.to_parameters());
+        params = checked_parameters(cmd);
     }
     let def = params.get(name).ok_or_else(|| {
         let available: Vec<&str> = params
@@ -278,6 +280,13 @@ pub(crate) fn apply_checked(
     let value = checked_value(def, value).map_err(|e| format!("parameter `{name}`: {e}"))?;
     cmd.apply_param_change(name, &value);
     Ok(())
+}
+
+/// `command`'s settings by name, sizes with the range of their unit.
+fn checked_parameters(command: &PipelineCommand) -> BTreeMap<String, ParameterDef> {
+    let mut parameters = command.to_parameters();
+    fit_ranges(&mut parameters);
+    flatten(&parameters)
 }
 
 /// `group.index.field` with `index` one past the end of list parameter
@@ -333,7 +342,8 @@ pub(crate) fn is_settable(def: &ParameterDef) -> bool {
     )
 }
 
-/// Compares dotted names segment by segment, numeric segments by value.
+/// Compares dotted names segment by segment, numeric segments by value,
+/// a unit (`unit`, `size_unit`) before the others.
 pub(crate) fn compare_param_names(a: &str, b: &str) -> Ordering {
     let mut a = a.split('.');
     let mut b = b.split('.');
@@ -345,7 +355,10 @@ pub(crate) fn compare_param_names(a: &str, b: &str) -> Ordering {
             (Some(x), Some(y)) => {
                 let order = match (x.parse::<u64>(), y.parse::<u64>()) {
                     (Ok(x), Ok(y)) => x.cmp(&y),
-                    _ => x.cmp(y),
+                    _ => {
+                        let is_unit = |name: &str| name.ends_with("unit");
+                        is_unit(y).cmp(&is_unit(x)).then_with(|| x.cmp(y))
+                    }
                 };
                 if order != Ordering::Equal {
                     return order;
@@ -364,7 +377,7 @@ pub(crate) fn checked_value(def: &ParameterDef, value: &str) -> Result<String, S
             let v: f64 = value
                 .parse()
                 .map_err(|_| format!("expected a number, got `{value}`"))?;
-            if def.max > def.min && (v < def.min as f64 || v > def.max as f64) {
+            if def.max > def.min && ((v as f32) < def.min || v as f32 > def.max) {
                 return Err(format!(
                     "{value} is outside the allowed range {}..={}",
                     def.min, def.max

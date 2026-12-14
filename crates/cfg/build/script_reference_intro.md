@@ -29,6 +29,8 @@ eva.gaussian_blur(kernel_size=3)
 - `img`, the first argument of every command, is the image it works on, if that isn't the
   current one: `eva.gaussian_blur(raw)`.
 - A setting marked "Only with …" can only be given if that choice is made in the same call.
+- The unit of a size is `"px"`, `"nm"` or `"um"` (µm). The ranges below are for pixels: in nm
+  the largest value is 1000 times as big, in µm a size can be as small as 0.001.
 - `id` names the measurements of a command in the results. Left out, it is named after the
   command, in the order of the script (`threshold_script_01`).
 - A list setting takes a list of dicts. Its keys are listed below the settings of the

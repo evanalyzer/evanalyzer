@@ -24,6 +24,7 @@
 //! Self-contained (its own Gaussian derivative passes): the Hessian command
 //! stays untouched.
 
+use crate::utils::size_units::SizeUnitsExt;
 use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors, SizeUnits};
 use macros::CommandsMeta;
 use rayon::prelude::*;
@@ -167,11 +168,7 @@ impl Vesselness {
     /// peaks at σ = √2·s). Log-spaced from the thinnest to the widest.
     fn sigmas(&self, ctx: &PipelineContext) -> Vec<f32> {
         let sizes = ctx.pixel_sizes();
-        let pixel_size_nm = (sizes.px_size_x + sizes.px_size_y) / 2.0;
-        let to_px = |w: f32| match self.width_unit {
-            SizeUnits::NanoMeter if pixel_size_nm > 0.0 => w / pixel_size_nm,
-            _ => w,
-        };
+        let to_px = |w: f32| self.width_unit.length_px(w, sizes);
         sigmas_for_widths(
             to_px(self.min_width),
             to_px(self.max_width),

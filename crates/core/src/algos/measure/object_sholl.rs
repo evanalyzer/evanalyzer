@@ -29,6 +29,7 @@ use crate::algos::object::skeletonize_objects::{Grid, one_pixel_wide, thin};
 use crate::algos::{ExecutionScope, GlobalPipelineCache, ImageAlgorithm, PipelineContext};
 use crate::object::Object;
 use crate::pipeline::pipeline_measure::{ObjectValue, Outputs};
+use crate::utils::size_units::SizeUnitsExt;
 use evanalyzer_cfg::core_types::{
     CitationMetadata, InternalErrors, MeasurementInfo, MeasurementUnit, ObjectClass, SizeUnits,
 };
@@ -260,11 +261,7 @@ impl MeasureObjectSholl {
     /// The circles in pixels.
     fn rings(&self, ctx: &PipelineContext) -> Rings {
         let sizes = ctx.pixel_sizes();
-        let pixel_size_nm = (sizes.px_size_x + sizes.px_size_y) / 2.0;
-        let px = |v: f32| match self.unit {
-            SizeUnits::NanoMeter if pixel_size_nm > 0.0 => (v / pixel_size_nm) as f64,
-            _ => v as f64,
-        };
+        let px = |v: f32| self.unit.length_px(v, sizes) as f64;
         let step = px(self.ring_step).max(1e-3);
         Rings {
             first: if self.first_radius > 0.0 {

@@ -38,6 +38,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::image::ImageSize;
+use crate::utils::size_units::SizeUnitsExt;
 use bitvec::prelude::{BitVec, Lsb0};
 use evanalyzer_cfg::core_types::{
     CitationMetadata, InternalErrors, ObjectClass, ObjectId, SizeUnits,
@@ -182,13 +183,9 @@ pub(crate) static GUO_HALL_1989: CitationMetadata = CitationMetadata {
 impl SkeletonizeObjects {
     /// `min_branch_length` in pixels.
     fn min_length_px(&self, ctx: &PipelineContext) -> f32 {
-        let sizes = ctx.pixel_sizes();
-        let pixel_size_nm = (sizes.px_size_x + sizes.px_size_y) / 2.0;
-        match self.length_unit {
-            SizeUnits::NanoMeter if pixel_size_nm > 0.0 => self.min_branch_length / pixel_size_nm,
-            _ => self.min_branch_length,
-        }
-        .max(0.0)
+        self.length_unit
+            .length_px(self.min_branch_length, ctx.pixel_sizes())
+            .max(0.0)
     }
 }
 

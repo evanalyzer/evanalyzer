@@ -20,6 +20,7 @@
 use crate::ImageDimensionality;
 use crate::image::ImageSize;
 use crate::pipeline::pipeline_cache::GlobalPipelineCache;
+use crate::utils::size_units::SizeUnitsExt;
 use crate::{
     algos::{ExecutionScope, ImageAlgorithm},
     image::PixelSizes,
@@ -309,11 +310,7 @@ impl ImageAlgorithm for TransformObjects {
         }
 
         let image_size = ctx.full_image_size();
-        let mut px_sizes = ctx.pixel_sizes().clone();
-        if !(px_sizes.px_size_x > 0.0 && px_sizes.px_size_y > 0.0) {
-            // Every length in nm is 0 then (`job/pixel_size.rs`): 0 px, not 0 / 0.
-            (px_sizes.px_size_x, px_sizes.px_size_y) = (1.0, 1.0);
-        }
+        let px_sizes = ctx.pixel_sizes().clone();
 
         // Same decision for every matching object, so it's hoisted out of the loop.
         let replace_in_place =
@@ -332,13 +329,9 @@ impl ImageAlgorithm for TransformObjects {
         // Expanding without overlap decides every object's new pixels together.
         let mut grown = match &self.function {
             TransformFunction::ExpandWithoutOverlap { margin, unit } => {
-                let pixel_size_nm = (px_sizes.px_size_x + px_sizes.px_size_y) / 2.0;
-                // Not `to_pixel`: a fractional distance counts (2.5 px reaches
+                // Not whole pixels: a fractional distance counts (2.5 px reaches
                 // the diagonal neighbours 2 px over and 1 px up).
-                let margin = match unit {
-                    SizeUnits::Pixels => *margin as f64,
-                    SizeUnits::NanoMeter => (*margin / pixel_size_nm) as f64,
-                };
+                let margin = unit.length_px(*margin, &px_sizes) as f64;
                 let (ids, objects): (Vec<ObjectId>, Vec<&Object>) = target_ids
                     .iter()
                     .filter_map(|id| cache.object_cache.get(id).map(|o| (id.clone(), o)))
@@ -415,11 +408,7 @@ impl ImageAlgorithm for TransformObjects {
                     },
                     None,
                 ) => {
-                    let pixel_size_nm = (px_sizes.px_size_x + px_sizes.px_size_y) / 2.0;
-                    let to_px = |v: f32| match unit {
-                        SizeUnits::Pixels => v as f64,
-                        SizeUnits::NanoMeter => (v / pixel_size_nm) as f64,
-                    };
+                    let to_px = |v: f32| unit.length_px(v, &px_sizes) as f64;
                     span_geometry(
                         object,
                         &id,
@@ -503,24 +492,24 @@ impl TransformObjects {
         image_size: ImageSize,
         px_sizes: &PixelSizes,
     ) -> TransformedGeometry {
-        // size_unit-based fields are 1-D lengths (radius/diameter), not areas, so average the
-        // two pixel axes rather than multiplying them the way area-based commands do.
-        let pixel_size_nm = (px_sizes.px_size_x + px_sizes.px_size_y) / 2.0;
+        // Whole pixels, rounded down.
+        let whole_px =
+            |value: f32, unit: &SizeUnits| unit.length_px(value, px_sizes) as usize as f32;
 
         match &self.function {
             TransformFunction::Scale { factor } => {
                 object.scaled_geometry(*factor, *factor, image_size)
             }
             TransformFunction::SnapArea { extra_size, unit } => {
-                let extra = unit.to_pixel(*extra_size, pixel_size_nm) as f32;
+                let extra = whole_px(*extra_size, unit);
                 object.circle_geometry(bbox_max_dimension(object) + extra, image_size)
             }
             TransformFunction::MinCircle { min_diameter, unit } => {
-                let min_diameter = unit.to_pixel(*min_diameter, pixel_size_nm) as f32;
+                let min_diameter = whole_px(*min_diameter, unit);
                 object.circle_geometry(bbox_max_dimension(object).max(min_diameter), image_size)
             }
             TransformFunction::DrawCircle { diameter, unit } => {
-                let diameter = unit.to_pixel(*diameter, pixel_size_nm) as f32;
+                let diameter = whole_px(*diameter, unit);
                 let diameter = if diameter == 0.0 {
                     bbox_max_dimension(object)
                 } else {
@@ -533,15 +522,15 @@ impl TransformObjects {
                 object.fitting_ellipse_geometry(scale, image_size)
             }
             TransformFunction::Expand { margin, unit } => {
-                let margin = unit.to_pixel(*margin, pixel_size_nm) as f32;
+                let margin = whole_px(*margin, unit);
                 object.dilated_geometry(margin, image_size)
             }
             TransformFunction::Shrink { margin, unit } => {
-                let margin = unit.to_pixel(*margin, pixel_size_nm) as f32;
+                let margin = whole_px(*margin, unit);
                 object.eroded_geometry(margin, image_size)
             }
             TransformFunction::BoundingBox { margin, unit } => {
-                let margin = unit.to_pixel(*margin, pixel_size_nm) as u32;
+                let margin = whole_px(*margin, unit) as u32;
                 object.bounding_box_geometry(margin, image_size)
             }
             // Many parts per object (`split_geometries`), handled in `execute`.

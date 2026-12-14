@@ -28,7 +28,7 @@ pub enum ParamType {
     MultiSegClass,
     /// PixelUnits enum - options populated from serde names (bit / % / rel)
     PixelUnits,
-    /// SizeUnits enum - options populated from serde names (nm / px / …)
+    /// SizeUnits enum - options populated from serde names (nm / µm / px / …)
     SizeUnits,
     /// Read-only text label - value is displayed but the field is not editable.
     Label,
@@ -81,9 +81,10 @@ pub struct ParameterDef {
     pub option_advanced: Vec<bool>,
     /// Per entry of `options` of a dropdown over an enum: the variant's
     /// name in snake_case (the project file's spelling, lower case) - what
-    /// scripts write (`op="white_top_hat"`). Empty for other dropdowns.
+    /// scripts write (`op="white_top_hat"`); of a size unit "um" for "µm".
+    /// Empty for other dropdowns.
     pub option_keys: &'static [&'static str],
-    /// Of a size unit (nm, px): the settings beside it that are given in this
+    /// Of a size unit (nm, µm, px): the settings beside it that are given in this
     /// unit, by their last name (`margin` for `function.margin`).
     pub unit_of: &'static [&'static str],
     /// Section the setting is shown in (`#[cmdsmeta(section = "...")]`, or a

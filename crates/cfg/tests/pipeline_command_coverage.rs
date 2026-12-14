@@ -630,7 +630,7 @@ fn apply_param_change_dropdown_fields_cycle_through_every_option() {
 }
 
 #[test]
-fn apply_param_change_unit_fields_toggle_both_variants() {
+fn apply_param_change_unit_fields_toggle_all_variants() {
     // SizeUnits fields.
     for (name, field) in [
         ("ClassifyObjects", "size_unit"),
@@ -641,6 +641,10 @@ fn apply_param_change_unit_fields_toggle_both_variants() {
         let mut cmd = default_command(id_of(name)).unwrap();
         cmd.apply_param_change(field, "nm");
         assert_eq!(param_value(&cmd, field), "nm", "{name}: {field}=nm");
+        for text in ["µm", "um"] {
+            cmd.apply_param_change(field, text);
+            assert_eq!(param_value(&cmd, field), "µm", "{name}: {field}={text}");
+        }
         cmd.apply_param_change(field, "px");
         assert_eq!(param_value(&cmd, field), "px", "{name}: {field}=px");
     }
@@ -663,15 +667,15 @@ fn apply_param_change_unit_fields_toggle_both_variants() {
 
 #[test]
 fn colocalization_size_unit_also_offers_percent() {
-    // `size_unit` is a SizeUnitsRel: nm / px like SizeUnits, plus "%".
+    // `size_unit` is a SizeUnitsRel: nm / µm / px like SizeUnits, plus "%".
     let mut cmd = default_command(id_of("Colocalize Objects")).unwrap();
     let def = cmd
         .to_parameters()
         .into_iter()
         .find(|p| p.name == "size_unit")
         .expect("size_unit is exposed as a parameter");
-    assert_eq!(def.options, ["nm", "px", "%"]);
-    for unit in ["%", "nm", "px", "%"] {
+    assert_eq!(def.options, ["nm", "µm", "px", "%"]);
+    for unit in ["%", "nm", "µm", "px", "%"] {
         cmd.apply_param_change("size_unit", unit);
         assert_eq!(param_value(&cmd, "size_unit"), unit);
     }

@@ -88,13 +88,10 @@ impl ImageAlgorithm for Bandpass {
                 self.sigma_large, self.sigma_small
             )));
         }
-        let pixel_size_nm = {
-            let sizes = ctx.pixel_sizes();
-            (sizes.px_size_x + sizes.px_size_y) / 2.0
-        };
-        let small = scale_of_sigma(self.sigma_small, self.unit, pixel_size_nm);
-        let large = (self.sigma_large > 0.0)
-            .then(|| scale_of_sigma(self.sigma_large, self.unit, pixel_size_nm));
+        let sizes = ctx.pixel_sizes();
+        let small = scale_of_sigma(self.sigma_small, self.unit, sizes);
+        let large =
+            (self.sigma_large > 0.0).then(|| scale_of_sigma(self.sigma_large, self.unit, sizes));
         match (ctx.image.as_ref(), Arc::make_mut(&mut ctx.scratch_pad)) {
             (ImageContainer::F32Gray(input), ImageContainer::F32Gray(output)) => {
                 let (width, height) = (input.width(), input.height());

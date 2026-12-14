@@ -205,7 +205,7 @@ fn choice_for(setting: &ParameterDef, value: &str) -> String {
     setting
         .options
         .iter()
-        .find(|o| plain(o) == plain(value))
+        .find(|o| plain(o) == plain(value) || plain(setting.script_choice(o)) == plain(value))
         .cloned()
         .unwrap_or_else(|| value.to_string())
 }
