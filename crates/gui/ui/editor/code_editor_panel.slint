@@ -2,7 +2,7 @@
 // Licensed under the PolyForm Noncommercial License 1.0.0.
 
 // The code editor: one editor for every kind of script, configured by
-// its use (`root.use`) - a Script step's or an export's Python.
+// its use (`root.use`) - a Script step's, an export's or a chart's Python.
 // Docked at the left of its tab in the place of that tab's panel (canvas F),
 // a head with ⋯, the code with its scrollbars and hover cards (C, D), one
 // status row with Cancel and Apply (A, B3).
@@ -78,10 +78,31 @@ export component CodeEditorPanel inherits InkPanelSurface {
     callback test-run(string, bool);
     callback test-stop();
     callback test-open-folder();
+    // A chart's script: a card of the Charts view that stays there - what is
+    // typed is the script (`edited`), no Apply, Cancel or ✕. `load-token`
+    // counted up: `source` holds another chart's script.
+    property <bool> live: root.use == CodeEditorUse.chart-script;
+    in property <int> load-token;
+    callback edited(string);
+    // The examples in the head's list, and an example's script.
+    in property <[CodeTemplate]> examples;
+    callback example(int) -> string;
     clip: true;
     init => {
         root.text = root.source;
         root.text-ok = root.check-ok;
+    }
+    changed load-token => {
+        root.close-items();
+        root.hide-hover();
+        let typing = editor.has-focus;
+        editor.text = root.source;
+        editor.set-selection-offsets(0, 0);
+        // Selecting takes the keys: only while typing here.
+        if !typing {
+            editor.clear-focus();
+        }
+        flick.content-y = 0px;
     }
     changed shown => {
         if self.shown {
@@ -138,7 +159,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
     // The template picker, by the Templates button; the empty editor
     // shows it by itself.
     property <bool> templates-open;
-    property <bool> show-templates: root.templates-open || root.shape.empty;
+    property <bool> show-templates: !root.live && (root.templates-open || root.shape.empty);
     property <[CodeTemplate]> templates: CodeEditorState.templates(root.use);
 
     // The completion list or the quick fixes (Ctrl+.) under the
@@ -174,7 +195,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
     property <bool> check-ok: root.diag.ok;
     // An export's script: a test run on the newest analysis instead of the
     // image preview; no breakpoints, no debugger.
-    property <bool> export: root.use == CodeEditorUse.export-script;
+    property <bool> export: root.use != CodeEditorUse.pipeline-script;
     // The pipeline's debugger (pause, line marks) is only the Script
     // step editor's - never the export script's.
     property <bool> paused: !root.export && CodeEditorState.paused;
@@ -191,7 +212,13 @@ export component CodeEditorPanel inherits InkPanelSurface {
         : PreviewRunState.shown && PreviewRunState.done && PreviewRunState.has-error && PreviewRunState.draft;
     property <int> run-error-line: root.run-failed ? CodeEditorState.error-line(root.export ? root.test-message : PreviewRunState.status-message) : 0;
     // The footer's preview state when the check passes.
-    property <string> run-status: root.export ? root.test-status : root.preview-status;
+    property <string> run-status: root.live ? root.live-status : root.export ? root.test-status : root.preview-status;
+    property <string> live-status: root.run-busy ? "Drawing… (Esc stops)"
+        : root.run-failed ? "Not drawn: " + root.test-message
+        : root.test-state == 4 ? "Stopped - Ctrl+Enter draws it"
+        : root.test-state == 2 && root.test-slow ? "Drawn in " + root.test-message + " - Ctrl+Enter draws it again"
+        : root.test-state == 2 ? "Drawn in " + root.test-message
+        : "No problems";
     property <string> test-status: root.run-busy ? "Test run… (Esc stops)"
         : root.run-failed ? "Test run failed: " + root.test-message
         : root.test-state == 4 ? "No problems · test run stopped - Ctrl+Enter runs it"
@@ -344,7 +371,9 @@ export component CodeEditorPanel inherits InkPanelSurface {
     // runs and the last good preview stays, outdated.
     function send-draft(now: bool) {
         if (!root.diag.ok) {
-            PreviewRunState.draft-broken = true;
+            if (!root.export) {
+                PreviewRunState.draft-broken = true;
+            }
             if (now) {
                 root.note = "Not run: fix the problem first";
             }
@@ -369,6 +398,9 @@ export component CodeEditorPanel inherits InkPanelSurface {
         root.dirty = editor.text != root.source;
         root.text = editor.text;
         root.text-ok = root.check-ok;
+        if (root.live) {
+            root.edited(editor.text);
+        }
         root.send-draft(false);
     }
     // A finished preview's pill comes back to say it is outdated.
@@ -585,6 +617,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
     InkPanelHead {
         title: root.title;
         subtitle: root.diag.summary;
+        closable: !root.live;
         has-more: true;
         more(x, y) => {
             // x is the button's place in the head's own row: the menu goes
@@ -1059,7 +1092,11 @@ export component CodeEditorPanel inherits InkPanelSurface {
                         selection-background-color: Ink.focus.with-alpha(0.35);
                         selection-foreground-color: Ink.text;
                         init => {
-                            self.focus();
+                            // The Charts view comes with its editor: the
+                            // keys aren't asked for.
+                            if !root.live {
+                                self.focus();
+                            }
                         }
 
                         // Keep the cursor in view.
@@ -2085,11 +2122,11 @@ export component CodeEditorPanel inherits InkPanelSurface {
 
     // -- An export script's test run: what it printed, wrote and kept --
     Rectangle {
-        height: root.export && root.test-state >= 2 ? 6px : 0px;
+        height: root.export && !root.live && root.test-state >= 2 ? 6px : 0px;
     }
 
     Rectangle {
-        visible: root.export && root.test-state >= 2;
+        visible: root.export && !root.live && root.test-state >= 2;
         height: self.visible ? 170px : 0px;
         border-radius: 6px;
         border-width: 1px;
@@ -2352,22 +2389,22 @@ export component CodeEditorPanel inherits InkPanelSurface {
             }
 
             if root.diag.ok && !root.run-busy: InkButton {
-                text: root.export ? "Test run" : "Preview";
+                text: root.live ? "Draw" : root.export ? "Test run" : "Preview";
                 small: true;
                 keys: ["Ctrl", "Enter"];
-                tip: root.export ? "Runs the script now on the newest analysis, into a temporary folder" : "Previews the draft now";
+                tip: root.live ? "Runs the script and shows what it draws" : root.export ? "Runs the script now on the newest analysis, into a temporary folder" : "Previews the draft now";
                 clicked => {
                     root.send-draft(true);
                     editor.focus();
                 }
             }
 
-            Rectangle {
+            if !root.live: Rectangle {
                 width: 1px;
                 background: Ink.border-soft;
             }
 
-            InkButton {
+            if !root.live: InkButton {
                 text: "Cancel";
                 small: true;
                 tip: "Closes the editor - the script stays as it was";
@@ -2376,7 +2413,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
                 }
             }
 
-            InkButton {
+            if !root.live: InkButton {
                 kind: InkButtonKind.primary;
                 text: "Apply";
                 small: true;
@@ -2391,7 +2428,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
     }
 
     // Its right edge: wider or narrower, remembered (480 - 1400 px).
-    TouchArea {
+    if !root.live: TouchArea {
         x: parent.width - self.width;
         width: 6px;
         mouse-cursor: MouseCursor.ew-resize;
@@ -2411,6 +2448,39 @@ export component CodeEditorPanel inherits InkPanelSurface {
         }
     }
 
+    if root.live: InkButton {
+        x: root.width - self.width - 42px;
+        y: (Ink.head-h - self.height) / 2;
+        width: self.preferred-width;
+        height: self.preferred-height;
+        text: "Examples";
+        small: true;
+        tip: "Replaces the code with an example for the values ticked";
+        clicked => {
+            root.menu-x = max(0px, root.width - 236px - 6px);
+            examples-menu.show();
+        }
+    }
+
+    // A chart's examples, for the data ticked now (one undo step).
+    examples-menu := PopupWindow {
+        x: root.menu-x;
+        y: Ink.head-h;
+        InkMenuFrame {
+            menu-width: 236px;
+            open-y: root.absolute-position.y + Ink.head-h;
+            for e[i] in root.examples: InkMenuItem {
+                text: e.title;
+                clicked => {
+                    let code = root.example(i);
+                    if code != "" {
+                        root.use-template(code);
+                    }
+                }
+            }
+        }
+    }
+
     // ⋯ in the head. Floats: blurred like every menu (InkMenuFrame).
     menu := PopupWindow {
         x: root.menu-x;
@@ -2418,7 +2488,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
         InkMenuFrame {
             menu-width: 236px;
             open-y: root.absolute-position.y + root.menu-y;
-            InkMenuItem {
+            if !root.live: InkMenuItem {
                 text: "Templates…";
                 clicked => {
                     root.templates-open = true;

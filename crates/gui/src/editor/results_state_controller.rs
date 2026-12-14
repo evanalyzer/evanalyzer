@@ -15,6 +15,7 @@ use evanalyzer_app::project::PlateSettingsExt;
 
 mod chart_draw;
 mod chart_export;
+mod chart_script;
 pub(crate) mod coloc;
 pub(crate) mod column_panel;
 mod paths;
@@ -271,6 +272,8 @@ enum ChartKind {
     Profile,
     /// A group's mean with its error bar (the boxplot's data).
     Bar,
+    /// What the user's code draws - see [`chart_script`].
+    Script,
 }
 
 #[derive(Clone)]
@@ -699,6 +702,8 @@ pub struct ResultsStateController {
     paths: Mutex<paths::PathsState>,
     /// Results › Trees: the traced neurons, the one shown, its segments.
     trees: Mutex<trees::TreesState>,
+    /// Results › Charts › Script - see [`chart_script`].
+    script: chart_script::ScriptChart,
 }
 
 impl ResultsStateController {
@@ -758,6 +763,7 @@ impl ResultsStateController {
             charts_generation: AtomicU64::new(0),
             matrix_generation: AtomicU64::new(0),
             plate_settings_written: Mutex::new(None),
+            script: chart_script::ScriptChart::default(),
             split: Mutex::new(split::SplitState::default()),
             tracks: Mutex::new(tracks::TracksState::default()),
             tracks_all: Mutex::new(tracks_all::TracksAllState::default()),
@@ -775,6 +781,7 @@ impl ResultsStateController {
             self.attach_column_panel_callbacks(&ui);
             self.attach_chart_draw_callbacks(&ui);
             self.attach_chart_export_callbacks(&ui);
+            self.attach_script_callbacks(&ui);
             self.attach_tracks_callbacks(&ui);
             self.attach_tracks_all_callbacks(&ui);
             self.attach_paths_callbacks(&ui);
@@ -2097,12 +2104,16 @@ impl ResultsStateController {
                         ResultsChartKind2::OverTime => ChartKind::OverTime,
                         ResultsChartKind2::Profile => ChartKind::Profile,
                         ResultsChartKind2::Bar => ChartKind::Bar,
+                        ResultsChartKind2::Script => ChartKind::Script,
                     };
                     {
                         let mut chart = manager.chart_filter.lock().expect("Poisened");
                         chart.kind = kind;
                         let available = manager.available_columns.lock().expect("Poisoned");
                         count_only_per_image(&mut chart, &available);
+                    }
+                    if kind == ChartKind::Script {
+                        manager.start_script();
                     }
                     manager.push_chart_picker();
                     manager.push_chart_value_summary();
@@ -2823,6 +2834,7 @@ impl ResultsStateController {
     /// analyses to pick one.
     fn close_database_now(&self, leave_results: bool) {
         *self.result_generator.lock().expect("Poisoned") = None;
+        self.close_script();
         *self.open_path.lock().expect("Poisoned") = None;
         *self.run_image_root.lock().expect("Poisoned") = None;
         *self.view_unavailable.lock().expect("Poisoned") = None;
@@ -3379,7 +3391,14 @@ impl ResultsStateController {
             self.split_push_overlay();
         }
 
+        if chart_filter.kind == ChartKind::Script {
+            self.refresh_script(db);
+            return;
+        }
+        self.clear_script();
+
         match chart_filter.kind {
+            ChartKind::Script => {}
             ChartKind::Histogram => {
                 match db.histogram(&HistogramFilter {
                     plane,
@@ -9105,15 +9124,15 @@ pub(crate) mod tests {
         assert_eq!(well_grid_keys(&s), vec!["A1_02.tif", "A1_01.tif"]);
     }
 
-    struct Opened {
-        ui: AppWindow,
-        controller: Arc<ResultsStateController>,
+    pub(in crate::editor::results_state_controller) struct Opened {
+        pub ui: AppWindow,
+        pub controller: Arc<ResultsStateController>,
         _dir: tempfile::TempDir,
     }
 
     /// An opened database with the results-window file browser wired up,
     /// every queued UI update applied.
-    fn opened() -> Opened {
+    pub(in crate::editor::results_state_controller) fn opened() -> Opened {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("results.evadb");
         seed_test_db(&path);
@@ -9131,7 +9150,7 @@ pub(crate) mod tests {
     }
 
     impl Opened {
-        fn state(&self) -> ResultsState<'_> {
+        pub fn state(&self) -> ResultsState<'_> {
             self.ui.global::<ResultsState>()
         }
     }

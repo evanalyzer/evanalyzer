@@ -4,7 +4,7 @@ A sixth chart type in Results › Charts, beside Histogram, Boxplot, Bar, Scatte
 time: the user picks the data in the side panel and draws it with Python (pandas and
 matplotlib, run by our own engine). The other chart types stay as they are.
 
-**Status (2026-12-14):** agreed. Steps 1, 2 and 5 are done; next is step 3. Design:
+**Status (2026-12-14):** agreed. Steps 1, 2, 3 and 5 are done; next is step 4. Design:
 [canvas, page "Script chart"](https://claude.ai/artifact/L4kFsbF7Cm4BAH89UDgW7j).
 
 ## Requirements
@@ -139,6 +139,11 @@ Each step is usable and committed on its own.
    errors, saved in the view.
    - Done when checked in the running app, with blur on and in light and dark, and when the
      other chart types, startup time and idle RAM are unchanged.
+   - **State: done 2026-12-14.** GUI: `results_state_controller/chart_script.rs`,
+     `ui/results/results_script.slint`; the editor is the code editor panel with the use
+     `chart-script`. The question of R6 comes above an estimated 500 MiB; it is asked again
+     after another chart or analysis was shown. The examples use the first ticked values; they
+     never change code by themselves.
 4. **Save chart.** PNG, SVG, script with data.
    - Done when the saved folder runs in real Python without a change.
 5. **Leaner `read_csv`. Done 2026-12-14.** It kept the whole file and a text per cell. Now

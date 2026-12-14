@@ -864,13 +864,11 @@ impl Plan {
             }
             for (i, aggregation) in self.aggregations.iter().enumerate() {
                 let suffix = aggregation_suffix(aggregation);
-                let (name, label) = match (column, self.rows) {
-                    (Column::Count, TableRows::Image) => ("count".to_string(), label.clone()),
-                    (Column::Count, _) => (
-                        format!("count_per_image_{suffix}"),
-                        format!("{label} per image ({suffix})"),
-                    ),
-                    _ => (format!("{name}_{suffix}"), format!("{label} ({suffix})")),
+                let name = grouped_name(&name, column, self.rows, suffix);
+                let label = match (column, self.rows) {
+                    (Column::Count, TableRows::Image) => label.clone(),
+                    (Column::Count, _) => format!("{label} per image ({suffix})"),
+                    _ => format!("{label} ({suffix})"),
                 };
                 let keep = !(*column == Column::Count && self.rows == TableRows::Image && i > 0);
                 out.push(ValueColumn {
@@ -1273,6 +1271,25 @@ fn aggregation_suffix(aggregation: &Aggregation) -> &'static str {
 pub(super) fn column_name(column: &Column, unit: LengthUnit, classes: &[Class]) -> (String, f64) {
     let presented = crate::results::present::present(column, unit, classes);
     (presented.name, presented.factor)
+}
+
+/// What the column `name` is called in grouped rows.
+fn grouped_name(name: &str, column: &Column, rows: TableRows, suffix: &str) -> String {
+    match (column, rows) {
+        (Column::Count, TableRows::Image) => "count".to_string(),
+        (Column::Count, _) => format!("count_per_image_{suffix}"),
+        _ => format!("{name}_{suffix}"),
+    }
+}
+
+/// The header of the value `column` in a table of `rows` with the
+/// defaults: lengths in µm, grouped rows with the mean.
+pub(crate) fn table_column_name(column: &Column, rows: TableRows, classes: &[Class]) -> String {
+    let (name, _) = column_name(column, LengthUnit::default(), classes);
+    match rows {
+        TableRows::Object => name,
+        _ => grouped_name(&name, column, rows, aggregation_suffix(&Aggregation::Avg)),
+    }
 }
 
 impl ValueColumn {

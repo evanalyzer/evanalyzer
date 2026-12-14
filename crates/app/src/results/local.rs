@@ -32,7 +32,7 @@ use crate::results::{
     ListFilter, ObjectColumns, ObjectColumnsFilter, PlateFilter, ResultsSource, ScatterFilter,
     ScatterResult, TimeCourseFilter, TimeCourseResult, View, WellFilter,
 };
-use evanalyzer_cfg::core_types::InternalErrors;
+use evanalyzer_cfg::core_types::{InternalErrors, ObjectClass};
 use evanalyzer_cfg::settings::classification_settings::Class;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -291,6 +291,10 @@ impl ResultsSource for LocalResults {
         filter: &crate::results::TrackPathsFilter,
     ) -> Result<crate::results::TrackPaths, InternalErrors> {
         self.with(|db| db.track_paths(filter))
+    }
+
+    fn count_objects(&self, classes: Option<Vec<ObjectClass>>) -> Result<u64, InternalErrors> {
+        self.with(|db| db.count_objects(classes.as_deref()))
     }
 
     fn has_tracks(&self) -> Result<bool, InternalErrors> {

@@ -1,0 +1,85 @@
+// Copyright 2026 Joachim Danmayr.
+// Licensed under the PolyForm Noncommercial License 1.0.0.
+
+// api/script_chart.slint — the Rust interface of results/results_script.slint:
+// Results › Charts › Script, a chart the user's Python code draws. The values
+// to tick are the Charts' picker's (`ResultsState.chart-column-sections`, ...);
+// everything else of the chart is here
+// (src/editor/results_state_controller/chart_script.rs).
+
+import { CodeEdit, CodeTemplate } from "code_editor.slint";
+import { MultiSelectItem } from "../ink/ink.slint";
+
+// A figure the script showed, at most `width` x `height` large.
+export struct ScriptFigure {
+    picture: image,
+    width: length,
+    height: length,
+}
+
+// A column of the script's table and its first values.
+export struct ScriptTableColumn {
+    name: string,
+    cells: [string],
+}
+
+export global ScriptChartState {
+    // -- The data --
+    // A row per object, image, group, folder (0..3).
+    in-out property <int> rows: 0;
+    callback rows-picked(int);
+    in property <[MultiSelectItem]> classes;
+    callback class-picked(string, bool);
+    callback classes-all(bool);
+    callback value-picked(string, bool);
+    // All / None of a section of the values.
+    callback values-picked(string, bool);
+    // A whole row (channel, true) or column (value) of the intensities.
+    callback intensity-line(bool, int);
+    // "2 values · all classes · a row per object" - the panel folded away.
+    in property <string> summary;
+
+    // -- The code, saved in the view as it is typed --
+    // Beside the picture, below it, hidden (0..2).
+    in-out property <int> place: 0;
+    callback place-picked(int);
+    in-out property <string> text;
+    // Counted up: another chart's code is in `text`.
+    in property <int> load-token;
+    in-out property <string> notice;
+    callback edited(string);
+    callback track(string, int, bool);
+    callback undo() -> CodeEdit;
+    callback redo() -> CodeEdit;
+    callback reset-history(string);
+    in property <[CodeTemplate]> examples;
+    // The example's code for the data chosen now.
+    callback example(int) -> string;
+
+    // -- The run --
+    // On screen: only then the script runs.
+    callback shown-changed(bool);
+    // The code passes the check (code, run now - Ctrl+Enter).
+    callback run(string, bool);
+    callback stop();
+    // 0 not run, 1 running, 2 done, 3 failed, 4 stopped.
+    in property <int> run-state;
+    // "0.2 s", or why it failed.
+    in property <string> message;
+    in property <string> hint;
+    // It took a second or more: typing doesn't start it.
+    in property <bool> slow;
+    // What it printed.
+    in property <string> output;
+    in property <[ScriptFigure]> figures;
+    // The figures are an earlier run's: the last one failed.
+    in property <bool> outdated;
+    // The room for a figure.
+    callback resized(length, length);
+    // The table: its first rows and its size.
+    in property <[ScriptTableColumn]> table;
+    in property <string> table-size;
+    // "5,500,000 rows, about 1.4 GB of RAM": asked before it is loaded.
+    in property <string> large;
+    callback load-large();
+}

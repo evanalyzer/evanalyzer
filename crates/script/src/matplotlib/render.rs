@@ -130,6 +130,10 @@ impl Svg {
     }
 
     fn rect(&mut self, b: Bbox, face: Rgba, alpha: Option<f64>, edge: Option<(Rgba, f64)>) {
+        // An empty bin's bar: nothing to see (and not a valid SVG shape).
+        if edge.is_none() && (b.w() <= 0.0 || b.h() <= 0.0) {
+            return;
+        }
         let _ = write!(
             self.out,
             "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"{}",

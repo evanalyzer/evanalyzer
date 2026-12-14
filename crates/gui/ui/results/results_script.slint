@@ -1,0 +1,364 @@
+// Copyright 2026 Joachim Danmayr.
+// Licensed under the PolyForm Noncommercial License 1.0.0.
+
+// results/results_script.slint — Results › Charts › Script (design canvas
+// "Script chart"): what the user's code drew, the first rows of the table it
+// reads, what it printed, and the code beside, below or hidden.
+
+import { ScriptChartState, ScriptTableColumn } from "../api/script_chart.slint";
+import { CodeEditorUse } from "../api/code_editor.slint";
+import { Ink, InkButton, InkBusy, InkPopupSurface } from "../ink/ink.slint";
+import { CodeEditorPanel } from "../editor/code_editor_panel.slint";
+import { ScrollView } from "std-widgets.slint";
+
+component Card inherits Rectangle {
+    background: Ink.panel;
+    border-radius: Ink.radius-lg;
+    border-width: 1px;
+    border-color: Ink.border;
+    clip: true;
+}
+
+// The head of a part of the data card.
+component CardHead inherits Rectangle {
+    in property <string> title;
+    in property <bool> mono;
+    in property <string> note;
+    in property <string> at-end;
+    height: 32px;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 7px;
+        Text {
+            text: root.title;
+            font-family: root.mono ? Ink.font-mono : Ink.font-sans;
+            font-size: Ink.fs-secondary;
+            font-weight: 600;
+            color: Ink.text;
+            vertical-alignment: center;
+        }
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.note;
+            font-size: Ink.fs-secondary;
+            color: Ink.text-mute;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: root.at-end;
+            font-size: Ink.fs-secondary;
+            color: Ink.text-dim;
+            vertical-alignment: center;
+        }
+    }
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Ink.border-soft;
+    }
+}
+
+// The figures below each other, as large as fits, not larger than drawn.
+component Pictures inherits Card {
+    property <length> pad: 10px;
+    property <length> room-w: max(0px, root.width - 2 * root.pad);
+    property <length> room-h: max(0px, root.height - 2 * root.pad);
+    property <bool> failed: ScriptChartState.run-state == 3;
+    property <bool> running: ScriptChartState.run-state == 1;
+    // A short run shows nothing of itself.
+    property <bool> long-run;
+    changed running => {
+        root.long-run = false;
+    }
+    Timer {
+        interval: 400ms;
+        running: root.running && !root.long-run;
+        triggered => {
+            root.long-run = true;
+        }
+    }
+    function ask() {
+        ScriptChartState.resized(root.room-w, root.room-h);
+    }
+    init => {
+        root.ask();
+    }
+    changed room-w => {
+        root.ask();
+    }
+    changed room-h => {
+        root.ask();
+    }
+
+    if ScriptChartState.large == "" && ScriptChartState.figures.length > 0: flick := Flickable {
+        width: 100%;
+        height: 100%;
+        content-height: max(self.height, column.preferred-height);
+        column := VerticalLayout {
+            width: flick.width;
+            height: flick.content-height;
+            padding: root.pad;
+            spacing: root.pad;
+            alignment: center;
+            for figure in ScriptChartState.figures: Rectangle {
+                property <float> scale: min(1, root.room-w / max(1px, figure.width), root.room-h / max(1px, figure.height));
+                height: figure.height * self.scale;
+                Image {
+                    x: (parent.width - self.width) / 2;
+                    width: figure.width * parent.scale;
+                    height: parent.height;
+                    source: figure.picture;
+                    image-fit: fill;
+                    opacity: ScriptChartState.outdated ? 0.3 : 1;
+                    accessible-role: image;
+                    accessible-label: "The chart the script drew";
+                }
+            }
+        }
+    }
+    if ScriptChartState.large == "" && ScriptChartState.figures.length == 0 && !root.running && !root.failed: Text {
+        text: ScriptChartState.run-state == 2 ? "The script shows no figure. End it with plt.show()."
+            : ScriptChartState.run-state == 4 ? "Stopped." : "";
+        color: Ink.text-mute;
+        font-size: Ink.fs-body;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        wrap: word-wrap;
+    }
+
+    // Much data: asked before it is loaded.
+    if ScriptChartState.large != "": VerticalLayout {
+        alignment: center;
+        padding: 24px;
+        spacing: 12px;
+        Text {
+            text: "This is a lot of data: " + ScriptChartState.large + ".";
+            font-size: Ink.fs-body;
+            color: Ink.text;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        Text {
+            text: "Fewer values, fewer classes or a row per image need less.";
+            font-size: Ink.fs-secondary;
+            color: Ink.text-mute;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            alignment: center;
+            InkButton {
+                text: "Load and draw";
+                clicked => {
+                    ScriptChartState.load-large();
+                }
+            }
+        }
+    }
+
+    if root.running && root.long-run: InkPopupSurface {
+        compact: true;
+        x: parent.width - self.width - 10px;
+        y: 10px;
+        width: busy-row.preferred-width;
+        height: busy-row.preferred-height;
+        busy-row := HorizontalLayout {
+            padding: 6px;
+            padding-left: 10px;
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                InkBusy { }
+            }
+            Text {
+                text: "Drawing…";
+                font-size: Ink.fs-secondary;
+                color: Ink.text-dim;
+                vertical-alignment: center;
+            }
+            InkButton {
+                text: "Stop";
+                small: true;
+                clicked => {
+                    ScriptChartState.stop();
+                }
+            }
+        }
+    }
+
+    // Why it stopped; over the last picture.
+    if root.failed: InkPopupSurface {
+        compact: true;
+        x: root.pad;
+        width: root.width - 2 * root.pad;
+        height: min(root.height - 2 * root.pad, why.preferred-height);
+        y: root.height - self.height - root.pad;
+        border-color: Ink.err;
+        clip: true;
+        accessible-role: text;
+        accessible-label: ScriptChartState.message;
+        why := VerticalLayout {
+            padding: 10px;
+            spacing: 4px;
+            Text {
+                text: ScriptChartState.message;
+                font-family: Ink.font-mono;
+                font-size: Ink.fs-secondary;
+                color: Ink.err;
+                wrap: word-wrap;
+            }
+            if ScriptChartState.hint != "": Text {
+                text: ScriptChartState.hint;
+                font-size: Ink.fs-body;
+                color: Ink.text;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+component TableColumn inherits VerticalLayout {
+    in property <ScriptTableColumn> column;
+    alignment: start;
+    Text {
+        height: 24px;
+        text: "  " + root.column.name + "  ";
+        font-family: Ink.font-mono;
+        font-size: Ink.fs-caption;
+        font-weight: 600;
+        color: Ink.text;
+        vertical-alignment: center;
+    }
+    for cell in root.column.cells: Text {
+        height: 22px;
+        text: "  " + cell + "  ";
+        font-family: Ink.font-mono;
+        font-size: Ink.fs-caption;
+        color: Ink.text-dim;
+        vertical-alignment: center;
+    }
+}
+
+// The table's first rows; what the script printed beside them.
+component Data inherits Card {
+    HorizontalLayout {
+        VerticalLayout {
+            horizontal-stretch: 1;
+            CardHead {
+                title: "chart.csv";
+                mono: true;
+                note: "what the script reads";
+                at-end: ScriptChartState.table-size;
+            }
+            ScrollView {
+                vertical-stretch: 1;
+                HorizontalLayout {
+                    alignment: start;
+                    padding: 4px;
+                    for column in ScriptChartState.table: TableColumn {
+                        column: column;
+                    }
+                }
+            }
+        }
+        if ScriptChartState.output != "": Rectangle {
+            width: 1px;
+            background: Ink.border-soft;
+        }
+        if ScriptChartState.output != "": VerticalLayout {
+            horizontal-stretch: 1;
+            CardHead {
+                title: "Output";
+                note: "what the script printed";
+            }
+            ScrollView {
+                vertical-stretch: 1;
+                HorizontalLayout {
+                    alignment: start;
+                    padding: 10px;
+                    VerticalLayout {
+                        alignment: start;
+                        Text {
+                            text: ScriptChartState.output;
+                            font-family: Ink.font-mono;
+                            font-size: Ink.fs-caption;
+                            color: Ink.text;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component ScriptChart inherits Rectangle {
+    property <length> gap: 12px;
+    property <bool> beside: ScriptChartState.place == 0;
+    property <bool> below: ScriptChartState.place == 1;
+    property <length> code-w: root.beside ? clamp(root.width * 0.46, 360px, 760px) : root.width;
+    property <length> code-h: root.below ? clamp(root.height * 0.45, 200px, 460px) : root.height;
+    // What the code leaves.
+    property <length> left-w: root.beside ? root.width - root.code-w - root.gap : root.width;
+    property <length> left-h: root.below ? root.height - root.code-h - root.gap : root.height;
+    // Under the picture, beside it when the code is below.
+    property <length> data-w: root.below ? (root.left-w - root.gap) * 0.45 : root.left-w;
+    property <length> data-h: root.below ? root.left-h : min(190px, root.left-h * 0.35);
+
+    Pictures {
+        x: 0px;
+        y: 0px;
+        width: root.below ? root.left-w - root.data-w - root.gap : root.left-w;
+        height: root.below ? root.left-h : root.left-h - root.data-h - root.gap;
+    }
+    Data {
+        x: root.left-w - self.width;
+        y: root.left-h - self.height;
+        width: root.data-w;
+        height: root.data-h;
+    }
+    if root.beside || root.below: CodeEditorPanel {
+        x: root.width - self.width;
+        y: root.height - self.height;
+        width: root.code-w;
+        height: root.code-h;
+        // A card of the view, not floating.
+        background: Ink.panel;
+        backdrop-blur: 0px;
+        drop-shadow-blur: 0px;
+        drop-shadow-offset-y: 0px;
+        use: CodeEditorUse.chart-script;
+        title: "Code";
+        source: ScriptChartState.text;
+        text <=> ScriptChartState.text;
+        load-token: ScriptChartState.load-token;
+        notice <=> ScriptChartState.notice;
+        examples: ScriptChartState.examples;
+        test-state: ScriptChartState.run-state;
+        test-message: ScriptChartState.message;
+        test-slow: ScriptChartState.slow;
+        example(i) => {
+            return ScriptChartState.example(i);
+        }
+        edited(text) => {
+            ScriptChartState.edited(text);
+        }
+        track(t, c, typing) => {
+            ScriptChartState.track(t, c, typing);
+        }
+        undo => {
+            return ScriptChartState.undo();
+        }
+        redo => {
+            return ScriptChartState.redo();
+        }
+        test-run(t, now) => {
+            ScriptChartState.run(t, now);
+        }
+        test-stop => {
+            ScriptChartState.stop();
+        }
+    }
+}

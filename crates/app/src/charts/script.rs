@@ -19,9 +19,11 @@
 
 use crate::exports::internal_script::{Outcome, add_to_log, modules, more_memory, options};
 use crate::exports::jobs::TableExport;
-use crate::exports::script_table;
-use crate::results::{Grouping, ResultsSource};
-use evanalyzer_cfg::core_types::InternalErrors;
+use crate::exports::{script_chart_table, script_rows, script_table, table_column_name};
+use crate::results::view_settings::{ScriptRows, ScriptView};
+use crate::results::{Column, Grouping, ResultsSource};
+use evanalyzer_cfg::core_types::{InternalErrors, ObjectClass};
+use evanalyzer_cfg::settings::classification_settings::Class;
 use evanalyzer_cfg::settings::export_settings::ExportSettings;
 use evanalyzer_script::{
     ExcKind, FatalKind, FileKind, Host, NativeError, ScriptErrorKind, Table, compile,
@@ -46,6 +48,80 @@ pub struct ChartData<'a> {
     /// The table has the `object_id` column: different in every row, it
     /// takes the most memory.
     pub object_id: bool,
+}
+
+/// The table a Script chart's view asks for: the one an export of the view
+/// writes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChartTable {
+    export: ExportSettings,
+    table: TableExport,
+    object_id: bool,
+}
+
+impl ChartTable {
+    pub fn of(view: &ScriptView) -> Self {
+        Self {
+            export: serde_json::from_value(serde_json::json!({ "id": 1, "name": "chart" }))
+                .expect("an export with defaults"),
+            table: script_chart_table(view),
+            object_id: view.rows == ScriptRows::Object
+                && view.columns.contains(&Column::ObjectId.as_key(&[])),
+        }
+    }
+
+    pub fn data<'a>(&'a self, grouping: &'a Grouping) -> ChartData<'a> {
+        ChartData {
+            export: &self.export,
+            table: &self.table,
+            grouping,
+            object_id: self.object_id,
+        }
+    }
+
+    /// What loading it takes, if that is a lot ([`ASK_ABOVE`]) - asked
+    /// before. Only a row per object can be.
+    pub fn large(&self, results: &dyn ResultsSource) -> Result<Option<LargeTable>, InternalErrors> {
+        if self.table.rows != script_rows(ScriptRows::Object) {
+            return Ok(None);
+        }
+        let classes = self.table.classes.as_ref();
+        let rows = results.count_objects(
+            classes.map(|ids| ids.iter().copied().map(ObjectClass::Global).collect()),
+        )?;
+        Ok(self.needs(rows))
+    }
+
+    fn needs(&self, rows: u64) -> Option<LargeTable> {
+        let values = self.table.columns.as_ref().map_or(0, Vec::len) as u64;
+        let bytes = rows * (2 * TEXT_BYTES + values * 8 + u64::from(self.object_id) * ID_BYTES);
+        let memory = bytes * MEMORY_PER_BYTE;
+        (memory > ASK_ABOVE).then_some(LargeTable { rows, memory })
+    }
+}
+
+/// A text of a row (image, class): its place in the column, the text once.
+const TEXT_BYTES: u64 = 24;
+/// An object id: a text of its own in every row.
+const ID_BYTES: u64 = 80;
+/// Loading a table and running an example on it, against the table itself
+/// (measured with 5.5 million objects, BENCHMARK.md).
+const MEMORY_PER_BYTE: u64 = 4;
+/// Above this much RAM the user is asked: about 2 million objects with two
+/// values, 1 to 2 s.
+const ASK_ABOVE: u64 = 500 << 20;
+
+/// A table that takes long and much memory to load.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LargeTable {
+    pub rows: u64,
+    /// About what the run takes at most, in bytes.
+    pub memory: u64,
+}
+
+/// What the value `column` is called in a table of `rows`.
+pub fn column_name(column: &Column, rows: ScriptRows, classes: &[Class]) -> String {
+    table_column_name(column, script_rows(rows), classes)
 }
 
 /// What a run of a Script chart gave - figures and output also of one that
@@ -403,6 +479,109 @@ mod tests {
         }
         assert_eq!(Example::Scatter.code(&["area_px"]), None);
         assert_eq!(Example::Histogram.code(&[]), None);
+    }
+
+    fn view(value: serde_json::Value) -> ScriptView {
+        serde_json::from_value(value).unwrap()
+    }
+
+    /// The columns a view's table has, with the names the panel shows.
+    #[test]
+    fn a_views_table_has_the_columns_the_panel_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("results.evadb");
+        seed_db(
+            &path,
+            &[
+                ObjectSpec::new("a.tif", "Nucleus", 1, 100),
+                ObjectSpec::new("b.tif", "Spot", 2, 7),
+            ],
+        );
+        let results = LocalResults::open(path, LocalFileSystem::default()).unwrap();
+        let columns = |view: &ScriptView| {
+            let table = ChartTable::of(view);
+            assert_eq!(table.large(&results).unwrap(), None);
+            let run = run(
+                &results,
+                "import pandas as pd\npd.read_csv('chart.csv')\n",
+                &table.data(&Grouping::default()),
+                &AtomicBool::new(false),
+            );
+            let table = run.table.expect("the table was read");
+            (table.columns, table.rows)
+        };
+        let named = |column, rows| column_name(&column, rows, &[]);
+
+        let chosen = view(serde_json::json!({ "columns": ["area_nm2", "area_px"] }));
+        assert_eq!(
+            columns(&chosen),
+            (
+                vec![
+                    "image".to_string(),
+                    "class".into(),
+                    named(Column::AreaSizePx, ScriptRows::Object),
+                    named(Column::AreaSizeNm, ScriptRows::Object),
+                ],
+                2
+            )
+        );
+        assert_eq!(named(Column::AreaSizeNm, ScriptRows::Object), "area_um2");
+
+        let chosen =
+            view(serde_json::json!({ "columns": ["object_id", "area_px"], "classes": [1] }));
+        assert_eq!(
+            columns(&chosen),
+            (
+                ["image", "class", "object_id", "area_px"]
+                    .map(String::from)
+                    .to_vec(),
+                1
+            )
+        );
+
+        for rows in [ScriptRows::Image, ScriptRows::Group, ScriptRows::Folder] {
+            let chosen = ScriptView {
+                rows,
+                columns: vec!["area_px".into(), "object_id".into()],
+                ..ScriptView::default()
+            };
+            let (names, _) = columns(&chosen);
+            assert!(!names.contains(&"object_id".to_string()), "{names:?}");
+            for column in [Column::Count, Column::AreaSizePx] {
+                assert!(names.contains(&named(column, rows)), "{rows:?}: {names:?}");
+            }
+        }
+        // No class ticked: an empty table, not all classes.
+        assert_eq!(columns(&view(serde_json::json!({ "classes": [] }))).1, 0);
+    }
+
+    #[test]
+    fn a_large_table_is_asked_about_only_with_a_row_per_object() {
+        let objects = ChartTable::of(&view(serde_json::json!({ "columns": ["area_px"] })));
+        let images = ChartTable::of(&view(
+            serde_json::json!({ "columns": ["area_px"], "rows": "image" }),
+        ));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("results.evadb");
+        seed_db(&path, &[ObjectSpec::new("a.tif", "Nucleus", 1, 100)]);
+        let results = LocalResults::open(path, LocalFileSystem::default()).unwrap();
+        assert_eq!(objects.large(&results).unwrap(), None);
+        assert_eq!(images.large(&results).unwrap(), None);
+        assert_eq!(results.count_objects(None).unwrap(), 1);
+        assert_eq!(
+            results
+                .count_objects(Some(vec![ObjectClass::Global(2)]))
+                .unwrap(),
+            0
+        );
+        assert_eq!(results.count_objects(Some(Vec::new())).unwrap(), 0);
+        // 5.5 million objects with two values: measured 1.7 GB.
+        let two = ChartTable::of(&view(
+            serde_json::json!({ "columns": ["area_px", "circularity"] }),
+        ));
+        let large = two.needs(5_500_000).unwrap();
+        assert!((1_300_000_000..1_900_000_000).contains(&large.memory));
+        assert_eq!(two.needs(1_000_000), None);
     }
 
     #[test]

@@ -35,7 +35,8 @@ import { SplitDivider, SplitFilmstrip, SplitHint, SplitImageHead, SplitMissing, 
 import { ResultsPeek } from "results_peek.slint";
 import { SeriesChooser } from "series_chooser.slint";
 import { ImageMetaData } from "../api/image_meta.slint";
-import { ResultsRailMode, ResultsState } from "../api/results.slint";
+import { ResultsChartKind2, ResultsRailMode, ResultsState } from "../api/results.slint";
+import { ScriptChartState } from "../api/script_chart.slint";
 import { StartState } from "../api/start.slint";
 import { StartPage } from "start_page.slint";
 import { PipelineRunningState, PreviewRunState } from "../api/pipeline_running.slint";
@@ -58,6 +59,13 @@ export component Workspace inherits Rectangle {
     in property <image> display_image;
     in property <image> ghost_image;
     in property <image> object_image;
+
+    // Results › Charts › Script is on screen: only then its code runs.
+    property <bool> script-shown: LayoutState.mode == WorkspaceMode.results && ResultsState.database-name != ""
+        && ResultsState.rail-mode == ResultsRailMode.charts && ResultsState.chart-kind == ResultsChartKind2.script;
+    changed script-shown => {
+        ScriptChartState.shown-changed(root.script-shown);
+    }
 
     property <bool> on-image: LayoutState.mode == WorkspaceMode.images || LayoutState.mode == WorkspaceMode.pipelines;
     // The panels over the image: the left one (Steps, Images), the right

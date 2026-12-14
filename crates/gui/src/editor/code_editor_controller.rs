@@ -48,6 +48,30 @@ use std::sync::Arc;
 const INDENT: &str = "    ";
 const INDENT_WIDTH: usize = INDENT.len();
 
+/// An undo history of its own for the editor of a global.
+macro_rules! own_history {
+    ($state:expr) => {{
+        let state = $state;
+        let history = Rc::new(RefCell::new(history::History::default()));
+        let h = history.clone();
+        state.on_reset_history(move |text| h.borrow_mut().reset(&text));
+        let h = history.clone();
+        state.on_track(move |text, cursor, typing| {
+            h.borrow_mut()
+                .track(&text, to_offset(&text, cursor), typing);
+        });
+        let h = history.clone();
+        state.on_undo(move || match h.borrow_mut().undo() {
+            Some((text, cursor)) => changed(Edit::at(text, cursor)),
+            None => CodeEdit::default(),
+        });
+        state.on_redo(move || match history.borrow_mut().redo() {
+            Some((text, cursor)) => changed(Edit::at(text, cursor)),
+            None => CodeEdit::default(),
+        });
+    }};
+}
+
 pub struct CodeEditorController {
     ui: slint::Weak<AppWindow>,
     app_state: Option<Arc<UiState>>,
@@ -160,27 +184,10 @@ impl CodeEditorController {
             Some((text, cursor)) => changed(Edit::at(text, cursor)),
             None => CodeEdit::default(),
         });
-        // The export script dialog's editor: its own history.
-        {
-            let export = ui.global::<crate::ExportEditorState>();
-            let history = Rc::new(RefCell::new(history::History::default()));
-            let h = history.clone();
-            export.on_reset_history(move |text| h.borrow_mut().reset(&text));
-            let h = history.clone();
-            export.on_track(move |text, cursor, typing| {
-                h.borrow_mut()
-                    .track(&text, to_offset(&text, cursor), typing);
-            });
-            let h = history.clone();
-            export.on_undo(move || match h.borrow_mut().undo() {
-                Some((text, cursor)) => changed(Edit::at(text, cursor)),
-                None => CodeEdit::default(),
-            });
-            export.on_redo(move || match history.borrow_mut().redo() {
-                Some((text, cursor)) => changed(Edit::at(text, cursor)),
-                None => CodeEdit::default(),
-            });
-        }
+        // The export script dialog's and the script chart's editor: each
+        // its own history.
+        own_history!(ui.global::<crate::ExportEditorState>());
+        own_history!(ui.global::<crate::ScriptChartState>());
 
         // Built on first use, so an app that never opens the editor keeps
         // neither the module's functions nor the table.
@@ -381,7 +388,9 @@ fn with_api<R>(
     let api = cache.get_or_insert_with(|| {
         let functions = match use_ {
             CodeEditorUse::PipelineScript => evanalyzer_app::modules::script_functions(),
-            CodeEditorUse::ExportScript => evanalyzer_app::exports::internal_script::functions(),
+            CodeEditorUse::ExportScript | CodeEditorUse::ChartScript => {
+                evanalyzer_app::exports::internal_script::functions()
+            }
         };
         let entries = commands::entries(&functions);
         Api {
@@ -399,6 +408,9 @@ fn current_use(ui: &slint::Weak<AppWindow>) -> CodeEditorUse {
     ui.upgrade().map_or(CodeEditorUse::PipelineScript, |ui| {
         if ui.global::<crate::ExportEditorState>().get_is_open() {
             CodeEditorUse::ExportScript
+        } else if ui.global::<crate::LayoutState>().get_mode() == crate::WorkspaceMode::Results {
+            // The only editor there is the Charts view's.
+            CodeEditorUse::ChartScript
         } else {
             ui.global::<CodeEditorState>().get_use()
         }

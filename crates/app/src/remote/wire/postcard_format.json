@@ -1,5 +1,5 @@
 {
-  "protocol_version": 88,
+  "protocol_version": 89,
   "postcard_types": {
     "Aggregation": {
       "ENUM": {
@@ -1937,11 +1937,16 @@
           }
         },
         "34": {
+          "CountObjects": {
+            "NEWTYPE": "U64"
+          }
+        },
+        "35": {
           "ZStacks": {
             "NEWTYPE": "U32"
           }
         },
-        "35": {
+        "36": {
           "TStacks": {
             "NEWTYPE": "U32"
           }
@@ -2288,9 +2293,24 @@
           }
         },
         "34": {
-          "ZStacks": "UNIT"
+          "CountObjects": {
+            "STRUCT": [
+              {
+                "classes": {
+                  "OPTION": {
+                    "SEQ": {
+                      "TYPENAME": "ObjectClass"
+                    }
+                  }
+                }
+              }
+            ]
+          }
         },
         "35": {
+          "ZStacks": "UNIT"
+        },
+        "36": {
           "TStacks": "UNIT"
         }
       }

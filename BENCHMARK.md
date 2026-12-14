@@ -2775,7 +2775,7 @@ graphics driver).
 | App idle after start (AI not loaded) | 207 MB | 2026-10-19 | The real app above |
 | Analysis of 50 images 2048², 1 / 2 / 4 threads | 226 / 326 / 499 MB | 2026-10-29 | Everyday images on a small computer |
 | Script reading a CSV of 5.5M objects (345 MB) | 841 MB | 2026-12-14 | `read_csv` column by column |
-| Script chart of 5.5M objects, two values (not in the app yet) | 1690 MB | 2026-12-14 | Script chart |
+| Script chart of 5.5M objects, two values | 1690 MB | 2026-12-14 | Script chart |
 | Script table of 5.5M objects without a file (not in the app yet) | 767 MB | 2026-12-14 | The object list column by column |
 | AI engine itself (burn), CPU / per NVIDIA GPU (driver) | +10 MB / +380-506 MB | 2026-11-26 | libtorch removed, the AI engine's own RAM on burn |
 | Image viewer, whole slide, default caches | ~280 MB above start | 2026-10-17 | Image viewer |
@@ -3502,3 +3502,8 @@ compare with.
 | box plot | 0.06-0.09 s, 133 MB | 3.9-4.2 s, 1.7 GB |
 
 Points of one scatter: 20,000 drawn in 0.2 s, 50,000 in 0.5 s, 200,000 in 2.0 s (49 MB SVG).
+
+**In the app** (step 3, release build, before = `b3152424`, 6 alternated starts without a
+project, software renderer): controllers ready after about 10 ms before and after; idle
+anonymous RAM 10.96 MB before, 11.08 MB after. A histogram of 5.6 million objects is on screen
+after 5.6 s, of 15,175 image rows after 0.1 s.

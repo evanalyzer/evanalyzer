@@ -32,7 +32,7 @@ use crate::results::{
     TrackPaths, TrackPathsFilter, TrackSummary, TrackSummaryFilter, TreeNeurons, TreeSegment, View,
     WellFilter,
 };
-use evanalyzer_cfg::core_types::InternalErrors;
+use evanalyzer_cfg::core_types::{InternalErrors, ObjectClass};
 use evanalyzer_cfg::settings::classification_settings::Class;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -199,6 +199,7 @@ results_calls! {
         ChannelNames => fn get_channel_names() -> BTreeMap<u32, String>;
         /// See `ResultsSource::get_object_columns`.
         ObjectColumns => fn get_object_columns(borrowed filter: ObjectColumnsFilter) -> Option<ObjectColumns>;
+        CountObjects => fn count_objects(owned classes: Option<Vec<ObjectClass>>) -> u64;
     }
     counts {
         ZStacks => fn get_nr_of_z_stacks();

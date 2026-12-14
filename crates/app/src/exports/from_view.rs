@@ -17,8 +17,8 @@
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
 use crate::exports::jobs::{PlateGrid, PlateLayoutExport, TableExport, TableRows};
-use crate::results::view_settings::ViewSettings;
-use crate::results::{Aggregation, ProfileLines, TimeCourseLines, TrackHistory};
+use crate::results::view_settings::{ScriptRows, ScriptView, ViewSettings};
+use crate::results::{Aggregation, Column, ProfileLines, TimeCourseLines, TrackHistory};
 use evanalyzer_cfg::settings::export_settings::{
     ChildLink, DataExport, DataOutput, ExportAggregation, ExportEntry, HeatmapColors,
     HeatmapOptions, ImageScope, ProfileLineKind, ProfileOptions, TimeCourseLineKind,
@@ -140,6 +140,12 @@ pub fn entry_from_view(view: &ResultsView) -> Option<ExportEntry> {
                     });
                     table
                 }
+                // The table its code reads.
+                "script" => {
+                    return Some(ExportEntry::Data(data_of_table(script_chart_table(
+                        &chart.script,
+                    ))));
+                }
                 // A boxplot: its values per image (each image a dot) or per
                 // object.
                 "boxplot" if chart.per_image => {
@@ -165,6 +171,29 @@ pub fn entry_from_view(view: &ResultsView) -> Option<ExportEntry> {
         ResultsViewKind::Trees => Some(ExportEntry::Data(data_of_table(table(
             TableRows::Measurement,
         )))),
+    }
+}
+
+/// The table a Script chart with the settings `script` reads: grouped rows
+/// always with their count, every value as its mean.
+pub(crate) fn script_chart_table(script: &ScriptView) -> TableExport {
+    let mut table = table(script_rows(script.rows));
+    let mut columns = script.columns.clone();
+    if script.rows != ScriptRows::Object {
+        columns.push(Column::Count.as_key(&[]));
+    }
+    table.columns = Some(columns);
+    table.classes = script.classes.clone();
+    table.images = ImageScope::All;
+    table
+}
+
+pub(crate) fn script_rows(rows: ScriptRows) -> TableRows {
+    match rows {
+        ScriptRows::Object => TableRows::Object,
+        ScriptRows::Image => TableRows::Image,
+        ScriptRows::Group => TableRows::Group,
+        ScriptRows::Folder => TableRows::Folder,
     }
 }
 
@@ -314,6 +343,33 @@ mod tests {
         );
         assert!(table.empty_classes && table.transposed);
         assert_eq!(table.images, ImageScope::All);
+    }
+
+    /// A Script chart: the table its code reads.
+    #[test]
+    fn a_script_chart_is_the_table_its_code_reads() {
+        let chart = |script: serde_json::Value| {
+            table_of(entry_from_view(&view(
+                "charts",
+                json!({ "chart": { "kind": "script", "class": 9, "column": "perimeter_px",
+                    "script": script } }),
+            )))
+        };
+        let table = chart(json!({ "columns": ["area_px", "circularity"], "classes": [1, 2] }));
+        assert_eq!(table.rows, TableRows::Object);
+        assert_eq!(table.classes, Some(vec![1, 2]));
+        assert_eq!(
+            table.columns,
+            Some(vec!["area_px".to_string(), "circularity".to_string()])
+        );
+        let table = chart(json!({ "columns": ["area_px"], "rows": "group" }));
+        assert_eq!(table.rows, TableRows::Group);
+        assert_eq!(table.classes, None);
+        assert_eq!(
+            table.columns,
+            Some(vec!["area_px".to_string(), "count".to_string()])
+        );
+        assert_eq!(table.aggregations, vec![ExportAggregation::Avg]);
     }
 
     /// The children and linked objects as the List shows them - kept as

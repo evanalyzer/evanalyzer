@@ -17,7 +17,7 @@ use super::{
     ScatterResult, TimeCourseFilter, TimeCourseResult, View, WellFilter,
 };
 use crate::backend::ExportProgressFn;
-use evanalyzer_cfg::core_types::InternalErrors;
+use evanalyzer_cfg::core_types::{InternalErrors, ObjectClass};
 use evanalyzer_cfg::settings::classification_settings::Class;
 use std::collections::BTreeMap;
 use std::sync::atomic::AtomicBool;
@@ -162,6 +162,9 @@ pub trait ResultsSource: Send + Sync {
     ) -> Result<crate::results::TrackPaths, InternalErrors>;
     /// Some of the objects are tracked (Results › Tracks is offered).
     fn has_tracks(&self) -> Result<bool, InternalErrors>;
+    /// How many objects the results hold of `classes` (`None`: all), in
+    /// every image and plane.
+    fn count_objects(&self, classes: Option<Vec<ObjectClass>>) -> Result<u64, InternalErrors>;
     /// A tracking step recorded divisions or fusions (the tracks' history
     /// is offered).
     fn has_lineage(&self) -> Result<bool, InternalErrors>;

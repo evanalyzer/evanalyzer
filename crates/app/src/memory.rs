@@ -17,4 +17,4 @@ pub(crate) mod viewer;
 pub use evanalyzer_core::memory::accounting::AccountingAllocator;
 pub use evanalyzer_core::memory::analysis::MAX_TILE_SIZE;
 pub use evanalyzer_core::memory::command_ram::{CommandRam, command_ram};
-pub use evanalyzer_core::memory::format_binary_bytes;
+pub use evanalyzer_core::memory::{format_binary_bytes, return_freed_memory_to_os};

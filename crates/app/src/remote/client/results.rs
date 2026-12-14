@@ -201,7 +201,7 @@ mod tests {
     use crate::training::*;
     use crate::user::settings::AppSettings;
     use crate::user::trust::ScriptTrust;
-    use evanalyzer_cfg::core_types::InternalErrors;
+    use evanalyzer_cfg::core_types::{InternalErrors, ObjectClass};
     use evanalyzer_cfg::settings::classification_settings::Class;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
@@ -452,6 +452,10 @@ mod tests {
         assert_eq!(
             remote_db.has_tracks().unwrap(),
             local_db.has_tracks().unwrap()
+        );
+        assert_eq!(
+            remote_db.count_objects(None).unwrap(),
+            local_db.count_objects(None).unwrap()
         );
         assert_eq!(
             remote_db.has_lineage().unwrap(),
@@ -813,6 +817,9 @@ mod tests {
         ) -> Result<crate::results::TrackPaths, InternalErrors> {
             Err(broken("track paths"))
         }
+        fn count_objects(&self, _: Option<Vec<ObjectClass>>) -> Result<u64, InternalErrors> {
+            Err(broken("count objects"))
+        }
         fn has_tracks(&self) -> Result<bool, InternalErrors> {
             Err(broken("has tracks"))
         }
@@ -942,6 +949,7 @@ mod tests {
             "track summary",
         );
         failed_with(db.has_tracks(), "has tracks");
+        failed_with(db.count_objects(None), "count objects");
         failed_with(db.has_lineage(), "has lineage");
         failed_with(db.image_tracks(&image_tracks(image)), "image tracks");
         failed_with(
@@ -1339,6 +1347,7 @@ mod tests {
             "track paths",
         );
         unexpected(db.has_tracks(), "has tracks");
+        unexpected(db.count_objects(None), "count objects");
         unexpected(db.has_lineage(), "has lineage");
         unexpected(db.image_tracks(&image_tracks(image)), "image tracks");
         unexpected(

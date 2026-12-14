@@ -114,6 +114,28 @@ impl ResultsGenerator {
         }))
     }
 
+    /// See `ResultsSource::count_objects`.
+    pub fn count_objects(&self, classes: Option<&[ObjectClass]>) -> Result<u64, InternalErrors> {
+        let condition = match classes {
+            None => "TRUE".to_string(),
+            Some(classes) => {
+                let ids: Vec<u32> = classes.iter().filter_map(|c| c.to_u32()).collect();
+                if ids.is_empty() {
+                    return Ok(0);
+                }
+                class_filter_sql("object_class_id", &ids)
+            }
+        };
+        self.database
+            .query_row(
+                &format!("SELECT COUNT(*) FROM objects WHERE {condition}"),
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .map(|count| count.max(0) as u64)
+            .map_err(|e| InternalErrors::Io(e.to_string()))
+    }
+
     /// The SQL of `column`'s value of an object - the value the object
     /// list's cell holds (`cell_for_column`) - and how it is read. `None`:
     /// these results don't have it in this form.
