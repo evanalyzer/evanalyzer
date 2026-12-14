@@ -2775,6 +2775,7 @@ graphics driver).
 | App idle after start (AI not loaded) | 207 MB | 2026-10-19 | The real app above |
 | Analysis of 50 images 2048², 1 / 2 / 4 threads | 226 / 326 / 499 MB | 2026-10-29 | Everyday images on a small computer |
 | Script reading a CSV of 5.5M objects (345 MB) | 841 MB | 2026-12-14 | `read_csv` column by column |
+| Script chart of 5.5M objects, two values (not in the app yet) | 1690 MB | 2026-12-14 | Script chart |
 | Script table of 5.5M objects without a file (not in the app yet) | 767 MB | 2026-12-14 | The object list column by column |
 | AI engine itself (burn), CPU / per NVIDIA GPU (driver) | +10 MB / +380-506 MB | 2026-11-26 | libtorch removed, the AI engine's own RAM on burn |
 | Image viewer, whole slide, default caches | ~280 MB above start | 2026-10-17 | Image viewer |
@@ -3487,3 +3488,17 @@ values.
 
 Size of a piece, script's table: 50,000 6.9 s, 100,000 4.0 s, 200,000 2.8 s, 500,000 2.0 s,
 1 million 1.7 s; peak 753-771 MB, 821 MB with 1 million.
+
+## Script chart (2026-12-14)
+
+`bench_chart_script` (app example): the three example scripts on objects with area and
+circularity, 21 classes; "drawn": the figure's SVG as a picture of 640 x 480. New, so nothing to
+compare with.
+
+| | 1 image (2,870 objects) | 5.5M objects |
+|---|---|---|
+| histogram | 0.09-0.12 s, 133 MB | 4.6-5.5 s, 1.7 GB |
+| scatter | 0.08-0.09 s, 133 MB | 3.8-4.3 s, 1.6 GB, drawn in 1.2 s |
+| box plot | 0.06-0.09 s, 133 MB | 3.9-4.2 s, 1.7 GB |
+
+Points of one scatter: 20,000 drawn in 0.2 s, 50,000 in 0.5 s, 200,000 in 2.0 s (49 MB SVG).

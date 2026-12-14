@@ -41,3 +41,11 @@ fig, ax = plt.subplots()
 ax.hist([0.0001, 0.0002, 0.00025, 0.0003, 0.00031, 0.0004], bins=4, histtype="stepfilled", alpha=0.5)
 ax.plot([0.0001, 0.0004], [100000.5, 100002.5])
 figdump.dump(fig)
+
+# The x label is beside the offset text (1e6), not below it.
+fig, ax = plt.subplots()
+ax.plot([0, 2500000], [0, 3000000])
+ax.set_xlabel("area")
+ax.set_ylabel("count")
+fig.tight_layout()
+figdump.dump(fig)

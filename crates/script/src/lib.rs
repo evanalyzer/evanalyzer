@@ -47,9 +47,9 @@ pub use builtin_docs::{BUILTIN_DOCS, BuiltinDoc, builtin_doc};
 pub use diagnostic::{Diagnostic, DiagnosticKind};
 pub use format::bounded_repr as repr;
 pub use host::{
-    Args, Asked, CallCtx, CallFrame, DebugAction, Doc, FileKind, Host, Limits, Member, ModuleDef,
-    Modules, NativeError, NativeFn, NativeFunction, NativeObject, ParamKind, ParamSpec, Pause,
-    PauseReason, RunOptions, Signature, no_files,
+    Args, Asked, CallCtx, CallFrame, DebugAction, Doc, Figure, FileKind, Host, Limits, Member,
+    ModuleDef, Modules, NativeError, NativeFn, NativeFunction, NativeObject, ParamKind, ParamSpec,
+    Pause, PauseReason, RunOptions, Signature, no_files,
 };
 pub use interp::{FatalKind, ScriptError, ScriptErrorKind};
 pub use matplotlib::register_matplotlib;

@@ -26,6 +26,10 @@ struct PlotHost {
     /// (width, height, dpi) of every PNG asked for.
     pngs: Vec<(u32, u32, f64)>,
     warnings: Vec<String>,
+    /// What `plt.show()` showed; `None`: this host shows no figures.
+    shown: Option<Vec<crate::Figure>>,
+    /// Where files are read.
+    dir: Option<std::path::PathBuf>,
 }
 
 impl Host for PlotHost {
@@ -35,6 +39,19 @@ impl Host for PlotHost {
 
     fn warn(&mut self, text: &str, _line: u32) {
         self.warnings.push(text.to_string());
+    }
+
+    fn shows_figures(&self) -> bool {
+        self.shown.is_some()
+    }
+
+    fn show_figure(&mut self, figure: crate::Figure) {
+        self.shown.get_or_insert_default().push(figure);
+    }
+
+    fn read_file(&mut self, path: &str) -> Result<Vec<u8>, NativeError> {
+        let dir = self.dir.as_ref().ok_or_else(|| crate::no_files(path))?;
+        std::fs::read(dir.join(path)).map_err(|e| NativeError::runtime_error(e.to_string()))
     }
 
     fn write_file(&mut self, path: &str, data: &[u8]) -> Result<(), NativeError> {
@@ -216,6 +233,62 @@ fig.savefig("d.png", dpi=50)
 }
 
 #[test]
+fn show_gives_the_open_figures_to_a_host_that_shows_them_and_closes_them() {
+    let run = |src: &str, shown| {
+        let src = format!("import matplotlib.pyplot as plt\n{src}");
+        let mut h = PlotHost {
+            shown,
+            ..PlotHost::default()
+        };
+        let m = modules();
+        let result = compile(&src, &m)
+            .unwrap()
+            .run(&mut h, &m, &RunOptions::default());
+        (h, result)
+    };
+    let src = r#"
+fig = plt.figure(2, figsize=(3, 2))
+plt.title("second")
+plt.figure(1)
+plt.title("first")
+plt.show()
+plt.show()
+plt.title("third")
+plt.show()
+fig.savefig("later.svg")
+plt.title("never shown")
+"#;
+    let (h, result) = run(src, Some(Vec::new()));
+    result.unwrap();
+    let shown = h.shown.unwrap();
+    assert_eq!(
+        shown
+            .iter()
+            .map(|f| (f.width.round(), f.height.round(), f.dpi))
+            .collect::<Vec<_>>(),
+        [
+            (461.0, 346.0, 100.0),
+            (216.0, 144.0, 100.0),
+            (461.0, 346.0, 100.0)
+        ]
+    );
+    for (figure, title) in shown.iter().zip(["first", "second", "third"]) {
+        assert!(figure.svg.contains(title), "{title}");
+    }
+    assert!(h.files.contains_key("later.svg"));
+
+    // An export script: nothing happens, its figures stay open.
+    let (h, result) = run("plt.title('kept')\nplt.show()\nplt.savefig('a.svg')", None);
+    result.unwrap();
+    assert!(String::from_utf8_lossy(&h.files["a.svg"]).contains("kept"));
+
+    let many = "x = list(range(200001))\nplt.scatter(x, x)\nplt.show()";
+    let (_, result) = run(many, Some(Vec::new()));
+    let error = result.unwrap_err().to_string();
+    assert!(error.contains("200001 points are too many"), "{error}");
+}
+
+#[test]
 fn shared_axes_hide_inner_labels_and_rc_params_change_the_defaults() {
     let out = run(r#"
 import matplotlib
@@ -271,7 +344,10 @@ fn matplotlib_conformance_scripts_dump_what_matplotlib_draws() {
         let name = script.file_name().unwrap().to_string_lossy().to_string();
         let src = std::fs::read_to_string(&script).unwrap();
         let m = modules();
-        let mut h = PlotHost::default();
+        let mut h = PlotHost {
+            dir: Some(dir.clone()),
+            ..PlotHost::default()
+        };
         let result = match compile(&src, &m) {
             Ok(p) => p
                 .run(&mut h, &m, &RunOptions::default())
@@ -508,4 +584,13 @@ fn log_labels_have_exponents_and_invisible_parts_are_not_drawn() {
     let all = svg_of("ax.plot([0, 1], [0, 1])");
     let bare = svg_of("ax.plot([0, 1], [0, 1])\nax.axis('off')");
     assert!(frame(&bare) < frame(&all) && !bare.contains("<text"));
+}
+
+#[test]
+fn a_scatter_point_without_a_value_is_not_drawn() {
+    let svg = svg_of("ax.scatter([1, 2, 3], [1, float('nan'), 3])");
+    assert!(!svg.contains("NaN"), "{svg}");
+    let all = svg_of("ax.scatter([1, 2, 3], [1, 2, 3])");
+    let points = |svg: &str| svg.matches("<path transform").count();
+    assert_eq!(points(&svg) + 1, points(&all));
 }

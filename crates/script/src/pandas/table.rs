@@ -48,6 +48,19 @@ impl Table {
             .sum()
     }
 
+    /// The first `n` rows as texts, as `print` shows a value; empty: none.
+    pub fn first_rows(&self, n: usize) -> Vec<Vec<String>> {
+        (0..n.min(self.rows()))
+            .map(|row| {
+                let cell = |col: &Col| match col.get(row) {
+                    v if is_missing(&v) => String::new(),
+                    v => crate::format::to_str(&v),
+                };
+                self.cols.iter().map(cell).collect()
+            })
+            .collect()
+    }
+
     /// What `nrows=n` reads: the first `n` rows, typed by these alone.
     pub(crate) fn head(&self, n: usize) -> Table {
         let mut b = TableBuilder::new(self.names.clone());

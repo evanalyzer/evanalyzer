@@ -311,20 +311,6 @@ impl<'a> ExportHost<'a> {
         }
     }
 
-    /// Adds to the log. Of a script that prints without end only the last
-    /// part is kept (the report shows less than that).
-    fn log_text(&mut self, text: &str) {
-        const MAX_LOG: usize = 4 << 20;
-        self.log.push_str(text);
-        if self.log.len() > MAX_LOG {
-            let mut from = self.log.len() - MAX_LOG / 2;
-            while !self.log.is_char_boundary(from) {
-                from += 1;
-            }
-            self.log.replace_range(..from, "...\n");
-        }
-    }
-
     fn readable(&self, path: &str) -> Result<PathBuf, NativeError> {
         self.inside(path, &self.input, "reads")
     }
@@ -332,6 +318,30 @@ impl<'a> ExportHost<'a> {
     fn writable(&self, path: &str) -> Result<PathBuf, NativeError> {
         self.inside(path, &self.output, "writes")
     }
+}
+
+/// Adds `text` to a script's `log`. Of a script that prints without end only
+/// the last part is kept (the app shows less than that).
+pub(crate) fn add_to_log(log: &mut String, text: &str) {
+    const MAX_LOG: usize = 4 << 20;
+    log.push_str(text);
+    if log.len() > MAX_LOG {
+        let mut from = log.len() - MAX_LOG / 2;
+        while !log.is_char_boundary(from) {
+            from += 1;
+        }
+        log.replace_range(..from, "...\n");
+    }
+}
+
+/// `Host::more_memory` of the app's scripts: as long as the computer has
+/// memory left.
+pub(crate) fn more_memory(created: usize) -> Option<usize> {
+    let ram = SystemRam::now();
+    // The rest of the app and the system go on. (0: unknown.)
+    let reserve = (ram.total / 10).min(1 << 30);
+    (ram.total == 0 || ram.available > reserve + MEMORY_STEP as u64)
+        .then(|| created.saturating_add(MEMORY_STEP))
 }
 
 /// `path` without `.` and with `..` taken back (no file system access).
@@ -390,15 +400,11 @@ fn os_error(e: std::io::Error, path: &str) -> NativeError {
 
 impl Host for ExportHost<'_> {
     fn print(&mut self, text: &str, _line: u32) {
-        self.log_text(text);
+        add_to_log(&mut self.log, text);
     }
 
     fn more_memory(&mut self, created: usize) -> Option<usize> {
-        let ram = SystemRam::now();
-        // The rest of the app and the system go on. (0: unknown.)
-        let reserve = (ram.total / 10).min(1 << 30);
-        (ram.total == 0 || ram.available > reserve + MEMORY_STEP as u64)
-            .then(|| created.saturating_add(MEMORY_STEP))
+        more_memory(created)
     }
 
     fn cancelled(&mut self) -> bool {
@@ -406,7 +412,10 @@ impl Host for ExportHost<'_> {
     }
 
     fn warn(&mut self, text: &str, line: u32) {
-        self.log_text(&format!("line {line}: UserWarning: {text}\n"));
+        add_to_log(
+            &mut self.log,
+            &format!("line {line}: UserWarning: {text}\n"),
+        );
     }
 
     fn read_file(&mut self, path: &str) -> Result<Vec<u8>, NativeError> {

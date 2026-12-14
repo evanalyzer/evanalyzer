@@ -83,3 +83,13 @@ axes 0
   yticks 0:'0' 20000:'20000' 40000:'40000' 60000:'60000' 80000:'80000' 100000:'100000'
   line color=#ff7f0e ls=- marker=None lw=1.5 label=None x=[0.0001, 0.0004] y=[100000, 100002]
   polygon color=#1f77b4 n=17
+figure 6.4x4.8 dpi=100 axes=1
+axes 0
+  pos 0.104 0.121 0.873 0.816
+  title ''
+  xlabel 'area' ylabel 'count'
+  xlim -125000 2.625e+06 linear
+  ylim -150000 3.15e+06 linear
+  xticks 0:'0.0' 500000:'0.5' 1e+06:'1.0' 1.5e+06:'1.5' 2e+06:'2.0' 2.5e+06:'2.5'
+  yticks 0:'0.0' 500000:'0.5' 1e+06:'1.0' 1.5e+06:'1.5' 2e+06:'2.0' 2.5e+06:'2.5' 3e+06:'3.0'
+  line color=#1f77b4 ls=- marker=None lw=1.5 label=None x=[0, 2.5e+06] y=[0, 3e+06]

@@ -1,0 +1,477 @@
+//! # script
+//!
+//! A Script chart: the user's Python code draws the chosen data with pandas
+//! and matplotlib, run by the app's own interpreter. The code reads its
+//! table with `pd.read_csv("chart.csv")` - handed over directly, no file is
+//! written - and shows its figures with `plt.show()`. It reaches nothing
+//! else: no other file, no network. The same code runs in an installed
+//! Python beside the table saved as `chart.csv`.
+//!
+//! Works on any [`ResultsSource`]: from a server only the table comes, the
+//! code runs here.
+//!
+//! **Author:** Joachim Danmayr
+//! **Date:** 2026-12-14
+//!
+//! ## License
+//! Copyright 2026 Joachim Danmayr.
+//! Licensed under the **PolyForm Noncommercial License 1.0.0**.
+
+use crate::exports::internal_script::{Outcome, add_to_log, modules, more_memory, options};
+use crate::exports::jobs::TableExport;
+use crate::exports::script_table;
+use crate::results::{Grouping, ResultsSource};
+use evanalyzer_cfg::core_types::InternalErrors;
+use evanalyzer_cfg::settings::export_settings::ExportSettings;
+use evanalyzer_script::{
+    ExcKind, FatalKind, FileKind, Host, NativeError, ScriptErrorKind, Table, compile,
+};
+use std::any::Any;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+pub use evanalyzer_script::Figure;
+
+/// The file name the code reads its table by.
+pub const TABLE_FILE: &str = "chart.csv";
+
+/// The rows a [`TablePreview`] has at most.
+const PREVIEW_ROWS: usize = 5;
+
+/// The data a Script chart draws: the table an export with the same
+/// settings writes.
+pub struct ChartData<'a> {
+    pub export: &'a ExportSettings,
+    pub table: &'a TableExport,
+    pub grouping: &'a Grouping,
+    /// The table has the `object_id` column: different in every row, it
+    /// takes the most memory.
+    pub object_id: bool,
+}
+
+/// What a run of a Script chart gave - figures and output also of one that
+/// failed later.
+pub struct ChartRun {
+    /// In the order shown.
+    pub figures: Vec<Figure>,
+    /// What it printed, and its warnings.
+    pub log: String,
+    pub outcome: Outcome,
+    /// The line of the error, from 1.
+    pub error_line: Option<u32>,
+    /// What may help against the error.
+    pub hint: Option<String>,
+    /// The table the code read; `None`: it ended before.
+    pub table: Option<TablePreview>,
+}
+
+/// A table's first rows and its size.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TablePreview {
+    pub columns: Vec<String>,
+    /// The first rows, a text per column (empty: no value).
+    pub first_rows: Vec<Vec<String>>,
+    pub rows: usize,
+    /// About what the whole table takes in memory.
+    pub bytes: usize,
+}
+
+/// Runs `code` on `data`. Takes as long as the code does: not on the
+/// interface's thread; `cancel` ends it.
+pub fn run(
+    results: &dyn ResultsSource,
+    code: &str,
+    data: &ChartData,
+    cancel: &AtomicBool,
+) -> ChartRun {
+    let mut done = ChartRun {
+        figures: Vec::new(),
+        log: String::new(),
+        outcome: Outcome::Done,
+        error_line: None,
+        hint: None,
+        table: None,
+    };
+    let modules = modules(vec!["chart.py".to_string()]);
+    let program = match compile(code, &modules) {
+        Ok(program) => program,
+        Err(problems) => {
+            done.error_line = problems.first().map(|problem| problem.span.line);
+            let texts: Vec<String> = problems.iter().map(ToString::to_string).collect();
+            done.outcome = Outcome::Failed(texts.join("\n"));
+            return done;
+        }
+    };
+    let mut host = ChartHost {
+        results,
+        data,
+        cancel,
+        run: &mut done,
+        no_downcast: (),
+    };
+    let result = program.run(&mut host, &modules, &options());
+    match result {
+        Ok(()) => {}
+        // `sys.exit()` ends it as in Python: fine.
+        Err(e) if e.kind == ScriptErrorKind::Fatal(FatalKind::Exit(0)) => {}
+        Err(_) if cancel.load(Ordering::Relaxed) => done.outcome = Outcome::Cancelled,
+        Err(e) => {
+            done.error_line = Some(e.line);
+            if e.kind == ScriptErrorKind::Exception(ExcKind::KeyError)
+                && let Some(table) = &done.table
+            {
+                done.hint = column_hint(&e.message, &table.columns);
+            }
+            done.outcome = Outcome::Failed(e.to_string());
+        }
+    }
+    done
+}
+
+/// What a `KeyError` about a column the table doesn't have may be about:
+/// the script was written for another kind of row (`area_px` is
+/// `area_px_avg` per image), or the column isn't chosen.
+fn column_hint(message: &str, columns: &[String]) -> Option<String> {
+    // The names in the message: 'area_px' or ['a', 'b'] not in index.
+    let wanted = message
+        .split('\'')
+        .skip(1)
+        .step_by(2)
+        .find(|name| !columns.iter().any(|column| column == name))?;
+    if wanted == "object_id" {
+        return Some("The table has object_id only if “Object ID” is ticked.".into());
+    }
+    let longer = |long: &str, short: &str| {
+        !short.is_empty()
+            && long
+                .strip_prefix(short)
+                .is_some_and(|rest| rest.starts_with(['_', '.']))
+    };
+    let related: Vec<&str> = columns
+        .iter()
+        .map(String::as_str)
+        .filter(|column| longer(column, wanted) || longer(wanted, column))
+        .collect();
+    Some(match related.as_slice() {
+        [] => format!("The table has the columns {}.", columns.join(", ")),
+        [one] => format!("In this table the column is called {one}."),
+        several => format!("This table has {}.", several.join(", ")),
+    })
+}
+
+/// What the code may reach: its table and the screen.
+struct ChartHost<'a> {
+    results: &'a dyn ResultsSource,
+    data: &'a ChartData<'a>,
+    cancel: &'a AtomicBool,
+    run: &'a mut ChartRun,
+    /// What `as_any_mut` hands out (as `ExportHost`'s).
+    no_downcast: (),
+}
+
+/// Whether `path` is the chart's table.
+fn is_table(path: &str) -> bool {
+    path.strip_prefix("./").unwrap_or(path) == TABLE_FILE
+}
+
+fn no_saving() -> NativeError {
+    NativeError::new(
+        ExcKind::PermissionError,
+        "a chart's script saves no files: show the figure with plt.show(), \
+         “Save chart…” writes it to a file",
+    )
+}
+
+impl Host for ChartHost<'_> {
+    fn print(&mut self, text: &str, _line: u32) {
+        add_to_log(&mut self.run.log, text);
+    }
+
+    fn warn(&mut self, text: &str, line: u32) {
+        let text = format!("line {line}: UserWarning: {text}\n");
+        add_to_log(&mut self.run.log, &text);
+    }
+
+    fn more_memory(&mut self, created: usize) -> Option<usize> {
+        more_memory(created)
+    }
+
+    fn cancelled(&mut self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+
+    fn table(&mut self, path: &str) -> Option<Result<Table, NativeError>> {
+        if !is_table(path) {
+            return None;
+        }
+        let ChartData {
+            export,
+            table,
+            grouping,
+            object_id,
+        } = *self.data;
+        let made = script_table(
+            self.results,
+            export,
+            table,
+            grouping,
+            object_id,
+            self.cancel,
+        );
+        Some(match made {
+            Ok(table) => {
+                self.run.table = Some(TablePreview {
+                    columns: table.names().to_vec(),
+                    first_rows: table.first_rows(PREVIEW_ROWS),
+                    rows: table.rows(),
+                    bytes: table.bytes(),
+                });
+                Ok(table)
+            }
+            // Cancelled: the run ends as that.
+            Err(e @ InternalErrors::Cancelled) => Err(NativeError::runtime_error(e.to_string())),
+            Err(e) => Err(NativeError::runtime_error(format!(
+                "the chart's data could not be read: {e}"
+            ))),
+        })
+    }
+
+    fn read_file(&mut self, path: &str) -> Result<Vec<u8>, NativeError> {
+        Err(if is_table(path) {
+            NativeError::new(
+                ExcKind::PermissionError,
+                format!("read the chart's data with pd.read_csv(\"{TABLE_FILE}\")"),
+            )
+        } else {
+            NativeError::new(
+                ExcKind::PermissionError,
+                format!("a chart's script reads only \"{TABLE_FILE}\", the chosen data: '{path}'"),
+            )
+        })
+    }
+
+    fn file_kind(&mut self, path: &str) -> Option<FileKind> {
+        is_table(path).then_some(FileKind::File)
+    }
+
+    fn write_file(&mut self, _path: &str, _data: &[u8]) -> Result<(), NativeError> {
+        Err(no_saving())
+    }
+
+    fn render_png(&mut self, _: &str, _: u32, _: u32, _: f64) -> Result<Vec<u8>, NativeError> {
+        Err(no_saving())
+    }
+
+    fn make_dir(&mut self, _path: &str) -> Result<(), NativeError> {
+        Err(no_saving())
+    }
+
+    fn shows_figures(&self) -> bool {
+        true
+    }
+
+    fn show_figure(&mut self, figure: Figure) {
+        self.run.figures.push(figure);
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        &mut self.no_downcast
+    }
+}
+
+/// A ready script to start from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Example {
+    Histogram,
+    Scatter,
+    BoxPlot,
+}
+
+impl Example {
+    pub const ALL: [Example; 3] = [Example::Histogram, Example::Scatter, Example::BoxPlot];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Example::Histogram => "Histogram",
+            Example::Scatter => "Scatter",
+            Example::BoxPlot => "Box plot",
+        }
+    }
+
+    /// The code for a table with the value columns `values`, every class of
+    /// it in the figure. `None`: the table has too few values for it.
+    pub fn code(self, values: &[&str]) -> Option<String> {
+        let first = values.first()?;
+        let text = |name: &str| format!("\"{}\"", name.replace('\\', "\\\\").replace('"', "\\\""));
+        Some(match self {
+            Example::Histogram => {
+                include_str!("script/histogram.py").replace("\"area_px\"", &text(first))
+            }
+            Example::BoxPlot => {
+                include_str!("script/boxplot.py").replace("\"area_px\"", &text(first))
+            }
+            Example::Scatter => include_str!("script/scatter.py")
+                .replace("x = \"area_px\"", &format!("x = {}", text(first)))
+                .replace(
+                    "y = \"circularity\"",
+                    &format!("y = {}", text(values.get(1)?)),
+                ),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::exports::jobs::{Job, jobs_of};
+    use crate::files::LocalFileSystem;
+    use crate::results::local::LocalResults;
+    use crate::results::local::test_support::{ObjectSpec, seed_db};
+    use evanalyzer_cfg::settings::export_settings::ExportEntry;
+
+    /// Runs `code` on a table with a row per `rows` ("OBJECTS", "IMAGES").
+    fn run_on(code: &str, rows: &str, cancelled: bool) -> ChartRun {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("results.evadb");
+        seed_db(
+            &path,
+            &[
+                ObjectSpec::new("a.tif", "Nucleus", 1, 100),
+                ObjectSpec::new("a.tif", "Nucleus", 1, 150),
+                ObjectSpec::new("b.tif", "Spot", 2, 7),
+            ],
+        );
+        let results = LocalResults::open(path, LocalFileSystem::default()).unwrap();
+        let export: ExportSettings = serde_json::from_value(serde_json::json!({
+            "id": 1, "name": "chart", "entries": [{ "kind": "DATA", "outputs": [rows],
+                "columns": ["area_px", "circularity"] }]
+        }))
+        .unwrap();
+        let ExportEntry::Data(data) = &export.entries[0] else {
+            unreachable!()
+        };
+        let Some((_, Job::Table(table))) = jobs_of(data).into_iter().next() else {
+            unreachable!()
+        };
+        let data = ChartData {
+            export: &export,
+            table: &table,
+            grouping: &Default::default(),
+            object_id: false,
+        };
+        run(&results, code, &data, &AtomicBool::new(cancelled))
+    }
+
+    fn failed(run: &ChartRun) -> &str {
+        match &run.outcome {
+            Outcome::Failed(why) => why,
+            other => panic!("{other:?}, log {}", run.log),
+        }
+    }
+
+    /// Every example draws a figure - and is the script the conformance
+    /// suite compares with real matplotlib.
+    #[test]
+    fn every_example_draws_and_is_compared_with_matplotlib() {
+        let conformance = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../script/tests/conformance_matplotlib");
+        for (example, file) in
+            Example::ALL
+                .into_iter()
+                .zip(["chart_histogram", "chart_scatter", "chart_boxplot"])
+        {
+            let code = example.code(&["area_px", "circularity"]).unwrap();
+            let compared = std::fs::read_to_string(conformance.join(format!("{file}.py"))).unwrap();
+            let compared: Vec<&str> = compared
+                .lines()
+                .filter(|line| !line.contains("figdump"))
+                .collect();
+            assert_eq!(code.lines().collect::<Vec<_>>(), compared, "{file}");
+            assert!(conformance.join(format!("{file}.out")).is_file());
+
+            let done = run_on(&code, "OBJECTS", false);
+            assert_eq!(done.outcome, Outcome::Done, "{file}: {}", done.log);
+            assert_eq!(done.figures.len(), 1, "{file}");
+            assert!(done.figures[0].svg.contains("area_px"));
+            let table = done.table.unwrap();
+            assert_eq!(table.columns, ["image", "class", "area_px", "circularity"]);
+            assert_eq!((table.rows, table.first_rows.len()), (3, 3));
+            assert_eq!(table.first_rows[0][..3], ["a.tif", "Nucleus", "100"]);
+
+            let code = example.code(&["area_px_avg", "circularity_avg"]).unwrap();
+            let done = run_on(&code, "IMAGES", false);
+            assert_eq!(done.outcome, Outcome::Done, "{file}: {}", done.log);
+        }
+        assert_eq!(Example::Scatter.code(&["area_px"]), None);
+        assert_eq!(Example::Histogram.code(&[]), None);
+    }
+
+    #[test]
+    fn an_error_keeps_what_was_shown_and_says_what_the_column_is_called() {
+        let done = run_on(
+            "import matplotlib.pyplot as plt\nimport pandas as pd\n\
+             df = pd.read_csv(\"chart.csv\")\nprint(len(df))\n\
+             plt.plot([1, 2])\nplt.show()\nprint(df[\"area_px\"])\n",
+            "IMAGES",
+            false,
+        );
+        assert_eq!(failed(&done), "line 7: KeyError: 'area_px'");
+        assert_eq!(done.error_line, Some(7));
+        assert_eq!(
+            done.hint.as_deref(),
+            Some("In this table the column is called area_px_avg.")
+        );
+        assert_eq!(done.figures.len(), 1);
+        assert_eq!(done.log, "2\n");
+
+        let columns = ["image", "area_px"].map(String::from);
+        assert_eq!(
+            column_hint("\"['area_px', 'volume'] not in index\"", &columns).as_deref(),
+            Some("The table has the columns image, area_px.")
+        );
+        assert_eq!(
+            column_hint("'area_px_avg'", &columns).as_deref(),
+            Some("In this table the column is called area_px.")
+        );
+        assert!(
+            column_hint("'object_id'", &columns)
+                .unwrap()
+                .contains("ticked")
+        );
+        // A key of something else: nothing to say.
+        assert_eq!(column_hint("5", &columns), None);
+    }
+
+    #[test]
+    fn a_problem_found_before_the_run_has_its_line() {
+        let done = run_on("x = 1\nprnt(x)\n", "OBJECTS", false);
+        assert!(failed(&done).contains("did you mean 'print'"));
+        assert_eq!(done.error_line, Some(2));
+        assert!(done.table.is_none());
+    }
+
+    #[test]
+    fn the_script_reaches_nothing_but_its_table() {
+        let import = "import matplotlib.pyplot as plt\nimport pandas as pd\n";
+        for (code, want) in [
+            ("pd.read_csv('/etc/passwd')", "reads only \"chart.csv\""),
+            (
+                "from pathlib import Path\nPath('chart.csv').read_text()",
+                "pd.read_csv",
+            ),
+            ("plt.savefig('a.png')", "Save chart"),
+            ("plt.savefig('a.svg')", "Save chart"),
+            ("pd.DataFrame({'a': [1]}).to_csv('a.csv')", "Save chart"),
+        ] {
+            let done = run_on(&format!("{import}{code}\n"), "OBJECTS", false);
+            assert!(failed(&done).contains(want), "{code}: {}", failed(&done));
+        }
+    }
+
+    #[test]
+    fn a_stopped_run_is_cancelled() {
+        let code = "import pandas as pd\npd.read_csv('chart.csv')\n";
+        assert_eq!(run_on(code, "OBJECTS", true).outcome, Outcome::Cancelled);
+        let code = "while True:\n    pass\n";
+        assert_eq!(run_on(code, "OBJECTS", true).outcome, Outcome::Cancelled);
+    }
+}

@@ -582,17 +582,14 @@ pub(crate) fn decorations(ax: &AxesData, l: &AxesLayout, rc: &RcParams) -> Decor
         let p = place(&e, r.x0, r.y1 + 3.0, HAlign::Left, VAlign::Baseline, 0.0);
         d.yend = Some((p, l.y.end_text.clone()));
     }
-    let xend_bottom = d
-        .xend
-        .as_ref()
-        .map_or(xtick_bottom, |(p, _)| p.bbox.y0.min(xtick_bottom));
+    // Beside the offset text ("1e6"), not below it.
     if let Some((t, size)) = &ax.x.label {
         let size = size.unwrap_or_else(|| rc.label_size.pt(rc.font_size));
         let e = block(t, size);
         let p = place(
             &e,
             (r.x0 + r.x1) / 2.0,
-            xend_bottom - LABEL_PAD,
+            xtick_bottom - LABEL_PAD,
             HAlign::Center,
             VAlign::Top,
             0.0,

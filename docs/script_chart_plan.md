@@ -4,7 +4,7 @@ A sixth chart type in Results › Charts, beside Histogram, Boxplot, Bar, Scatte
 time: the user picks the data in the side panel and draws it with Python (pandas and
 matplotlib, run by our own engine). The other chart types stay as they are.
 
-**Status (2026-12-14):** agreed. Steps 1 and 5 are done; next is step 2. Design:
+**Status (2026-12-14):** agreed. Steps 1, 2 and 5 are done; next is step 3. Design:
 [canvas, page "Script chart"](https://claude.ai/artifact/L4kFsbF7Cm4BAH89UDgW7j).
 
 ## Requirements
@@ -130,6 +130,11 @@ Each step is usable and committed on its own.
    keeps doing nothing in export scripts.
    - Done when a test runs each example and the same files give the same figures in real
      matplotlib (the existing conformance suite).
+   - **State: done 2026-12-14.** `app::charts::script::run`; the examples are
+     `charts/script/*.py`, the conformance suite runs the same code. A figure is an SVG. One
+     `show()` draws at most 200,000 points: above that the error says how to draw fewer.
+   - For R6: 5.5 million objects with two values take 4-5.5 s and 1.7 GB, about 4 times the
+     table itself; one image about 0.1 s and 133 MB.
 3. **The chart type.** Panel with checkboxes, picture, preview, editor in three places,
    errors, saved in the view.
    - Done when checked in the running app, with blur on and in light and dark, and when the

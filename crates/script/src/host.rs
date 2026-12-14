@@ -758,6 +758,15 @@ pub trait Host {
         ))
     }
 
+    /// Whether `plt.show()` gives its figures to [`Host::show_figure`] (a
+    /// chart in the app); else it does nothing.
+    fn shows_figures(&self) -> bool {
+        false
+    }
+
+    /// A figure `plt.show()` shows; the script has closed it then.
+    fn show_figure(&mut self, _figure: Figure) {}
+
     /// What is at `path`: `None` nothing (or not visible to the script).
     fn file_kind(&mut self, _path: &str) -> Option<FileKind> {
         None
@@ -778,6 +787,18 @@ pub trait Host {
     fn finished(&mut self, _globals: Vec<(Rc<str>, Value)>) {}
 
     fn as_any_mut(&mut self) -> &mut dyn Any;
+}
+
+/// A drawn figure of `plt.show()`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Figure {
+    /// As an SVG document, texts in DejaVu Sans.
+    pub svg: String,
+    /// In points (1/72 inch).
+    pub width: f64,
+    pub height: f64,
+    /// The figure's own resolution, for a picture in pixels.
+    pub dpi: f64,
 }
 
 /// A file or a folder.

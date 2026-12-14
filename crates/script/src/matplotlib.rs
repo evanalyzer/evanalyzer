@@ -389,8 +389,14 @@ fn pyplot(state: StateRef) -> ModuleDef {
     m.function(
         "show",
         signature(&[], &[&["block"]]),
-        doc("Does nothing in internal scripts: figures are saved with savefig()."),
-        |_, _| Ok(Value::None),
+        doc(
+            "Shows the open figures in a Script chart and closes them. Does nothing in an \
+             export script: save figures there with savefig().",
+        ),
+        move |ctx, _| {
+            show(ctx, &state)?;
+            Ok(Value::None)
+        },
     );
     m
 }
@@ -411,6 +417,44 @@ fn figsize(ctx: &mut CallCtx<'_>, b: &Bound) -> Result<Option<(f64, f64)>, Nativ
             Ok(Some((v[0], v[1])))
         }
     }
+}
+
+/// The most markers the figures of one `show()` may have: each is an element
+/// of the SVG, the app would take seconds and gigabytes to draw them.
+const MAX_SHOWN_MARKERS: usize = 200_000;
+
+/// `plt.show()`: the open figures, by number, to the host and closed - if it
+/// shows figures.
+fn show(ctx: &mut CallCtx<'_>, state: &StateRef) -> Result<(), NativeError> {
+    if !ctx.host_dyn().shows_figures() {
+        return Ok(());
+    }
+    let mut figures = state.borrow().figures.clone();
+    figures.sort_by_key(|f| f.borrow().num);
+    let markers: usize = figures.iter().map(|f| f.borrow().markers()).sum();
+    if markers > MAX_SHOWN_MARKERS {
+        return Err(NativeError::value_error(format!(
+            "{markers} points are too many to show (at most {MAX_SHOWN_MARKERS}): \
+             draw a part of them, for example every 100th row (df.iloc[::100]), a box plot with showfliers=False"
+        )));
+    }
+    let rc = state.borrow().rc.clone();
+    for figure in figures {
+        let shown = {
+            let f = figure.borrow();
+            let (svg, width, height) = render::figure_svg(&f, &rc, false, false);
+            crate::host::Figure {
+                svg,
+                width,
+                height,
+                dpi: f.dpi,
+            }
+        };
+        crate::memory::text(shown.svg.len());
+        state.borrow_mut().close(&figure);
+        ctx.host_dyn().show_figure(shown);
+    }
+    Ok(())
 }
 
 /// The most pixels a saved PNG may have (like the app's chart export).
