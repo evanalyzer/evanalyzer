@@ -17,9 +17,12 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
+use super::export::plot_png;
 use crate::exports::internal_script::{Outcome, add_to_log, modules, more_memory, options};
 use crate::exports::jobs::TableExport;
-use crate::exports::{script_chart_table, script_rows, script_table, table_column_name};
+use crate::exports::{
+    script_chart_table, script_rows, script_table, script_table_csv, table_column_name,
+};
 use crate::results::view_settings::{ScriptRows, ScriptView};
 use crate::results::{Column, Grouping, ResultsSource};
 use evanalyzer_cfg::core_types::{InternalErrors, ObjectClass};
@@ -35,6 +38,8 @@ pub use evanalyzer_script::Figure;
 
 /// The file name the code reads its table by.
 pub const TABLE_FILE: &str = "chart.csv";
+/// The file name the code is saved by, beside its table.
+pub const CODE_FILE: &str = "chart.py";
 
 /// The rows a [`TablePreview`] has at most.
 const PREVIEW_ROWS: usize = 5;
@@ -167,7 +172,7 @@ pub fn run(
         hint: None,
         table: None,
     };
-    let modules = modules(vec!["chart.py".to_string()]);
+    let modules = modules(vec![CODE_FILE.to_string()]);
     let program = match compile(code, &modules) {
         Ok(program) => program,
         Err(problems) => {
@@ -201,6 +206,34 @@ pub fn run(
         }
     }
     done
+}
+
+/// The table `data` asks for as the file [`TABLE_FILE`]: the code gets the
+/// same from it in an installed Python.
+pub fn table_file(
+    results: &dyn ResultsSource,
+    data: &ChartData,
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>, InternalErrors> {
+    script_table_csv(
+        results,
+        data.export,
+        data.table,
+        data.grouping,
+        data.object_id,
+        cancel,
+    )
+}
+
+/// `figure` as a PNG at `dpi`, as `savefig` writes it.
+pub fn figure_png(figure: &Figure, dpi: f64) -> Result<Vec<u8>, String> {
+    let pixels = |points: f64| (points / 72.0 * dpi).round().max(1.0) as u32;
+    plot_png(
+        &figure.svg,
+        pixels(figure.width),
+        pixels(figure.height),
+        dpi,
+    )
 }
 
 /// What a `KeyError` about a column the table doesn't have may be about:

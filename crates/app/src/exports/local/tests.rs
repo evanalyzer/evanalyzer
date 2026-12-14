@@ -2224,6 +2224,23 @@ fn a_scripts_table_is_the_exported_csv() {
                 assert_eq!(seen(Some(direct(true)), Vec::new()), from_file, "{what}");
                 assert!(from_file.lines().count() > 8, "{what}: {from_file}");
                 assert!(!direct(false).names().contains(&"object_id".to_string()));
+                // Saved as a file: the same table, with and without the ids.
+                for object_id in [true, false] {
+                    let saved = crate::exports::script_table_csv(
+                        &results,
+                        &run_.export,
+                        &table,
+                        &run_.grouping,
+                        object_id,
+                        &cancel,
+                    )
+                    .unwrap();
+                    assert_eq!(
+                        seen(None, saved),
+                        seen(Some(direct(object_id)), Vec::new()),
+                        "{what}, object_id {object_id}"
+                    );
+                }
 
                 cancel.store(true, Ordering::Relaxed);
                 let stopped = crate::exports::script_table(

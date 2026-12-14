@@ -11,7 +11,7 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
-use super::table::{Out, Part, Sink, as_printed, rows_of};
+use super::table::{Out, Part, Sink, as_printed, push_csv_line, rows_of};
 use crate::exports::jobs::TableExport;
 use crate::results::{Grouping, ResultsSource};
 use evanalyzer_cfg::core_types::InternalErrors;
@@ -31,22 +31,85 @@ pub fn script_table(
     object_id: bool,
     cancel: &AtomicBool,
 ) -> Result<Table, InternalErrors> {
-    let rows = rows_of(results, export, table, grouping, &mut Vec::new())?;
     let mut sink = ColumnSink {
         object_id,
         left_out: None,
         table: None,
     };
+    write_rows(results, export, table, grouping, &mut sink, cancel)?;
+    Ok(sink
+        .table
+        .unwrap_or_else(|| TableBuilder::new(Vec::new()))
+        .finish())
+}
+
+/// [`script_table`] as the bytes of a CSV file: read by an installed
+/// Python, it gives the same table.
+pub fn script_table_csv(
+    results: &dyn ResultsSource,
+    export: &ExportSettings,
+    table: &TableExport,
+    grouping: &Grouping,
+    object_id: bool,
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>, InternalErrors> {
+    let mut sink = TextSink {
+        object_id,
+        left_out: None,
+        text: Vec::new(),
+    };
+    write_rows(results, export, table, grouping, &mut sink, cancel)?;
+    Ok(sink.text)
+}
+
+/// Every row of `table` into one `sink`.
+fn write_rows(
+    results: &dyn ResultsSource,
+    export: &ExportSettings,
+    table: &TableExport,
+    grouping: &Grouping,
+    sink: &mut dyn Sink,
+    cancel: &AtomicBool,
+) -> Result<(), InternalErrors> {
+    let rows = rows_of(results, export, table, grouping, &mut Vec::new())?;
     let part = Part {
         suffix: None,
         images: rows.images().to_vec(),
         classes: rows.classes(),
     };
-    rows.write_part(results, &part, &mut sink, cancel)?;
-    Ok(sink
-        .table
-        .unwrap_or_else(|| TableBuilder::new(Vec::new()))
-        .finish())
+    rows.write_part(results, &part, sink, cancel)
+}
+
+/// Where a table's `header` has the objects' ids.
+fn place_of_ids(header: &[Out]) -> Option<usize> {
+    header
+        .iter()
+        .position(|cell| matches!(cell, Out::Text(name) if name == "object_id"))
+}
+
+struct TextSink {
+    object_id: bool,
+    /// Where `object_id` is, if it is left out.
+    left_out: Option<usize>,
+    /// Empty before the header.
+    text: Vec<u8>,
+}
+
+impl Sink for TextSink {
+    fn object_ids(&self) -> bool {
+        self.object_id
+    }
+
+    fn row(&mut self, cells: &[Out]) -> Result<(), InternalErrors> {
+        if self.text.is_empty() && !self.object_id {
+            self.left_out = place_of_ids(cells);
+        }
+        match self.left_out {
+            Some(at) => push_csv_line(&mut self.text, cells[..at].iter().chain(&cells[at + 1..])),
+            None => push_csv_line(&mut self.text, cells),
+        }
+        Ok(())
+    }
 }
 
 struct ColumnSink {
@@ -72,7 +135,7 @@ impl Sink for ColumnSink {
                 })
                 .collect();
             if !self.object_id {
-                self.left_out = header.iter().position(|name| name == "object_id");
+                self.left_out = place_of_ids(cells);
                 if let Some(at) = self.left_out {
                     header.remove(at);
                 }

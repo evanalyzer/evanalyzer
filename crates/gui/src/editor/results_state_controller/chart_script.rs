@@ -16,6 +16,7 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
+use super::chart_script_save::Saving;
 use super::coloc::{SectionUi, adapt_column, is_coloc_column, model_of};
 use super::*;
 use crate::editor::code_editor_controller::code_signature;
@@ -43,7 +44,7 @@ const PIXELS_PER_POINT: f64 = 100.0 / 72.0;
 /// A figure isn't drawn larger than this on a side.
 const MAX_SIDE: f64 = 8192.0;
 /// After a table of this size its memory goes back to the system.
-const LARGE_TABLE: usize = 32 << 20;
+pub(super) const LARGE_TABLE: usize = 32 << 20;
 
 /// `ScriptChartState.run-state`.
 const NOT_RUN: i32 = 0;
@@ -62,6 +63,8 @@ pub(super) struct ScriptChart {
     /// Counted up by every edit: only the last one's pause runs the code.
     edits: AtomicU64,
     run: Arc<Mutex<Run>>,
+    /// The script with its data being saved.
+    pub saving: Mutex<Option<Saving>>,
 }
 
 /// The runs and what the last one drew.
@@ -247,8 +250,13 @@ pub(super) fn adapt_coloc(
 }
 
 impl ResultsStateController {
-    fn script_view(&self) -> ScriptView {
+    pub(super) fn script_view(&self) -> ScriptView {
         self.script.view.lock().expect("Poisoned").clone()
+    }
+
+    /// The figures on screen.
+    pub(super) fn script_figures(&self) -> Arc<Vec<script::Figure>> {
+        self.script.run.lock().expect("Poisoned").figures.clone()
     }
 
     /// The columns ticked that this analysis has.
@@ -492,6 +500,7 @@ impl ResultsStateController {
         self.clear_script();
         *self.script.view.lock().expect("Poisoned") = ScriptView::default();
         self.push_script_controls();
+        self.stop_script_save();
         let thread = self.script.run.lock().expect("Poisoned").thread.take();
         if let Some(thread) = thread {
             thread.join().ok();

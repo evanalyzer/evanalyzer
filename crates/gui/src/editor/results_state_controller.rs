@@ -16,6 +16,7 @@ use evanalyzer_app::project::PlateSettingsExt;
 mod chart_draw;
 mod chart_export;
 mod chart_script;
+mod chart_script_save;
 pub(crate) mod coloc;
 pub(crate) mod column_panel;
 mod paths;
@@ -9127,7 +9128,7 @@ pub(crate) mod tests {
     pub(in crate::editor::results_state_controller) struct Opened {
         pub ui: AppWindow,
         pub controller: Arc<ResultsStateController>,
-        _dir: tempfile::TempDir,
+        pub _dir: tempfile::TempDir,
     }
 
     /// An opened database with the results-window file browser wired up,

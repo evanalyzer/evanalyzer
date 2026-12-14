@@ -1399,31 +1399,35 @@ impl CsvSink {
 impl Sink for CsvSink {
     fn row(&mut self, cells: &[Out]) -> Result<(), InternalErrors> {
         self.line.clear();
-        for (i, cell) in cells.iter().enumerate() {
-            if i > 0 {
-                self.line.push(b',');
-            }
-            match cell {
-                Out::Empty => {}
-                Out::Number(v) => self.line.extend_from_slice(number_text(*v).as_bytes()),
-                Out::Single(v) => self.line.extend_from_slice(single_text(*v).as_bytes()),
-                Out::Text(text) => {
-                    if text.contains([',', '"', '\n', '\r']) {
-                        self.line.push(b'"');
-                        self.line
-                            .extend_from_slice(text.replace('"', "\"\"").as_bytes());
-                        self.line.push(b'"');
-                    } else {
-                        self.line.extend_from_slice(text.as_bytes());
-                    }
-                }
-            }
-        }
-        self.line.push(b'\n');
+        push_csv_line(&mut self.line, cells);
         self.out.write_all(&self.line).map_err(|e| {
             InternalErrors::Io(format!("Could not write {}: {e}", self.path.display()))
         })
     }
+}
+
+/// Appends `cells` as a line of a CSV file.
+pub(super) fn push_csv_line<'a>(line: &mut Vec<u8>, cells: impl IntoIterator<Item = &'a Out>) {
+    for (i, cell) in cells.into_iter().enumerate() {
+        if i > 0 {
+            line.push(b',');
+        }
+        match cell {
+            Out::Empty => {}
+            Out::Number(v) => line.extend_from_slice(number_text(*v).as_bytes()),
+            Out::Single(v) => line.extend_from_slice(single_text(*v).as_bytes()),
+            Out::Text(text) => {
+                if text.contains([',', '"', '\n', '\r']) {
+                    line.push(b'"');
+                    line.extend_from_slice(text.replace('"', "\"\"").as_bytes());
+                    line.push(b'"');
+                } else {
+                    line.extend_from_slice(text.as_bytes());
+                }
+            }
+        }
+    }
+    line.push(b'\n');
 }
 
 /// A number as written: whole numbers without a decimal point, others as

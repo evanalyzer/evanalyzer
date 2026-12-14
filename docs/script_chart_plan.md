@@ -4,7 +4,7 @@ A sixth chart type in Results › Charts, beside Histogram, Boxplot, Bar, Scatte
 time: the user picks the data in the side panel and draws it with Python (pandas and
 matplotlib, run by our own engine). The other chart types stay as they are.
 
-**Status (2026-12-14):** agreed. Steps 1, 2, 3 and 5 are done; next is step 4. Design:
+**Status (2026-12-14):** agreed. Steps 1 to 5 are done; next is step 6. Design:
 [canvas, page "Script chart"](https://claude.ai/artifact/L4kFsbF7Cm4BAH89UDgW7j).
 
 ## Requirements
@@ -146,6 +146,11 @@ Each step is usable and committed on its own.
      never change code by themselves.
 4. **Save chart.** PNG, SVG, script with data.
    - Done when the saved folder runs in real Python without a change.
+   - **State: done 2026-12-14.** GUI: `results_state_controller/chart_script_save.rs`. PNG and
+     SVG are the figures on screen at the size of the code (`figsize`), several numbered
+     `chart.png`, `chart_2.png`. The script goes into a new folder, so nothing is overwritten.
+     The saved folder ran unchanged with pandas 2.2.3 and matplotlib 3.10.9. 5.5 million
+     objects with two values: 196 MB, 2.3 s, 430 MB of RAM while it is saved.
 5. **Leaner `read_csv`. Done 2026-12-14.** It kept the whole file and a text per cell. Now
    column by column, with types decided while reading. Helps export scripts now and step 6 later.
    - Done when the 385 MB file needs no more RAM than pandas (831 MB), and small files are

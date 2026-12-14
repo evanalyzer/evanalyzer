@@ -1014,12 +1014,13 @@ component ChartsBar inherits ViewBar {
             }
         }
     }
-    if !root.script: VerticalLayout {
+    VerticalLayout {
         alignment: center;
         InkButton {
             small: true;
             text: "Save chart…";
-            tip: "The chart as PNG or SVG - as on screen, sized for a paper - or its numbers as CSV";
+            tip: root.script ? "The picture as PNG or SVG, or the script with its data for an installed Python"
+                : "The chart as PNG or SVG - as on screen, sized for a paper - or its numbers as CSV";
             clicked => {
                 export-popup.show();
             }
@@ -1047,15 +1048,15 @@ component ChartsBar inherits ViewBar {
             InkSegmented {
                 equal: true;
                 label: "Format";
-                model: ["PNG", "SVG", "CSV data"];
+                model: ["PNG", "SVG", root.script ? "Script + data" : "CSV data"];
                 selected: ResultsState.chart-export-format;
                 picked(i) => {
                     ResultsState.chart-export-format = i;
                 }
             }
-            if ResultsState.chart-export-format != 2: VerticalLayout {
+            if ResultsState.chart-export-format == 0 || (ResultsState.chart-export-format == 1 && !root.script): VerticalLayout {
                 spacing: 8px;
-                HorizontalLayout {
+                if !root.script: HorizontalLayout {
                     spacing: 8px;
                     InkNumberField {
                         label: "Width";
@@ -1085,7 +1086,7 @@ component ChartsBar inherits ViewBar {
                         }
                     }
                 }
-                InkSegmented {
+                if !root.script: InkSegmented {
                     equal: true;
                     label: "Size";
                     model: ["One column", "Two columns", "As on screen"];
@@ -1112,7 +1113,7 @@ component ChartsBar inherits ViewBar {
                         ResultsState.chart-export-dpi = i == 0 ? 150 : i == 2 ? 600 : 300;
                     }
                 }
-                InkSwitch {
+                if !root.script: InkSwitch {
                     text: "Transparent ground";
                     checked: ResultsState.chart-export-transparent;
                     toggled(on) => {
@@ -1121,7 +1122,13 @@ component ChartsBar inherits ViewBar {
                 }
             }
             InkHint {
-                text: ResultsState.chart-export-format == 2
+                text: root.script ? (ResultsState.chart-export-format == 2
+                        ? "A new folder with chart.py and its table chart.csv. Started in that folder, it runs in Python with pandas and matplotlib."
+                    : ScriptChartState.figures.length == 0 ? "The script has drawn no figure yet."
+                    : (ScriptChartState.outdated ? "The last run failed: this is the picture of the run before. " : "")
+                        + "The size is the code's: plt.subplots(figsize=(6, 4)), in inches."
+                        + (ScriptChartState.figures.length > 1 ? " Several figures are numbered: chart, chart_2, …" : ""))
+                    : ResultsState.chart-export-format == 2
                     ? "The plotted numbers: a row per image (a dot each), box, bin, point or position."
                     : "Exactly the chart on screen - the same look, light colours. Text is about 8 pt.";
             }
@@ -1130,6 +1137,7 @@ component ChartsBar inherits ViewBar {
                 InkButton {
                     kind: InkButtonKind.primary;
                     text: "Save…";
+                    enabled: !root.script || ResultsState.chart-export-format == 2 || ScriptChartState.figures.length > 0;
                     clicked => {
                         export-popup.close();
                         ResultsState.chart-export-save();
