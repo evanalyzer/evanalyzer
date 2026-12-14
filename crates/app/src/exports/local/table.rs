@@ -17,6 +17,7 @@ use super::Output;
 use crate::exports::jobs::{TableExport, TableRows};
 use crate::exports::naming;
 use crate::exports::types::EntryReport;
+use crate::results::present::{channel_ending, label_with_channel};
 use crate::results::view_settings::resolve_columns;
 use crate::results::{
     Aggregation, Cell, CellValue, Column, GroupedByImageFilter, Grouping, ImageSet, ListFilter,
@@ -277,6 +278,10 @@ struct Plan {
     aggregations: Vec<Aggregation>,
     classes: Option<Vec<ObjectClass>>,
     db_classes: Vec<Class>,
+    /// The channels' names (`get_channel_names`).
+    channels: BTreeMap<u32, String>,
+    /// The headers end with them (`ExportSettings::channel_names`).
+    channel_names: bool,
     images: Vec<String>,
     /// Which images `images` are: all of a scope are asked for by a
     /// condition, never by a list of every path with each page.
@@ -436,7 +441,18 @@ impl Plan {
                     .collect::<Vec<_>>(),
             ),
             db_classes,
+            channels: results.get_channel_names()?,
+            channel_names: export.channel_names,
         })
+    }
+
+    /// What the header of `column` ends with: its channel's name, if the
+    /// export writes them.
+    fn ending(&self, column: &Column) -> String {
+        match self.channel_names {
+            true => channel_ending(column, &self.channels),
+            false => String::new(),
+        }
     }
 
     /// The classes a transposed table puts side by side, in id order: those
@@ -483,6 +499,7 @@ impl Plan {
                     if *column == Column::ObjectId {
                         return ValueColumn {
                             name: "object_id".into(),
+                            ending: String::new(),
                             label: "Object".into(),
                             unit: String::new(),
                             factor: 1.0,
@@ -492,6 +509,7 @@ impl Plan {
                     if *column == Column::TrackId {
                         return ValueColumn {
                             name: "track_id".into(),
+                            ending: String::new(),
                             label: "Track".into(),
                             unit: String::new(),
                             factor: 1.0,
@@ -501,7 +519,12 @@ impl Plan {
                     let (name, factor) = column_name(column, self.unit, &self.db_classes);
                     ValueColumn {
                         name,
-                        label: column.display_label(&self.db_classes),
+                        ending: self.ending(column),
+                        label: label_with_channel(
+                            column.display_label(&self.db_classes),
+                            column,
+                            &self.channels,
+                        ),
                         unit: unit_label(column, self.unit),
                         factor,
                         keep: true,
@@ -529,6 +552,7 @@ impl Plan {
                 placed.push(Placed {
                     column: ValueColumn {
                         name: format!("{}_{part}", column.name),
+                        ending: column.ending.clone(),
                         label: format!("{} · {class}", column.label),
                         unit: column.unit.clone(),
                         factor: column.factor,
@@ -642,7 +666,7 @@ impl Plan {
         let header: Vec<Out> = self
             .transposed_leading_header()
             .into_iter()
-            .chain(placed.iter().map(|p| p.column.name.clone()))
+            .chain(placed.iter().map(|p| p.column.header()))
             .chain(self.review_header())
             .map(Out::Text)
             .collect();
@@ -786,11 +810,17 @@ impl Plan {
         let mut out = Vec::new();
         for column in &self.values {
             let (name, factor) = column_name(column, self.unit, &self.db_classes);
-            let label = column.display_label(&self.db_classes);
+            let ending = self.ending(column);
+            let label = label_with_channel(
+                column.display_label(&self.db_classes),
+                column,
+                &self.channels,
+            );
             let unit = unit_label(column, self.unit);
             if !self.grouped() {
                 out.push(ValueColumn {
                     name,
+                    ending: ending.clone(),
                     label,
                     unit,
                     factor,
@@ -811,6 +841,7 @@ impl Plan {
                 let keep = !(*column == Column::Count && self.rows == TableRows::Image && i > 0);
                 out.push(ValueColumn {
                     name,
+                    ending: ending.clone(),
                     label,
                     unit: unit.clone(),
                     factor,
@@ -836,7 +867,7 @@ impl Plan {
         let header: Vec<Out> = self
             .leading_header()
             .into_iter()
-            .chain(values.iter().filter(|v| v.keep).map(|v| v.name.clone()))
+            .chain(values.iter().filter(|v| v.keep).map(ValueColumn::header))
             .chain(self.review_header())
             .map(Out::Text)
             .collect();
@@ -1031,11 +1062,11 @@ impl Plan {
             let blocks = self.blocks(self.classes.as_deref());
             for placed in self.transposed_columns(&blocks).1 {
                 let column = placed.column;
-                rows.push([column.name, column.label, column.unit]);
+                rows.push([column.header(), column.label, column.unit]);
             }
         } else {
             for column in self.value_columns().into_iter().filter(|v| v.keep) {
-                rows.push([column.name, column.label, column.unit]);
+                rows.push([column.header(), column.label, column.unit]);
             }
         }
         for name in self.review_header() {
@@ -1052,6 +1083,9 @@ impl Plan {
 /// A value column as written.
 struct ValueColumn {
     name: String,
+    /// Its channel's name, at the very end of the header (see
+    /// [`channel_ending`]).
+    ending: String,
     label: String,
     unit: String,
     factor: f64,
@@ -1110,6 +1144,12 @@ fn aggregation_suffix(aggregation: &Aggregation) -> &'static str {
 pub(super) fn column_name(column: &Column, unit: LengthUnit, classes: &[Class]) -> (String, f64) {
     let presented = crate::results::present::present(column, unit, classes);
     (presented.name, presented.factor)
+}
+
+impl ValueColumn {
+    fn header(&self) -> String {
+        format!("{}{}", self.name, self.ending)
+    }
 }
 
 /// The unit of a column's values for the About sheet (see
@@ -1223,6 +1263,17 @@ fn single_text(v: f64) -> String {
     }
 }
 
+/// The number [`single_text`] prints: 0.1 for 0.1f32, not the
+/// 0.10000000149011612 it is as f64 - so a workbook holds the numbers the
+/// CSV does.
+fn as_printed(v: f64) -> f64 {
+    if v.fract() == 0.0 {
+        v
+    } else {
+        single_text(v).parse().unwrap_or(v)
+    }
+}
+
 /// A sheet of a workbook, written top to bottom.
 struct SheetSink<'a> {
     sheet: &'a mut Worksheet,
@@ -1235,9 +1286,14 @@ impl Sink for SheetSink<'_> {
             let col = col as u16;
             match cell {
                 Out::Empty => {}
-                Out::Number(v) | Out::Single(v) => {
+                Out::Number(v) => {
                     self.sheet
                         .write_number(self.row, col, *v)
+                        .map_err(xlsx_error)?;
+                }
+                Out::Single(v) => {
+                    self.sheet
+                        .write_number(self.row, col, as_printed(*v))
                         .map_err(xlsx_error)?;
                 }
                 Out::Text(text) => {
@@ -1417,6 +1473,10 @@ mod tests {
         assert_eq!(single_text(0.1f32 as f64), "0.1");
         assert_eq!(number_text(70.71067811865476), "70.71067811865476");
         assert_eq!(number_text(-2.5), "-2.5");
+        // A workbook holds the number the CSV prints.
+        assert_eq!(as_printed(0.1f32 as f64), 0.1);
+        assert_eq!(as_printed(-3.0), -3.0);
+        assert!(as_printed(f64::NAN).is_nan());
         assert_eq!(number_text(1234567.0), "1234567");
     }
 

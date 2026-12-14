@@ -879,6 +879,43 @@ impl NativeObject for FrameObj {
         })
     }
 
+    /// `df.columns = [...]`: new names for all columns, in their order.
+    fn set_attr(&self, name: &str, value: &Value) -> Option<Result<(), NativeError>> {
+        if name != "columns" {
+            return None;
+        }
+        Some((|| {
+            let labels = match value {
+                Value::Object(o) if o.as_any().is::<super::index::IndexObj>() => {
+                    o.iter().unwrap_or(Ok(Vec::new()))?
+                }
+                _ => match operand(value) {
+                    Operand::Values(labels) => labels,
+                    Operand::Series(s) => s.col.values(),
+                    Operand::Scalar(v) => {
+                        return Err(NativeError::type_error(format!(
+                            "Index(...) must be called with a collection of some kind, {} was passed",
+                            crate::format::repr(&v)
+                        )));
+                    }
+                },
+            };
+            let mut f = self.0.borrow_mut();
+            if labels.len() != f.cols.len() {
+                return Err(NativeError::value_error(format!(
+                    "Length mismatch: Expected axis has {} elements, new values have {} elements",
+                    f.cols.len(),
+                    labels.len()
+                )));
+            }
+            for ((label, _), new) in f.cols.iter_mut().zip(labels) {
+                *label = new;
+            }
+            f.columns_name = None;
+            Ok(())
+        })())
+    }
+
     fn get_item(&self, key: &Value) -> Option<Result<Value, NativeError>> {
         let f = self.0.borrow();
         Some((|| {

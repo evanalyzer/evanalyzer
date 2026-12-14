@@ -537,6 +537,31 @@ impl Column {
         }
     }
 
+    /// The channel whose intensity this column shows - also of the children's
+    /// or the linked object's.
+    pub fn channel(&self) -> Option<u32> {
+        match self {
+            Column::IntensityAvg(channel)
+            | Column::IntensitySum(channel)
+            | Column::IntensityMin(channel)
+            | Column::IntensityMax(channel)
+            | Column::IntensityStd(channel)
+            | Column::IntensityMedian(channel)
+            | Column::IntensityLowerQuartile(channel)
+            | Column::IntensityUpperQuartile(channel)
+            | Column::IntensityMad(channel) => Some(*channel),
+            Column::Children(ChildColumn {
+                value: ChildValue::Of(_, column),
+                ..
+            })
+            | Column::Parent(ParentColumn {
+                value: ParentValue::Of(column),
+                ..
+            }) => column.channel(),
+            _ => None,
+        }
+    }
+
     /// Whether this column can be aggregated over a group of objects (per
     /// image, well, plate or heatmap tile): everything but an object's
     /// identity (id, track, image, class). The one list the GUI's Images mode and

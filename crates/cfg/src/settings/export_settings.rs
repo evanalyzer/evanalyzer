@@ -44,6 +44,11 @@ pub struct ExportSettings {
     /// column names (`area_um2`, `area_nm2`).
     #[serde(default)]
     pub length_unit: LengthUnit,
+    /// Intensity columns end with their channel's name
+    /// (`intensity_mean_gray_ch0.dapi`). Off: only its number - the same
+    /// columns for every run, however its channels are called.
+    #[serde(default)]
+    pub channel_names: bool,
     /// Where the files go.
     #[serde(default)]
     pub output: ExportOutput,
@@ -587,6 +592,7 @@ mod tests {
             "name": "Per image for R",
             "prefix": "exp1",
             "lengthUnit": "UM",
+            "channelNames": false,
             "output": { "location": "RESULTS_FOLDER", "folder": "", "ifExists": "OVERWRITE" },
             "runAfterAnalysis": true,
             "tableFormat": 1,
@@ -641,6 +647,7 @@ mod tests {
             serde_json::from_value(json!({ "id": 1, "name": "Tables" })).unwrap();
         assert_eq!(export.prefix, "");
         assert_eq!(export.length_unit, LengthUnit::Um);
+        assert!(!export.channel_names);
         assert_eq!(export.output, ExportOutput::default());
         assert_eq!(export.output.location, OutputLocation::ResultsFolder);
         assert_eq!(export.output.if_exists, IfExists::Overwrite);
@@ -657,6 +664,7 @@ mod tests {
             name: "All".into(),
             prefix: "p".into(),
             length_unit: LengthUnit::Nm,
+            channel_names: true,
             output: ExportOutput {
                 location: OutputLocation::FixedFolder,
                 folder: "exports".into(),

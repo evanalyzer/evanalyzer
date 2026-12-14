@@ -1498,6 +1498,11 @@
       "description": "One export: what it writes (`entries`, in this order), where to\n(`output`) and whether after analysis.",
       "type": "object",
       "properties": {
+        "channelNames": {
+          "description": "Intensity columns end with their channel's name\n(`intensity_mean_gray_ch0.dapi`). Off: only its number - the same\ncolumns for every run, however its channels are called.",
+          "type": "boolean",
+          "default": false
+        },
         "entries": {
           "description": "What to write, in this order: a script sees everything written by\nthe entries before it.",
           "type": "array",

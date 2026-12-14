@@ -1395,6 +1395,20 @@ export component ExportsView inherits Rectangle {
                                 }
                             }
                         }
+                        VerticalLayout {
+                            spacing: 4px;
+                            InkSwitch {
+                                text: "Channel names in column headers";
+                                checked: ExportsState.channel-names;
+                                toggled(on) => {
+                                    ExportsState.set-export-field("channel-names", on ? "1" : "0");
+                                }
+                            }
+                            InkHint {
+                                text: ExportsState.channel-names ? "intensity_mean_gray_ch0.dapi - a script for several runs cuts the name at the dot." : "intensity_mean_gray_ch0 - the same for every run.";
+                                wrap: word-wrap;
+                            }
+                        }
                         InkSwitch {
                             text: "Run after analysis";
                             checked: ExportsState.after;

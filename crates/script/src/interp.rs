@@ -1153,6 +1153,11 @@ impl Interp<'_> {
             }
             ExprKind::Attribute { value, attr } => {
                 let o = self.eval(f, value)?;
+                if let Value::Object(object) = &o
+                    && let Some(set) = object.set_attr(attr, &v)
+                {
+                    return set.map_err(Into::into);
+                }
                 Err(err(
                     ExcKind::AttributeError,
                     format!(

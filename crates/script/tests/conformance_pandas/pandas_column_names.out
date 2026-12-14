@@ -1,0 +1,17 @@
+  image  mean_ch0  mean_ch1
+0     a       1.5         3
+1     b       2.5         4
+2.0 [3, 4] False
+['image', 'mean_ch0.dapi', 'mean_ch1.488']
+tuple ['x', 'y', 'z'] (2, 3)
+index ['image', 'mean_ch0.dapi', 'mean_ch1.488'] (2, 3)
+series ['p', 'q', 'r'] (2, 3)
+numbers [0, 1, 2] (2, 3)
+short ! ValueError: Length mismatch: Expected axis has 3 elements, new values have 2 elements
+long ! ValueError: Length mismatch: Expected axis has 3 elements, new values have 4 elements
+text ! TypeError: Index(...) must be called with a collection of some kind, 'xyz' was passed
+  image  mean_ch0  mean_ch1
+0     a       1.5         3
+1     b       2.5         4
+2     a       1.5         3
+3     b       2.5         4

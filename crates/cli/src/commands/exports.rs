@@ -328,6 +328,10 @@ fn view_text(export: &ExportSettings) -> String {
         }
     ));
     out.push_str(&format!(
+        "  Channel names in column headers: {}\n",
+        if export.channel_names { "yes" } else { "no" }
+    ));
+    out.push_str(&format!(
         "  After every run: {}\n",
         if export.run_after_analysis {
             "yes"

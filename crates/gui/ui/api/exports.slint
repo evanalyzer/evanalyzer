@@ -87,6 +87,8 @@ export global ExportsState {
     in property <int> if-exists;
     // 0 µm, 1 nm.
     in property <int> length-unit;
+    // The intensity columns end with their channel's name.
+    in property <bool> channel-names;
     in property <bool> after;
     // What is wrong with it ("" none) - it can't run then.
     in property <string> problems;
@@ -236,7 +238,7 @@ export global ExportsState {
     in-out property <string> delete-asked-name;
     callback set-after(int, bool);
     // A setting of the export being edited: "name", "prefix", "location",
-    // "folder", "if-exists", "length-unit", "after".
+    // "folder", "if-exists", "length-unit", "channel-names", "after".
     callback set-export-field(string, string);
     callback add-entry(string);
     callback remove-entry(int);

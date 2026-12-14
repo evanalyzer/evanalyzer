@@ -23,6 +23,7 @@ use super::tracks::{statistic, suffix};
 use crate::exports::jobs::TableExport;
 use crate::exports::naming;
 use crate::exports::types::EntryReport;
+use crate::results::present::{channel_ending, label_with_channel};
 use crate::results::view_settings::resolve_columns;
 use crate::results::{
     Column, Grouping, MeasurementRowsFilter, ProfileFilter, ProfileLines, ResultsSource,
@@ -50,9 +51,19 @@ fn classes_of(table: &TableExport) -> Option<Vec<ObjectClass>> {
 /// A value column of a time course: (format 1 name, label, unit, factor).
 struct ValueColumn {
     name: String,
+    /// Its channel's name, at the very end of the header (not of a wide
+    /// table's file or sheet: those are found by the same name whatever the
+    /// channel is called).
+    ending: String,
     label: String,
     unit: String,
     factor: f64,
+}
+
+impl ValueColumn {
+    fn header(&self) -> String {
+        format!("{}{}", self.name, self.ending)
+    }
 }
 
 /// A row of a wide time course: (its time in s, per line the values).
@@ -125,6 +136,8 @@ impl TimeCourseRows {
             &pairs,
             export.length_unit,
             &db_classes,
+            &results.get_channel_names()?,
+            export.channel_names,
             options.relative,
         );
         Ok(Self {
@@ -362,17 +375,24 @@ fn values_of(
     pairs: &[(crate::results::TimeCourseStat, &'static str)],
     unit: LengthUnit,
     classes: &[Class],
+    channels: &BTreeMap<u32, String>,
+    channel_names: bool,
     relative: bool,
 ) -> Vec<ValueColumn> {
     let mut values = Vec::new();
     for column in columns {
         let (name, factor) = column_name(column, unit, classes);
-        let label = column.display_label(classes);
+        let ending = match channel_names {
+            true => channel_ending(column, channels),
+            false => String::new(),
+        };
+        let label = label_with_channel(column.display_label(classes), column, channels);
         let column_unit = unit_label(column, unit);
         for (statistic, suffix) in pairs {
             values.push(if relative {
                 ValueColumn {
                     name: format!("{name}_{suffix}_pct"),
+                    ending: ending.clone(),
                     label: format!("{label} ({}, % of the first time point)", statistic.label()),
                     unit: "%".into(),
                     factor: 1.0,
@@ -380,6 +400,7 @@ fn values_of(
             } else {
                 ValueColumn {
                     name: format!("{name}_{suffix}"),
+                    ending: ending.clone(),
                     label: format!("{label} ({})", statistic.label()),
                     unit: column_unit.clone(),
                     factor,
@@ -410,7 +431,7 @@ impl Rows for TimeCourseRows {
             .line_columns()
             .into_iter()
             .map(|(name, _)| Out::Text(name.into()))
-            .chain(self.values.iter().map(|v| Out::Text(v.name.clone())))
+            .chain(self.values.iter().map(|v| Out::Text(v.header())))
             .collect();
         sink.row(&header)?;
         if part.images.is_empty() {
@@ -436,7 +457,7 @@ impl Rows for TimeCourseRows {
             rows.push([name.into(), label.into(), String::new()]);
         }
         for value in &self.values {
-            rows.push([value.name.clone(), value.label.clone(), value.unit.clone()]);
+            rows.push([value.header(), value.label.clone(), value.unit.clone()]);
         }
         rows
     }

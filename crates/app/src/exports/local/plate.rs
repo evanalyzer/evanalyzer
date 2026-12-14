@@ -12,6 +12,7 @@
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
 use crate::results::local::class_display_label;
+use crate::results::present::label_with_channel;
 use crate::results::{
     Aggregation, Cell, CellValue, ColorScale, ColorSchema, Column, ColumnEntry, DatabaseResult,
     ExportProgress, Grouping, ImageHeatmapFilter, PlaneFilter, PlateFilterMulti, PlateSize,
@@ -19,7 +20,7 @@ use crate::results::{
 };
 use evanalyzer_cfg::core_types::{InternalErrors, ObjectClass};
 use rust_xlsxwriter::{Color, Format, FormatAlign, Workbook, Worksheet, XlsxError};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -123,6 +124,7 @@ impl PlateExport {
             self.object_classes.clone()
         };
         let available_columns = database.get_available_columns()?;
+        let channels = database.get_channel_names()?;
         let planes = ExportPlanes::of(database, self)?;
 
         let aggregable_columns: Vec<&Column> = self
@@ -181,8 +183,12 @@ impl PlateExport {
                     let mut plate_row = 0u32;
 
                     for column in &aggregable_columns {
-                        let column_label =
-                            column_display_name(column, &available_columns, &classes_all);
+                        let column_label = column_display_name(
+                            column,
+                            &available_columns,
+                            &classes_all,
+                            &channels,
+                        );
                         for aggregation in &self.aggregations {
                             let plate_grid = plate_grids_iter.next().ok_or_else(|| {
                                 InternalErrors::Io(
@@ -245,8 +251,12 @@ impl PlateExport {
                     let mut well_row = 0u32;
 
                     for column in &aggregable_columns {
-                        let column_label =
-                            column_display_name(column, &available_columns, &classes_all);
+                        let column_label = column_display_name(
+                            column,
+                            &available_columns,
+                            &classes_all,
+                            &channels,
+                        );
                         for aggregation in &self.aggregations {
                             let mut well_heatmaps = well_heatmaps_iter.next().ok_or_else(|| {
                                 InternalErrors::Io(
@@ -320,6 +330,7 @@ impl PlateExport {
             self.object_classes.clone()
         };
         let available_columns = database.get_available_columns()?;
+        let channels = database.get_channel_names()?;
         let planes = ExportPlanes::of(database, self)?;
         let aggregable_columns: Vec<&Column> = self
             .columns
@@ -336,7 +347,8 @@ impl PlateExport {
         for class in &target_classes {
             let class_label = class_display_label(*class, &classes_all);
             for column in &aggregable_columns {
-                let column_label = column_display_name(column, &available_columns, &classes_all);
+                let column_label =
+                    column_display_name(column, &available_columns, &classes_all, &channels);
                 for aggregation in &self.aggregations {
                     combo_labels.push(format!(
                         "{class_label} — {column_label} — {}",
@@ -575,6 +587,7 @@ impl PlateExport {
             self.object_classes.clone()
         };
         let available_columns = database.get_available_columns()?;
+        let channels = database.get_channel_names()?;
         let images = self.images(database)?;
         let planes = ExportPlanes::of(database, self)?;
 
@@ -604,8 +617,12 @@ impl PlateExport {
                         .iter()
                         .filter(|column| column.is_aggregable() && !column.is_image_measurement())
                     {
-                        let column_label =
-                            column_display_name(column, &available_columns, &classes_all);
+                        let column_label = column_display_name(
+                            column,
+                            &available_columns,
+                            &classes_all,
+                            &channels,
+                        );
                         for aggregation in &self.aggregations {
                             let caption =
                                 format!("{column_label} — {}", aggregation_label(aggregation));
@@ -906,17 +923,19 @@ fn write_cell(
 /// own `display_name` for that column — falls back to the raw db key
 /// (`Column::as_key`) for a column this database's `available_columns`
 /// doesn't list - a coloc combination (`Column::Coloc`) or stale export
-/// settings - its own label with the class names.
+/// settings - its own label with the class names. With its channel's name.
 fn column_display_name(
     column: &Column,
     available_columns: &[ColumnEntry],
     classes: &[evanalyzer_cfg::settings::classification_settings::Class],
+    channels: &BTreeMap<u32, String>,
 ) -> String {
-    available_columns
+    let label = available_columns
         .iter()
         .find(|entry| entry.key == *column)
         .map(|entry| entry.display_name.clone())
-        .unwrap_or_else(|| column.display_label(classes))
+        .unwrap_or_else(|| column.display_label(classes));
+    label_with_channel(label, column, channels)
 }
 
 fn aggregation_label(aggregation: &Aggregation) -> &'static str {

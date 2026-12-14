@@ -20,6 +20,7 @@ use super::{ChildValue, ColocMatch, Column, ParentValue};
 use evanalyzer_cfg::core_types::ObjectClass;
 use evanalyzer_cfg::settings::classification_settings::Class;
 pub use evanalyzer_cfg::settings::export_settings::LengthUnit;
+use std::collections::BTreeMap;
 
 /// The folder of an image directly in the image root (no folder of its
 /// own) - its folder row, time course line and split part.
@@ -76,6 +77,47 @@ pub fn name_part(text: &str) -> String {
             }
         })
         .collect()
+}
+
+/// What a column's name in a table ends with to say its channel's name:
+/// `.dapi` (the name as a [`name_part`], without `_` at its ends or twice in
+/// a row). Empty for a column without a channel, and where the channel has no
+/// name (`ResultsSource::get_channel_names`).
+///
+/// Always the very end, and the only dot in a name: a script that cuts the
+/// names at the dot has the same names whatever the images' channels are
+/// called. The dot because R's `read.csv` turns every other sign but `_`
+/// into one - the names would differ between CSV and XLSX.
+pub fn channel_ending(column: &Column, channels: &BTreeMap<u32, String>) -> String {
+    let Some(name) = column.channel().and_then(|channel| channels.get(&channel)) else {
+        return String::new();
+    };
+    let part = name_part(name);
+    let words: Vec<&str> = part.split('_').filter(|word| !word.is_empty()).collect();
+    match words.is_empty() {
+        true => String::new(),
+        false => format!(".{}", words.join("_")),
+    }
+}
+
+/// `label` (the column's) with its channel's name: "Avg Intensity
+/// (Ch 0 · DAPI)"; as it is where the channel has none.
+pub fn label_with_channel(
+    label: String,
+    column: &Column,
+    channels: &BTreeMap<u32, String>,
+) -> String {
+    let Some((channel, name)) = column
+        .channel()
+        .and_then(|channel| Some((channel, channels.get(&channel)?)))
+    else {
+        return label;
+    };
+    // The channel is at the end (a class name before it may say anything).
+    match label.strip_suffix(&format!("(Ch {channel})")) {
+        Some(value) => format!("{value}(Ch {channel} · {name})"),
+        None => label,
+    }
 }
 
 /// A class's name part (see [`name_part`]), with its id where another
@@ -283,5 +325,38 @@ mod tests {
     fn micrometres_for_nm() {
         assert_eq!(in_micrometres("nm²"), ("µm²", 1e-6));
         assert_eq!(in_micrometres("px"), ("px", 1.0));
+    }
+
+    /// A channel's name is the header's end, behind its only dot; a name
+    /// nothing is left of, or none, leaves the header as it is.
+    #[test]
+    fn a_channels_name_ends_the_header_and_is_in_the_label() {
+        let channels: BTreeMap<u32, String> = [(0, "DAPI"), (1, " Alexa 488 (far)"), (2, "通道")]
+            .map(|(channel, name)| (channel, name.to_string()))
+            .into();
+        let ending = |column: &Column| channel_ending(column, &channels);
+        assert_eq!(ending(&Column::IntensityAvg(0)), ".dapi");
+        assert_eq!(ending(&Column::IntensityMad(1)), ".alexa_488_far");
+        assert_eq!(ending(&Column::IntensitySum(2)), "");
+        assert_eq!(ending(&Column::IntensitySum(3)), "");
+        assert_eq!(ending(&Column::AreaSizePx), "");
+        let parent = Column::Parent(crate::results::ParentColumn {
+            parent_class: ObjectClass::Global(1),
+            value: ParentValue::Of(Box::new(Column::IntensityMax(0))),
+        });
+        assert_eq!(ending(&parent), ".dapi");
+
+        let label =
+            |column: &Column| label_with_channel(column.display_label(&[]), column, &channels);
+        assert_eq!(
+            label(&Column::IntensityAvg(0)),
+            "Avg Intensity (Ch 0 · DAPI)"
+        );
+        assert_eq!(
+            label(&Column::IntensitySum(2)),
+            "Sum Intensity (Ch 2 · 通道)"
+        );
+        assert_eq!(label(&Column::IntensityAvg(3)), "Avg Intensity (Ch 3)");
+        assert_eq!(label(&Column::Count), "Count");
     }
 }

@@ -2317,6 +2317,7 @@ impl ExportsController {
             LengthUnit::Um => 0,
             LengthUnit::Nm => 1,
         });
+        state.set_channel_names(export.channel_names);
         state.set_after(export.run_after_analysis);
         state.set_problems(problems_text(export).into());
         state.set_entries(model(
@@ -3049,6 +3050,7 @@ fn set_export_field(export: &mut ExportSettings, key: &str, value: &str) {
                 export.length_unit = unit;
             }
         }
+        "channel-names" => export.channel_names = value == "1",
         "after" => export.run_after_analysis = value == "1",
         _ => log::warn!("Unknown export setting {key}"),
     }

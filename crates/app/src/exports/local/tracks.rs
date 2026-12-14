@@ -16,6 +16,7 @@
 
 use super::table::{Out, Part, Rows, Sink, column_name, scope_images, unit_label};
 use crate::exports::jobs::TableExport;
+use crate::results::present::{channel_ending, label_with_channel};
 use crate::results::view_settings::resolve_columns;
 use crate::results::{
     Column, MotionKind, ResultsSource, SpeedUnit, TimeCourseStat, TrackMotion, TrackSummary,
@@ -118,14 +119,19 @@ impl TrackRows {
             }
             (true, evanalyzer_cfg::settings::export_settings::SpeedUnit::UmS) => SpeedUnit::UmPerS,
         };
+        let channels = results.get_channel_names()?;
         let mut values = Vec::new();
         for column in &columns {
             let (name, factor) = column_name(column, export.length_unit, &db_classes);
-            let label = column.display_label(&db_classes);
+            let ending = match export.channel_names {
+                true => channel_ending(column, &channels),
+                false => String::new(),
+            };
+            let label = label_with_channel(column.display_label(&db_classes), column, &channels);
             let unit = unit_label(column, export.length_unit);
             for (_, suffix) in &statistics {
                 values.push((
-                    format!("{name}_{suffix}"),
+                    format!("{name}_{suffix}{ending}"),
                     format!("{label} ({suffix})"),
                     unit.clone(),
                     factor,

@@ -1930,3 +1930,175 @@ fn the_lane_script_writes_what_cpython_writes() {
         std::fs::read_to_string(here.join("lanes.csv")).unwrap()
     );
 }
+
+/// Two images with the intensities of two channels, tracked over two time
+/// points; `names`: the channels' names the run recorded.
+fn results_with_channels(dir: &Path, names: &[(u32, &str)]) -> LocalResults {
+    let path = dir.join("results.evadb");
+    let object = |image, class, id, area, t, value: f64| {
+        let channel = |gray: f64| {
+            format!(
+                r#"{{"sum_normalized":1.0,"sum_gray":{},"mean_normalized":0.5,"mean_gray":{gray},"min_normalized":0.0,"min_gray":0.1,"max_normalized":1.0,"max_gray":{}}}"#,
+                gray * 7.0,
+                gray * 1.3
+            )
+        };
+        ObjectSpec::new(image, class, id, area)
+            .at_plane(0, t)
+            .in_track(1)
+            .with_intensities(&format!(
+                r#"{{"0":{},"1":{}}}"#,
+                channel(value),
+                channel(value / 3.0)
+            ))
+    };
+    seed_db(
+        &path,
+        &[
+            object("A1/img.tif", "Nucleus", 1, 100, 0, 127.1),
+            object("A1/img.tif", "Nucleus", 1, 130, 1, 12.7),
+            object("A1/img.tif", "Spot", 2, 7, 0, 0.3),
+            object("B1/img.tif", "Nucleus", 1, 33, 0, 1000.0),
+        ],
+    );
+    let conn = duckdb::Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS image_channels (image_rel_path VARCHAR, channel UINTEGER, \
+             name VARCHAR, emission_wavelength_nm DOUBLE);",
+    )
+    .unwrap();
+    for (channel, name) in names {
+        conn.execute(
+            "INSERT INTO image_channels VALUES ('A1/img.tif', ?, ?, NULL)",
+            duckdb::params![channel, name],
+        )
+        .unwrap();
+    }
+    drop(conn);
+    LocalResults::open(path, LocalFileSystem::default()).expect("the seeded results")
+}
+
+/// A script loads a table the same way from CSV and XLSX: the same columns
+/// and the same values. The columns end with the channels' names only where
+/// the export says so; the About sheet always has them.
+#[test]
+fn a_table_is_the_same_in_csv_and_xlsx() {
+    for channel_names in [false, true] {
+        same_in_csv_and_xlsx(channel_names);
+    }
+}
+
+fn same_in_csv_and_xlsx(channel_names: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let results = results_with_channels(dir.path(), &[(0, "DAPI"), (1, "488")]);
+    let entry = |format: &str, wide: bool| {
+        let outputs = match wide {
+            false => json!([
+                "OBJECTS",
+                "IMAGES",
+                "GROUPS",
+                "FOLDERS",
+                "TRACKS",
+                "TIME_COURSE"
+            ]),
+            true => json!(["OBJECTS", "IMAGES"]),
+        };
+        json!({ "kind": "DATA", "outputs": outputs, "format": format, "transposed": wide,
+            "name": format!("{}{}", format.to_lowercase(), if wide { "_wide" } else { "" }),
+            "columns": ["area_px", "area_nm2", "intensity_mean_gray_ch0", "intensity_max_gray_ch1"],
+            "aggregations": ["AVG", "STDDEV"] })
+    };
+    let run_ = run_of(
+        dir.path(),
+        json!({ "id": 1, "name": "Both", "channelNames": channel_names, "entries": [
+            entry("CSV", false), entry("XLSX", false), entry("CSV", true), entry("XLSX", true)
+        ]}),
+    );
+    let report = run(&results, &run_);
+    assert!(report.all_written(), "{report:?}");
+    for (table, mean) in [
+        ("objects", "intensity_mean_gray_ch0.dapi"),
+        ("images", "intensity_mean_gray_ch0_avg.dapi"),
+        ("groups", "intensity_mean_gray_ch0_avg.dapi"),
+        ("folders", "intensity_mean_gray_ch0_avg.dapi"),
+        ("tracks", "intensity_mean_gray_ch0_avg.dapi"),
+        ("time_course", "intensity_mean_gray_ch0_avg.dapi"),
+        ("wide_objects", "intensity_mean_gray_ch0_nucleus.dapi"),
+        ("wide_images", "intensity_mean_gray_ch0_avg_nucleus.dapi"),
+    ] {
+        let mean = match channel_names {
+            true => mean,
+            false => mean.trim_end_matches(".dapi"),
+        };
+        let csv: Vec<Vec<String>> = lines(&dir.path().join(format!("csv_{table}.csv")))
+            .iter()
+            .map(|line| line.split(',').map(String::from).collect())
+            .collect();
+        let workbook = dir.path().join(format!("xlsx_{table}.xlsx"));
+        use calamine::Reader;
+        let first = calamine::open_workbook::<calamine::Xlsx<_>, _>(&workbook)
+            .unwrap()
+            .sheet_names()[0]
+            .clone();
+        assert!(csv.len() > 1, "{table} has rows");
+        assert_eq!(csv, sheet(&workbook, &first), "{table}");
+        assert!(csv[0].iter().any(|name| name == mean), "{:?}", csv[0]);
+        assert_eq!(
+            csv[0].iter().any(|name| name.ends_with(".488")),
+            channel_names,
+            "{:?}",
+            csv[0]
+        );
+        assert_eq!(
+            csv[0].iter().any(|name| name.contains('.')),
+            channel_names,
+            "{:?}",
+            csv[0]
+        );
+        let about = sheet(&workbook, "About");
+        let names: Vec<&String> = about[1..].iter().map(|row| &row[0]).collect();
+        assert_eq!(names, csv[0].iter().collect::<Vec<_>>(), "{table}");
+        assert!(
+            about
+                .iter()
+                .any(|row| row[0] == mean && row[1].contains("Avg Intensity (Ch 0 · DAPI)")),
+            "{about:?}"
+        );
+    }
+}
+
+/// The documented line that cuts the names at the dot: the same script runs
+/// on results whose channels are called differently, or not at all.
+#[test]
+fn a_script_cuts_the_channel_names_off() {
+    const CODE: &str = r#"
+import argparse
+from pathlib import Path
+import pandas as pd
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--input", required=True)
+parser.add_argument("--output", required=True)
+args = parser.parse_args()
+
+objects = pd.read_csv(Path(args.input) / "objects.csv")
+objects.columns = [c.split(".")[0] for c in objects.columns]
+print("mean:", objects["intensity_mean_gray_ch0"].max())
+"#;
+    for names in [&[(0, "DAPI")][..], &[(0, "dapi_3")], &[]] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("project")).unwrap();
+        let results = results_with_channels(dir.path(), names);
+        let mut run_ = run_of(
+            dir.path(),
+            json!({ "id": 1, "name": "Script", "channelNames": true, "entries": [
+                { "kind": "DATA", "outputs": ["OBJECTS"], "columns": ["intensity_mean_gray_ch0"] },
+                { "kind": "SCRIPT", "runner": "INTERNAL", "code": CODE }
+            ]}),
+        );
+        run_.scripts = ScriptPermission::All;
+        let report = run(&results, &run_);
+        assert!(report.all_written(), "{names:?}: {report:?}");
+        assert!(report.entries[1].log.contains("mean: 1000"), "{report:?}");
+    }
+}

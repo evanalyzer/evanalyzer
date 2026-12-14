@@ -462,6 +462,13 @@ pub struct TableExportArgs {
     #[arg(long, value_enum, default_value = "um")]
     pub length_unit: LengthUnitKind,
 
+    /// End the intensity columns with their channel's name
+    ///
+    /// `intensity_mean_gray_ch0.dapi` instead of `intensity_mean_gray_ch0`,
+    /// where the run recorded one name for the channel.
+    #[arg(long)]
+    pub channel_names: bool,
+
     /// One row per measurement value
     ///
     /// Image, plane, object or region, step, measurement, value - the

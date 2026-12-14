@@ -560,6 +560,11 @@ pub trait NativeObject: Any {
         None
     }
 
+    /// `obj.name = value`; `None`: the attribute can't be set.
+    fn set_attr(&self, _name: &str, _value: &Value) -> Option<Result<(), NativeError>> {
+        None
+    }
+
     /// `obj.name(args)`; `None`: no such method.
     fn call_method(
         &self,

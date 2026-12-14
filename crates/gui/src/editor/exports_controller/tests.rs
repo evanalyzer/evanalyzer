@@ -94,6 +94,9 @@ fn edits_land_in_the_project_and_undo_shows_the_old_ones() {
     state.invoke_set_export_field("location".into(), "1".into());
     state.invoke_set_export_field("folder".into(), " exports ".into());
     state.invoke_set_export_field("length-unit".into(), "1".into());
+    assert!(!state.get_channel_names(), "off until asked for");
+    state.invoke_set_export_field("channel-names".into(), "1".into());
+    assert!(state.get_channel_names());
     only(&state, "OBJECTS");
     state.invoke_set_entry_field("format".into(), "1".into());
     state.invoke_set_entry_field("aggregation:median".into(), "1".into());

@@ -32,6 +32,7 @@ SCREAMING_SNAKE_CASE, like the rest of the project file.
     "name": "Per image for R",
     "prefix": "exp1",
     "lengthUnit": "UM",
+    "channelNames": false,
     "output": { "location": "RESULTS_FOLDER", "folder": "", "ifExists": "OVERWRITE" },
     "runAfterAnalysis": true,
     "tableFormat": 2,
@@ -55,6 +56,7 @@ SCREAMING_SNAKE_CASE, like the rest of the project file.
 | `name` | text | required | Shown in the app; `--export <name>` in the CLI. Not empty, unique ignoring case. |
 | `prefix` | text | none | Put in front of every file and folder the export writes: `{prefix}_{name}`. Sanitized like every name part (§2.1). |
 | `lengthUnit` | `"UM"` \| `"NM"` | `"UM"` | Unit of lengths, areas and volumes in the tables. Shows in the column names (§3.3). |
+| `channelNames` | bool | `false` | Intensity columns end with their channel's name (§3.3) - in every table of the export. |
 | `output` | object | see 1.2 | Where the files go. |
 | `runAfterAnalysis` | bool | `false` | Run the export as the last step of every analysis ("Run after analysis" in the app). The run dialog can switch it off for one run. |
 | `tableFormat` | integer | `2` | The table format the files are written in (§3). Pinned: a newer app keeps writing this format until the user changes it. |
@@ -438,7 +440,8 @@ empty in the rows past its last).
 
 ### 3.3 Column names
 
-Made for scripts: lower case, only `a-z`, `0-9` and `_`.
+Made for scripts: lower case, only `a-z`, `0-9` and `_` - and one dot in
+front of a channel's name (see below).
 
 - The column key with every other character turned into `_`:
   `measurement:threshold_dapi_nucleus` → `measurement_threshold_dapi_nucleus`.
@@ -448,6 +451,29 @@ Made for scripts: lower case, only `a-z`, `0-9` and `_`.
   `_gray`.
 - Grouped rows add the aggregation: `area_um2_avg`, `area_um2_median`.
   The count of objects is `count`.
+- Intensities say the channel's number (from 0): `intensity_mean_gray_ch0`.
+  The channel's name is in the `About` sheet of a workbook.
+- With `channelNames` they say at the very end, after a dot, its name too:
+  `intensity_mean_gray_ch0.dapi`, `intensity_mean_gray_ch0_avg.dapi`, transposed
+  `intensity_mean_gray_ch0_avg_nucleus.dapi`. Only the number is fixed: the
+  name is the images' (or the project's), so it can differ between runs of
+  the same pipeline. It is left out where the images of the run name the
+  channel differently, where it has no name or none of its letters is in
+  `a-z0-9`, and for results from before the run recorded the names. A wide
+  time course's file and sheet names never have it.
+  No other name has a dot, so a script for any run cuts the names there
+  first - before it combines tables of several runs:
+
+  ```python
+  df.columns = [c.split(".")[0] for c in df.columns]
+  ```
+
+  ```r
+  names(df) <- sub("\\..*$", "", names(df))
+  ```
+
+  (MATLAB's `readtable` needs `VariableNamingRule = "preserve"` to keep the
+  dot.) This goes for the app's own scripts too: they read the same files.
 - A time course: `class`, the line (`image`, `group`, or `track_id` and
   `image`), `t`, `z` (several planes), `time_s` (empty without a frame
   interval), `n_images`, `n_objects`, `n_tracks`, then per column and
@@ -465,7 +491,8 @@ Made for scripts: lower case, only `a-z`, `0-9` and `_`.
 - Children and linked objects are named by their key, class ids
   included: `children_1_2_count`, `children_1_2_max_area_um2`,
   `parent_1_id`, `parent_1_area_um2`.
-- `transposed` adds the class at the end, its name made a name part
+- `transposed` adds the class at the end (in front of a channel's name), its
+  name made a name part
   (with its id where two classes would give the same): `count_nucleus`,
   `area_um2_avg_nucleus`, `object_id_cell`.
 - Measurement columns have no unit in their name (it isn't stored per
@@ -473,9 +500,10 @@ Made for scripts: lower case, only `a-z`, `0-9` and `_`.
 
 ### 3.4 XLSX
 
-The same table on the first sheet (or a sheet per split part), plus a sheet
-`About` in the same file: each column's name, label as shown in the app,
-and unit.
+The same table on the first sheet (or a sheet per split part): the same
+column names and the same numbers as in the CSV, so a script loads either the
+same way. Plus a sheet `About` in the same file: each column's name, label
+(with the channel's full name) and unit.
 
 ### 3.5 Stability
 
