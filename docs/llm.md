@@ -1,11 +1,26 @@
-# Creating pipelines with an LLM
+# The AI assistant
 
-EVAnalyzer can ask a large language model to create a project's pipelines
-or to change them, from a sentence such as "count DAPI nuclei and measure
-their GFP intensity". The model gets the project file format (its JSON
-schema), the current project and your request, and answers with a whole
-project file. EVAnalyzer loads that answer like a saved project; if it
-doesn't load, the problems go back to the model, up to three tries in all.
+EVAnalyzer can ask a large language model in two ways:
+
+- **Build** - create a project's pipelines or change them, from a sentence
+  such as "count DAPI nuclei and measure their GFP intensity". The model
+  answers with a whole project file, which EVAnalyzer loads like a saved
+  project; if it doesn't load, the problems go back to the model, up to
+  three tries in all.
+- **Ask** - a question about EVAnalyzer or image processing ("how do I
+  separate touching nuclei?"). The model answers in text; nothing changes.
+
+Both send the current project, your request and what this version of
+EVAnalyzer documents, from `docs/reference`, built into the program:
+
+| File | What |
+|---|---|
+| `llms-full.txt` | the user guide (once it is in the folder) |
+| `project.schema.json` | the project file format, every command and setting described |
+| `ai_learning.schema.json` | the AI training settings |
+| `script_reference.md` | the script engine |
+
+The list is in `crates/llm/build.rs`.
 
 Two kinds of provider can be used:
 
@@ -16,9 +31,10 @@ Two kinds of provider can be used:
 
 Models from Hugging Face run through one of the local servers.
 
-The request is large: the schema alone is about 65,000 tokens. Claude reads
-it from its prompt cache after the first request, so later requests cost a
-tenth for it. A local model needs a context window that large.
+The request is large: the reference alone is about 110,000 tokens without
+the user guide. Claude reads it from its prompt cache after the first
+request (Build and Ask share it), so later requests cost a tenth for it.
+A local model needs a context window that large.
 
 ## Settings
 
@@ -79,16 +95,16 @@ evanalyzer cli llm set-key claude --remove
 evanalyzer cli llm list                    # providers, models, which have a key
 
 # a new project
-evanalyzer cli llm generate --prompt "count DAPI nuclei" --out nuclei.evaproj
+evanalyzer cli llm build --prompt "count DAPI nuclei" --out nuclei.evaproj
 
 # change a project: steps and pipelines may be added, removed or replaced
-evanalyzer cli llm adapt --project in.evaproj --prompt "..." --out out.evaproj
+evanalyzer cli llm build --project in.evaproj --prompt "..." --out out.evaproj
 
-# change only setting values: every pipeline and step stays
-evanalyzer cli llm parameters --project in.evaproj --prompt "..." --out out.evaproj
+# a question, with or without a project to look at
+evanalyzer cli llm ask --project in.evaproj --prompt "why are touching nuclei counted as one?"
 ```
 
-Options of `generate`, `adapt` and `parameters`:
+Options of `build` and `ask`:
 
 - `--backend claude|openAiCompatible` - another provider than the active one.
 - `--model <id>` - another model than the saved one.

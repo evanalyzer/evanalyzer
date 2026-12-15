@@ -7,23 +7,18 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 //!
-//! Reads the project file out of the model's answer and checks it. Every
-//! error is a text for the model, sent back to it for a correction.
+//! Reads a Build answer: what the model says it did, and the project file,
+//! loaded and checked. Every error is a text for the model, sent back to
+//! it for a correction.
 
-use evanalyzer_cfg::settings::pipeline_settings::StepContent;
-use evanalyzer_cfg::settings::project_settings::ProjectSettings;
 use evanalyzer_cfg::{CURRENT_PROJECT_SCHEMA_VERSION, load_project_settings_from_str};
 use serde_json::Value;
 
-use crate::Task;
+use crate::Built;
 
-/// The project in `answer`, loaded like a saved project file. For
-/// [`Task::AdaptParameters`] also checked against `current`.
-pub fn read(
-    task: Task,
-    answer: &str,
-    current: Option<&ProjectSettings>,
-) -> Result<ProjectSettings, String> {
+/// The note and the project in `answer`, the project loaded like a saved
+/// project file.
+pub fn read(answer: &str) -> Result<Built, String> {
     let json = json_object(answer).ok_or("the answer contains no JSON object")?;
     let mut raw: Value = serde_json::from_str(json).map_err(|e| format!("invalid JSON: {e}"))?;
     let Value::Object(map) = &mut raw else {
@@ -37,12 +32,10 @@ pub fn read(
         Value::from(CURRENT_PROJECT_SCHEMA_VERSION),
     );
     let project = load_project_settings_from_str(&raw.to_string()).map_err(|e| e.to_string())?;
-    if task == Task::AdaptParameters
-        && let Some(current) = current
-    {
-        same_steps(current, &project)?;
-    }
-    Ok(project)
+    Ok(Built {
+        project,
+        note: note(answer),
+    })
 }
 
 /// The JSON object in `answer`: the inside of a ```` ``` ```` block if there
@@ -62,40 +55,24 @@ pub fn json_object(answer: &str) -> Option<&str> {
     (start < end).then(|| &text[start..=end])
 }
 
-/// Every pipeline and step of `before` is still there in `after`, in the
-/// same order, with the same command or module.
-fn same_steps(before: &ProjectSettings, after: &ProjectSettings) -> Result<(), String> {
-    if before.pipelines.len() != after.pipelines.len() {
-        return Err(format!(
-            "only setting values may change, but the number of pipelines went from {} to {}",
-            before.pipelines.len(),
-            after.pipelines.len()
-        ));
+/// What the model wrote before the project file: up to its ```` ``` ````
+/// block, else up to its first `{`.
+fn note(answer: &str) -> String {
+    let end = answer
+        .find("```")
+        .or_else(|| answer.find('{'))
+        .unwrap_or(answer.len());
+    answer[..end].trim().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_note_is_the_text_before_the_project() {
+        assert_eq!(note("Added a Median.\n```json\n{}\n```"), "Added a Median.");
+        assert_eq!(note("Done: {\"a\":1}"), "Done:");
+        assert_eq!(note("{\"a\":1}"), "");
     }
-    for (b, a) in before.pipelines.iter().zip(&after.pipelines) {
-        if b.id != a.id || b.steps.len() != a.steps.len() {
-            return Err(format!(
-                "only setting values may change, but pipeline \u{201c}{}\u{201d} lost, gained or replaced steps",
-                b.name
-            ));
-        }
-        for (i, (bs, as_)) in b.steps.iter().zip(&a.steps).enumerate() {
-            let same = bs.id == as_.id
-                && match (&bs.content, &as_.content) {
-                    (StepContent::Command(x), StepContent::Command(y)) => {
-                        std::mem::discriminant(x) == std::mem::discriminant(y)
-                    }
-                    (StepContent::Module(x), StepContent::Module(y)) => x.key == y.key,
-                    _ => false,
-                };
-            if !same {
-                return Err(format!(
-                    "only setting values may change, but step {} of pipeline \u{201c}{}\u{201d} was replaced",
-                    i + 1,
-                    b.name
-                ));
-            }
-        }
-    }
-    Ok(())
 }

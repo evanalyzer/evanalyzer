@@ -44,14 +44,13 @@ pub enum CliCommand {
 
 #[derive(Subcommand)]
 pub enum LlmSubCommand {
-    /// A new project from the prompt
-    Generate(LlmRunArgs),
-    /// The --project changed as the prompt asks: steps and pipelines may
-    /// be added, removed or replaced
-    Adapt(LlmRunArgs),
-    /// Only setting values of the --project's steps changed as the prompt
-    /// asks: every pipeline and step stays
-    Parameters(LlmRunArgs),
+    /// A project built as the prompt asks: the --project changed (steps
+    /// and pipelines may be added, removed or replaced), else a new one;
+    /// written to --out
+    Build(LlmRunArgs),
+    /// An answer to a question about EVAnalyzer or image processing,
+    /// printed; with --project the model sees it too. Nothing is changed
+    Ask(LlmRunArgs),
     /// The providers, their settings and which have an API key
     List,
     /// Store the API key of a provider, read from the input (not an
@@ -73,17 +72,16 @@ pub enum LlmProviderArg {
 
 #[derive(Args)]
 pub struct LlmRunArgs {
-    /// What the model should do, e.g. "count DAPI nuclei and measure
-    /// their GFP intensity"
+    /// What the model should do or answer, e.g. "count DAPI nuclei and
+    /// measure their GFP intensity"
     #[arg(long)]
     pub prompt: String,
-    /// The project as it is now (needed for adapt and parameters; for
-    /// generate its images, channels and classes are a starting point)
+    /// The project as it is now: build changes it, ask answers about it
     #[arg(long)]
     pub project: Option<PathBuf>,
-    /// Where the result is written (.evaproj); an existing file is not
-    /// overwritten
-    #[arg(long, required_unless_present = "print_prompt")]
+    /// build: where the project is written (.evaproj); an existing file is
+    /// not overwritten
+    #[arg(long)]
     pub out: Option<PathBuf>,
     /// The provider (default: the active one in the settings, see
     /// `llm list`)

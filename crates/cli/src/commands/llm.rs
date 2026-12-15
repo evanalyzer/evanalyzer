@@ -1,7 +1,8 @@
 //! # llm
 //!
-//! `evanalyzer cli llm ...`: create or change a project's pipelines with
-//! an LLM, list the providers, store their API keys.
+//! `evanalyzer cli llm ...`: build or change a project's pipelines with an
+//! LLM, ask it about EVAnalyzer or image processing, list the providers,
+//! store their API keys.
 //!
 //! The providers come from the settings (`llm` in `settings.json`), their
 //! keys from `llm_keys.json` - both in this computer's user folder: the
@@ -27,7 +28,7 @@ use evanalyzer_app::user::{LlmProvider, LlmSettings};
 use evanalyzer_cfg::core_types::InternalErrors;
 use evanalyzer_cfg::load_project_settings_from_str;
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
-use evanalyzer_llm::{Example, PipelineGenerator, PipelineRequest, Role, Task};
+use evanalyzer_llm::{Example, PipelineRequest, Role, Task};
 use std::io::{BufRead, IsTerminal};
 use std::path::{Path, PathBuf};
 
@@ -37,11 +38,8 @@ pub fn run(
     user_folder: &Path,
 ) -> Result<(), InternalErrors> {
     match command {
-        LlmSubCommand::Generate(args) => run_task(Task::Generate, args, backend, user_folder),
-        LlmSubCommand::Adapt(args) => run_task(Task::Adapt, args, backend, user_folder),
-        LlmSubCommand::Parameters(args) => {
-            run_task(Task::AdaptParameters, args, backend, user_folder)
-        }
+        LlmSubCommand::Build(args) => run_task(Task::Build, args, backend, user_folder),
+        LlmSubCommand::Ask(args) => run_task(Task::Ask, args, backend, user_folder),
         LlmSubCommand::List => {
             print!("{}", list_text(user_folder)?);
             Ok(())
@@ -86,19 +84,23 @@ fn run_task(
     let files = backend.files();
     let project = match &args.project {
         Some(path) => Some(load_project(files, path)?.settings),
-        None if task == Task::Generate => None,
-        None => {
+        None => None,
+    };
+    let out = match (task, &args.out) {
+        (Task::Build, None) if !args.print_prompt => {
             return Err(InternalErrors::InvalidArgument(
-                "--project is needed: the project to change".into(),
+                "--out is needed: where the project is written".into(),
             ));
         }
+        _ => args.out.clone(),
     };
     let examples = args
         .examples
         .iter()
         .map(|path| load_example(backend, path))
         .collect::<Result<Vec<_>, _>>()?;
-    if let Some(out) = &args.out
+    if task == Task::Build
+        && let Some(out) = &out
         && !args.print_prompt
         && files.stat(out)?.is_some()
     {
@@ -108,12 +110,12 @@ fn run_task(
         )));
     }
 
-    let schema = evanalyzer_llm::project_schema();
     let request = PipelineRequest {
         user_prompt: &args.prompt,
-        project_schema: &schema,
+        references: evanalyzer_llm::references(),
         project: project.as_ref(),
         examples: &examples,
+        history: &[],
         context: &args.context,
     };
 
@@ -144,29 +146,22 @@ fn run_task(
         &keys,
     )?;
     eprintln!("Asking {} ...", generator.name());
-    let result = ask(generator.as_ref(), task, &request)?;
-
-    let out = args.out.expect("clap: --out unless --print-prompt");
-    let written = save_result(backend, result, &out)?;
+    if task == Task::Ask {
+        println!("{}", generator.ask(&request).map_err(llm_error)?);
+        return Ok(());
+    }
+    let built = generator.build(&request).map_err(llm_error)?;
+    if !built.note.is_empty() {
+        println!("{}", built.note);
+    }
+    let out = out.expect("checked above: --out for build");
+    let written = save_result(backend, built.project, &out)?;
     println!("Written: {}", written.display());
     println!(
         "Check it with: evanalyzer cli project validate {}",
         written.display()
     );
     Ok(())
-}
-
-fn ask(
-    generator: &dyn PipelineGenerator,
-    task: Task,
-    request: &PipelineRequest,
-) -> Result<ProjectSettings, InternalErrors> {
-    match task {
-        Task::Generate => generator.generate_pipeline(request),
-        Task::Adapt => generator.adapt_pipeline(request),
-        Task::AdaptParameters => generator.adapt_pipeline_parameters(request),
-    }
-    .map_err(llm_error)
 }
 
 fn llm_error(e: evanalyzer_llm::LlmError) -> InternalErrors {
@@ -359,40 +354,55 @@ mod tests {
     }
 
     #[test]
-    fn generate_writes_the_models_project_and_never_overwrites() {
+    fn build_writes_the_models_project_and_never_overwrites() {
         let dir = tempfile::tempdir().unwrap();
         let mut answer = ProjectSettings::default();
         answer.meta.name = "from the model".into();
-        let (url, server) = serve_answer(serde_json::to_string(&answer).unwrap());
+        let (url, server) = serve_answer(format!(
+            "Made a new project.\n```json\n{}\n```",
+            serde_json::to_string(&answer).unwrap()
+        ));
         user_with_local_backend(dir.path(), &url);
         let out = dir.path().join("new.evaproj");
         let backend = LocalBackend::default();
 
         let mut args = run_args("count nuclei");
         args.out = Some(out.clone());
-        run(LlmSubCommand::Generate(args), &backend, dir.path()).unwrap();
+        run(LlmSubCommand::Build(args), &backend, dir.path()).unwrap();
         server.join().unwrap();
         let written = load_project(backend.files(), &out).unwrap();
         assert_eq!(written.meta.name, "from the model");
 
         let mut again = run_args("count nuclei");
         again.out = Some(out);
-        let err = run(LlmSubCommand::Generate(again), &backend, dir.path()).unwrap_err();
+        let err = run(LlmSubCommand::Build(again), &backend, dir.path()).unwrap_err();
         assert!(err.to_string().contains("already exists"), "{err}");
     }
 
     #[test]
-    fn adapt_needs_a_project() {
+    fn build_needs_out() {
         let dir = tempfile::tempdir().unwrap();
-        let mut args = run_args("x");
-        args.out = Some(dir.path().join("o.evaproj"));
         let err = run(
-            LlmSubCommand::Adapt(args),
+            LlmSubCommand::Build(run_args("x")),
             &LocalBackend::default(),
             dir.path(),
         )
         .unwrap_err();
-        assert!(err.to_string().contains("--project"), "{err}");
+        assert!(err.to_string().contains("--out"), "{err}");
+    }
+
+    #[test]
+    fn ask_needs_no_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let (url, server) = serve_answer("Use a Median first.".into());
+        user_with_local_backend(dir.path(), &url);
+        run(
+            LlmSubCommand::Ask(run_args("how do I remove noise?")),
+            &LocalBackend::default(),
+            dir.path(),
+        )
+        .unwrap();
+        server.join().unwrap();
     }
 
     #[test]

@@ -18,7 +18,7 @@ pub enum LlmError {
     #[error("LLM backend error: {0}")]
     Backend(String),
 
-    /// The answer hit the token limit before the project file was done.
+    /// The answer hit the token limit before it was done.
     /// Raise the backend's `max_tokens`.
     #[error("the model's answer was cut off at its token limit")]
     Truncated,
@@ -26,10 +26,6 @@ pub enum LlmError {
     /// The provider's safety check declined the request.
     #[error("the model declined the request")]
     Refused,
-
-    /// The task needs the current project, but the request has none.
-    #[error("this task needs the current project")]
-    MissingProject,
 
     /// The model's last answer still wasn't a valid project file after
     /// [`MAX_ATTEMPTS`](crate::MAX_ATTEMPTS) tries. The problems of that last answer.

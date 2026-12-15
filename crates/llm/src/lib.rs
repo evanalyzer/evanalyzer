@@ -7,24 +7,29 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 //!
-//! Creates or changes the pipelines of a project with the help of an LLM.
+//! The AI assistant: builds or changes the pipelines of a project
+//! ([`Task::Build`]) or answers questions about EVAnalyzer and image
+//! processing ([`Task::Ask`]) with the help of an LLM.
 //!
 //! The app talks only to [`PipelineGenerator`]. A provider (Claude, Gemini,
 //! ChatGPT, a local model from Hugging Face, ...) implements just
 //! [`PipelineGenerator::complete`]: a chat in, the model's text out. All
 //! the rest is shared and lives here, so every provider behaves the same:
 //!
-//! - [`prompt`] - the chat sent to the model: rules, project schema,
-//!   examples, the current project and the user's prompt.
-//! - [`reply`] - reads the project file out of the model's answer, loads
-//!   it like a saved file (migration, every problem with its place) and,
-//!   for a parameter-only change, checks no step was added, removed or
-//!   replaced.
+//! - [`references`] - what the model knows of EVAnalyzer: the user guide,
+//!   the project and AI training schemas (with a description of each
+//!   command) and the script reference from `docs/reference`, embedded at
+//!   build time (the list is in `build.rs`).
+//! - [`prompt`] - the chat sent to the model: rules and references, the
+//!   examples, the conversation so far, the current project and the
+//!   user's prompt.
+//! - [`reply`] - reads the project file out of a Build answer and loads it
+//!   like a saved file (migration, every problem with its place).
 //! - [`backends`] - the providers: Claude, and every server with OpenAI's
 //!   chat completions API (OpenAI, llama.cpp, Ollama, vLLM, LM Studio).
 //!
-//! A reply that doesn't load is sent back to the model with its problems,
-//! up to [`MAX_ATTEMPTS`] times in all.
+//! A Build answer that doesn't load is sent back to the model with its
+//! problems, up to [`MAX_ATTEMPTS`] times in all.
 
 pub mod backends;
 mod errors;
@@ -35,29 +40,36 @@ pub use errors::LlmError;
 
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
 
-/// The JSON schema of the project file, made from this build's types: the
-/// same as `docs/reference/project.schema.json`, without needing that file
-/// next to the program. Built on each call (a few milliseconds); not kept.
-pub fn project_schema() -> String {
-    serde_json::to_string(&schemars::schema_for!(ProjectSettings)).unwrap_or_default()
+/// A file of `docs/reference`, embedded at build time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reference {
+    /// Its file name, e.g. `project.schema.json`.
+    pub name: &'static str,
+    pub text: &'static str,
 }
 
-/// How often the model is asked in all for one request: the first try plus
-/// corrections after a reply that didn't load.
+include!(concat!(env!("OUT_DIR"), "/references.rs"));
+
+/// The files of `docs/reference` the model gets (the list is in
+/// `build.rs`), as this build documents them. Part of the program, so
+/// nothing is read or kept at run time.
+pub fn references() -> &'static [Reference] {
+    REFERENCES
+}
+
+/// How often the model is asked in all for one Build request: the first
+/// try plus corrections after a reply that didn't load.
 pub const MAX_ATTEMPTS: usize = 3;
 
 /// What the model is asked to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Task {
-    /// A new project from the user's prompt. A given current project is
-    /// only a starting point (its images, channels, classes).
-    Generate,
-    /// Change the current project as the prompt asks: steps and pipelines
-    /// may be added, removed or replaced.
-    Adapt,
-    /// Change only setting values of the current project's steps: every
-    /// pipeline and step stays, with the same command or module.
-    AdaptParameters,
+    /// Create a project for the user's prompt, or change the current one
+    /// as it asks: steps and pipelines may be added, removed or replaced.
+    Build,
+    /// Answer the user's question about EVAnalyzer or image processing.
+    /// Nothing is changed.
+    Ask,
 }
 
 /// A worked example for the model: a prompt and the project file that
@@ -71,22 +83,35 @@ pub struct Example {
 }
 
 /// Everything one request to the model needs. Borrowed, so the app keeps
-/// its project, schema and examples without copying them per request.
+/// its project, references and examples without copying them per request.
 #[derive(Debug, Clone, Copy)]
 pub struct PipelineRequest<'a> {
     /// What the user asks for.
     pub user_prompt: &'a str,
-    /// The JSON schema of the project file
-    /// (`docs/reference/project.schema.json`).
-    pub project_schema: &'a str,
-    /// The project as it is now. Needed for [`Task::Adapt`] and
-    /// [`Task::AdaptParameters`], optional for [`Task::Generate`].
+    /// What the model knows of EVAnalyzer - usually [`references`]. Must
+    /// hold `project.schema.json` for [`Task::Build`].
+    pub references: &'a [Reference],
+    /// The project as it is now. [`Task::Build`] changes it (none: a new
+    /// one), [`Task::Ask`] answers about it.
     pub project: Option<&'a ProjectSettings>,
     /// Example projects, shown to the model before the request.
     pub examples: &'a [Example],
-    /// More to know, e.g. the image's channels, pixel size or what was
-    /// tried before. Empty for none.
+    /// The conversation so far: the user's earlier prompts and the
+    /// answers, alternating, oldest first. Empty for a new one.
+    pub history: &'a [Message],
+    /// More to know, e.g. the image's channels or pixel size. Empty for
+    /// none.
     pub context: &'a str,
+}
+
+/// A [`Task::Build`] answer.
+#[derive(Debug, Clone)]
+pub struct Built {
+    /// The project as the model made or changed it, loaded and checked.
+    pub project: ProjectSettings,
+    /// What the model says it did, e.g. "Added a Median before the
+    /// threshold." Empty if it said nothing.
+    pub note: String,
 }
 
 /// Who wrote a [`Message`] of the chat.
@@ -116,7 +141,7 @@ impl Message {
     }
 }
 
-/// The interface of the app to an LLM for pipelines.
+/// The interface of the app to an LLM.
 ///
 /// A provider implements [`complete`](Self::complete) only; the other
 /// methods are the same for every provider and should not be overridden.
@@ -133,50 +158,29 @@ pub trait PipelineGenerator: Send + Sync {
     /// text in front of the first user message.
     fn complete(&self, messages: &[Message]) -> Result<String, LlmError>;
 
-    /// A new project from the user's prompt.
-    fn generate_pipeline(&self, request: &PipelineRequest) -> Result<ProjectSettings, LlmError> {
-        run(self, Task::Generate, request)
-    }
-
-    /// The current project, changed as the user's prompt asks.
-    fn adapt_pipeline(&self, request: &PipelineRequest) -> Result<ProjectSettings, LlmError> {
-        run(self, Task::Adapt, request)
-    }
-
-    /// The current project with only setting values changed, as the user's
-    /// prompt asks. Every pipeline and step stays.
-    fn adapt_pipeline_parameters(
-        &self,
-        request: &PipelineRequest,
-    ) -> Result<ProjectSettings, LlmError> {
-        run(self, Task::AdaptParameters, request)
-    }
-}
-
-/// Asks the model, reads its answer and sends the problems back until the
-/// answer loads or [`MAX_ATTEMPTS`] are used up.
-fn run<G: PipelineGenerator + ?Sized>(
-    generator: &G,
-    task: Task,
-    request: &PipelineRequest,
-) -> Result<ProjectSettings, LlmError> {
-    if task != Task::Generate && request.project.is_none() {
-        return Err(LlmError::MissingProject);
-    }
-    let mut messages = prompt::build(task, request)?;
-    let mut problem = String::new();
-    for _ in 0..MAX_ATTEMPTS {
-        let answer = generator.complete(&messages)?;
-        match reply::read(task, &answer, request.project) {
-            Ok(project) => return Ok(project),
-            Err(e) => {
-                problem = e;
-                messages.push(Message::new(Role::Assistant, answer));
-                messages.push(Message::new(Role::User, prompt::correction(&problem)));
+    /// [`Task::Build`]: the project made or changed as the prompt asks.
+    fn build(&self, request: &PipelineRequest) -> Result<Built, LlmError> {
+        let mut messages = prompt::build(Task::Build, request)?;
+        let mut problem = String::new();
+        for _ in 0..MAX_ATTEMPTS {
+            let answer = self.complete(&messages)?;
+            match reply::read(&answer) {
+                Ok(built) => return Ok(built),
+                Err(e) => {
+                    problem = e;
+                    messages.push(Message::new(Role::Assistant, answer));
+                    messages.push(Message::new(Role::User, prompt::correction(&problem)));
+                }
             }
         }
+        Err(LlmError::InvalidReply(problem))
     }
-    Err(LlmError::InvalidReply(problem))
+
+    /// [`Task::Ask`]: the model's answer (Markdown).
+    fn ask(&self, request: &PipelineRequest) -> Result<String, LlmError> {
+        let answer = self.complete(&prompt::build(Task::Ask, request)?)?;
+        Ok(answer.trim().to_string())
+    }
 }
 
 #[cfg(test)]
@@ -224,33 +228,47 @@ mod tests {
         serde_json::to_string(&project).unwrap()
     }
 
-    fn request<'a>(project: Option<&'a ProjectSettings>) -> PipelineRequest<'a> {
+    const REFS: &[Reference] = &[Reference {
+        name: "project.schema.json",
+        text: "{\"title\": \"schema\"}",
+    }];
+
+    fn request<'a>(
+        project: Option<&'a ProjectSettings>,
+        history: &'a [Message],
+    ) -> PipelineRequest<'a> {
         PipelineRequest {
             user_prompt: "count nuclei",
-            project_schema: "{\"title\":\"schema\"}",
+            references: REFS,
             project,
             examples: &[],
+            history,
             context: "",
         }
     }
 
     #[test]
-    fn generate_reads_a_fenced_answer_without_schema_version() {
+    fn build_reads_the_note_and_a_fenced_project_without_schema_version() {
         let mut raw: serde_json::Value = serde_json::from_str(&example_json()).unwrap();
         raw.as_object_mut().unwrap().remove("schemaVersion");
-        let answer = format!("Here it is:\n```json\n{raw}\n```\nDone.");
+        let answer = format!("Added two pipelines.\n```json\n{raw}\n```\nDone.");
         let llm = Replay::new(&[&answer]);
-        let project = llm.generate_pipeline(&request(None)).unwrap();
-        assert_eq!(project.pipelines.len(), 2);
+        let built = llm.build(&request(None, &[])).unwrap();
+        assert_eq!(built.project.pipelines.len(), 2);
+        assert_eq!(built.note, "Added two pipelines.");
         assert_eq!(
-            project.schema_version,
+            built.project.schema_version,
             evanalyzer_cfg::CURRENT_PROJECT_SCHEMA_VERSION
         );
 
         let chats = llm.chats.lock().unwrap();
         let chat = &chats[0];
         assert_eq!(chat[0].role, Role::System);
-        assert!(chat[0].content.contains("{\"title\":\"schema\"}"));
+        assert!(
+            chat[0].content.contains("{\"title\":\"schema\"}"),
+            "compacted"
+        );
+        assert!(chat[0].content.contains("project.schema.json"));
         assert_eq!(chat.last().unwrap().role, Role::User);
         assert!(chat.last().unwrap().content.ends_with("count nuclei"));
     }
@@ -259,7 +277,7 @@ mod tests {
     fn invalid_answer_is_sent_back_with_its_problem() {
         let good = example_json();
         let llm = Replay::new(&["no json here", &good]);
-        llm.generate_pipeline(&request(None)).unwrap();
+        llm.build(&request(None, &[])).unwrap();
         let chats = llm.chats.lock().unwrap();
         assert_eq!(chats.len(), 2);
         let retry = &chats[1];
@@ -276,50 +294,49 @@ mod tests {
     #[test]
     fn gives_up_after_max_attempts() {
         let llm = Replay::new(&["{}x", "{\"pipelines\": 3}", "{\"pipelines\": 4}"]);
-        let err = llm.generate_pipeline(&request(None)).unwrap_err();
+        let err = llm.build(&request(None, &[])).unwrap_err();
         assert!(matches!(err, LlmError::InvalidReply(_)), "{err}");
         assert_eq!(llm.chats.lock().unwrap().len(), MAX_ATTEMPTS);
     }
 
+    /// Ask sends the project and the conversation so far, and gives the
+    /// answer back as it is - no project is read, nothing is retried.
     #[test]
-    fn adapt_needs_the_current_project() {
-        let llm = Replay::new(&[]);
-        let err = llm.adapt_pipeline(&request(None)).unwrap_err();
-        assert!(matches!(err, LlmError::MissingProject));
-        assert!(llm.chats.lock().unwrap().is_empty());
-    }
-
-    #[test]
-    fn adapt_parameters_rejects_a_removed_step() {
+    fn ask_answers_with_the_project_and_the_conversation() {
         let current = load_project_settings_from_str(&example_json()).unwrap();
-        let mut changed = current.clone();
-        changed.pipelines[0].steps.pop();
-        let changed = serde_json::to_string(&changed).unwrap();
-        let llm = Replay::new(&[&changed, &changed, &changed]);
-        let err = llm
-            .adapt_pipeline_parameters(&request(Some(&current)))
-            .unwrap_err();
-        let LlmError::InvalidReply(text) = err else {
-            panic!("{err}")
-        };
-        assert!(text.contains("only setting values may change"), "{text}");
-        // The current project went to the model.
+        let history = [
+            Message::new(Role::User, "what does Rolling Ball do?"),
+            Message::new(Role::Assistant, "It removes uneven background."),
+        ];
+        let llm = Replay::new(&["  Use **Median** first.\n"]);
+        let answer = llm.ask(&request(Some(&current), &history)).unwrap();
+        assert_eq!(answer, "Use **Median** first.");
+
         let chats = llm.chats.lock().unwrap();
-        assert!(
-            chats[0]
-                .last()
-                .unwrap()
-                .content
-                .contains("Current project:")
-        );
+        assert_eq!(chats.len(), 1);
+        let chat = &chats[0];
+        assert_eq!(chat[1], history[0]);
+        assert_eq!(chat[2], history[1]);
+        let last = &chat.last().unwrap().content;
+        assert!(last.contains("Task: Ask"));
+        assert!(last.contains("Current project:"));
+    }
+
+    /// The system message is the same for Build and Ask, so a provider's
+    /// prompt cache serves both.
+    #[test]
+    fn build_and_ask_share_the_system_message() {
+        let build = prompt::build(Task::Build, &request(None, &[])).unwrap();
+        let ask = prompt::build(Task::Ask, &request(None, &[])).unwrap();
+        assert_eq!(build[0], ask[0]);
+        assert_ne!(build.last(), ask.last());
     }
 
     #[test]
-    fn adapt_parameters_accepts_the_same_steps() {
-        let current = load_project_settings_from_str(&example_json()).unwrap();
-        let same = serde_json::to_string(&current).unwrap();
-        let llm = Replay::new(&[&same]);
-        llm.adapt_pipeline_parameters(&request(Some(&current)))
-            .unwrap();
+    fn the_reference_files_are_embedded() {
+        let names: Vec<&str> = references().iter().map(|r| r.name).collect();
+        assert!(names.contains(&"project.schema.json"), "{names:?}");
+        assert!(names.contains(&"script_reference.md"), "{names:?}");
+        assert!(references().iter().all(|r| !r.text.is_empty()));
     }
 }
