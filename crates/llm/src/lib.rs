@@ -35,6 +35,13 @@ pub use errors::LlmError;
 
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
 
+/// The JSON schema of the project file, made from this build's types: the
+/// same as `docs/reference/project.schema.json`, without needing that file
+/// next to the program. Built on each call (a few milliseconds); not kept.
+pub fn project_schema() -> String {
+    serde_json::to_string(&schemars::schema_for!(ProjectSettings)).unwrap_or_default()
+}
+
 /// How often the model is asked in all for one request: the first try plus
 /// corrections after a reply that didn't load.
 pub const MAX_ATTEMPTS: usize = 3;

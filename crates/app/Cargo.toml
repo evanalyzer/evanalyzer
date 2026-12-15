@@ -12,6 +12,7 @@ png = { workspace = true }
 evanalyzer_core = { workspace = true }
 evanalyzer_cfg = { workspace = true }
 evanalyzer_script = { workspace = true }
+evanalyzer_llm = { workspace = true }
 
 log = { workspace = true }
 chrono = { workspace = true }

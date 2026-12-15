@@ -32,9 +32,7 @@ pub use from_view::entry_from_view;
 /// Why a script didn't run: the user hasn't allowed it (its content) on
 /// this computer - `EntryStatus::Skipped` says so in these words.
 pub const NOT_ALLOWED: &str = "not allowed yet on this computer";
-pub use types::{
-    EntryReport, EntryStatus, ExportReport, ExportRun, Interpreters, ScriptPermission,
-};
+pub use types::{EntryReport, EntryStatus, ExportReport, ExportRun, ScriptPermission};
 
 use evanalyzer_cfg::settings::export_settings::ExportSettings;
 

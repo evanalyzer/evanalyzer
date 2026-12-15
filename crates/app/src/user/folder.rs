@@ -42,6 +42,8 @@ pub fn get_user_folder() -> PathBuf {
 /// <home>/.evanalyzer/        (evanalyzer/ on macOS and Windows)
 /// ├── settings.json          app settings, incl. pinned server fingerprints
 /// ├── trust.json             the exports' scripts this user allows to run
+/// ├── llm_keys.json          API keys of the LLM backends (only this
+///                            account may read it; never copied along)
 /// ├── templates/             the user's templates and modules
 /// ├── logs/crash.log
 /// └── cache/gpu/             the GPU's autotune results and compiled kernels
@@ -54,6 +56,11 @@ pub fn user_folder_in(home: &Path) -> PathBuf {
 /// The settings file inside a user folder (`<user folder>/settings.json`).
 pub fn settings_file_in(user_folder: &Path) -> PathBuf {
     user_folder.join("settings.json")
+}
+
+/// The LLM API keys file inside a user folder (`<user folder>/llm_keys.json`).
+pub fn llm_keys_file_in(user_folder: &Path) -> PathBuf {
+    user_folder.join("llm_keys.json")
 }
 
 /// The trusted scripts file inside a user folder (`<user folder>/trust.json`).

@@ -17,8 +17,8 @@ mod overrides;
 mod table;
 
 pub use args::{
-    CliCommand, ExportSubCommand, JobsSubCommand, ProjectSubCommand, ResultsSubCommand,
-    TrustSubCommand,
+    CliCommand, ExportSubCommand, JobsSubCommand, LlmSubCommand, ProjectSubCommand,
+    ResultsSubCommand, TrustSubCommand,
 };
 
 use evanalyzer_app::backend::Backend;
@@ -81,5 +81,12 @@ pub fn run(command: CliCommand, backend: &dyn Backend) -> Result<(), InternalErr
         CliCommand::Script(args::ScriptSubCommand::Check(check_args)) => {
             commands::script::run_check(check_args, backend)
         }
+        // Keys and settings are this computer's: the model is asked from
+        // here, also with --remote (whose files the project is read from).
+        CliCommand::Llm(llm_sub_command) => commands::llm::run(
+            llm_sub_command,
+            backend,
+            &evanalyzer_app::user::folder::get_user_folder(),
+        ),
     }
 }

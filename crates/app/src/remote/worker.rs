@@ -57,7 +57,7 @@ pub struct Worker {
     idle_timeout: Option<Duration>,
     max_job_duration: Option<Duration>,
     /// Exports' scripts run, with these interpreters - `None`: never.
-    scripts: Option<crate::exports::Interpreters>,
+    scripts: Option<crate::user::Interpreters>,
 }
 
 impl Worker {
@@ -82,7 +82,7 @@ impl Worker {
     /// Lets exports' scripts run here, with `interpreters` (the server's,
     /// never the client's) - a server's `workers.allow_scripts`. Off by
     /// default: a script is code that runs as this process's account.
-    pub fn with_scripts(mut self, interpreters: crate::exports::Interpreters) -> Self {
+    pub fn with_scripts(mut self, interpreters: crate::user::Interpreters) -> Self {
         self.scripts = Some(interpreters);
         self
     }
@@ -318,7 +318,7 @@ fn serve_connection(
     token: &str,
     backend: Arc<dyn Backend>,
     jobs: Arc<JobRegistry>,
-    scripts: Arc<Option<crate::exports::Interpreters>>,
+    scripts: Arc<Option<crate::user::Interpreters>>,
 ) -> Result<(), String> {
     stream.set_nodelay(true).ok();
     stream
@@ -430,7 +430,7 @@ struct Session {
     /// The worker's analyses, shared with all connections.
     jobs: Arc<JobRegistry>,
     /// See `Worker::with_scripts`.
-    scripts: Arc<Option<crate::exports::Interpreters>>,
+    scripts: Arc<Option<crate::user::Interpreters>>,
     outgoing: Sender<Vec<u8>>,
     /// Cancel handles of running previews, trainings and exports, by
     /// request id - cancelled when the connection drops.

@@ -10,7 +10,18 @@
 use super::recent::{RecentProject, RecentServer};
 use crate::results::SpeedUnit;
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// The interpreters exports' scripts run with - a setting of the computer
+/// (or server), never of the project.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Interpreters {
+    /// `Rscript`; unset: `Rscript` from the `PATH`.
+    pub r: Option<PathBuf>,
+    /// `python`; unset: `python3` (`python` on Windows) from the `PATH`.
+    pub python: Option<PathBuf>,
+}
 
 /// Persisted, per-user application preferences (as opposed to project
 /// settings, which travel with the project file).
@@ -35,7 +46,7 @@ pub struct AppSettings {
     /// Where the interpreters for exports' scripts are on this computer
     /// (unset: from the `PATH`).
     #[serde(default)]
-    pub script_interpreters: crate::exports::Interpreters,
+    pub script_interpreters: Interpreters,
 
     /// Show every step's advanced settings without expanding them.
     #[serde(default)]
@@ -94,6 +105,12 @@ pub struct AppSettings {
     /// Performance) - read at startup; `--max-threads` / `--max-ram` win.
     #[serde(default)]
     pub performance: PerformanceSettings,
+
+    /// The LLM backends for creating and changing pipelines (see
+    /// [`LlmSettings`](super::llm::LlmSettings)). Their API keys are in
+    /// `llm_keys.json`, not here.
+    #[serde(default)]
+    pub llm: super::llm::LlmSettings,
 
     /// How big the GUI draws buttons and text (EVA › View › Size) - this
     /// computer's, as it is about its screen, so the GUI keeps it in this
@@ -514,8 +531,7 @@ impl Default for ViewportMemorySettings {
     }
 }
 
-/// Persisted, per-user application preferences (as opposed to project
-/// settings, which travel with the project file).
+/// Who the user is: written as the author into projects they create.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UserInformation {

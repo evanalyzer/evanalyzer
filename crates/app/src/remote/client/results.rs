@@ -278,7 +278,7 @@ mod tests {
         }
         let worker = Worker::bind("127.0.0.1:0", TOKEN.into())
             .unwrap()
-            .with_scripts(crate::exports::Interpreters::default());
+            .with_scripts(crate::user::Interpreters::default());
         let url = format!("ws://{}", worker.local_addr().unwrap());
         std::thread::spawn(move || worker.run(Arc::new(LocalBackend::default())));
         let allowing = RemoteBackend::connect(&url, TOKEN).unwrap();

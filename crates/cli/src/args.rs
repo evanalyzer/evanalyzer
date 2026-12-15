@@ -36,6 +36,83 @@ pub enum CliCommand {
     /// Python scripts of exports and Script steps
     #[command(subcommand)]
     Script(ScriptSubCommand),
+    /// Create or change a project's pipelines with an LLM: Claude, or a
+    /// local model (docs/llm.md)
+    #[command(subcommand)]
+    Llm(LlmSubCommand),
+}
+
+#[derive(Subcommand)]
+pub enum LlmSubCommand {
+    /// A new project from the prompt
+    Generate(LlmRunArgs),
+    /// The --project changed as the prompt asks: steps and pipelines may
+    /// be added, removed or replaced
+    Adapt(LlmRunArgs),
+    /// Only setting values of the --project's steps changed as the prompt
+    /// asks: every pipeline and step stays
+    Parameters(LlmRunArgs),
+    /// The providers, their settings and which have an API key
+    List,
+    /// Store the API key of a provider, read from the input (not an
+    /// argument: it would stay in the shell history)
+    SetKey(LlmKeyArgs),
+}
+
+/// The LLM providers, spelled as in the settings.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, ValueEnum)]
+pub enum LlmProviderArg {
+    /// Anthropic's Claude API
+    #[value(name = "claude")]
+    Claude,
+    /// A server with OpenAI's chat completions API (llama.cpp, Ollama,
+    /// vLLM, LM Studio, OpenAI)
+    #[value(name = "openAiCompatible")]
+    OpenAiCompatible,
+}
+
+#[derive(Args)]
+pub struct LlmRunArgs {
+    /// What the model should do, e.g. "count DAPI nuclei and measure
+    /// their GFP intensity"
+    #[arg(long)]
+    pub prompt: String,
+    /// The project as it is now (needed for adapt and parameters; for
+    /// generate its images, channels and classes are a starting point)
+    #[arg(long)]
+    pub project: Option<PathBuf>,
+    /// Where the result is written (.evaproj); an existing file is not
+    /// overwritten
+    #[arg(long, required_unless_present = "print_prompt")]
+    pub out: Option<PathBuf>,
+    /// The provider (default: the active one in the settings, see
+    /// `llm list`)
+    #[arg(long, value_enum)]
+    pub backend: Option<LlmProviderArg>,
+    /// The model instead of the backend's saved one
+    #[arg(long)]
+    pub model: Option<String>,
+    /// An example project shown to the model; its description is the
+    /// example's prompt. Can be given several times
+    #[arg(long = "example")]
+    pub examples: Vec<PathBuf>,
+    /// More to know, e.g. the pixel size or what was tried before
+    #[arg(long, default_value = "")]
+    pub context: String,
+    /// Print the chat that would be sent instead of sending it (its size
+    /// goes to stderr)
+    #[arg(long)]
+    pub print_prompt: bool,
+}
+
+#[derive(Args)]
+pub struct LlmKeyArgs {
+    /// The provider the key is for
+    #[arg(value_enum)]
+    pub provider: LlmProviderArg,
+    /// Delete the stored key instead
+    #[arg(long)]
+    pub remove: bool,
 }
 
 #[derive(Subcommand)]

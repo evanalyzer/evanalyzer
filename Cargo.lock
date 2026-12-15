@@ -3912,6 +3912,7 @@ dependencies = [
  "duckdb",
  "evanalyzer_cfg",
  "evanalyzer_core",
+ "evanalyzer_llm",
  "evanalyzer_script",
  "getrandom 0.4.3",
  "image",
@@ -3980,6 +3981,7 @@ dependencies = [
  "duckdb",
  "evanalyzer_app",
  "evanalyzer_cfg",
+ "evanalyzer_llm",
  "image",
  "serde_json",
  "tempfile",
@@ -4060,6 +4062,7 @@ version = "0.0.0-dev"
 dependencies = [
  "evanalyzer_cfg",
  "evanalyzer_script",
+ "schemars",
  "serde_json",
  "thiserror 2.0.21",
  "ureq 3.3.0",

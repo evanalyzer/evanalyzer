@@ -116,14 +116,16 @@ Your settings and templates are in one folder in your home folder:
 evanalyzer/
 ├── settings.json      app settings, incl. the servers you trust
 ├── trust.json         the export scripts you allowed to run
+├── llm_keys.json      API keys of the LLM providers (only you can read it)
 ├── templates/         your templates and modules
 ├── logs/crash.log     details of crashes, for bug reports
 └── cache/gpu/         prepared AI code for your GPU; can be deleted
 ```
 
 Copy `settings.json` and `templates/` to move your settings to another
-computer. `trust.json` and `cache/` belong to this one: trust is given to
-folders and scripts by their path. When you work on a server, the same folder
+computer. `trust.json`, `llm_keys.json` and `cache/` belong to this one: trust
+is given to folders and scripts by their path, and API keys should not travel
+with your settings ([docs/llm.md](docs/llm.md)). When you work on a server, the same folder
 is in your home folder on the server. What a server itself stores is described in
 [docs/server.md](docs/server.md#where-things-are-stored).
 
@@ -133,6 +135,7 @@ is in your home folder on the server. What a server itself stores is described i
   every pipeline step, the command line and running a server.
 - **Running a server:** [docs/server.md](docs/server.md).
 - **Export files and how results are grouped:** [docs/exports.md](docs/exports.md).
+- **Creating pipelines with an LLM (Claude or a local model):** [docs/llm.md](docs/llm.md).
 - **Known limitations:** [LIMITATIONS](LIMITATIONS) - worth reading before you
   rely on a result, above all for whole slides.
 - **Questions:** ask on the [image.sc forum](https://forum.image.sc/tag/evanalyzer)

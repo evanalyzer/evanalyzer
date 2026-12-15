@@ -119,8 +119,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 home,
                 idle_timeout,
                 max_job_minutes,
-                allow_scripts
-                    .then_some(evanalyzer_app::exports::Interpreters { r: rscript, python }),
+                allow_scripts.then_some(evanalyzer_app::user::Interpreters { r: rscript, python }),
             ),
             TopCommand::HashPassword => print_password_hash(),
             TopCommand::Server { .. } => {
@@ -226,7 +225,7 @@ fn start_worker(
     home: Option<PathBuf>,
     idle_timeout_minutes: Option<u64>,
     max_job_minutes: Option<u64>,
-    scripts: Option<evanalyzer_app::exports::Interpreters>,
+    scripts: Option<evanalyzer_app::user::Interpreters>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let token = match token {
         Some(token) => token,
