@@ -14,6 +14,8 @@
 //! goes into the last message.
 
 use crate::{LlmError, Message, PipelineRequest, Role, Task};
+use evanalyzer_cfg::settings::images_settings::ImageList;
+use evanalyzer_cfg::settings::project_settings::ProjectSettings;
 
 const RULES: &str = "\
 You are the AI assistant of EVAnalyzer, a bioimage analysis program. Each \
@@ -36,7 +38,8 @@ project file in one ```json block. The project must be valid against \
 project.schema.json: use only commands, fields and enum values it \
 contains, no comments in the JSON. Keep everything of the current project \
 the request does not ask to change, with its ids. New pipelines and steps \
-get new unique ids.";
+get new unique ids. Only the pipelines, modules and classes of your project \
+are used; the image list is shortened, leave it as it is.";
 
 const ASK: &str = "\
 Task: Ask. Answer the question below about EVAnalyzer or image processing: \
@@ -74,6 +77,27 @@ fn compact(json: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// How many images of the project's list the model sees: enough for their
+/// channels, while a list of thousands would fill the request.
+pub const SHOWN_IMAGES: usize = 3;
+
+/// `project` with only the first [`SHOWN_IMAGES`] images of its list.
+fn shortened(project: &ProjectSettings) -> ProjectSettings {
+    let mut shown = project.clone();
+    if project.images.list.0.len() > SHOWN_IMAGES {
+        let first = project
+            .images
+            .list
+            .0
+            .iter()
+            .take(SHOWN_IMAGES)
+            .map(|(path, entry)| (path.clone(), entry.clone()))
+            .collect();
+        shown.images.list = ImageList(std::sync::Arc::new(first));
+    }
+    shown
+}
+
 /// The message after a Build answer that didn't load.
 pub fn correction(problem: &str) -> String {
     format!(
@@ -93,12 +117,54 @@ fn request_text(task: Task, request: &PipelineRequest) -> Result<String, LlmErro
         text.push_str(request.context);
     }
     if let Some(project) = request.project {
-        let json = serde_json::to_string_pretty(project)
+        let shown = shortened(project);
+        let json = serde_json::to_string_pretty(&shown)
             .map_err(|e| LlmError::Backend(format!("cannot write the project: {e}")))?;
         text.push_str("\n\nCurrent project:\n");
         text.push_str(&json);
+        let all = project.images.list.0.len();
+        if all > shown.images.list.0.len() {
+            text.push_str(&format!(
+                "\n(The image list shows {SHOWN_IMAGES} of its {all} images.)"
+            ));
+        }
     }
     text.push_str("\n\nRequest:\n");
     text.push_str(request.user_prompt);
     Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use evanalyzer_cfg::settings::images_settings::ImageEntry;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    /// A long image list goes to the model shortened, with its size.
+    #[test]
+    fn the_image_list_is_shortened() {
+        let mut project = ProjectSettings::default();
+        let list = (0..5)
+            .map(|i| {
+                (
+                    PathBuf::from(format!("img_{i}.tif")),
+                    Arc::new(ImageEntry::default()),
+                )
+            })
+            .collect();
+        project.images.list = ImageList(Arc::new(list));
+        let request = PipelineRequest {
+            user_prompt: "x",
+            references: &[],
+            project: Some(&project),
+            examples: &[],
+            history: &[],
+            context: "",
+        };
+        let text = request_text(Task::Ask, &request).unwrap();
+        assert!(text.contains("img_2.tif"));
+        assert!(!text.contains("img_3.tif"));
+        assert!(text.contains("shows 3 of its 5 images"));
+    }
 }

@@ -1,8 +1,9 @@
 //! # llm
 //!
-//! Creating and changing pipelines with an LLM (see `docs/llm.md`): the
-//! [`PipelineGenerator`] of a provider, made from the user's LLM settings
-//! and API keys (both in [`crate::user::llm`]).
+//! The AI assistant (see `docs/llm.md`): the [`PipelineGenerator`] of a
+//! provider, made from the user's LLM settings and API keys (both in
+//! [`crate::user::llm`]), and a Build answer as changes to tick off
+//! ([`proposal`]).
 //!
 //! **Author:** Joachim Danmayr
 //! **Date:** 2026-12-15
@@ -11,11 +12,15 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
+pub mod proposal;
+
 use crate::user::llm::{LlmKeys, LlmProvider, LlmSettings, stored_key};
 use evanalyzer_cfg::core_types::InternalErrors;
-use evanalyzer_llm::PipelineGenerator;
 use evanalyzer_llm::backends::claude::{Claude, ClaudeConfig};
 use evanalyzer_llm::backends::openai::{OpenAiCompatible, OpenAiConfig};
+pub use evanalyzer_llm::{
+    LlmError, Message, PipelineGenerator, PipelineRequest, Role, Task, references,
+};
 use std::time::Duration;
 
 /// The generator of `provider` (default: the active one), with `model`
