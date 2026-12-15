@@ -16,6 +16,8 @@ import { PipelinesPanelState } from "../api/pipelines.slint";
 import { CodeEditorState, CodeEditorUse } from "../api/code_editor.slint";
 import { CodeEditorPanel } from "../editor/code_editor_panel.slint";
 import { AiLearningState } from "../api/ai_learning.slint";
+import { AiAssistantState } from "../api/ai_assistant.slint";
+import { AiAssistantPanel } from "../editor/ai_assistant_panel.slint";
 import { ImagesListPanel } from "../editor/images_list_panel.slint";
 import { ImageMetaPanel } from "../editor/image_meta_panel.slint";
 import { ClassificationPanel } from "../editor/classification_panel.slint";
@@ -87,7 +89,12 @@ export component Workspace inherits Rectangle {
     property <bool> tuning-shown: LayoutState.mode == WorkspaceMode.pipelines && PipelinesPanelState.tuned-settings.length > 0 && !LayoutState.tuning-hidden;
     property <length> dock-h: 236px;
     property <length> steps-w: root.editor-left ? root.editor-w : Float.left-w;
-    property <length> dock-x: root.left-shown ? root.steps-w + 2 * Float.gap : Float.gap;
+    // The AI assistant panel beside the left panel: the bars and the
+    // Tuning dock start right of it.
+    property <bool> ai-shown: AiAssistantState.open && root.on-image && !LayoutState.panels-hidden;
+    property <length> ai-room: root.ai-shown ? root.ai-w + Float.gap : 0px;
+    property <length> ai-w: 300px;
+    property <length> dock-x: (root.left-shown ? root.steps-w + 2 * Float.gap : Float.gap) + root.ai-room;
     // The editor's compare divider goes into the middle of the image beside
     // the sheet.
     property <float> editor-free-middle: root.width > 0px ? (root.dock-x + root.bar-right) / 2 / root.width : 0.5;
@@ -119,7 +126,7 @@ export component Workspace inherits Rectangle {
     property <bool> objects-table-shown: root.on-image && !LayoutState.panels-hidden && LayoutState.objects-open && LayoutState.objects-as-table;
     property <length> table-h: min(320px, root.height * 0.4);
     property <length> table-room: root.objects-table-shown ? root.table-h + Float.gap : 0px;
-    property <length> table-x: LayoutState.mode == WorkspaceMode.pipelines ? root.steps-w + 2 * Float.gap : LayoutState.mode == WorkspaceMode.images ? Float.left-w + 20px + 2 * Float.gap : Float.gap;
+    property <length> table-x: (LayoutState.mode == WorkspaceMode.pipelines ? root.steps-w + 2 * Float.gap : LayoutState.mode == WorkspaceMode.images ? Float.left-w + 20px + 2 * Float.gap : Float.gap) + root.ai-room;
 
     // A newly pinned setting shows the Tuning panel again.
     property <int> tuned-count: PipelinesPanelState.tuned-settings.length;
@@ -148,7 +155,8 @@ export component Workspace inherits Rectangle {
         border-top-right-radius: root.split ? 10px : 0px;
         border-bottom-left-radius: root.split && root.strip-h == 0 ? 10px : 0px;
         border-bottom-right-radius: root.split && root.strip-h == 0 ? 10px : 0px;
-        inset-left: root.left-shown ? root.steps-w + (LayoutState.mode == WorkspaceMode.images ? 20px : 0px) + 2 * Float.gap : 0px;
+        inset-left: root.left-shown ? root.steps-w + (LayoutState.mode == WorkspaceMode.images ? 20px : 0px) + 2 * Float.gap + root.ai-room
+            : root.ai-shown ? Float.gap + root.ai-room : 0px;
         inset-right: root.right-shown ? Float.right-w + 2 * Float.gap : 0px;
         // The right column down to the bottom: only Objects (open) takes
         // the column's rest - else the bottom right is free.
@@ -254,6 +262,22 @@ export component Workspace inherits Rectangle {
         InkDivider { }
         ImageMetaPanel {
             vertical-stretch: 0;
+        }
+    }
+
+    // The AI assistant (canvas "LLM in the UI", board B3): beside the left
+    // panel, over the image - the image and the right panel stay at hand.
+    if root.ai-shown: InkPanel {
+        x: !root.left-shown ? Float.gap
+            : (LayoutState.mode == WorkspaceMode.images ? Float.left-w + 20px : root.steps-w) + 2 * Float.gap;
+        y: Float.gap;
+        width: root.ai-w;
+        height: parent.height - 2 * Float.gap;
+        AiAssistantPanel {
+            vertical-stretch: 1;
+            close => {
+                AiAssistantState.open = false;
+            }
         }
     }
 
@@ -761,7 +785,7 @@ export component Workspace inherits Rectangle {
     // object details beside the right column count too), never over
     // them: centred there, compact or a column when it is narrow.
     property <bool> details-shown: root.right-shown && root.side-objects && !root.split-image-panel && ObjectListState.details-open && ObjectListState.selected_object.id != 0;
-    property <length> bar-left: root.left-shown ? root.steps-w + (LayoutState.mode == WorkspaceMode.images ? 20px : 0px) + 2 * Float.gap : Float.gap;
+    property <length> bar-left: (root.left-shown ? root.steps-w + (LayoutState.mode == WorkspaceMode.images ? 20px : 0px) + 2 * Float.gap : Float.gap) + root.ai-room;
     property <length> bar-right: root.width - (root.right-shown ? Float.right-w + 2 * Float.gap : Float.gap) - (root.details-shown ? Float.right-w + Float.gap : 0px);
     if LayoutState.annotate && root.on-image: AnnotateBar {
         room: root.bar-right - root.bar-left;

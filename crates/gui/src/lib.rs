@@ -17,7 +17,7 @@ use evanalyzer_app::images::ImageSource;
 use evanalyzer_app::project::{AppHandle, Frontend};
 use evanalyzer_app::project::{ProjectOwner, ProjectWithRuntime};
 use evanalyzer_app::user::{ColorScheme, InterfaceSize};
-use evanalyzer_cfg::core_types::InternalErrors;
+use evanalyzer_cfg::core_types::{InternalErrors, PipelineId, StepId};
 pub use file_browser::{FileBrowser, FileMode, FileRequest};
 use slint::ComponentHandle;
 use std::path::{Path, PathBuf};
@@ -96,6 +96,10 @@ pub struct UiState {
     /// "Redo" could later resurrect a state that no longer follows from what
     /// the user just did.
     force_next_checkpoint: AtomicBool,
+    /// The steps the AI assistant's preview changed or added, marked in
+    /// their rows until the proposal is applied or discarded.
+    ai_marks:
+        Mutex<std::collections::HashMap<(PipelineId, StepId), evanalyzer_app::llm::proposal::Mark>>,
     /// The user's remembered preferences, loaded once from the backend (the
     /// worker's user folder in remote mode) and saved back there on every
     /// change - kept here so reading one doesn't cost a round trip.
@@ -160,6 +164,7 @@ impl UiState {
             )),
             last_checkpoint_at: Mutex::new(Instant::now()),
             force_next_checkpoint: AtomicBool::new(false),
+            ai_marks: Mutex::default(),
             app_settings: Mutex::new(app_settings),
             local_backend,
             image_states_listener: Mutex::new(None),
@@ -630,6 +635,32 @@ impl UiState {
     /// follows the last (a drawn shape, a brush stroke).
     pub fn begin_undo_step(&self) {
         self.force_next_checkpoint.store(true, Ordering::Relaxed);
+    }
+
+    /// Forgets the redo steps - a discarded AI preview can't come back.
+    pub fn forget_redo(&self) {
+        self.redo_stack.lock().expect("Poisoned").clear();
+        self.push_undo_redo_state_to_ui();
+    }
+
+    /// Marks the steps of the AI assistant's preview (empty: none).
+    pub fn set_ai_marks(
+        &self,
+        marks: std::collections::HashMap<(PipelineId, StepId), evanalyzer_app::llm::proposal::Mark>,
+    ) {
+        *self.ai_marks.lock().expect("Poisoned") = marks;
+    }
+
+    /// How the AI preview marks the steps of `pipeline`: 1 changed, 2 new.
+    pub fn ai_marks_of(&self, pipeline: PipelineId) -> std::collections::HashMap<StepId, i32> {
+        use evanalyzer_app::llm::proposal::Mark;
+        self.ai_marks
+            .lock()
+            .expect("Poisoned")
+            .iter()
+            .filter(|((p, _), _)| *p == pipeline)
+            .map(|((_, s), m)| (*s, if *m == Mark::New { 2 } else { 1 }))
+            .collect()
     }
 
     /// Forgets every undo/redo step - when another project replaces the

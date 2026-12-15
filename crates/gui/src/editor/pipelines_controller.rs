@@ -5918,6 +5918,8 @@ impl PipelinesController {
         let viewed_from = self.viewed_from(pipeline_id);
         let read_only = open_module.is_some() && self.viewing(pipeline_id.0);
         let breakpoint_marks = self.current_breakpoint_marks(pipeline_id.0);
+        // Steps the AI assistant's preview changed or added.
+        let ai_marks = self.app_state.ai_marks_of(pipeline_id);
         let open_module_values: String = match (&viewed_steps, path.first()) {
             (Some(_), Some(level)) => level
                 .viewing_from
@@ -6658,6 +6660,7 @@ impl PipelinesController {
                                 d.problems.into_iter().map(problem_item).collect::<Vec<_>>(),
                             )),
                             model_problem: model_file_card_problem(model_card.as_ref()),
+                            ai_mark: ai_marks.get(&d.id).copied().unwrap_or(0),
                             note_line: note_line(&d.note).into(),
                             note: d.note.into(),
                             ..section_fields(section_rows.get(d.idx as usize).cloned().flatten())

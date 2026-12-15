@@ -1,0 +1,269 @@
+// Copyright 2026 Joachim Danmayr.
+// Licensed under the PolyForm Noncommercial License 1.0.0.
+
+// editor/ai_assistant_panel.slint
+// The AI assistant (design canvas "LLM in the UI", board B3): beside the
+// Pipelines panel, over the image, so the image and the right panel stay
+// at hand. Build | Ask at the top, the chat, a Build answer's changes to
+// tick off with Apply and Discard, the prompt at the bottom (Enter sends,
+// Shift Enter a new line).
+import { ScrollView, TextEdit } from "std-widgets.slint";
+import { Ink, InkIcons, InkPanelHead, InkSegmented, InkButton, InkButtonKind, InkCheckbox, InkHint, InkMarkdownText, InkBusy, InkDivider } from "../ink/ink.slint";
+import { AiAssistantState, AiChange } from "../api/ai_assistant.slint";
+import { PipelinesPanelState } from "../api/pipelines.slint";
+
+component ChatBubble inherits Rectangle {
+    in property <int> kind;
+    in property <string> text;
+
+    property <bool> mine: root.kind == 0;
+    vertical-stretch: 0;
+    background: root.mine ? Ink.raised : root.kind == 3 ? Ink.err-tint : transparent;
+    border-radius: Ink.radius-md;
+
+    VerticalLayout {
+        padding: root.mine || root.kind == 3 ? 8px : 0px;
+        padding-top: root.mine || root.kind == 3 ? 6px : 2px;
+        padding-bottom: root.mine || root.kind == 3 ? 6px : 2px;
+        if root.kind == 1: InkMarkdownText {
+            markdown: root.text;
+            answer: true;
+        }
+        if root.kind != 1: Text {
+            text: root.text;
+            wrap: word-wrap;
+            font-size: root.kind == 2 ? Ink.fs-secondary : Ink.fs-body;
+            font-italic: root.kind == 2;
+            color: root.kind == 3 ? Ink.err : root.kind == 2 ? Ink.text-dim : Ink.text;
+        }
+    }
+}
+
+component ChangeRow inherits HorizontalLayout {
+    in property <AiChange> change;
+    callback toggled;
+
+    spacing: 6px;
+    InkCheckbox {
+        y: 1px;
+        checked: root.change.on;
+        toggled => {
+            root.toggled();
+        }
+    }
+    Rectangle {
+        width: 16px;
+        Text {
+            text: root.change.kind == 1 ? "+" : root.change.kind == 2 ? "−" : "~";
+            font-weight: 700;
+            color: root.change.kind == 1 ? Ink.ok : root.change.kind == 2 ? Ink.err : Ink.info;
+        }
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        Text {
+            text: root.change.text;
+            wrap: word-wrap;
+            font-size: Ink.fs-secondary;
+            color: root.change.on ? Ink.text : Ink.text-mute;
+        }
+        if root.change.pipeline != "": Text {
+            text: root.change.pipeline;
+            font-size: Ink.fs-caption;
+            color: Ink.text-mute;
+            overflow: elide;
+        }
+    }
+}
+
+export component AiAssistantPanel inherits VerticalLayout {
+    callback close;
+
+    // Build changes the pipeline that is open.
+    property <bool> can-build: PipelinesPanelState.active-pipeline-id > 0;
+    // Build is asked for but can't run: Ask instead, the switch tells why.
+    property <int> mode: root.can-build ? AiAssistantState.mode : 1;
+
+    InkPanelHead {
+        title: "AI assistant";
+        subtitle: AiAssistantState.provider-name;
+        has-more: false;
+        close => {
+            root.close();
+        }
+    }
+
+    HorizontalLayout {
+        padding: 10px;
+        padding-bottom: 6px;
+        spacing: 8px;
+        InkSegmented {
+            horizontal-stretch: 1;
+            equal: true;
+            label: "What the assistant does";
+            model: ["Build", "Ask"];
+            selected: root.mode;
+            disabled-index: root.can-build ? -1 : 0;
+            disabled-why: "Open a pipeline to build";
+            tips: ["Changes the pipelines as you describe it", "Answers questions about EVAnalyzer, image processing and this project"];
+            picked(i) => {
+                AiAssistantState.mode = i;
+            }
+        }
+        InkButton {
+            kind: InkButtonKind.quiet;
+            small: true;
+            text: "New chat";
+            enabled: AiAssistantState.messages.length > 0 && !AiAssistantState.busy;
+            tip: "Forgets the conversation";
+            clicked => {
+                AiAssistantState.new-chat();
+            }
+        }
+    }
+
+    InkDivider { }
+
+    chat := ScrollView {
+        vertical-stretch: 1;
+        // Scrolled to the newest message as it comes.
+        changed content-height => {
+            self.content-y = min(0px, self.visible-height - self.content-height);
+        }
+        VerticalLayout {
+            padding: 10px;
+            spacing: 10px;
+            // The messages at their own height, from the top - not
+            // stretched over a short chat.
+            alignment: start;
+            if AiAssistantState.messages.length == 0: InkHint {
+                wrap: word-wrap;
+                text: root.mode == 0
+                    ? "Describe what the pipeline should do or what to change, e.g. “Count nuclei in DAPI and measure the GFP intensity inside them.” The answer is shown as a preview in your pipelines; tick off what to keep."
+                    : "Ask about EVAnalyzer, image processing or this project, e.g. “Why does my threshold miss the dim cells?”";
+            }
+            for m in AiAssistantState.messages: ChatBubble {
+                kind: m.kind;
+                text: m.text;
+            }
+            if AiAssistantState.busy: HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                InkBusy { }
+                Text {
+                    text: root.mode == 0 ? "Building…" : "Thinking…";
+                    font-size: Ink.fs-secondary;
+                    color: Ink.text-dim;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    if AiAssistantState.proposal: VerticalLayout {
+        InkDivider { }
+        VerticalLayout {
+            padding: 10px;
+            spacing: 6px;
+            Text {
+                text: "Preview in your pipelines · keep what is ticked";
+                font-size: Ink.fs-caption;
+                color: Ink.text-dim;
+            }
+            ScrollView {
+                max-height: 160px;
+                preferred-height: changes.preferred-height;
+                changes := VerticalLayout {
+                    spacing: 6px;
+                    for c[i] in AiAssistantState.changes: ChangeRow {
+                        change: c;
+                        toggled => {
+                            AiAssistantState.toggle-change(i);
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                InkButton {
+                    text: "Discard";
+                    clicked => {
+                        AiAssistantState.discard();
+                    }
+                }
+                InkButton {
+                    kind: InkButtonKind.primary;
+                    text: "Apply";
+                    clicked => {
+                        AiAssistantState.apply();
+                    }
+                }
+            }
+        }
+    }
+
+    InkDivider { }
+
+    VerticalLayout {
+        padding: 10px;
+        spacing: 6px;
+        FocusScope {
+            height: 64px;
+            capture-key-pressed(e) => {
+                if e.text == Key.Return && !e.modifiers.shift {
+                    root.send();
+                    return accept;
+                }
+                reject
+            }
+            field := TextEdit {
+                width: 100%;
+                height: 100%;
+                wrap: word-wrap;
+                font-size: Ink.fs-body;
+                text <=> AiAssistantState.draft;
+                enabled: !AiAssistantState.busy;
+                placeholder-text: root.mode == 0 ? "What should the pipeline do?" : "Ask a question";
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                horizontal-stretch: 1;
+                text: AiAssistantState.proposal ? "A new prompt discards the preview" : "Enter sends · Shift Enter new line";
+                font-size: Ink.fs-caption;
+                color: Ink.text-mute;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if AiAssistantState.busy: InkButton {
+                text: "Stop";
+                icon: InkIcons.stop;
+                clicked => {
+                    AiAssistantState.stop();
+                }
+            }
+            if !AiAssistantState.busy: InkButton {
+                kind: InkButtonKind.primary;
+                text: root.mode == 0 ? "Build" : "Ask";
+                enabled: AiAssistantState.draft != "";
+                clicked => {
+                    root.send();
+                }
+            }
+        }
+    }
+
+    function send() {
+        if AiAssistantState.busy || AiAssistantState.draft == "" {
+            return;
+        }
+        AiAssistantState.mode = root.mode;
+        AiAssistantState.send(AiAssistantState.draft);
+    }
+
+    init => {
+        field.focus();
+    }
+}

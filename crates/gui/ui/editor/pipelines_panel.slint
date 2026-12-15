@@ -2557,6 +2557,23 @@ component StepRow inherits Rectangle {
                                 accessible-label: "Settings pinned to Tuning";
                             }
 
+                            // In the AI assistant's preview: changed or new.
+                            if step.ai-mark > 0: Rectangle {
+                                y: (parent.height - self.height) / 2;
+                                height: 16px;
+                                width: ai-text.preferred-width + 10px;
+                                border-radius: 8px;
+                                background: Ink.info-tint;
+                                accessible-role: text;
+                                accessible-label: step.ai-mark == 2 ? "New in the AI preview" : "Changed in the AI preview";
+                                ai-text := Text {
+                                    text: step.ai-mark == 2 ? "AI new" : "AI changed";
+                                    font-size: Ink.fs-caption;
+                                    font-weight: 600;
+                                    color: Ink.info;
+                                }
+                            }
+
                             // The checks' problems and a model file that
                             // doesn't fit.
                             if step.problems.length > 0 || step.model-problem > 0: Rectangle {

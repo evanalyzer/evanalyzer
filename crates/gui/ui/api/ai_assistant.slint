@@ -42,3 +42,50 @@ export global AiSettingsState {
     // Saves what changed (Apply).
     callback apply();
 }
+
+// One message of the AI assistant's chat.
+export struct AiMessage {
+    // 0 the user's prompt, 1 the model's answer (Markdown), 2 a note of the
+    // app (what a proposal changes, applied, discarded), 3 an error.
+    kind: int,
+    text: string,
+}
+
+// One change of a Build proposal, ticked on to take it.
+export struct AiChange {
+    // "Rolling Ball · Radius 50", "Pipeline “Nuclei”", "Classes".
+    text: string,
+    // The pipeline it is in ("" for the classes and modules).
+    pipeline: string,
+    // 0 changed, 1 new, 2 removed.
+    kind: int,
+    on: bool,
+}
+
+// The AI assistant panel (design canvas "LLM in the UI", board B3): beside
+// the Pipelines panel, over the image. Build changes the project's
+// pipelines - the answer is shown in the project as a preview whose changes
+// are ticked off, then applied or discarded; Ask answers a question about
+// EVAnalyzer, image processing or the project.
+export global AiAssistantState {
+    in-out property <bool> open;
+    // 0 Build, 1 Ask.
+    in-out property <int> mode;
+    // The model asked, e.g. "Claude Sonnet 5.5" ("" none set up).
+    in property <string> provider-name;
+    // A request is running (Stop ends it).
+    in property <bool> busy;
+    in property <[AiMessage]> messages;
+    // A Build answer waits to be applied or discarded: its changes.
+    in property <bool> proposal;
+    in property <[AiChange]> changes;
+    // What's typed and not sent yet.
+    in-out property <string> draft;
+
+    callback send(string);
+    callback stop();
+    callback toggle-change(int);
+    callback apply();
+    callback discard();
+    callback new-chat();
+}

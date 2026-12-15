@@ -251,6 +251,8 @@ export struct PipelineCommand {
         // card and the settings dialog, on one line for the row.
         note: string,
         note-line: string,
+        // In the AI assistant's preview: 1 changed, 2 new, 0 neither.
+        ai-mark: int,
     }
 
 export struct Pipeline {

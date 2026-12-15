@@ -81,7 +81,10 @@ impl AiSettingsController {
         if !models.contains(&settings.claude.model) {
             models.push(settings.claude.model.clone());
         }
-        let names: Vec<SharedString> = models.iter().map(|id| model_name(id).into()).collect();
+        let names: Vec<SharedString> = models
+            .iter()
+            .map(|id| claude_model_name(id).into())
+            .collect();
         let effort = effort_index(&settings.claude.effort);
         state.set_provider(match settings.active {
             LlmProvider::Claude => 0,
@@ -164,6 +167,9 @@ impl AiSettingsController {
         local.json_mode = state.get_local_json();
         if settings != loaded.settings {
             self.app_state.save_llm_settings(settings.clone());
+            ui.global::<crate::AiAssistantState>().set_provider_name(
+                crate::editor::ai_assistant_controller::provider_name(&settings).into(),
+            );
             loaded.settings = settings;
         }
 
@@ -204,7 +210,7 @@ impl AiSettingsController {
 }
 
 /// "Claude Sonnet 5.5" - an id not offered is shown as it is.
-fn model_name(id: &str) -> String {
+pub(crate) fn claude_model_name(id: &str) -> String {
     CLAUDE_MODELS
         .iter()
         .find(|m| m.0 == id)
