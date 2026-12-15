@@ -1,7 +1,7 @@
 //! # chart_script
 //!
 //! Results › Charts › Script: the chart the user's Python code draws on
-//! the table chosen with the checkboxes (`docs/script_chart_plan.md`). The
+//! the table chosen with the checkboxes. The
 //! view holds the choice and the code; a run in the background reads the
 //! table, draws, and frees it. Only the chart on screen runs, a newer run
 //! replaces the one before, and typing starts it after a pause - unless it

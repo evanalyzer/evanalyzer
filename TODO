@@ -552,6 +552,7 @@ Kept private on purpose (one screen's own, not a copy of an Ink piece): the step
 - [ ] Tracks, Over time chart: the same track filters as Tracks (at least N time points, from the first time point, not touching the edge).
 - [ ] Plate over time (design D): each well's value at T as its color plus a mini curve, with play / a T slider.
 - [ ] Charts: the small "same values" previews (histogram, scatter) under the chart - left out on purpose: two more queries on every change (from REDESIGN.md, 2026-10-16).
+- [ ] Charts: "Edit as script" on the five other chart types - copies the chart into a new Script chart as code, the original stays. Needs a code generator per chart type and more of our matplotlib subset (box colours, `bxp`, weights for `hist`, grid colour). Not planned: clicking points or bars of a script's picture, installed Python or R in the Charts tab, more than one table per chart (from the script chart plan, 2026-12-15).
 
 
 ## Video
