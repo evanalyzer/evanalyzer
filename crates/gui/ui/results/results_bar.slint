@@ -71,7 +71,7 @@ component AnalysisChip inherits Rectangle {
 }
 
 // One view: its name and kind; a click shows it, a double-click renames
-// it (in place), a right-click opens its menu.
+// it (in place), a right-click - or the shown one's ⋯ - opens its menu.
 component ViewTab inherits Rectangle {
     in property <ResultsViewTab> tab;
     in property <bool> active;
@@ -124,6 +124,10 @@ component ViewTab inherits Rectangle {
                 }
             }
         }
+        // Room for the ⋯ (over the click area, below).
+        if root.active && !root.renaming: Rectangle {
+            width: 20px;
+        }
     }
 
     ta := TouchArea {
@@ -139,6 +143,19 @@ component ViewTab inherits Rectangle {
             if event.kind == PointerEventKind.up && event.button == PointerEventButton.right {
                 root.menu(self.mouse-x, self.mouse-y);
             }
+        }
+    }
+
+    // The shown view's ⋯: the same menu, below it.
+    if root.active && !root.renaming: InkIconButton {
+        x: parent.width - self.width - 4px;
+        y: (parent.height - self.height) / 2;
+        size: 20px;
+        on-row: true;
+        icon: InkIcons.more;
+        label: "View actions";
+        clicked => {
+            root.menu(self.x, parent.height);
         }
     }
 

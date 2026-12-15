@@ -329,7 +329,19 @@ command then fails, naming the export.
   project exports" (in the dialog, or after Export) keeps it as a new
   export of the project, named like the view - nothing written then. A
   view's ⋯ › "Save as export…" keeps it without writing and opens it in
-  the Exports tab. A chart's picture is Charts › "Save chart…".
+  the Exports tab (the shown view's tab has the ⋯ too, next to its name).
+  A chart's picture is Charts › "Save chart…".
+- A **Script chart** kept as export ("Save as export…", or "Add to
+  project exports" - the dialog's name, prefix and format are not used
+  then) is two entries:
+  a `data` entry named `chart` writing the table its code reads
+  (`chart_objects.csv`, `chart_images.csv`, …), then an internal `script`
+  with its code writing into `chart/`. In the code, `"chart.csv"` becomes
+  `Path(args.input) / "chart_objects.csv"` and `plt.show()` becomes
+  `save_figures()`, which saves the figure as `chart.png`, `chart_2.png`,
+  … at 300 dpi; the `--input` / `--output` lines and `save_figures` come
+  first. Scripts after it read the same table. An export prefix set later
+  changes the table's file name: the script's `read_csv` needs it too.
 
 ### 1.7 Versions
 

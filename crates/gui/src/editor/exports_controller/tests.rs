@@ -1072,12 +1072,23 @@ fn an_export_runs_on_the_analyses_picked() {
 }
 
 /// A view's ⋯ › Save as export…: a new export of it, opened in the tab -
-/// nothing written; a chart's is the table behind it.
+/// nothing written; a chart's is the table behind it, a Script chart's
+/// also its code as a script.
 #[test]
 fn save_a_view_as_export() {
     use crate::{LayoutState, QuickExportState, WorkspaceMode};
     let dir = tempfile::tempdir().unwrap();
-    let (ui, ui_state, _controller) = setup(saved_project_with_an_analysis(dir.path()));
+    let mut project = saved_project_with_an_analysis(dir.path());
+    project.settings.results_views.views.push(
+        serde_json::from_value(
+            serde_json::json!({ "id": 9, "name": "Areas", "kind": "charts",
+            "settings": { "chart": { "kind": "script", "script": {
+                "columns": ["area_px"],
+                "code": "import pandas as pd\ndf = pd.read_csv(\"chart.csv\")\n" } } } }),
+        )
+        .unwrap(),
+    );
+    let (ui, ui_state, _controller) = setup(project);
     open_the_analysis(&ui, dir.path());
     let quick = ui.global::<QuickExportState>();
     quick.invoke_save_view(4);
@@ -1102,6 +1113,34 @@ fn save_a_view_as_export() {
     assert!(matches!(all[1].entries[0], ExportEntry::Data(_)));
     quick.invoke_open(3);
     assert!(quick.get_shown());
+
+    // A Script chart: its table, then its code reading it.
+    quick.invoke_save_view(9);
+    drain_ui_queue();
+    let all = exports(&ui_state);
+    assert_eq!(all[2].name, "Areas");
+    match all[2].entries.as_slice() {
+        [ExportEntry::Data(table), ExportEntry::Script(script)] => {
+            assert_eq!(table.name, "chart");
+            assert!(script.code.contains("chart_objects.csv"), "{}", script.code);
+        }
+        other => panic!("{other:?}"),
+    }
+
+    // From the Export… dialog the same: table and script.
+    quick.invoke_open(9);
+    quick.invoke_add_to_project();
+    drain_ui_queue();
+    let all = exports(&ui_state);
+    assert_eq!(all.len(), 4);
+    assert!(
+        matches!(
+            all[3].entries.as_slice(),
+            [ExportEntry::Data(_), ExportEntry::Script(_)]
+        ),
+        "{:?}",
+        all[3].entries
+    );
 }
 
 /// At the smallest window the new dialogs show whole: their buttons inside.

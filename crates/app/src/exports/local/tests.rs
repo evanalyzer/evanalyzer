@@ -2256,3 +2256,62 @@ fn a_scripts_table_is_the_exported_csv() {
         }
     }
 }
+
+const CHART_CODE: &str = r#"import pandas as pd
+import matplotlib.pyplot as plt
+
+df = pd.read_csv("chart.csv")
+print("rows:", len(df), list(df.columns))
+fig, ax = plt.subplots()
+ax.hist(df["area_px"])
+plt.show()
+fig, ax = plt.subplots()
+ax.plot([1, 2], [3, 4])
+plt.show()
+"#;
+
+/// A Script chart saved as export: its table as a data export, its code
+/// as an internal script reading it - each figure it showed a picture in
+/// the script's folder.
+#[test]
+fn a_script_chart_saved_as_export_writes_its_table_and_its_pictures() {
+    let dir = tempfile::tempdir().unwrap();
+    let results = results(dir.path());
+    std::fs::create_dir_all(dir.path().join("project")).unwrap();
+    let view: evanalyzer_cfg::settings::project_settings::ResultsView =
+        serde_json::from_value(json!({ "id": 1, "name": "Areas", "kind": "charts",
+            "settings": { "chart": { "kind": "script", "script": {
+                "columns": ["area_px"], "rows": "object", "code": CHART_CODE } } } }))
+        .unwrap();
+    let entries = crate::exports::entries_from_view(&view);
+    assert_eq!(entries.len(), 2);
+    let mut run_ = run_of(
+        dir.path(),
+        json!({ "id": 1, "name": "Areas", "entries": entries }),
+    );
+    run_.scripts = ScriptPermission::All;
+    let report = run(&results, &run_);
+    assert!(report.all_written(), "{report:?}");
+    assert_eq!(
+        report.entries[0].files,
+        [PathBuf::from("chart_objects.csv")]
+    );
+    assert_eq!(
+        report.entries[1].files,
+        [
+            PathBuf::from("chart/chart.png"),
+            PathBuf::from("chart/chart_2.png")
+        ]
+    );
+    assert!(
+        report.entries[1]
+            .log
+            .contains("rows: 5 ['image', 'class', 'object_id', 'area_px']"),
+        "{}",
+        report.entries[1].log
+    );
+    let png = std::fs::read(dir.path().join("chart/chart.png")).unwrap();
+    assert_eq!(&png[1..4], b"PNG");
+    // 6.4 inches at 300 dpi.
+    assert_eq!(u32::from_be_bytes(png[16..20].try_into().unwrap()), 1920);
+}
