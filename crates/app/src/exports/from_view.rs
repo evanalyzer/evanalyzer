@@ -9,6 +9,11 @@
 //! The entry is a copy of what the view shows now: later changes to the
 //! view don't change it.
 //!
+//! Saved as an export, a Script chart is two entries ([`entries_from_view`]):
+//! the data export of its table, then an internal script with its code
+//! that reads that table and saves its figures - a script like any other,
+//! which runs unchanged in Python.
+//!
 //! **Author:** Joachim Danmayr
 //! **Date:** 2026-11-24
 //!
@@ -17,14 +22,54 @@
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
 use crate::exports::jobs::{PlateGrid, PlateLayoutExport, TableExport, TableRows};
-use crate::results::view_settings::ViewSettings;
-use crate::results::{Aggregation, ProfileLines, TimeCourseLines, TrackHistory};
+use crate::results::view_settings::{ScriptRows, ScriptView, ViewSettings};
+use crate::results::{Aggregation, Column, ProfileLines, TimeCourseLines, TrackHistory};
 use evanalyzer_cfg::settings::export_settings::{
     ChildLink, DataExport, DataOutput, ExportAggregation, ExportEntry, HeatmapColors,
-    HeatmapOptions, ImageScope, ProfileLineKind, ProfileOptions, TimeCourseLineKind,
-    TimeCourseOptions,
+    HeatmapOptions, ImageScope, ProfileLineKind, ProfileOptions, ScriptExport, ScriptRunner,
+    TimeCourseLineKind, TimeCourseOptions,
 };
 use evanalyzer_cfg::settings::project_settings::{ResultsView, ResultsViewKind};
+
+/// The name of the data export a Script chart's table is written by, and
+/// the script's output folder.
+const CHART: &str = "chart";
+
+/// `view` as the entries an export keeps of it (*Save as export…*): its
+/// entry, a Script chart its table and its code as a script. Empty for a
+/// kind exports don't write.
+pub fn entries_from_view(view: &ResultsView) -> Vec<ExportEntry> {
+    let settings = ViewSettings::read(&view.settings);
+    let chart = &settings.chart;
+    if view.kind != ResultsViewKind::Charts || chart.kind != "script" {
+        return entry_from_view(view).into_iter().collect();
+    }
+    let mut data = data_of_table(script_chart_table(&chart.script));
+    data.name = CHART.to_string();
+    let table_file = crate::exports::jobs::jobs_of(&data)
+        .first()
+        .map(|(_, job)| crate::exports::naming::job_name(job))
+        .unwrap_or_default();
+    let script = ScriptExport {
+        runner: ScriptRunner::Internal,
+        code: chart_script(&chart.script.code, &format!("{table_file}.csv")),
+        file: String::new(),
+        output: CHART.to_string(),
+    };
+    vec![ExportEntry::Data(data), ExportEntry::Script(script)]
+}
+
+/// A Script chart's `code` as an export script: it reads `table_file`
+/// from `--input` where it read `chart.csv`, and saves its figures into
+/// `--output` where it showed them.
+fn chart_script(code: &str, table_file: &str) -> String {
+    let table = format!("Path(args.input) / \"{table_file}\"");
+    let body = code
+        .replace("\"chart.csv\"", &table)
+        .replace("'chart.csv'", &table)
+        .replace("plt.show()", "save_figures()");
+    format!("{}{body}", include_str!("from_view/chart_header.py"))
+}
 
 /// `view` as an export entry - `None` for a kind exports don't write.
 pub fn entry_from_view(view: &ResultsView) -> Option<ExportEntry> {
@@ -140,6 +185,12 @@ pub fn entry_from_view(view: &ResultsView) -> Option<ExportEntry> {
                     });
                     table
                 }
+                // The table its code reads.
+                "script" => {
+                    return Some(ExportEntry::Data(data_of_table(script_chart_table(
+                        &chart.script,
+                    ))));
+                }
                 // A boxplot: its values per image (each image a dot) or per
                 // object.
                 "boxplot" if chart.per_image => {
@@ -165,6 +216,29 @@ pub fn entry_from_view(view: &ResultsView) -> Option<ExportEntry> {
         ResultsViewKind::Trees => Some(ExportEntry::Data(data_of_table(table(
             TableRows::Measurement,
         )))),
+    }
+}
+
+/// The table a Script chart with the settings `script` reads: grouped rows
+/// always with their count, every value as its mean.
+pub(crate) fn script_chart_table(script: &ScriptView) -> TableExport {
+    let mut table = table(script_rows(script.rows));
+    let mut columns = script.columns.clone();
+    if script.rows != ScriptRows::Object {
+        columns.push(Column::Count.as_key(&[]));
+    }
+    table.columns = Some(columns);
+    table.classes = script.classes.clone();
+    table.images = ImageScope::All;
+    table
+}
+
+pub(crate) fn script_rows(rows: ScriptRows) -> TableRows {
+    match rows {
+        ScriptRows::Object => TableRows::Object,
+        ScriptRows::Image => TableRows::Image,
+        ScriptRows::Group => TableRows::Group,
+        ScriptRows::Folder => TableRows::Folder,
     }
 }
 
@@ -314,6 +388,72 @@ mod tests {
         );
         assert!(table.empty_classes && table.transposed);
         assert_eq!(table.images, ImageScope::All);
+    }
+
+    /// A Script chart: the table its code reads.
+    #[test]
+    fn a_script_chart_is_the_table_its_code_reads() {
+        let chart = |script: serde_json::Value| {
+            table_of(entry_from_view(&view(
+                "charts",
+                json!({ "chart": { "kind": "script", "class": 9, "column": "perimeter_px",
+                    "script": script } }),
+            )))
+        };
+        let table = chart(json!({ "columns": ["area_px", "circularity"], "classes": [1, 2] }));
+        assert_eq!(table.rows, TableRows::Object);
+        assert_eq!(table.classes, Some(vec![1, 2]));
+        assert_eq!(
+            table.columns,
+            Some(vec!["area_px".to_string(), "circularity".to_string()])
+        );
+        let table = chart(json!({ "columns": ["area_px"], "rows": "group" }));
+        assert_eq!(table.rows, TableRows::Group);
+        assert_eq!(table.classes, None);
+        assert_eq!(
+            table.columns,
+            Some(vec!["area_px".to_string(), "count".to_string()])
+        );
+        assert_eq!(table.aggregations, vec![ExportAggregation::Avg]);
+    }
+
+    /// Saved as export, a Script chart is its table (a data export named
+    /// `chart`) and its code as an internal script reading that table and
+    /// saving its figures; other views are their one entry.
+    #[test]
+    fn a_script_chart_saves_as_its_table_and_its_code() {
+        let code = "import pandas as pd\nimport matplotlib.pyplot as plt\n\
+                    df = pd.read_csv(\"chart.csv\")\nother = pd.read_csv('chart.csv')\n\
+                    layout = pd.read_csv(\"layout.csv\")\nplt.show()\n";
+        let entries = entries_from_view(&view(
+            "charts",
+            json!({ "chart": { "kind": "script", "script": {
+                "columns": ["area_px"], "rows": "image", "code": code } } }),
+        ));
+        let [ExportEntry::Data(data), ExportEntry::Script(script)] = entries.as_slice() else {
+            panic!("{entries:?}");
+        };
+        assert_eq!(data.name, "chart");
+        assert_eq!(data.outputs, [DataOutput::Images]);
+        assert_eq!(script.runner, ScriptRunner::Internal);
+        assert_eq!(script.output, "chart");
+        let table = "Path(args.input) / \"chart_images.csv\"";
+        assert!(
+            script.code.contains(&format!("df = pd.read_csv({table})")),
+            "{}",
+            script.code
+        );
+        assert!(
+            script
+                .code
+                .contains(&format!("other = pd.read_csv({table})"))
+        );
+        assert!(script.code.contains("pd.read_csv(\"layout.csv\")"));
+        assert!(script.code.ends_with("save_figures()\n"));
+        assert!(!script.code.contains("plt.show()\n"));
+
+        let list = entries_from_view(&view("list", json!({})));
+        assert!(matches!(list.as_slice(), [ExportEntry::Data(_)]));
     }
 
     /// The children and linked objects as the List shows them - kept as

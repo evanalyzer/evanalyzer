@@ -44,7 +44,7 @@ fn is_intensity_column(column: &Column) -> bool {
 /// A cell holding just `value` - a row's "T"/"Z".
 fn plane_cell(value: u32) -> Cell {
     Cell {
-        value: CellValue::Integer(value as i32),
+        value: CellValue::Integer(i64::from(value)),
         bg_color: 0,
         alternating_color: false,
         search_key: None,

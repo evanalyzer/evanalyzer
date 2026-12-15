@@ -130,6 +130,10 @@ impl Svg {
     }
 
     fn rect(&mut self, b: Bbox, face: Rgba, alpha: Option<f64>, edge: Option<(Rgba, f64)>) {
+        // An empty bin's bar: nothing to see (and not a valid SVG shape).
+        if edge.is_none() && (b.w() <= 0.0 || b.h() <= 0.0) {
+            return;
+        }
         let _ = write!(
             self.out,
             "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"{}",
@@ -338,6 +342,9 @@ fn draw_line(svg: &mut Svg, l: &AxesLayout, line: &Line) {
 
 fn draw_scatter(svg: &mut Svg, l: &AxesLayout, s: &Scatter) {
     for (i, (x, y)) in s.x.iter().zip(&s.y).enumerate() {
+        if x.is_nan() {
+            continue;
+        }
         let size = s.sizes[i.min(s.sizes.len() - 1)].max(0.0).sqrt();
         let face = s.colors[i.min(s.colors.len() - 1)];
         let edge = s.edge.unwrap_or(face);

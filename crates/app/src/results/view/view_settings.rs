@@ -339,7 +339,8 @@ impl Default for BoxLook {
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ChartView {
-    /// "histogram", "scatter", "boxplot", "overTime" or "profile".
+    /// "histogram", "scatter", "boxplot", "bar", "overTime", "profile" or
+    /// "script".
     pub kind: String,
     pub column: Option<String>,
     pub y_column: Option<String>,
@@ -367,6 +368,65 @@ pub struct ChartView {
     pub profile_lines: ProfileLines,
     pub profile_curve: bool,
     pub profile_mark: bool,
+    /// Left out while untouched: views without a script stay as they are.
+    #[serde(skip_serializing_if = "ScriptView::is_untouched")]
+    pub script: ScriptView,
+}
+
+/// What a row of a Script chart's table is.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum ScriptRows {
+    #[default]
+    Object,
+    Image,
+    Group,
+    Folder,
+}
+
+impl ScriptRows {
+    /// In the order the panel lists them.
+    pub const ALL: [ScriptRows; 4] = [
+        ScriptRows::Object,
+        ScriptRows::Image,
+        ScriptRows::Group,
+        ScriptRows::Folder,
+    ];
+}
+
+/// Where a Script chart shows its code.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum CodePlace {
+    #[default]
+    Beside,
+    Below,
+    Hidden,
+}
+
+impl CodePlace {
+    /// In the order the bar lists them.
+    pub const ALL: [CodePlace; 3] = [CodePlace::Beside, CodePlace::Below, CodePlace::Hidden];
+}
+
+/// A Script chart: the data chosen for its table, its code and where that
+/// shows.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ScriptView {
+    /// Column keys, in the order ticked; also ones an analysis lacks.
+    pub columns: Vec<String>,
+    /// Class ids; `None`: every class (also ones new in an analysis).
+    pub classes: Option<Vec<u32>>,
+    pub rows: ScriptRows,
+    pub code: String,
+    pub place: CodePlace,
+}
+
+impl ScriptView {
+    fn is_untouched(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 impl Default for ChartView {
@@ -392,6 +452,7 @@ impl Default for ChartView {
             profile_lines: ProfileLines::Class,
             profile_curve: true,
             profile_mark: true,
+            script: ScriptView::default(),
         }
     }
 }
@@ -399,6 +460,25 @@ impl Default for ChartView {
 #[cfg(test)]
 mod related_tests {
     use super::*;
+
+    /// A view without a script is stored as before; one with a script comes
+    /// back whole.
+    #[test]
+    fn a_script_is_stored_only_where_there_is_one() {
+        let mut settings = ViewSettings::default();
+        let stored = serde_json::to_value(&settings).unwrap();
+        assert!(stored["chart"].get("script").is_none());
+        settings.chart.script = ScriptView {
+            columns: vec!["area_px".into()],
+            classes: Some(vec![2]),
+            rows: ScriptRows::Image,
+            code: "x = 1\n".into(),
+            place: CodePlace::Below,
+        };
+        let stored = serde_json::to_value(&settings).unwrap();
+        assert_eq!(stored["chart"]["script"]["rows"], "image");
+        assert!(ViewSettings::read(&stored) == settings);
+    }
 
     #[test]
     fn related_columns_follow_the_ticked_ones() {

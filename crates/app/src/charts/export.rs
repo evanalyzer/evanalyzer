@@ -72,14 +72,19 @@ pub fn plot_png(svg: &str, width: u32, height: u32, dpi: f64) -> Result<Vec<u8>,
     render_png(svg, width, height, dpi, &[DEJAVU_SANS], "DejaVu Sans")
 }
 
-fn render_png(
+/// A script's plot for the screen: `svg` drawn at `width` × `height` pixels
+/// in DejaVu Sans - premultiplied RGBA, row by row.
+pub fn plot_pixels(svg: &str, width: u32, height: u32) -> Result<Vec<u8>, String> {
+    render(svg, width, height, &[DEJAVU_SANS], "DejaVu Sans").map(tiny_skia::Pixmap::take)
+}
+
+fn render(
     svg: &str,
     width: u32,
     height: u32,
-    dpi: f64,
     fonts: &[&[u8]],
     sans_serif: &str,
-) -> Result<Vec<u8>, String> {
+) -> Result<tiny_skia::Pixmap, String> {
     let mut database = usvg::fontdb::Database::new();
     for font in fonts {
         database.load_font_data(font.to_vec());
@@ -103,6 +108,18 @@ fn render_png(
         height as f32 / size.height(),
     );
     resvg::render(&tree, transform, &mut pixmap.as_mut());
+    Ok(pixmap)
+}
+
+fn render_png(
+    svg: &str,
+    width: u32,
+    height: u32,
+    dpi: f64,
+    fonts: &[&[u8]],
+    sans_serif: &str,
+) -> Result<Vec<u8>, String> {
+    let mut pixmap = render(svg, width, height, fonts, sans_serif)?;
 
     // Straight (not premultiplied) RGBA for the PNG, in place: no second
     // picture in RAM.

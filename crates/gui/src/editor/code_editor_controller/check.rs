@@ -67,7 +67,7 @@ pub(super) struct Checked {
 /// modules and the edited step's values, as it would run.
 pub(super) fn checked(src: &str, use_: CodeEditorUse, project: Option<&UiState>) -> Checked {
     let (found, commands, lines) = match (use_, project) {
-        (CodeEditorUse::ExportScript, _) => (
+        (CodeEditorUse::ExportScript | CodeEditorUse::ChartScript, _) => (
             evanalyzer_app::exports::internal_script::editor_problems(src),
             0,
             Vec::new(),

@@ -189,6 +189,8 @@ pub fn declared_script_params(source: &str) -> Result<Vec<ParamDecl>, String> {
         })
 }
 
+pub use evanalyzer_script::ScriptType;
+
 /// One function of the `evanalyzer` module, as the script editor's command
 /// table shows it.
 #[derive(Debug, Clone, PartialEq)]
@@ -211,6 +213,32 @@ pub struct ScriptFunctionDoc {
     pub summary: String,
     /// Each parameter with its default (`kernel_size=3`) and its doc.
     pub params: Vec<(String, String)>,
+    /// A method or attribute of this type of object (`module` is empty
+    /// then); an attribute's signature is its name alone.
+    pub of: Option<ScriptType>,
+    /// The type of object it gives, when that is always the same.
+    pub gives: Option<ScriptType>,
+}
+
+/// The methods and attributes of the objects pandas and matplotlib give
+/// (`DataFrame`, `Axes`, ...), for the script editor's suggestions.
+pub fn script_type_members() -> Vec<ScriptFunctionDoc> {
+    evanalyzer_script::type_members()
+        .into_iter()
+        .map(|m| ScriptFunctionDoc {
+            module: String::new(),
+            name: m.name,
+            command_key: None,
+            title: m.of.label().to_string(),
+            category: m.of.label().to_string(),
+            group: String::new(),
+            signature: m.signature,
+            summary: m.summary.to_string(),
+            params: Vec::new(),
+            of: Some(m.of),
+            gives: m.gives,
+        })
+        .collect()
 }
 
 /// Every function a pipeline script can call on `evanalyzer`, in the
@@ -299,6 +327,8 @@ pub fn module_functions(
                     signature: format!("{name}({})", parts.join(", ")),
                     summary,
                     params,
+                    of: None,
+                    gives: evanalyzer_script::function_gives(module_name, name),
                 });
             }
         }

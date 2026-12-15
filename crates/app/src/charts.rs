@@ -14,6 +14,7 @@
 //! - [`histogram`]: how many values per bin.
 //! - [`lines`]: values over time or a profile's positions.
 //! - [`scatter`]: a dot per object over two values.
+//! - [`script`]: figures drawn by the user's Python code.
 //!
 //! **Author:** Joachim Danmayr
 //! **Date:** 2026-11-22
@@ -29,6 +30,7 @@ pub mod export;
 pub mod histogram;
 pub mod lines;
 pub mod scatter;
+pub mod script;
 mod svg;
 
 pub use axis::Scale;

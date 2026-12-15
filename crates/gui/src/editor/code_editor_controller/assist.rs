@@ -13,6 +13,10 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
+#[cfg(test)]
+mod type_tests;
+mod types;
+
 use super::check::Problem;
 use super::editing::string_closed;
 use super::lexer::{Token, TokenKind, tokenize};
@@ -400,6 +404,14 @@ struct Callable {
     first_text: Option<String>,
 }
 
+/// `object.name(` as the signature shows it: a longer object by its type,
+/// `DataFrame.dropna(`.
+fn member_label(code: &Code, dot: usize, name: &str, f: &ScriptFunctionDoc) -> String {
+    let alone = dot >= 1 && code.is_name(dot - 1) && (dot < 2 || !code.is(dot - 2, "."));
+    let object = if alone { code.text(dot - 1) } else { &f.title };
+    format!("{object}.{name}")
+}
+
 /// Everything known about the script: imports, names, the module.
 struct Scope<'a> {
     code: Code<'a>,
@@ -477,6 +489,17 @@ impl<'a> Scope<'a> {
         }
     }
 
+    /// The method or attribute that token `i` names, from the type of what
+    /// stands before its `.`.
+    fn member(&self, i: usize) -> Option<&'a ScriptFunctionDoc> {
+        if i < 2 || !self.code.is(i - 1, ".") {
+            return None;
+        }
+        let reader = types::Reader::new(&self.code, &self.imports, self.functions, None)?;
+        let of = reader.before_dot(i - 1)?.members()?;
+        reader.member(of, self.code.text(i))
+    }
+
     /// The call the cursor is in: the callable, the index of the current
     /// positional argument, the keyword being written (`kernel_size=`) and
     /// the keywords already given.
@@ -529,7 +552,18 @@ impl<'a> Scope<'a> {
         let object =
             (frame.open >= 3 && code.is(frame.open - 2, ".") && code.is_name(frame.open - 3))
                 .then(|| code.text(frame.open - 3));
-        let mut callable = self.callable(object, name)?;
+        // `ax.plot(`, `df["a"].dropna(`
+        let called = self
+            .member(frame.open - 1)
+            .filter(|f| f.signature.contains('('));
+        let mut callable = match called {
+            Some(f) => self.module_callable(member_label(code, frame.open - 2, name, f), f),
+            // A call or an index before the `.`: no module.
+            None if object.is_none() && frame.open >= 2 && code.is(frame.open - 2, ".") => {
+                return None;
+            }
+            None => self.callable(object, name)?,
+        };
         let first = frame.open + 1;
         callable.first_text = (first < code.tokens.len()
             && code.tokens[first].kind == TokenKind::String)
@@ -583,6 +617,16 @@ pub(super) struct ValueSources {
     pub slots: Vec<(String, String)>,
     /// The project's modules, for `eva.use_module`.
     pub modules: Vec<ModuleChoice>,
+    /// The table a chart's script reads.
+    pub table: Option<TableColumns>,
+}
+
+/// A table the app hands to the script.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(super) struct TableColumns {
+    /// The file name the script reads it by.
+    pub file: String,
+    pub columns: Vec<String>,
 }
 
 /// A module a script can use.
@@ -876,6 +920,69 @@ fn complete_value(
     )
 }
 
+/// A table's columns in the string at the cursor: `df["..."]`,
+/// `df.groupby("...")`. The item replaces the whole string. `None`: no
+/// column's name stands there.
+fn complete_column(
+    src: &str,
+    cursor: usize,
+    explicit: bool,
+    functions: &[ScriptFunctionDoc],
+    sources: &ValueSources,
+) -> Option<Vec<Item>> {
+    let code = Code::new(src);
+    let at = code
+        .tokens
+        .iter()
+        .position(|t| t.start < cursor && cursor <= t.end)?;
+    let t = code.tokens[at];
+    let text = &src[t.start..t.end];
+    if at == 0 || t.kind != TokenKind::String || !text.starts_with(['"', '\'']) {
+        return None;
+    }
+    let closed = string_closed(text);
+    if closed && cursor == t.end {
+        return None;
+    }
+    let imports = imports(src);
+    let reader = types::Reader::new(&code, &imports, functions, sources.table.as_ref())?;
+    let place = reader.column_place(at)?;
+    let columns = place.columns.as_deref().map_or(&[][..], Vec::as_slice);
+    let typed = &src[t.start + 1..cursor];
+    let lower = typed.to_lowercase();
+    // The name is already written.
+    if !explicit && closed && cursor + 1 == t.end && columns.iter().any(|c| c == typed) {
+        return Some(Vec::new());
+    }
+    let quote = &text[..1];
+    let item = |name: &String| {
+        let insert = if name.contains(['"', '\'', '\\']) {
+            format!("{name:?}")
+        } else {
+            format!("{quote}{name}{quote}")
+        };
+        Item {
+            label: name.clone(),
+            detail: "column".into(),
+            cursor: insert.len(),
+            insert,
+            start: t.start,
+            end: if closed { t.end } else { cursor },
+        }
+    };
+    let starts = |c: &&String| c.to_lowercase().starts_with(&lower);
+    let within = |c: &&String| !starts(c) && c.to_lowercase().contains(&lower);
+    Some(
+        columns
+            .iter()
+            .filter(starts)
+            .chain(columns.iter().filter(within))
+            .take(MAX_ITEMS)
+            .map(item)
+            .collect(),
+    )
+}
+
 /// Completions at `cursor`. Typing (`explicit` false) offers them only
 /// after a letter or `.`, and a setting's values right after its `=`;
 /// Ctrl+Space (`explicit`) also on an empty word.
@@ -892,6 +999,9 @@ pub(super) fn complete(
         return items;
     }
     if let Some(items) = complete_value(src, cursor, explicit, functions, sources) {
+        return items;
+    }
+    if let Some(items) = complete_column(src, cursor, explicit, functions, sources) {
         return items;
     }
     if in_literal(src, cursor) {
@@ -954,7 +1064,28 @@ pub(super) fn complete(
                 found.push(callable(&f.name, detail, 0));
             }
         } else {
-            return Vec::new();
+            let of = scope
+                .code
+                .tokens
+                .iter()
+                .position(|t| t.end == start)
+                .and_then(|dot| {
+                    types::Reader::new(&scope.code, &scope.imports, functions, None)?
+                        .before_dot(dot)
+                })
+                .and_then(|t| t.members());
+            // Not clear what it is: nothing rather than something wrong.
+            let Some(of) = of else {
+                return Vec::new();
+            };
+            for f in functions.iter().filter(|f| f.of == Some(of)) {
+                let detail = short(&f.summary);
+                if f.signature.contains('(') {
+                    found.push(callable(&f.name, detail, 0));
+                } else {
+                    found.push((f.name.clone(), detail, f.name.clone(), f.name.len(), 0));
+                }
+            }
         }
     } else {
         if let Some((call, _, keyword, given)) = scope.call_at(cursor)
@@ -1177,6 +1308,15 @@ pub(super) fn doc_at(src: &str, cursor: usize, functions: &[ScriptFunctionDoc]) 
         rev.chars().rev().collect()
     });
     let entry = |f: &ScriptFunctionDoc| super::commands::entry_id(f);
+    let member = scope
+        .code
+        .tokens
+        .iter()
+        .position(|t| t.start == start)
+        .and_then(|i| scope.member(i));
+    if let Some(f) = member {
+        return Some(entry(f));
+    }
     match object.as_deref() {
         Some(obj) if scope.imports.has_alias(obj) => scope
             .imports
@@ -1447,6 +1587,13 @@ fn function_hover(scope: &Scope, code: &Code, i: usize, cols: usize) -> Option<H
             ..Hover::default()
         }
     };
+    if let Some(f) = scope.member(i) {
+        return Some(of_function(member_label(code, i - 1, name, f), f));
+    }
+    // A member of something unknown, `rows().len`: no function.
+    if object.is_none() && i >= 1 && code.is(i - 1, ".") {
+        return None;
+    }
     match object {
         Some(obj) if scope.imports.has_alias(obj) => scope
             .imports
@@ -1838,6 +1985,7 @@ eva.image_math(swap_operands=Fa|)",
             channels: vec![("0".into(), "DAPI".into())],
             slots: vec![("\"memory:1\"".into(), "used in the pipelines".into())],
             modules: Vec::new(),
+            table: None,
         };
         let a = complete_with(
             "import evanalyzer as eva
@@ -2027,6 +2175,8 @@ eva.image_math(second_image_address=\"dap|\")",
                 .iter()
                 .map(|p| (p.clone(), format!("doc of {p}")))
                 .collect(),
+            of: None,
+            gives: None,
         }];
         let (src, cursor) = at("import evanalyzer as e\ne.many(p5=|)");
         let s = signature(&src, cursor, &f).unwrap();

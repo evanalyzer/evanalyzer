@@ -14,14 +14,16 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
-use super::col::{Col, nan};
+use super::col::{Col, DType};
+use super::csv_reader::CsvReader;
 use super::fmt::csv_value;
 use super::frame::{FrameData, new_frame};
 use super::index::Index;
 use super::series::SeriesData;
+use super::table::{Building, Table};
 use crate::host::{Args, CallCtx, NativeError};
 use crate::stdlib::{bind, flag, integer, str_value};
-use crate::value::Value;
+use crate::value::{ExcKind, Value};
 
 /// The texts pandas reads as missing.
 const NA_TEXTS: [&str; 19] = [
@@ -29,72 +31,7 @@ const NA_TEXTS: [&str; 19] = [
     "<NA>", "N/A", "NA", "NULL", "NaN", "None", "n/a", "nan", "null",
 ];
 
-/// The records of a CSV text (quoted fields may span lines); blank
-/// lines are skipped. Each record with its 1-based line number.
-fn records(text: &str, sep: char) -> Vec<(usize, Vec<String>)> {
-    let mut out = Vec::new();
-    let mut fields: Vec<String> = Vec::new();
-    let mut cur = String::new();
-    let mut in_quotes = false;
-    let mut at_start = true;
-    let mut line = 1usize;
-    let mut start_line = 1usize;
-    let mut chars = text.chars().peekable();
-    let mut any = false;
-    while let Some(c) = chars.next() {
-        if in_quotes {
-            if c == '"' {
-                if chars.peek() == Some(&'"') {
-                    chars.next();
-                    cur.push('"');
-                } else {
-                    in_quotes = false;
-                }
-            } else {
-                if c == '\n' {
-                    line += 1;
-                }
-                cur.push(c);
-            }
-            continue;
-        }
-        match c {
-            '"' if at_start => {
-                in_quotes = true;
-                at_start = false;
-                any = true;
-            }
-            '\r' => {}
-            '\n' => {
-                if any || !cur.is_empty() || !fields.is_empty() {
-                    fields.push(std::mem::take(&mut cur));
-                    out.push((start_line, std::mem::take(&mut fields)));
-                }
-                any = false;
-                at_start = true;
-                line += 1;
-                start_line = line;
-            }
-            c if c == sep => {
-                fields.push(std::mem::take(&mut cur));
-                at_start = true;
-                any = true;
-            }
-            c => {
-                cur.push(c);
-                at_start = false;
-                any = true;
-            }
-        }
-    }
-    if any || !cur.is_empty() || !fields.is_empty() {
-        fields.push(cur);
-        out.push((start_line, fields));
-    }
-    out
-}
-
-fn parse_int(t: &str) -> Option<i64> {
+pub(super) fn parse_int(t: &str) -> Option<i64> {
     let t = t.trim();
     let body = t.strip_prefix(['+', '-']).unwrap_or(t);
     if body.is_empty() || !body.bytes().all(|b| b.is_ascii_digit()) {
@@ -103,30 +40,25 @@ fn parse_int(t: &str) -> Option<i64> {
     t.parse::<i64>().ok()
 }
 
-fn parse_f64(t: &str) -> Option<f64> {
+pub(super) fn parse_f64(t: &str) -> Option<f64> {
     let t = t.trim();
-    let lower = t.to_ascii_lowercase();
-    match lower.trim_start_matches(['+', '-']) {
-        "inf" | "infinity" => {
-            return Some(if lower.starts_with('-') {
-                f64::NEG_INFINITY
-            } else {
-                f64::INFINITY
-            });
-        }
-        _ => {}
-    }
     if t.is_empty()
         || !t
             .bytes()
             .all(|b| b.is_ascii_digit() || matches!(b, b'+' | b'-' | b'.' | b'e' | b'E'))
     {
-        return None;
+        let name = t.trim_start_matches(['+', '-']);
+        return (name.eq_ignore_ascii_case("inf") || name.eq_ignore_ascii_case("infinity"))
+            .then_some(if t.starts_with('-') {
+                f64::NEG_INFINITY
+            } else {
+                f64::INFINITY
+            });
     }
     t.parse::<f64>().ok()
 }
 
-fn parse_bool(t: &str) -> Option<bool> {
+pub(super) fn parse_bool(t: &str) -> Option<bool> {
     match t {
         "True" | "TRUE" | "true" => Some(true),
         "False" | "FALSE" | "false" => Some(false),
@@ -134,57 +66,176 @@ fn parse_bool(t: &str) -> Option<bool> {
     }
 }
 
-/// A column from its texts, typed like pandas guesses.
-fn infer(texts: Vec<Option<String>>) -> Col {
-    let present: Vec<&str> = texts.iter().flatten().map(String::as_str).collect();
-    let missing = present.len() < texts.len();
-    if present.is_empty() {
-        return Col::Float(vec![f64::NAN; texts.len()]);
+pub(super) fn is_na_text(t: &str) -> bool {
+    // The longest of them has nine letters.
+    t.len() <= 9 && NA_TEXTS.contains(&t)
+}
+
+/// The type pandas guesses for a column whose texts (without the missing
+/// ones) `all` tests; `Obj` also for bools with gaps.
+pub(super) fn guess(all: impl Fn(&dyn Fn(&str) -> bool) -> bool, missing: bool) -> DType {
+    if all(&|t| parse_int(t).is_some()) {
+        if missing { DType::Float } else { DType::Int }
+    } else if all(&|t| parse_f64(t).is_some()) {
+        DType::Float
+    } else if !missing && all(&|t| parse_bool(t).is_some()) {
+        DType::Bool
+    } else {
+        DType::Obj
     }
-    if present.iter().all(|t| parse_int(t).is_some()) {
-        if missing {
-            return Col::Float(
-                texts
-                    .iter()
-                    .map(|t| {
-                        t.as_deref()
-                            .and_then(parse_int)
-                            .map_or(f64::NAN, |i| i as f64)
+}
+
+/// The columns' names: an empty one numbered, a repeated one with `.1`.
+pub(super) fn unique_names(header: &[String]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::with_capacity(header.len());
+    for (i, h) in header.iter().enumerate() {
+        let base = if h.is_empty() {
+            format!("Unnamed: {i}")
+        } else {
+            h.clone()
+        };
+        let mut name = base.clone();
+        let mut k = 1;
+        while names.contains(&name) {
+            name = format!("{base}.{k}");
+            k += 1;
+        }
+        names.push(name);
+    }
+    names
+}
+
+/// `skiprows`: the first n lines, or the listed ones (from 0).
+enum Skip {
+    None,
+    First(i64),
+    Lines(Vec<i64>),
+}
+
+impl Skip {
+    /// The line `line` (from 1).
+    fn skips(&self, line: usize) -> bool {
+        match self {
+            Skip::None => false,
+            Skip::First(n) => line as i64 <= *n,
+            Skip::Lines(lines) => lines.contains(&(line as i64 - 1)),
+        }
+    }
+}
+
+/// Which of `names` `usecols` asks for; an error for one that isn't there.
+fn wanted(names: &[String], usecols: Option<&[Value]>) -> Result<Vec<bool>, NativeError> {
+    let Some(usecols) = usecols else {
+        return Ok(vec![true; names.len()]);
+    };
+    let is = |w: &Value, n: &String| w.as_str() == Some(n.as_str());
+    for w in usecols {
+        if !names.iter().any(|n| is(w, n)) {
+            return Err(NativeError::value_error(format!(
+                "Usecols do not match columns, columns expected but not found: [{}]",
+                crate::format::repr(w)
+            )));
+        }
+    }
+    Ok(names
+        .iter()
+        .map(|n| usecols.iter().any(|w| is(w, n)))
+        .collect())
+}
+
+/// Reads the file at `path` into columns, record by record. A column
+/// starts as what its first value is; one that turns out to be texts after
+/// numbers is read again as texts, with the next pass over the file. The
+/// columns `usecols` leaves out are not kept (they come back empty).
+fn read_table(
+    ctx: &mut CallCtx<'_>,
+    path: &str,
+    sep: char,
+    usecols: Option<&[Value]>,
+    nrows: Option<usize>,
+    skip: &Skip,
+) -> Result<Table, NativeError> {
+    let no_text = || NativeError::value_error(format!("'{path}' is not UTF-8 text"));
+    let io = |e: std::io::Error| NativeError::new(ExcKind::OSError, format!("{e}: '{path}'"));
+    let mut done: Option<(Vec<String>, Vec<Building>)> = None;
+    loop {
+        let mut reader = CsvReader::new(ctx.host_dyn().open_file(path)?, sep);
+        let header = loop {
+            if !reader.next().map_err(io)? {
+                return Err(NativeError::new(
+                    ExcKind::ValueError,
+                    "No columns to parse from file",
+                ));
+            }
+            if !skip.skips(reader.record_line()) {
+                let mut header = Vec::with_capacity(reader.len());
+                while let Some(name) = reader.field(header.len()) {
+                    header.push(name.map_err(|_| no_text())?.to_string());
+                }
+                break header;
+            }
+        };
+        let (names, mut cols) = match done.take() {
+            Some(done) => done,
+            None => {
+                let names = unique_names(&header);
+                let cols = wanted(&names, usecols)?
+                    .into_iter()
+                    .map(|w| {
+                        if w {
+                            Building::Missing(0)
+                        } else {
+                            Building::Left
+                        }
                     })
-                    .collect(),
-            );
+                    .collect();
+                (names, cols)
+            }
+        };
+        // Which columns this pass reads: all, then those to read again.
+        let reading: Vec<usize> = (0..cols.len())
+            .filter(|i| cols[*i].len() == Some(0))
+            .collect();
+        let mut rows = 0;
+        while nrows.is_none_or(|n| rows < n) && reader.next().map_err(io)? {
+            if skip.skips(reader.record_line()) {
+                continue;
+            }
+            if reader.len() > names.len() {
+                return Err(NativeError::new(
+                    ExcKind::ValueError,
+                    format!(
+                        "Error tokenizing data. C error: Expected {} fields in line {}, saw {}",
+                        names.len(),
+                        reader.record_line(),
+                        reader.len()
+                    ),
+                ));
+            }
+            for i in &reading {
+                match reader.field(*i) {
+                    Some(text) => cols[*i].read(text.map_err(|_| no_text())?),
+                    None => cols[*i].missing(),
+                }
+            }
+            rows += 1;
         }
-        return Col::Int(present.iter().filter_map(|t| parse_int(t)).collect());
-    }
-    if present.iter().all(|t| parse_f64(t).is_some()) {
-        return Col::Float(
-            texts
-                .iter()
-                .map(|t| t.as_deref().and_then(parse_f64).unwrap_or(f64::NAN))
-                .collect(),
-        );
-    }
-    if present.iter().all(|t| parse_bool(t).is_some()) {
-        if !missing {
-            return Col::Bool(present.iter().filter_map(|t| parse_bool(t)).collect());
+        let mut again = false;
+        for col in &mut cols {
+            if matches!(col, Building::Again) {
+                *col = Building::Text(Default::default());
+                again = true;
+            }
         }
-        return Col::Obj(
-            texts
-                .iter()
-                .map(|t| {
-                    t.as_deref()
-                        .and_then(parse_bool)
-                        .map_or_else(nan, Value::Bool)
-                })
-                .collect(),
-        );
+        if again && rows > 0 {
+            done = Some((names, cols));
+            continue;
+        }
+        return Ok(Table {
+            names,
+            cols: cols.into_iter().map(Building::finish).collect(),
+        });
     }
-    Col::Obj(
-        texts
-            .into_iter()
-            .map(|t| t.map_or_else(nan, str_value))
-            .collect(),
-    )
 }
 
 /// `pd.read_csv(path, sep, usecols, index_col, nrows, skiprows)`.
@@ -203,10 +254,6 @@ pub(crate) fn read_csv(ctx: &mut CallCtx<'_>, args: Args) -> Result<Value, Nativ
         1,
     )?;
     let path = crate::stdlib::path::path_text(&a[0])?;
-    let bytes = ctx.host_dyn().read_file(&path)?;
-    let text = String::from_utf8(bytes)
-        .map_err(|_| NativeError::value_error(format!("'{path}' is not UTF-8 text")))?;
-    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     let sep = match &a[1] {
         Value::None => ',',
         Value::Str(s) if s.chars().count() == 1 => s.chars().next().unwrap_or(','),
@@ -218,79 +265,56 @@ pub(crate) fn read_csv(ctx: &mut CallCtx<'_>, args: Args) -> Result<Value, Nativ
             )));
         }
     };
-    let mut recs = records(text, sep);
-    // skiprows: the first n lines, or the listed line numbers (0-based).
-    match &a[5] {
-        Value::None => {}
-        Value::Int(n) => recs.retain(|(l, _)| *l as i64 > *n),
-        v => {
-            let skip: Vec<i64> = ctx
-                .collect(v)?
+    let want = match &a[2] {
+        Value::None => None,
+        v => Some(ctx.collect(v)?),
+    };
+    let nrows = match &a[4] {
+        Value::Int(n) => Some((*n).max(0) as usize),
+        _ => None,
+    };
+    let skip = match &a[5] {
+        Value::None => Skip::None,
+        Value::Int(n) => Skip::First(*n),
+        v => Skip::Lines(
+            ctx.collect(v)?
                 .iter()
                 .map(|x| integer(x, ""))
-                .collect::<Result<_, _>>()?;
-            recs.retain(|(l, _)| !skip.contains(&(*l as i64 - 1)));
-        }
-    }
-    if recs.is_empty() {
-        return Err(NativeError::new(
-            crate::value::ExcKind::ValueError,
-            "No columns to parse from file",
-        ));
-    }
-    let (_, header) = recs.remove(0);
-    let mut names: Vec<String> = Vec::with_capacity(header.len());
-    for (i, h) in header.iter().enumerate() {
-        let base = if h.is_empty() {
-            format!("Unnamed: {i}")
-        } else {
-            h.clone()
-        };
-        let mut name = base.clone();
-        let mut k = 1;
-        while names.contains(&name) {
-            name = format!("{base}.{k}");
-            k += 1;
-        }
-        names.push(name);
-    }
-    if let Value::Int(n) = &a[4] {
-        recs.truncate((*n).max(0) as usize);
-    }
-    let width = names.len();
-    let mut texts: Vec<Vec<Option<String>>> = vec![Vec::with_capacity(recs.len()); width];
-    for (line, r) in recs {
-        if r.len() > width {
-            return Err(NativeError::new(
-                crate::value::ExcKind::ValueError,
-                format!(
-                    "Error tokenizing data. C error: Expected {width} fields in line {line}, saw {}",
-                    r.len()
-                ),
-            ));
-        }
-        let mut r = r.into_iter();
-        for col in texts.iter_mut() {
-            let t = r.next();
-            col.push(t.filter(|t| !NA_TEXTS.contains(&t.as_str())));
-        }
-    }
-    let mut cols: Vec<(Value, Col)> = names
-        .iter()
-        .zip(texts)
-        .map(|(n, t)| (str_value(n.as_str()), infer(t)))
-        .collect();
-    if !matches!(a[2], Value::None) {
-        let want: Vec<Value> = ctx.collect(&a[2])?;
-        for w in &want {
-            if !cols.iter().any(|(l, _)| crate::ops::eq(l, w)) {
+                .collect::<Result<_, _>>()?,
+        ),
+    };
+    let table = match ctx.host_dyn().table(&path) {
+        Some(table) => {
+            let table = table?;
+            if sep != ',' || !matches!(skip, Skip::None | Skip::First(0)) {
                 return Err(NativeError::value_error(format!(
-                    "Usecols do not match columns, columns expected but not found: [{}]",
-                    crate::format::repr(w)
+                    "'{path}' has ',' between its columns and no lines to skip: \
+                     read it without sep and skiprows"
                 )));
             }
+            let table = match nrows {
+                Some(n) if n < table.rows() => table.head(n),
+                _ => table,
+            };
+            wanted(&table.names, want.as_deref())?;
+            table
         }
+        None => read_table(ctx, &path, sep, want.as_deref(), nrows, &skip)?,
+    };
+    let mut cols: Vec<(Value, Col)> = table
+        .names
+        .iter()
+        .map(|n| str_value(n.as_str()))
+        .zip(table.cols)
+        .collect();
+    if let Some(want) = &want {
         cols.retain(|(l, _)| want.iter().any(|w| crate::ops::eq(l, w)));
+    }
+    for (_, c) in &cols {
+        match c {
+            Col::Obj(v) => crate::memory::items(v.len()),
+            c => crate::memory::cells(c.len()),
+        }
     }
     let n = cols.first().map_or(0, |(_, c)| c.len());
     let mut f = FrameData {

@@ -556,19 +556,21 @@ impl ResultsStateController {
 
     /// A one-choice picker's parts (Plate, Charts): the List's groups,
     /// intensity grid and coloc kinds over `available` with `selected`
-    /// chosen, those the search `filter` matches.
+    /// chosen, those the search `filter` matches (not `single`: several can
+    /// be - the Script chart).
     fn single_picker(
         &self,
         available: &[ColumnEntry],
         selected: &[Column],
         filter: &str,
+        single: bool,
     ) -> SinglePicker {
         let classes = self.classes.lock().expect("Poisoned").clone();
         let settings = self.coloc_settings.lock().expect("Poisoned").clone();
         let open = self.column_sections_open.lock().expect("Poisoned").clone();
         let filter = filter.to_lowercase();
         let (sections, _, _, _) =
-            super::coloc::picker_sections(available, selected, &classes, &open, &filter, true);
+            super::coloc::picker_sections(available, selected, &classes, &open, &filter, single);
         // The channels' labels are the List's (`push_list_columns`).
         let (_, cells) = intensity_grid(available, selected, &classes, &BTreeMap::new());
         let intensity_section = sections.iter().find(|section| section.group == "intensity");
@@ -610,7 +612,7 @@ impl ResultsStateController {
             .map(|filter| vec![filter.column.clone()])
             .unwrap_or_default();
         let filter = self.matrix_column_filter.lock().expect("Poisoned").clone();
-        let picker = self.single_picker(&available, &selected, &filter);
+        let picker = self.single_picker(&available, &selected, &filter, true);
         let ui_weak = self.ui.clone();
         crate::helper::ui_thread::invoke_from_event_loop(move || {
             let Some(ui) = ui_weak.upgrade() else {
@@ -642,11 +644,14 @@ impl ResultsStateController {
     /// column of the slot being picked (X, or scatter's Y) chosen.
     pub(crate) fn push_chart_picker(&self) {
         // A boxplot per image offers the objects' count too.
-        let per_image = {
+        let (per_image, script) = {
             let chart = self.chart_filter.lock().expect("Poisoned");
-            chart.per_image && matches!(chart.kind, ChartKind::Boxplot | ChartKind::Bar)
+            (
+                chart.per_image && matches!(chart.kind, ChartKind::Boxplot | ChartKind::Bar),
+                chart.kind == ChartKind::Script,
+            )
         };
-        let available: Vec<ColumnEntry> = self
+        let mut available: Vec<ColumnEntry> = self
             .available_columns
             .lock()
             .expect("Poisoned")
@@ -657,7 +662,7 @@ impl ResultsStateController {
             .cloned()
             .collect();
         let y = *self.chart_value_y.lock().expect("Poisoned");
-        let selected = {
+        let mut selected = {
             let chart = self.chart_filter.lock().expect("Poisoned");
             vec![if y {
                 chart.y_column.clone()
@@ -665,8 +670,14 @@ impl ResultsStateController {
                 chart.column.clone()
             }]
         };
+        if script {
+            (available, selected) = self.script_picker();
+        }
         let filter = self.chart_column_filter.lock().expect("Poisoned").clone();
-        let picker = self.single_picker(&available, &selected, &filter);
+        let mut picker = self.single_picker(&available, &selected, &filter, !script);
+        if script {
+            self.name_script_columns(&mut picker.sections);
+        }
         let ui_weak = self.ui.clone();
         crate::helper::ui_thread::invoke_from_event_loop(move || {
             let Some(ui) = ui_weak.upgrade() else {

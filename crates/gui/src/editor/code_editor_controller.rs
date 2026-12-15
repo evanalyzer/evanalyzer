@@ -39,7 +39,7 @@ use crate::{
 use editing::Edit;
 use evanalyzer_app::modules::ScriptFunctionDoc;
 use log::{info, warn};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
@@ -47,6 +47,30 @@ use std::sync::Arc;
 
 const INDENT: &str = "    ";
 const INDENT_WIDTH: usize = INDENT.len();
+
+/// An undo history of its own for the editor of a global.
+macro_rules! own_history {
+    ($state:expr) => {{
+        let state = $state;
+        let history = Rc::new(RefCell::new(history::History::default()));
+        let h = history.clone();
+        state.on_reset_history(move |text| h.borrow_mut().reset(&text));
+        let h = history.clone();
+        state.on_track(move |text, cursor, typing| {
+            h.borrow_mut()
+                .track(&text, to_offset(&text, cursor), typing);
+        });
+        let h = history.clone();
+        state.on_undo(move || match h.borrow_mut().undo() {
+            Some((text, cursor)) => changed(Edit::at(text, cursor)),
+            None => CodeEdit::default(),
+        });
+        state.on_redo(move || match history.borrow_mut().redo() {
+            Some((text, cursor)) => changed(Edit::at(text, cursor)),
+            None => CodeEdit::default(),
+        });
+    }};
+}
 
 pub struct CodeEditorController {
     ui: slint::Weak<AppWindow>,
@@ -160,27 +184,10 @@ impl CodeEditorController {
             Some((text, cursor)) => changed(Edit::at(text, cursor)),
             None => CodeEdit::default(),
         });
-        // The export script dialog's editor: its own history.
-        {
-            let export = ui.global::<crate::ExportEditorState>();
-            let history = Rc::new(RefCell::new(history::History::default()));
-            let h = history.clone();
-            export.on_reset_history(move |text| h.borrow_mut().reset(&text));
-            let h = history.clone();
-            export.on_track(move |text, cursor, typing| {
-                h.borrow_mut()
-                    .track(&text, to_offset(&text, cursor), typing);
-            });
-            let h = history.clone();
-            export.on_undo(move || match h.borrow_mut().undo() {
-                Some((text, cursor)) => changed(Edit::at(text, cursor)),
-                None => CodeEdit::default(),
-            });
-            export.on_redo(move || match history.borrow_mut().redo() {
-                Some((text, cursor)) => changed(Edit::at(text, cursor)),
-                None => CodeEdit::default(),
-            });
-        }
+        // The export script dialog's and the script chart's editor: each
+        // its own history.
+        own_history!(ui.global::<crate::ExportEditorState>());
+        own_history!(ui.global::<crate::ScriptChartState>());
 
         // Built on first use, so an app that never opens the editor keeps
         // neither the module's functions nor the table.
@@ -213,9 +220,14 @@ impl CodeEditorController {
         state.on_complete(move |text, cursor, explicit| {
             let cursor = to_offset(&text, cursor);
             let use_ = current_use(&w);
-            // Only a pipeline's script sets commands' settings.
+            // Only a pipeline's script sets commands' settings, only a
+            // chart's reads a table the app knows.
             let sources = match (&app_state, use_) {
                 (Some(s), CodeEditorUse::PipelineScript) => value_sources(s),
+                (_, CodeEditorUse::ChartScript) => assist::ValueSources {
+                    table: w.upgrade().map(|ui| chart_table(&ui)),
+                    ..assist::ValueSources::default()
+                },
                 _ => assist::ValueSources::default(),
             };
             let items = with_api(&a, use_, |api| {
@@ -381,7 +393,15 @@ fn with_api<R>(
     let api = cache.get_or_insert_with(|| {
         let functions = match use_ {
             CodeEditorUse::PipelineScript => evanalyzer_app::modules::script_functions(),
-            CodeEditorUse::ExportScript => evanalyzer_app::exports::internal_script::functions(),
+            CodeEditorUse::ExportScript | CodeEditorUse::ChartScript => {
+                let mut all = evanalyzer_app::exports::internal_script::functions();
+                all.extend(evanalyzer_app::modules::script_type_members());
+                if use_ == CodeEditorUse::ChartScript {
+                    // A chart is saved with *Save chart*, its code can't.
+                    all.retain(|f| f.name != "savefig");
+                }
+                all
+            }
         };
         let entries = commands::entries(&functions);
         Api {
@@ -399,10 +419,29 @@ fn current_use(ui: &slint::Weak<AppWindow>) -> CodeEditorUse {
     ui.upgrade().map_or(CodeEditorUse::PipelineScript, |ui| {
         if ui.global::<crate::ExportEditorState>().get_is_open() {
             CodeEditorUse::ExportScript
+        } else if ui.global::<crate::LayoutState>().get_mode() == crate::WorkspaceMode::Results {
+            // The only editor there is the Charts view's.
+            CodeEditorUse::ChartScript
         } else {
             ui.global::<CodeEditorState>().get_use()
         }
     })
+}
+
+/// The table the chart's script reads: the columns of the last run's, and
+/// those of values ticked since.
+fn chart_table(ui: &AppWindow) -> assist::TableColumns {
+    let state = ui.global::<crate::ScriptChartState>();
+    let mut columns: Vec<String> = state.get_table().iter().map(|c| c.name.into()).collect();
+    for name in state.get_columns().iter() {
+        if !columns.iter().any(|c| *c == name.as_str()) {
+            columns.push(name.into());
+        }
+    }
+    assist::TableColumns {
+        file: evanalyzer_app::charts::script::TABLE_FILE.to_string(),
+        columns,
+    }
 }
 
 fn completions(items: Vec<assist::Item>) -> ModelRc<CodeCompletion> {
@@ -634,6 +673,7 @@ fn value_sources(state: &UiState) -> assist::ValueSources {
         channels,
         slots,
         modules,
+        table: None,
     }
 }
 
@@ -683,7 +723,6 @@ fn to_offset(text: &str, cursor: i32) -> usize {
 mod tests {
     use super::*;
     use crate::{CodeEditorUse, CodeHighlight};
-    use slint::Model as _;
 
     #[test]
     fn cursor_from_slint_is_clamped_to_a_char_boundary() {

@@ -114,6 +114,7 @@ fn chart_kind_key(kind: ChartKind) -> &'static str {
         ChartKind::OverTime => "overTime",
         ChartKind::Profile => "profile",
         ChartKind::Bar => "bar",
+        ChartKind::Script => "script",
     }
 }
 
@@ -124,6 +125,7 @@ fn chart_kind_of_key(key: &str) -> ChartKind {
         "overTime" => ChartKind::OverTime,
         "profile" => ChartKind::Profile,
         "bar" => ChartKind::Bar,
+        "script" => ChartKind::Script,
         _ => ChartKind::Histogram,
     }
 }
@@ -453,7 +455,25 @@ impl ResultsStateController {
             chart.profile_curve = view.profile_curve;
             chart.profile_mark = view.profile_mark;
             super::count_only_per_image(chart, &available);
+            let script = &view.script;
+            if chart.kind == ChartKind::Script {
+                missing.extend(
+                    script
+                        .columns
+                        .iter()
+                        .filter(|key| resolve(key).is_none())
+                        .cloned(),
+                );
+                let ids = script.classes.iter().flatten();
+                missing.extend(
+                    ids.filter(|id| !has_class(**id))
+                        .map(|id| format!("class {id}")),
+                );
+            }
+            // What this analysis lacks stays in it.
+            *self.script.view.lock().expect("Poisoned") = script.clone();
         }
+        self.clear_script();
         self.tracks_all
             .lock()
             .expect("Poisoned")
@@ -565,6 +585,7 @@ impl ResultsStateController {
                 profile_lines: filter.profile_lines,
                 profile_curve: filter.profile_curve,
                 profile_mark: filter.profile_mark,
+                script: self.script.view.lock().expect("Poisoned").clone(),
             }
         };
         let tracks = TracksView {
@@ -783,6 +804,7 @@ impl ResultsStateController {
             y_column: chart_column,
             ..ChartFilter::default()
         };
+        *self.script.view.lock().expect("Poisoned") = Default::default();
         let plate = self._app_state.get_project().plate.clone();
         *self.matrix_filter.lock().expect("Poisoned") = Some(MatrixFilter {
             column: first(is_matrix_column),
@@ -795,6 +817,7 @@ impl ResultsStateController {
     pub(super) fn push_view_controls_in_slint(&self) {
         // A view's coloc columns count as they did.
         self.sync_coloc_with_columns();
+        self.push_script_controls();
         let classes = self.classes.lock().expect("Poisoned").clone();
         let available = self.available_columns.lock().expect("Poisoned").clone();
         let list = {
@@ -1042,6 +1065,7 @@ impl ResultsStateController {
                 ChartKind::OverTime => ResultsChartKind2::OverTime,
                 ChartKind::Profile => ResultsChartKind2::Profile,
                 ChartKind::Bar => ResultsChartKind2::Bar,
+                ChartKind::Script => ResultsChartKind2::Script,
             });
             state.set_chart_profile_names(profile_names(&profile_list));
             state.set_chart_profile_index(profile_shown);

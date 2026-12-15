@@ -4,7 +4,8 @@
 //! chart module draws it again at the size on paper - light colours, white
 //! or transparent ground - and it is written as a PNG (at its dpi), an SVG
 //! (in cm) or its plotted numbers as CSV, where the file browser points
-//! (the backend's file system - the server's in remote mode).
+//! (the backend's file system - the server's in remote mode). A Script
+//! chart is saved by `chart_script_save`.
 //!
 //! **Author:** Joachim Danmayr
 //! **Date:** 2026-11-22
@@ -28,11 +29,11 @@ const FONTS: [&[u8]; 4] = [
 
 /// What the save dialog asked for.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct ExportRequest {
-    format: i32,
+pub(super) struct ExportRequest {
+    pub format: i32,
     width_cm: f64,
     height_cm: f64,
-    dpi: f64,
+    pub dpi: f64,
     transparent: bool,
 }
 
@@ -221,7 +222,7 @@ impl ResultsStateController {
     }
 
     /// The message on the Charts bar ("" none).
-    fn set_export_message(&self, message: String) {
+    pub(super) fn set_export_message(&self, message: String) {
         let ui_weak = self.ui.clone();
         crate::helper::ui_thread::invoke_from_event_loop(move || {
             if let Some(ui) = ui_weak.upgrade() {
@@ -247,6 +248,11 @@ impl ResultsStateController {
                 dpi: f64::from(state.get_chart_export_dpi()),
                 transparent: state.get_chart_export_transparent(),
             };
+            let script = manager.chart_filter.lock().expect("Poisoned").kind == ChartKind::Script;
+            if script {
+                manager.save_script_chart(request);
+                return;
+            }
             let (what, extension) = match request.format {
                 1 => ("SVG picture", "svg"),
                 2 => ("CSV table", "csv"),

@@ -52,10 +52,10 @@ pub use evanalyzer_core::module_parameters;
 pub use evanalyzer_core::module_steps_with_values;
 pub use evanalyzer_core::set_module_parameter;
 pub use evanalyzer_core::{
-    BUILTIN_DOCS, BuiltinDoc, ScriptFunctionDoc, ScriptProblem, apply_command_param,
+    BUILTIN_DOCS, BuiltinDoc, ScriptFunctionDoc, ScriptProblem, ScriptType, apply_command_param,
     command_classes, command_local_classes, command_parameters, declared_script_params,
     module_functions, script_functions, script_keyword_name, script_problems, script_problems_with,
-    script_setting,
+    script_setting, script_type_members,
 };
 /// What a Script step records, for the script editor.
 pub use evanalyzer_core::{CommandPhase, command_phase, script_outline};

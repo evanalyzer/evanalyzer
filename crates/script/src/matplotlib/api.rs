@@ -435,10 +435,17 @@ pub(crate) fn scatter(
     rc: &RcParams,
     b: &Bound,
 ) -> Result<Value, NativeError> {
-    let x = numbers(ctx, b.get("x").unwrap_or(&Value::None), &mut ax.x)?;
-    let y = numbers(ctx, b.get("y").unwrap_or(&Value::None), &mut ax.y)?;
+    let mut x = numbers(ctx, b.get("x").unwrap_or(&Value::None), &mut ax.x)?;
+    let mut y = numbers(ctx, b.get("y").unwrap_or(&Value::None), &mut ax.y)?;
     if x.len() != y.len() {
         return Err(NativeError::value_error("x and y must be the same size"));
+    }
+    // A point without one of its values isn't there at all - its other value
+    // doesn't widen the axes.
+    for (x, y) in x.iter_mut().zip(&mut y) {
+        if !x.is_finite() || !y.is_finite() {
+            (*x, *y) = (f64::NAN, f64::NAN);
+        }
     }
     let n = x.len();
     let sizes = match b.get("s") {
@@ -1201,10 +1208,11 @@ pub(crate) fn boxplot(
         } else {
             q3
         };
-        let fliers: Vec<f64> = v
-            .iter()
-            .copied()
-            .filter(|x| *x < whislo || *x > whishi)
+        // In the data's order, first those below the box.
+        let given = || d.iter().copied().filter(|x| x.is_finite());
+        let fliers: Vec<f64> = given()
+            .filter(|x| *x < whislo)
+            .chain(given().filter(|x| *x > whishi))
             .collect();
         let (pos, w) = (positions[k], widths[k]);
         let (bl, br) = (pos - w * 0.5, pos + w * 0.5);

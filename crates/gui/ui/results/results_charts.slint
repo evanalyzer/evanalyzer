@@ -18,6 +18,8 @@ import { Ink } from "../ink/palette.slint";
 
 import { InkIcons } from "../ink/ink.slint";
 import { ViewBar, BarLabel, BarSpacer, BarFolded, ViewPanel } from "results_view_bar.slint";
+import { ScriptChart } from "results_script.slint";
+import { ScriptChartState } from "../api/script_chart.slint";
 import { ColumnPicker, ChoiceList, IndexChoiceList, TickList } from "results_panel.slint";
 
 component ChartErrorOrEmpty inherits Text {
@@ -502,7 +504,8 @@ component ChartsPanel inherits ViewPanel {
         && !(root.kind == ResultsChartKind2.over-time && ResultsState.chart-time-lines == 0)
         && !(root.kind == ResultsChartKind2.profile && ResultsState.chart-profile-lines == 0);
     // The parts this kind has.
-    parts: root.grouped ? (ResultsState.chart-group == 0 ? ["Value", "Groups", "Look"] : ["Value", "Class", "Groups", "Look"])
+    property <bool> script: root.kind == ResultsChartKind2.script;
+    parts: root.script ? ["Values", "Class", "Rows"] : root.grouped ? (ResultsState.chart-group == 0 ? ["Value", "Groups", "Look"] : ["Value", "Class", "Groups", "Look"])
         : root.kind == ResultsChartKind2.histogram || root.kind == ResultsChartKind2.scatter ? ["Value", "Class", "Look"]
         : root.has-class ? ["Value", "Class", "Groups", "Look"] : ["Value", "Groups", "Look"];
     part: ResultsState.chart-panel-part;
@@ -531,8 +534,8 @@ component ChartsPanel inherits ViewPanel {
             ResultsState.chart-value-slot-changed(i);
         }
     }
-    if root.current == "Value" && root.kind != ResultsChartKind2.profile: ColumnPicker {
-        single: true;
+    if (root.current == "Value" && root.kind != ResultsChartKind2.profile) || root.current == "Values": ColumnPicker {
+        single: !root.script;
         placeholder: "Find a value - area, mean, coloc…";
         filter: ResultsState.chart-columns-filter;
         sections: ResultsState.chart-column-sections;
@@ -573,7 +576,17 @@ component ChartsPanel inherits ViewPanel {
             ResultsState.chart-columns-filter-changed(text);
         }
         picked(key, on) => {
-            ResultsState.chart-value-picked(key);
+            if root.script {
+                ScriptChartState.value-picked(key, on);
+            } else {
+                ResultsState.chart-value-picked(key);
+            }
+        }
+        section-select(group, on) => {
+            ScriptChartState.values-picked(group, on);
+        }
+        intensity-line(by-channel, index) => {
+            ScriptChartState.intensity-line(by-channel, index);
         }
         section-toggled(group, open) => {
             if group == "intensity" {
@@ -583,7 +596,38 @@ component ChartsPanel inherits ViewPanel {
         }
     }
 
-    if root.current == "Class": ChoiceList {
+    if root.current == "Class" && root.script: TickList {
+        title: "THE OBJECTS OF";
+        items: ScriptChartState.classes;
+        all-none: true;
+        picked(key, on) => {
+            ScriptChartState.class-picked(key, on);
+        }
+        select-all => {
+            ScriptChartState.classes-all(true);
+        }
+        select-none => {
+            ScriptChartState.classes-all(false);
+        }
+    }
+    if root.current == "Rows": VerticalLayout {
+        spacing: 12px;
+        IndexChoiceList {
+            title: "A ROW PER";
+            model: ["Object", "Image", "Group", "Folder"];
+            current: ScriptChartState.rows;
+            picked(i) => {
+                ScriptChartState.rows = i;
+                ScriptChartState.rows-picked(i);
+            }
+        }
+        InkHint {
+            text: ScriptChartState.rows == 0
+                ? "Each object one row with the ticked values."
+                : "Each row the count of its objects and the mean of each ticked value.";
+        }
+    }
+    if root.current == "Class" && !root.script: ChoiceList {
         title: "THE OBJECTS OF";
         items: ResultsState.chart-class-items;
         chosen: ResultsState.chart-class-summary;
@@ -910,8 +954,10 @@ component ChartsBar inherits ViewBar {
         && !(root.kind == ResultsChartKind2.over-time && ResultsState.chart-time-lines == 0)
         && !(root.kind == ResultsChartKind2.profile && ResultsState.chart-profile-lines == 0);
 
+    property <bool> script: root.kind == ResultsChartKind2.script;
+
     if !ResultsState.chart-panel-open: BarFolded {
-        summary: (root.kind == ResultsChartKind2.profile ? ResultsState.chart-profile-names[ResultsState.chart-profile-index]
+        summary: root.script ? ScriptChartState.summary : (root.kind == ResultsChartKind2.profile ? ResultsState.chart-profile-names[ResultsState.chart-profile-index]
                 : root.kind == ResultsChartKind2.scatter ? ResultsState.chart-column-summary + " × " + ResultsState.chart-y-column-summary
                 : ResultsState.chart-column-summary)
             + (root.has-class ? " · " + ResultsState.chart-class-summary : "");
@@ -928,12 +974,12 @@ component ChartsBar inherits ViewBar {
         InkSegmented {
             horizontal-stretch: 0;
             label: "Chart";
-            model: ResultsState.has-profiles ? ["Histogram", "Boxplot", "Bar", "Scatter", "Over time", "Profile"] : ["Histogram", "Boxplot", "Bar", "Scatter", "Over time"];
-            selected: root.kind == ResultsChartKind2.boxplot ? 1 : root.kind == ResultsChartKind2.bar ? 2 : root.kind == ResultsChartKind2.scatter ? 3
+            model: ResultsState.has-profiles ? ["Histogram", "Boxplot", "Bar", "Scatter", "Over time", "Profile", "Script"] : ["Histogram", "Boxplot", "Bar", "Scatter", "Over time", "Script"];
+            selected: root.script ? (ResultsState.has-profiles ? 6 : 5) : root.kind == ResultsChartKind2.boxplot ? 1 : root.kind == ResultsChartKind2.bar ? 2 : root.kind == ResultsChartKind2.scatter ? 3
                 : root.kind == ResultsChartKind2.over-time ? 4 : root.kind == ResultsChartKind2.profile ? 5 : 0;
             picked(i) => {
                 ResultsState.chart-kind = i == 1 ? ResultsChartKind2.boxplot : i == 2 ? ResultsChartKind2.bar : i == 3 ? ResultsChartKind2.scatter
-                    : i == 4 ? ResultsChartKind2.over-time : i == 5 ? ResultsChartKind2.profile : ResultsChartKind2.histogram;
+                    : i == 4 ? ResultsChartKind2.over-time : i == 6 || (i == 5 && !ResultsState.has-profiles) ? ResultsChartKind2.script : i == 5 ? ResultsChartKind2.profile : ResultsChartKind2.histogram;
                 ResultsState.chart-kind-selected(ResultsState.chart-kind);
                 // Only a scatter has a Y to pick.
                 if ResultsState.chart-kind != ResultsChartKind2.scatter && ResultsState.chart-value-slot != 0 {
@@ -952,12 +998,29 @@ component ChartsBar inherits ViewBar {
             : root.kind == ResultsChartKind2.bar ? "Click a bar for its numbers · double-click: its objects in the List"
             : root.kind == ResultsChartKind2.scatter ? "Click a point to see its object on its image." : "";
     }
+    if root.script: BarLabel {
+        text: "Code";
+    }
+    if root.script: VerticalLayout {
+        alignment: center;
+        InkSegmented {
+            horizontal-stretch: 0;
+            label: "Code";
+            model: ["Beside", "Below", "Hidden"];
+            selected: ScriptChartState.place;
+            picked(i) => {
+                ScriptChartState.place = i;
+                ScriptChartState.place-picked(i);
+            }
+        }
+    }
     VerticalLayout {
         alignment: center;
         InkButton {
             small: true;
             text: "Save chart…";
-            tip: "The chart as PNG or SVG - as on screen, sized for a paper - or its numbers as CSV";
+            tip: root.script ? "The picture as PNG or SVG, or the script with its data for an installed Python"
+                : "The chart as PNG or SVG - as on screen, sized for a paper - or its numbers as CSV";
             clicked => {
                 export-popup.show();
             }
@@ -985,15 +1048,15 @@ component ChartsBar inherits ViewBar {
             InkSegmented {
                 equal: true;
                 label: "Format";
-                model: ["PNG", "SVG", "CSV data"];
+                model: ["PNG", "SVG", root.script ? "Script + data" : "CSV data"];
                 selected: ResultsState.chart-export-format;
                 picked(i) => {
                     ResultsState.chart-export-format = i;
                 }
             }
-            if ResultsState.chart-export-format != 2: VerticalLayout {
+            if ResultsState.chart-export-format == 0 || (ResultsState.chart-export-format == 1 && !root.script): VerticalLayout {
                 spacing: 8px;
-                HorizontalLayout {
+                if !root.script: HorizontalLayout {
                     spacing: 8px;
                     InkNumberField {
                         label: "Width";
@@ -1023,7 +1086,7 @@ component ChartsBar inherits ViewBar {
                         }
                     }
                 }
-                InkSegmented {
+                if !root.script: InkSegmented {
                     equal: true;
                     label: "Size";
                     model: ["One column", "Two columns", "As on screen"];
@@ -1050,7 +1113,7 @@ component ChartsBar inherits ViewBar {
                         ResultsState.chart-export-dpi = i == 0 ? 150 : i == 2 ? 600 : 300;
                     }
                 }
-                InkSwitch {
+                if !root.script: InkSwitch {
                     text: "Transparent ground";
                     checked: ResultsState.chart-export-transparent;
                     toggled(on) => {
@@ -1059,7 +1122,13 @@ component ChartsBar inherits ViewBar {
                 }
             }
             InkHint {
-                text: ResultsState.chart-export-format == 2
+                text: root.script ? (ResultsState.chart-export-format == 2
+                        ? "A new folder with chart.py, its table chart.csv and the project's files it reads. Started in that folder, it runs in Python with pandas and matplotlib."
+                    : ScriptChartState.figures.length == 0 ? "The script has drawn no figure yet."
+                    : (ScriptChartState.outdated ? "The last run failed: this is the picture of the run before. " : "")
+                        + "The size is the code's: plt.subplots(figsize=(6, 4)), in inches."
+                        + (ScriptChartState.figures.length > 1 ? " Several figures are numbered: chart, chart_2, …" : ""))
+                    : ResultsState.chart-export-format == 2
                     ? "The plotted numbers: a row per image (a dot each), box, bin, point or position."
                     : "Exactly the chart on screen - the same look, light colours. Text is about 8 pt.";
             }
@@ -1068,6 +1137,7 @@ component ChartsBar inherits ViewBar {
                 InkButton {
                     kind: InkButtonKind.primary;
                     text: "Save…";
+                    enabled: !root.script || ResultsState.chart-export-format == 2 || ScriptChartState.figures.length > 0;
                     clicked => {
                         export-popup.close();
                         ResultsState.chart-export-save();
@@ -1098,7 +1168,11 @@ export component ResultsChartsView inherits Rectangle {
         ChartsBar { }
 
         // The content, a panel beside them.
-        Rectangle {
+        if ResultsState.chart-kind == ResultsChartKind2.script: ScriptChart {
+            horizontal-stretch: 1;
+            vertical-stretch: 1;
+        }
+        if ResultsState.chart-kind != ResultsChartKind2.script: Rectangle {
             horizontal-stretch: 1;
             background: Ink.panel;
             border-radius: Ink.radius-lg;
