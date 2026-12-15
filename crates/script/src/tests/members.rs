@@ -283,16 +283,15 @@ fn no_member_of_the_engine_is_missing() {
 /// them, or refuses any value.
 #[rustfmt::skip]
 const NOT_LISTED: &[(&str, &[&str])] = &[
-    ("sum", &["axis", "skipna", "ddof", "numeric_only"]),
-    ("mean", &["axis", "skipna", "ddof", "numeric_only"]),
-    ("median", &["axis", "skipna", "ddof", "numeric_only"]),
-    ("min", &["axis", "skipna", "ddof", "numeric_only"]),
-    ("max", &["axis", "skipna", "ddof", "numeric_only"]),
+    ("sum", &["axis", "ddof", "numeric_only"]),
+    ("mean", &["axis", "ddof", "numeric_only"]),
+    ("median", &["axis", "ddof", "numeric_only"]),
+    ("min", &["axis", "ddof", "numeric_only"]),
+    ("max", &["axis", "ddof", "numeric_only"]),
     ("count", &["axis", "skipna", "ddof", "numeric_only"]),
     ("nunique", &["axis", "skipna", "ddof", "numeric_only"]),
-    ("std", &["axis", "skipna", "numeric_only"]),
-    ("var", &["axis", "skipna", "numeric_only"]),
-    ("dropna", &["axis"]),
+    ("std", &["axis", "numeric_only"]),
+    ("var", &["axis", "numeric_only"]),
     ("sort_values", &["kind"]),
     ("sort_index", &["na_position"]),
     ("rename", &["mapper"]),
