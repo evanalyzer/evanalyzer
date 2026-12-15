@@ -40,6 +40,9 @@ export global ScriptChartState {
     in property <string> summary;
 
     // -- The code, saved in the view as it is typed --
+    // The columns the data chosen gives for certain, for the suggestions
+    // while typing - also before the first run.
+    in property <[string]> columns;
     // Beside the picture, below it, hidden (0..2).
     in-out property <int> place: 0;
     callback place-picked(int);

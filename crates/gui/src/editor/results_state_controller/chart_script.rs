@@ -373,6 +373,11 @@ impl ResultsStateController {
                 })
                 .collect()
         };
+        let mut columns: Vec<slint::SharedString> = Vec::new();
+        if view.rows == ScriptRows::Object {
+            columns.extend(["image".into(), "class".into()]);
+        }
+        columns.extend(self.script_names(&view).iter().map(Into::into));
         let current = self.script.view.clone();
         let ui_weak = self.ui.clone();
         ui_thread::invoke_from_event_loop(move || {
@@ -380,6 +385,7 @@ impl ResultsStateController {
                 return;
             };
             let state = ui.global::<ScriptChartState>();
+            state.set_columns(model_of(columns));
             state.set_rows(index_of(&ScriptRows::ALL, &view.rows));
             state.set_place(index_of(&CodePlace::ALL, &view.place));
             state.set_classes(model_of(classes));

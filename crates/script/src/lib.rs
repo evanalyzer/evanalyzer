@@ -31,6 +31,7 @@ mod interp;
 mod iter;
 mod lexer;
 mod matplotlib;
+mod members;
 mod memory;
 mod methods;
 mod ops;
@@ -53,6 +54,7 @@ pub use host::{
 };
 pub use interp::{FatalKind, ScriptError, ScriptErrorKind};
 pub use matplotlib::register_matplotlib;
+pub use members::{ScriptType, TypeMember, function_gives, type_members};
 pub use memory::charge_memory;
 pub use pandas::{Table, TableBuilder, register_pandas};
 pub use resolve::{CallSite, Lit, Reference};

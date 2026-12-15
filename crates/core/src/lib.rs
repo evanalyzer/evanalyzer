@@ -95,10 +95,10 @@ pub use crate::pipeline::step_roles::{RoleTracker, run_commands, step_roles, tra
 // Job execution
 pub use crate::algos::rgb_to_hsv;
 pub use crate::algos::{
-    CommandPhase, ParamDecl, ParamKind, ScriptFunctionDoc, ScriptProblem, ScriptValue,
+    CommandPhase, ParamDecl, ParamKind, ScriptFunctionDoc, ScriptProblem, ScriptType, ScriptValue,
     apply_command_param, command_classes, command_local_classes, command_parameters, command_phase,
     declared_script_params, module_functions, script_functions, script_keyword_name,
-    script_problems, script_problems_with, script_setting,
+    script_problems, script_problems_with, script_setting, script_type_members,
 };
 pub use crate::job::algos_from_config::{into_algorithm, into_pipeline_step};
 /// Docs of the script language's built-ins (for the script editor).

@@ -33,10 +33,8 @@ use crate::host::{Args, CallCtx, Doc, ModuleDef, Modules, NativeError};
 use crate::value::{ExcKind, Value};
 use api::{Bound, P, signature};
 use model::{AxesRef, FigureRef, State, subplot};
-use objects::{
-    AxesArray, RcObj, StateRef, axes_signature, axes_value, current_axes, figure_call,
-    figure_signature, figure_value,
-};
+use objects::{AxesArray, RcObj, StateRef, axes_value, current_axes, figure_call, figure_value};
+pub(crate) use objects::{axes_signature, figure_signature};
 use std::cell::RefCell;
 use std::rc::Rc;
 

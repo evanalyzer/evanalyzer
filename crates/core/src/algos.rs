@@ -130,9 +130,9 @@ pub use self::object::transform_objects::{
 pub use self::object::voronoi::Voronoi;
 pub use self::script::script_bridge::script_setting;
 pub use self::script::script_executor::{
-    Script, ScriptFunctionDoc, ScriptProblem, apply_command_param, command_classes,
+    Script, ScriptFunctionDoc, ScriptProblem, ScriptType, apply_command_param, command_classes,
     command_local_classes, command_parameters, declared_script_params, module_functions,
-    script_functions, script_problems, script_problems_with,
+    script_functions, script_problems, script_problems_with, script_type_members,
 };
 pub use self::script::script_params::{ParamDecl, ParamKind, ScriptValue};
 pub use self::script::script_recorder::{CommandPhase, command_phase};
