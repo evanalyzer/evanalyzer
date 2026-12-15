@@ -32,7 +32,7 @@ pub fn build(task: Task, request: &PipelineRequest) -> Result<Vec<Message>, LlmE
         Role::System,
         format!(
             "{RULES}\n\nProject file JSON schema:\n{}",
-            request.project_schema
+            compact(request.project_schema)
         ),
     ));
     for example in request.examples {
@@ -41,6 +41,16 @@ pub fn build(task: Task, request: &PipelineRequest) -> Result<Vec<Message>, LlmE
     }
     messages.push(Message::new(Role::User, request_text(task, request)?));
     Ok(messages)
+}
+
+/// `json` without its indentation: the pretty-printed project schema is
+/// about 30 % whitespace, which costs tokens and tells the model nothing.
+/// Text that isn't JSON stays as it is.
+fn compact(json: &str) -> std::borrow::Cow<'_, str> {
+    match serde_json::from_str::<serde_json::Value>(json) {
+        Ok(value) => value.to_string().into(),
+        Err(_) => json.into(),
+    }
 }
 
 /// The message after an answer that didn't load.

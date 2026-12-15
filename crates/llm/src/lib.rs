@@ -20,12 +20,18 @@
 //!   it like a saved file (migration, every problem with its place) and,
 //!   for a parameter-only change, checks no step was added, removed or
 //!   replaced.
+//! - [`backends`] - the providers: Claude, and every server with OpenAI's
+//!   chat completions API (OpenAI, llama.cpp, Ollama, vLLM, LM Studio).
 //!
 //! A reply that doesn't load is sent back to the model with its problems,
 //! up to [`MAX_ATTEMPTS`] times in all.
 
+pub mod backends;
+mod errors;
 pub mod prompt;
 pub mod reply;
+
+pub use errors::LlmError;
 
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
 
@@ -101,23 +107,6 @@ impl Message {
             content: content.into(),
         }
     }
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum LlmError {
-    /// The provider couldn't be reached or refused the request (network,
-    /// key, quota, model not loaded, ...). Its text as the provider gave it.
-    #[error("LLM backend error: {0}")]
-    Backend(String),
-
-    /// The task needs the current project, but the request has none.
-    #[error("this task needs the current project")]
-    MissingProject,
-
-    /// The model's last answer still wasn't a valid project file after
-    /// [`MAX_ATTEMPTS`] tries. The problems of that last answer.
-    #[error("the model's answer is not a valid project file: {0}")]
-    InvalidReply(String),
 }
 
 /// The interface of the app to an LLM for pipelines.

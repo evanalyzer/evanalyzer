@@ -1,0 +1,255 @@
+//! # evanalyzer_llm::backends::claude
+//!
+//! **Author:** Joachim Danmayr
+//! **Date:** 2026-12-15
+//!
+//! ## License
+//! Copyright 2026 Joachim Danmayr.
+//! Licensed under the **PolyForm Noncommercial License 1.0.0**.
+//!
+//! Claude through Anthropic's Messages API (`POST /v1/messages`), streamed:
+//! a whole project file is a long answer, and a stream keeps the connection
+//! busy instead of idle until the answer is done.
+//!
+//! The system message (rules + project schema) is the same for every
+//! request, so it is marked for prompt caching: after the first request it
+//! is read from the cache at a tenth of the price.
+
+use std::io::{BufRead, BufReader};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use ureq::Agent;
+
+use super::http;
+use crate::{LlmError, Message, PipelineGenerator, Role};
+
+const API_VERSION: &str = "2026-10-21";
+const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
+
+/// Settings of [`Claude`].
+#[derive(Clone)]
+pub struct ClaudeConfig {
+    /// The API key from the Claude Console.
+    pub api_key: String,
+    /// Model id, e.g. `claude-opus-5-5`, `claude-sonnet-5-5`.
+    pub model: String,
+    /// Up to the API's path, without a trailing `/`.
+    pub base_url: String,
+    /// Most tokens of one answer, thinking included.
+    pub max_tokens: u32,
+    /// How hard the model thinks: `low`, `medium`, `high`, `xhigh`, `max`.
+    pub effort: String,
+    /// When a safety check declines the request, the API runs it again on
+    /// another model by itself. Not every model supports it (e.g. Haiku):
+    /// turn it off there.
+    pub refusal_fallback: bool,
+    /// Longest time one request may take, answer included.
+    pub timeout: Duration,
+}
+
+impl ClaudeConfig {
+    /// Claude Opus 5.5 on the Claude API, effort `high`.
+    pub fn new(api_key: impl Into<String>) -> Self {
+        Self {
+            api_key: api_key.into(),
+            model: "claude-opus-5-5".into(),
+            base_url: "https://api.anthropic.com".into(),
+            max_tokens: 64_000,
+            effort: "high".into(),
+            refusal_fallback: true,
+            timeout: Duration::from_secs(20 * 60),
+        }
+    }
+}
+
+/// Claude as [`PipelineGenerator`].
+pub struct Claude {
+    config: ClaudeConfig,
+    name: String,
+    agent: Agent,
+}
+
+impl Claude {
+    pub fn new(config: ClaudeConfig) -> Self {
+        Self {
+            name: format!("Claude ({})", config.model),
+            agent: http::agent(config.timeout),
+            config,
+        }
+    }
+}
+
+impl std::fmt::Debug for Claude {
+    /// Without the API key.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Claude")
+            .field("model", &self.config.model)
+            .field("base_url", &self.config.base_url)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PipelineGenerator for Claude {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn complete(&self, messages: &[Message]) -> Result<String, LlmError> {
+        let url = format!("{}/v1/messages", self.config.base_url);
+        let mut headers = vec![
+            ("x-api-key", self.config.api_key.as_str()),
+            ("anthropic-version", API_VERSION),
+        ];
+        if self.config.refusal_fallback {
+            headers.push(("anthropic-beta", FALLBACK_BETA));
+        }
+        let body = request_body(&self.config, messages);
+        let response = http::post(&self.agent, &url, &headers, &body)?;
+        read_stream(BufReader::new(response.into_body().into_reader()))
+    }
+}
+
+/// The request: system text as one cached block, the rest as turns.
+fn request_body(config: &ClaudeConfig, messages: &[Message]) -> Value {
+    let system: Vec<Value> = messages
+        .iter()
+        .filter(|m| m.role == Role::System)
+        .map(|m| json!({"type": "text", "text": m.content, "cache_control": {"type": "ephemeral"}}))
+        .collect();
+    let turns: Vec<Value> = messages
+        .iter()
+        .filter(|m| m.role != Role::System)
+        .map(|m| {
+            let role = if m.role == Role::User {
+                "user"
+            } else {
+                "assistant"
+            };
+            json!({"role": role, "content": m.content})
+        })
+        .collect();
+    let mut body = json!({
+        "model": config.model,
+        "max_tokens": config.max_tokens,
+        "stream": true,
+        "system": system,
+        "messages": turns,
+        "output_config": {"effort": config.effort},
+        // Also caches the whole chat, so a correction after an invalid
+        // answer reads the earlier turns from the cache.
+        "cache_control": {"type": "ephemeral"},
+    });
+    if config.refusal_fallback {
+        body["fallbacks"] = json!("default");
+    }
+    body
+}
+
+/// Collects the answer text of a Messages API event stream. Thinking and
+/// other blocks are skipped.
+fn read_stream(reader: impl BufRead) -> Result<String, LlmError> {
+    let mut text = String::new();
+    let mut stop_reason = String::new();
+    for line in reader.lines() {
+        let line = line.map_err(|e| LlmError::Backend(format!("stream broke off: {e}")))?;
+        let Some(data) = line.strip_prefix("data:") else {
+            continue;
+        };
+        let Ok(event) = serde_json::from_str::<Value>(data.trim()) else {
+            continue;
+        };
+        match event["type"].as_str() {
+            Some("content_block_delta") if event["delta"]["type"] == "text_delta" => {
+                text.push_str(event["delta"]["text"].as_str().unwrap_or_default());
+            }
+            Some("message_delta") => {
+                if let Some(reason) = event["delta"]["stop_reason"].as_str() {
+                    stop_reason = reason.to_owned();
+                }
+            }
+            Some("error") => {
+                return Err(LlmError::Backend(
+                    event["error"]["message"]
+                        .as_str()
+                        .unwrap_or("error in the stream")
+                        .to_owned(),
+                ));
+            }
+            _ => {}
+        }
+    }
+    match stop_reason.as_str() {
+        "max_tokens" => Err(LlmError::Truncated),
+        "refusal" => Err(LlmError::Refused),
+        _ => Ok(text),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn request_caches_the_system_text_and_maps_roles() {
+        let messages = [
+            Message::new(Role::System, "rules"),
+            Message::new(Role::User, "q"),
+            Message::new(Role::Assistant, "a"),
+            Message::new(Role::User, "q2"),
+        ];
+        let body = request_body(&ClaudeConfig::new("key"), &messages);
+        assert_eq!(body["system"][0]["text"], "rules");
+        assert_eq!(body["system"][0]["cache_control"]["type"], "ephemeral");
+        assert_eq!(body["messages"].as_array().unwrap().len(), 3);
+        assert_eq!(body["messages"][1]["role"], "assistant");
+        assert_eq!(body["stream"], true);
+        assert_eq!(body["fallbacks"], "default");
+        // The key goes in a header only.
+        assert!(!body.to_string().contains("key\""));
+    }
+
+    #[test]
+    fn stream_collects_only_answer_text() {
+        let stream = "\
+event: message_start
+data: {\"type\":\"message_start\"}
+
+event: content_block_delta
+data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"hm\"}}
+
+event: content_block_delta
+data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"{\\\"a\\\":\"}}
+
+event: ping
+data: {\"type\":\"ping\"}
+
+event: content_block_delta
+data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"1}\"}}
+
+event: message_delta
+data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}
+";
+        assert_eq!(read_stream(stream.as_bytes()).unwrap(), "{\"a\":1}");
+    }
+
+    #[test]
+    fn stream_reports_cut_off_refused_and_error() {
+        let cut = "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}\n";
+        assert!(matches!(
+            read_stream(cut.as_bytes()),
+            Err(LlmError::Truncated)
+        ));
+        let refused =
+            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\"}}\n";
+        assert!(matches!(
+            read_stream(refused.as_bytes()),
+            Err(LlmError::Refused)
+        ));
+        let error = "data: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n";
+        let Err(LlmError::Backend(text)) = read_stream(error.as_bytes()) else {
+            panic!()
+        };
+        assert_eq!(text, "Overloaded");
+    }
+}
