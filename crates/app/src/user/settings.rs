@@ -535,7 +535,7 @@ impl Default for ViewportMemorySettings {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UserInformation {
-    /// First name of the user
+    /// Full name of the user, as written in the project's authors
     pub full_name: String,
 
     /// Organization of the user
