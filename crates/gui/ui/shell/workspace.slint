@@ -93,7 +93,12 @@ export component Workspace inherits Rectangle {
     // Tuning dock start right of it.
     property <bool> ai-shown: AiAssistantState.open && root.on-image && !LayoutState.panels-hidden;
     property <length> ai-room: root.ai-shown ? root.ai-w + Float.gap : 0px;
-    property <length> ai-w: 300px;
+    // The AI assistant's width: as its edge was dragged (300 px until
+    // then), widened for reading (⤢) to 540 px; never more than the window
+    // leaves beside the left panel.
+    property <length> ai-normal-w: AiAssistantState.width-px > 0 ? AiAssistantState.width-px * 1px : 300px;
+    property <length> ai-max-w: max(280px, root.width - root.steps-w - 360px);
+    property <length> ai-w: min(AiAssistantState.wide ? max(540px, root.ai-normal-w) : root.ai-normal-w, root.ai-max-w);
     property <length> dock-x: (root.left-shown ? root.steps-w + 2 * Float.gap : Float.gap) + root.ai-room;
     // The editor's compare divider goes into the middle of the image beside
     // the sheet.
@@ -267,16 +272,44 @@ export component Workspace inherits Rectangle {
 
     // The AI assistant (canvas "LLM in the UI", board B3): beside the left
     // panel, over the image - the image and the right panel stay at hand.
+    property <length> ai-x: !root.left-shown ? Float.gap
+        : (LayoutState.mode == WorkspaceMode.images ? Float.left-w + 20px : root.steps-w) + 2 * Float.gap;
     if root.ai-shown: InkPanel {
-        x: !root.left-shown ? Float.gap
-            : (LayoutState.mode == WorkspaceMode.images ? Float.left-w + 20px : root.steps-w) + 2 * Float.gap;
+        x: root.ai-x;
         y: Float.gap;
         width: root.ai-w;
         height: parent.height - 2 * Float.gap;
         AiAssistantPanel {
             vertical-stretch: 1;
+            can-widen: root.ai-normal-w < 540px && root.ai-max-w > root.ai-normal-w;
             close => {
                 AiAssistantState.open = false;
+            }
+        }
+    }
+    // Its right edge: wider or narrower (280 - 640 px), remembered; a drag
+    // ends the widening for reading.
+    if root.ai-shown: TouchArea {
+        x: root.ai-x + root.ai-w - 3px;
+        y: Float.gap;
+        width: 6px;
+        height: parent.height - 2 * Float.gap;
+        mouse-cursor: MouseCursor.ew-resize;
+        property <length> start-x;
+        property <length> start-w;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                self.start-x = self.mouse-x;
+                self.start-w = root.ai-w;
+                AiAssistantState.wide = false;
+            }
+            if e.kind == PointerEventKind.up {
+                LayoutState.panels-changed();
+            }
+        }
+        moved => {
+            if self.pressed {
+                AiAssistantState.width-px = Math.round(Math.max(280, Math.min(640, (self.start-w + self.mouse-x - self.start-x) / 1px)));
             }
         }
     }

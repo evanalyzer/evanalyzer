@@ -238,6 +238,9 @@ pub struct PanelSettings {
     /// The step notes on a second line under the name (EVA › View); off,
     /// a mark after the name with the note on hover.
     pub step_notes: bool,
+    /// The AI assistant's width in pixels (its edge dragged); 0: the
+    /// default.
+    pub ai_assistant_width: u16,
 }
 
 /// When the image's navigator (the mini-map) shows.
@@ -269,6 +272,7 @@ impl Default for PanelSettings {
             navigator: NavigatorMode::Auto,
             step_values_below: false,
             step_notes: true,
+            ai_assistant_width: 0,
         }
     }
 }

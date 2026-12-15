@@ -29,8 +29,52 @@ use evanalyzer_app::llm::{Message, PipelineGenerator, PipelineRequest, Role, ref
 use evanalyzer_app::user::{LlmProvider, LlmSettings};
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
+
+/// A message as the panel shows it: in its turn, folded or not.
+#[derive(Debug, PartialEq)]
+struct Shown<'a> {
+    kind: i32,
+    text: &'a str,
+    turn: i32,
+    /// For a prompt: 0 the latest turn's, 1 folded, 2 unfolded.
+    fold: i32,
+    /// The turn's prompt, for what came back ("" for a prompt).
+    prompt: &'a str,
+}
+
+/// The messages in their turns (a prompt starts one). An earlier turn not
+/// in `open` shows only its prompt, folded; the latest is always open.
+fn shown_messages<'a>(shown: &'a [(i32, String)], open: &BTreeSet<i32>) -> Vec<Shown<'a>> {
+    let last = shown.iter().filter(|(k, _)| *k == USER).count() as i32 - 1;
+    let mut out = Vec::with_capacity(shown.len());
+    let mut turn = -1;
+    let mut prompt = "";
+    for (kind, text) in shown {
+        if *kind == USER {
+            turn += 1;
+            prompt = text;
+        }
+        let folded = turn < last && !open.contains(&turn);
+        let fold = match (*kind == USER, turn < last, folded) {
+            (false, _, _) | (true, false, _) => 0,
+            (true, true, true) => 1,
+            (true, true, false) => 2,
+        };
+        if folded && *kind != USER {
+            continue;
+        }
+        out.push(Shown {
+            kind: *kind,
+            text,
+            turn: turn.max(0),
+            fold,
+            prompt: if *kind == USER { "" } else { prompt },
+        });
+    }
+    out
+}
 
 /// Makes the generator a request is sent to (the settings' provider; a
 /// fake one in tests).
@@ -58,6 +102,8 @@ struct Chat {
     /// What the model saw: the prompts and its answers, alternating.
     history: Vec<Message>,
     shown: Vec<(i32, String)>,
+    /// Earlier turns unfolded by the user; the latest is always open.
+    open_turns: BTreeSet<i32>,
     pending: Option<Pending>,
 }
 
@@ -128,6 +174,19 @@ impl AiAssistantController {
         state.on_discard(move || this.discard());
         let this = self.clone();
         state.on_new_chat(move || this.new_chat());
+        let this = self.clone();
+        state.on_toggle_turn(move |turn| this.toggle_turn(turn));
+    }
+
+    /// Folds or unfolds an earlier turn (the latest stays open).
+    fn toggle_turn(&self, turn: i32) {
+        {
+            let mut chat = self.chat.lock().expect("Poisoned");
+            if !chat.open_turns.remove(&turn) {
+                chat.open_turns.insert(turn);
+            }
+        }
+        self.push();
     }
 
     /// Sends `text` as Build or Ask, as the panel's switch is.
@@ -152,6 +211,8 @@ impl AiAssistantController {
         let generator = (self.make_generator)(&self.app_state);
         let generation = {
             let mut chat = self.chat.lock().expect("Poisoned");
+            // Only the new turn is open.
+            chat.open_turns.clear();
             chat.shown.push((USER, prompt.clone()));
             match &generator {
                 Ok(_) => {
@@ -366,6 +427,7 @@ impl AiAssistantController {
             chat.busy = false;
             chat.history.clear();
             chat.shown.clear();
+            chat.open_turns.clear();
         }
         self.push();
     }
@@ -385,19 +447,28 @@ impl AiAssistantController {
         };
         let state = ui.global::<AiAssistantState>();
         let chat = self.chat.lock().expect("Poisoned");
-        let messages: Vec<AiMessage> = chat
-            .shown
-            .iter()
-            .map(|(kind, text)| AiMessage {
-                kind: *kind,
-                text: text.into(),
-                blocks: if *kind == ANSWER {
-                    answer_blocks(text)
+        let shown = shown_messages(&chat.shown, &chat.open_turns);
+        let last_turn = shown.iter().map(|m| m.turn).max().unwrap_or(0);
+        let (latest, earlier): (Vec<Shown>, Vec<Shown>) =
+            shown.into_iter().partition(|m| m.turn == last_turn);
+        let to_ui = |list: Vec<Shown>| -> Vec<AiMessage> {
+            list.into_iter()
+            .map(|m| AiMessage {
+                kind: m.kind,
+                text: m.text.into(),
+                blocks: if m.kind == ANSWER {
+                    answer_blocks(m.text)
                 } else {
                     ModelRc::default()
                 },
+                turn: m.turn,
+                fold: m.fold,
+                prompt: m.prompt.into(),
             })
-            .collect();
+            .collect()
+        };
+        let messages = to_ui(earlier);
+        let latest = to_ui(latest);
         let changes: Vec<AiChange> = chat
             .pending
             .as_ref()
@@ -422,6 +493,8 @@ impl AiAssistantController {
         state.set_busy(chat.busy);
         state.set_proposal(chat.pending.is_some());
         state.set_messages(ModelRc::new(VecModel::from(messages)));
+        state.set_latest(ModelRc::new(VecModel::from(latest)));
+        state.set_message_count(chat.shown.len() as i32);
         state.set_changes(ModelRc::new(VecModel::from(changes)));
     }
 }
@@ -520,6 +593,14 @@ mod tests {
             messages: &[Message],
             _task: evanalyzer_app::llm::Task,
         ) -> Result<String, LlmError> {
+            // A Build's first request, choosing its commands: none chosen,
+            // not counted - the tests are about the Build answer.
+            if messages
+                .last()
+                .is_some_and(|m| m.content.starts_with("Task: Choose commands"))
+            {
+                return Ok("{\"commands\": []}".into());
+            }
             self.chats.lock().unwrap().push(messages.to_vec());
             let mut answers = self.answers.lock().unwrap();
             if answers.is_empty() {
@@ -593,9 +674,17 @@ mod tests {
         drain_ui_queue();
     }
 
+    /// The messages shown: the earlier turns, then the latest.
     fn messages(ui: &AppWindow) -> Vec<(i32, String)> {
-        let m = ui.global::<AiAssistantState>().get_messages();
-        m.iter().map(|m| (m.kind, m.text.to_string())).collect()
+        all_messages(ui)
+            .into_iter()
+            .map(|m| (m.kind, m.text.to_string()))
+            .collect()
+    }
+
+    fn all_messages(ui: &AppWindow) -> Vec<AiMessage> {
+        let state = ui.global::<AiAssistantState>();
+        state.get_messages().iter().chain(state.get_latest().iter()).collect()
     }
 
     fn steps(app_state: &UiState) -> usize {
@@ -701,6 +790,18 @@ mod tests {
         s.controller.send("Which radius?");
         drain_ui_queue();
 
+        // The first turn folded to its question, the latest open.
+        assert_eq!(
+            messages(&s.ui),
+            vec![
+                (USER, "How do I remove noise?".into()),
+                (USER, "Which radius?".into()),
+                (ANSWER, "Radius 2.".into()),
+            ]
+        );
+        assert_eq!(all_messages(&s.ui)[0].fold, 1);
+        assert_eq!(state.get_latest().row_count(), 2, "the latest turn apart");
+        state.invoke_toggle_turn(0);
         assert_eq!(
             messages(&s.ui),
             vec![
@@ -710,6 +811,8 @@ mod tests {
                 (ANSWER, "Radius 2.".into()),
             ]
         );
+        let answer = all_messages(&s.ui)[1].clone();
+        assert_eq!(answer.prompt, "How do I remove noise?", "pinned above it");
         // An answer comes in parts to draw.
         let answer = state.get_messages().row_data(1).unwrap();
         let block = answer.blocks.row_data(0).unwrap();
@@ -751,5 +854,53 @@ mod tests {
         let shown = messages(&s.ui);
         assert_eq!(shown[1].0, ERROR);
         assert!(shown[1].1.contains("no more answers"), "{shown:?}");
+    }
+
+    /// Earlier turns fold to their prompt unless opened; the latest stays
+    /// open; what came back carries its prompt for the pinned bar.
+    #[test]
+    fn earlier_turns_fold_to_their_prompt() {
+        let shown: Vec<(i32, String)> = [
+            (USER, "q1"),
+            (ANSWER, "a1"),
+            (NOTE, "n1"),
+            (USER, "q2"),
+            (ANSWER, "a2"),
+            (USER, "q3"),
+            (ANSWER, "a3"),
+        ]
+        .into_iter()
+        .map(|(k, t)| (k, t.to_string()))
+        .collect();
+        let rows = |open: &[i32]| -> Vec<(String, i32, i32, String)> {
+            shown_messages(&shown, &open.iter().copied().collect())
+                .into_iter()
+                .map(|m| (m.text.to_string(), m.turn, m.fold, m.prompt.to_string()))
+                .collect()
+        };
+        let row = |t: &str, turn, fold, prompt: &str| (t.to_string(), turn, fold, prompt.to_string());
+        assert_eq!(
+            rows(&[]),
+            [
+                row("q1", 0, 1, ""),
+                row("q2", 1, 1, ""),
+                row("q3", 2, 0, ""),
+                row("a3", 2, 0, "q3"),
+            ]
+        );
+        assert_eq!(
+            rows(&[0]),
+            [
+                row("q1", 0, 2, ""),
+                row("a1", 0, 0, "q1"),
+                row("n1", 0, 0, "q1"),
+                row("q2", 1, 1, ""),
+                row("q3", 2, 0, ""),
+                row("a3", 2, 0, "q3"),
+            ]
+        );
+        // A note before any prompt belongs to no turn and stays.
+        let early = vec![(NOTE, "hello".to_string())];
+        assert_eq!(shown_messages(&early, &BTreeSet::new()).len(), 1);
     }
 }

@@ -1411,6 +1411,8 @@ pub(crate) fn apply_panels(ui: &AppWindow, ui_state: &UiState) {
     });
     layout.set_step_values_below(panels.step_values_below);
     layout.set_step_notes(panels.step_notes);
+    ui.global::<AiAssistantState>()
+        .set_width_px(i32::from(panels.ai_assistant_width));
 }
 
 fn panels_from_ui(ui: &AppWindow) -> evanalyzer_app::user::PanelSettings {
@@ -1435,6 +1437,10 @@ fn panels_from_ui(ui: &AppWindow) -> evanalyzer_app::user::PanelSettings {
         },
         step_values_below: layout.get_step_values_below(),
         step_notes: layout.get_step_notes(),
+        ai_assistant_width: ui
+            .global::<AiAssistantState>()
+            .get_width_px()
+            .clamp(0, i32::from(u16::MAX)) as u16,
     }
 }
 

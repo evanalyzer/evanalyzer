@@ -6,9 +6,12 @@
 // Pipelines panel, over the image, so the image and the right panel stay
 // at hand. Build | Ask at the top, the chat, a Build answer's changes to
 // tick off with Apply and Discard, the prompt at the bottom (Enter sends,
-// Shift Enter a new line).
+// Shift Enter a new line). Canvas "AI assistant panel: reading and
+// layout": only the latest turn is open, earlier ones fold to their prompt
+// (B); an answer's prompt stays pinned on top while the answer scrolls (A);
+// ⤢ widens the panel for reading, its edge is dragged in the workspace (C).
 import { ScrollView, TextEdit } from "std-widgets.slint";
-import { Ink, InkIcons, InkPanelHead, InkSegmented, InkButton, InkButtonKind, InkCheckbox, InkHint, InkMarkdownText, InkBusy, InkDivider } from "../ink/ink.slint";
+import { Ink, InkIcons, InkPanelHead, InkSegmented, InkButton, InkButtonKind, InkCheckbox, InkHint, InkMarkdownText, InkBusy, InkDivider, InkIconButton } from "../ink/ink.slint";
 import { AiAssistantState, AiBlock, AiCard, AiChange } from "../api/ai_assistant.slint";
 import { PipelinesPanelState } from "../api/pipelines.slint";
 
@@ -84,17 +87,88 @@ component AnswerBlocks inherits VerticalLayout {
     }
 }
 
+// A prompt of an earlier turn as one row: ▸ folded (its answer left out),
+// ▾ unfolded. Clicked: folds or unfolds.
+component TurnRow inherits Rectangle {
+    in property <string> text;
+    in property <bool> open;
+    callback clicked;
+
+    vertical-stretch: 0;
+    border-radius: Ink.radius-md;
+    background: touch.has-hover ? Ink.hover : Ink.raised;
+    accessible-role: button;
+    accessible-label: root.open ? "Fold: " + root.text : "Unfold: " + root.text;
+    accessible-action-default => {
+        root.clicked();
+    }
+    touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 8px;
+        padding-top: 5px;
+        padding-bottom: 5px;
+        spacing: 6px;
+        Image {
+            y: 2px;
+            width: 14px;
+            height: 14px;
+            source: root.open ? InkIcons.caret-down : InkIcons.caret-right;
+            colorize: Ink.text-dim;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            // Folded: one line; unfolded: the whole prompt.
+            wrap: root.open ? word-wrap : no-wrap;
+            overflow: elide;
+            color: Ink.text;
+        }
+        if !root.open: Text {
+            text: "answer";
+            font-size: Ink.fs-caption;
+            color: Ink.text-mute;
+            vertical-alignment: center;
+        }
+    }
+}
+
 component ChatBubble inherits Rectangle {
     in property <int> kind;
     in property <string> text;
     in property <[AiBlock]> blocks;
+    in property <int> fold;
+    in property <string> prompt;
+    // The chat's scroll position: the top of what is in view, in the
+    // chat's content (from its top).
+    in property <length> view-top;
+    callback toggle-fold;
+    // Scroll the chat so this content y is at the top.
+    callback scroll-to(length);
 
     property <bool> mine: root.kind == 0;
+    property <bool> is-row: root.mine && root.fold != 0;
+    // Its prompt pinned while its own top is scrolled out of view.
+    property <bool> pin: !root.mine && root.prompt != "" && root.view-top > root.y + 2px;
+    property <length> pin-h: 30px;
     vertical-stretch: 0;
-    background: root.mine ? Ink.raised : root.kind == 3 ? Ink.err-tint : transparent;
+    background: root.is-row ? transparent : root.mine ? Ink.raised : root.kind == 3 ? Ink.err-tint : transparent;
     border-radius: Ink.radius-md;
 
-    VerticalLayout {
+    if root.is-row: TurnRow {
+        text: root.text;
+        open: root.fold == 2;
+        clicked => {
+            root.toggle-fold();
+        }
+    }
+
+    if !root.is-row: VerticalLayout {
         padding: root.mine || root.kind == 3 ? 8px : 0px;
         padding-top: root.mine || root.kind == 3 ? 6px : 2px;
         padding-bottom: root.mine || root.kind == 3 ? 6px : 2px;
@@ -107,6 +181,52 @@ component ChatBubble inherits Rectangle {
             font-size: root.kind == 2 ? Ink.fs-secondary : Ink.fs-body;
             font-italic: root.kind == 2;
             color: root.kind == 3 ? Ink.err : root.kind == 2 ? Ink.text-dim : Ink.text;
+        }
+    }
+
+    // The question this answers, stuck to the top of the view until the
+    // answer's end pushes it out (board A). Inside the panel: no blur of
+    // its own, opaque so the answer doesn't show through.
+    if root.pin: Rectangle {
+        x: -10px;
+        y: clamp(root.view-top - root.y, 0px, max(0px, root.height - root.pin-h));
+        width: root.width + 20px;
+        height: root.pin-h;
+        background: Ink.panel;
+        Rectangle {
+            y: parent.height - 1px;
+            height: 1px;
+            background: Ink.border-soft;
+        }
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 4px;
+            spacing: 8px;
+            Rectangle {
+                y: 7px;
+                width: 3px;
+                height: parent.height - 14px;
+                border-radius: 1.5px;
+                background: Ink.info;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.prompt;
+                overflow: elide;
+                vertical-alignment: center;
+                font-weight: 500;
+                color: Ink.text;
+            }
+            InkIconButton {
+                y: (parent.height - self.height) / 2;
+                size: 24px;
+                icon: InkIcons.caret-up;
+                label: "Go to the question";
+                clicked => {
+                    // The question is the row above the answer.
+                    root.scroll-to(max(0px, root.y - 80px));
+                }
+            }
         }
     }
 }
@@ -156,10 +276,18 @@ export component AiAssistantPanel inherits VerticalLayout {
     // Build is asked for but can't run: Ask instead, the switch tells why.
     property <int> mode: root.can-build ? AiAssistantState.mode : 1;
 
+    // ⤢ only where widening gives more room.
+    in property <bool> can-widen;
+
     InkPanelHead {
         title: "AI assistant";
         subtitle: AiAssistantState.provider-name;
         has-more: false;
+        action-icon: AiAssistantState.wide ? InkIcons.collapse : InkIcons.expand;
+        action-label: AiAssistantState.wide ? "Narrower" : root.can-widen ? "Wider for reading" : "";
+        action => {
+            AiAssistantState.wide = !AiAssistantState.wide;
+        }
         close => {
             root.close();
         }
@@ -186,7 +314,7 @@ export component AiAssistantPanel inherits VerticalLayout {
             kind: InkButtonKind.quiet;
             small: true;
             text: "New chat";
-            enabled: AiAssistantState.messages.length > 0 && !AiAssistantState.busy;
+            enabled: AiAssistantState.messages.length + AiAssistantState.latest.length > 0 && !AiAssistantState.busy;
             tip: "Forgets the conversation";
             clicked => {
                 AiAssistantState.new-chat();
@@ -196,19 +324,37 @@ export component AiAssistantPanel inherits VerticalLayout {
 
     InkDivider { }
 
+    // A new message: an answer scrolls up to its question - it is read
+    // from the start, the question stays pinned while it scrolls; anything
+    // else (a prompt with "Thinking…", a note, an error) to the bottom.
+    // Folding a turn changes no count: the chat stays where it is.
+    property <int> message-count: AiAssistantState.message-count;
+    changed message-count => {
+        root.scroll-to-new();
+    }
+    changed busy => {
+        root.scroll-to-new();
+    }
+    property <bool> busy: AiAssistantState.busy;
+
+    function scroll-to-new() {
+        if !AiAssistantState.busy && AiAssistantState.latest.length > 1
+            && AiAssistantState.latest[AiAssistantState.latest.length - 1].kind == 1 {
+            chat.content-y = -max(0px, min(latest.y - 4px, chat.content-height - chat.visible-height));
+        } else {
+            chat.content-y = min(0px, chat.visible-height - chat.content-height);
+        }
+    }
+
     chat := ScrollView {
         vertical-stretch: 1;
-        // Scrolled to the newest message as it comes.
-        changed content-height => {
-            self.content-y = min(0px, self.visible-height - self.content-height);
-        }
         VerticalLayout {
             padding: 10px;
             spacing: 10px;
             // The messages at their own height, from the top - not
             // stretched over a short chat.
             alignment: start;
-            if AiAssistantState.messages.length == 0: InkHint {
+            if AiAssistantState.messages.length == 0 && AiAssistantState.latest.length == 0: InkHint {
                 wrap: word-wrap;
                 text: root.mode == 0
                     ? "Describe what the pipeline should do or what to change, e.g. “Count nuclei in DAPI and measure the GFP intensity inside them.” The answer is shown as a preview in your pipelines; tick off what to keep."
@@ -218,6 +364,31 @@ export component AiAssistantPanel inherits VerticalLayout {
                 kind: m.kind;
                 text: m.text;
                 blocks: m.blocks;
+                fold: m.fold;
+                prompt: m.prompt;
+                view-top: -chat.content-y;
+                toggle-fold => {
+                    AiAssistantState.toggle-turn(m.turn);
+                }
+                scroll-to(y) => {
+                    chat.content-y = -min(y, max(0px, chat.content-height - chat.visible-height));
+                }
+            }
+            // The latest turn (its prompt, what came back), apart so a new
+            // answer can scroll to it.
+            latest := VerticalLayout {
+                spacing: 10px;
+                for m in AiAssistantState.latest: ChatBubble {
+                    kind: m.kind;
+                    text: m.text;
+                    blocks: m.blocks;
+                    fold: m.fold;
+                    prompt: m.prompt;
+                    view-top: -chat.content-y - latest.y;
+                    scroll-to(y) => {
+                        chat.content-y = -min(latest.y + y, max(0px, chat.content-height - chat.visible-height));
+                    }
+                }
             }
             if AiAssistantState.busy: HorizontalLayout {
                 spacing: 8px;

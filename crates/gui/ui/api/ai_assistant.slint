@@ -68,7 +68,9 @@ export struct AiBlock {
     cards: [AiCard],
 }
 
-// One message of the AI assistant's chat.
+// One message of the AI assistant's chat (canvas "AI assistant panel:
+// reading and layout", boards A and B). A turn is a prompt and what came
+// back for it; only the latest is open, an earlier one folds to its prompt.
 export struct AiMessage {
     // 0 the user's prompt, 1 the model's answer (Markdown), 2 a note of the
     // app (what a proposal changes, applied, discarded), 3 an error.
@@ -76,6 +78,14 @@ export struct AiMessage {
     text: string,
     // An answer in parts (empty for the others).
     blocks: [AiBlock],
+    // Its turn, counted from 0 (toggle-turn takes it).
+    turn: int,
+    // A prompt: 0 of the latest turn, 1 of a folded turn (one row, the
+    // rest of its turn left out), 2 of an earlier turn unfolded.
+    fold: int,
+    // The prompt of its turn, for what came back ("" for a prompt): pinned
+    // on top while the start of an answer is scrolled out of view.
+    prompt: string,
 }
 
 // One change of a Build proposal, ticked on to take it.
@@ -102,12 +112,22 @@ export global AiAssistantState {
     in property <string> provider-name;
     // A request is running (Stop ends it).
     in property <bool> busy;
+    // The earlier turns (folded or not), then the latest turn on its own:
+    // a new answer scrolls its question to the top.
     in property <[AiMessage]> messages;
+    in property <[AiMessage]> latest;
+    // How many messages the chat has had: grows with each one.
+    in property <int> message-count;
     // A Build answer waits to be applied or discarded: its changes.
     in property <bool> proposal;
     in property <[AiChange]> changes;
     // What's typed and not sent yet.
     in-out property <string> draft;
+    // The panel's width as its edge was dragged (0: 300 px), kept with the
+    // other panels (LayoutState.panels-changed); wide: widened for reading
+    // (⤢, not kept).
+    in-out property <int> width-px: 0;
+    in-out property <bool> wide;
 
     callback send(string);
     callback stop();
@@ -115,4 +135,6 @@ export global AiAssistantState {
     callback apply();
     callback discard();
     callback new-chat();
+    // A turn's prompt clicked: its answer folds or unfolds.
+    callback toggle-turn(int);
 }
