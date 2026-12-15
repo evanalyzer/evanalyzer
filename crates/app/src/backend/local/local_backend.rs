@@ -25,6 +25,7 @@ use crate::training::RunningTraining;
 use crate::training::StartTrainingError;
 use crate::training::TrainingRequest;
 use crate::user::folder;
+use crate::user::llm::{self, LlmKeys};
 use crate::user::settings::{self, AppSettings};
 use crate::user::trust::{self, ScriptTrust};
 use evanalyzer_cfg::core_types::InternalErrors;
@@ -143,6 +144,16 @@ impl Backend for LocalBackend {
     fn save_script_trust(&self, script_trust: &ScriptTrust) -> Result<(), InternalErrors> {
         let path = folder::trust_file_in(&self.user_folder());
         trust::save_trust_to(&path, script_trust)
+            .map_err(|e| InternalErrors::Io(format!("Could not save {}: {e}", path.display())))
+    }
+
+    fn load_llm_keys(&self) -> Result<LlmKeys, InternalErrors> {
+        llm::load_llm_keys_from(&folder::llm_keys_file_in(&self.user_folder()))
+    }
+
+    fn save_llm_keys(&self, keys: &LlmKeys) -> Result<(), InternalErrors> {
+        let path = folder::llm_keys_file_in(&self.user_folder());
+        llm::save_llm_keys_to(&path, keys)
             .map_err(|e| InternalErrors::Io(format!("Could not save {}: {e}", path.display())))
     }
 

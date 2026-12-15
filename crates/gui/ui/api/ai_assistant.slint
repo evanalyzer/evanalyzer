@@ -1,0 +1,44 @@
+// Copyright 2026 Joachim Danmayr.
+// Licensed under the PolyForm Noncommercial License 1.0.0.
+
+// api/ai_assistant.slint — Settings › AI assistant (design canvas "LLM in
+// the UI: settings and prompt field", boards S1 and S2): which provider
+// the AI assistant asks, its model and the API key. Always this computer's
+// settings: the AI is asked from here, also when connected to a server.
+// The key is never shown, only its first and last characters; a new one
+// is typed in and saved on Apply (Cancel forgets it).
+
+export global AiSettingsState {
+    // 0 Claude, 1 a local server (OpenAI-compatible).
+    in-out property <int> provider;
+
+    // Claude: the models offered ("Claude Opus 5.5", ...) and the one
+    // picked; how hard it thinks (0 Low, 1 Medium, 2 High, 3 Max).
+    in property <[string]> claude-models;
+    in-out property <int> claude-model;
+    in-out property <int> claude-effort;
+    // The stored key as "sk-ant-…3f9a" ("": none).
+    in property <string> claude-key-hint;
+
+    // Local server: its address up to the version, the model's name, JSON
+    // only (off for a server that rejects it), its key (most need none).
+    in-out property <string> local-url;
+    in-out property <string> local-model;
+    in-out property <bool> local-json;
+    in property <string> local-key-hint;
+
+    // A new key typed in (""), or the stored one removed - per provider,
+    // saved on Apply.
+    in-out property <string> claude-new-key;
+    in-out property <bool> claude-key-removed;
+    in-out property <string> local-new-key;
+    in-out property <bool> local-key-removed;
+
+    // The key file couldn't be read ("": fine) - shown, nothing saved over it.
+    in property <string> key-problem;
+
+    // Reads the settings and keys anew (the dialog opened).
+    callback load();
+    // Saves what changed (Apply).
+    callback apply();
+}

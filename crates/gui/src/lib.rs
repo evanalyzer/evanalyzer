@@ -524,6 +524,30 @@ impl UiState {
         }
     }
 
+    /// The AI assistant's settings - always this computer's: the AI is
+    /// asked from here, with this computer's key, also when connected to a
+    /// server.
+    pub fn llm_settings(&self) -> evanalyzer_app::user::LlmSettings {
+        self.local_backend
+            .load_app_settings()
+            .map(|settings| settings.llm)
+            .unwrap_or_default()
+    }
+
+    /// Saves the AI assistant's settings on this computer.
+    pub fn save_llm_settings(&self, llm: evanalyzer_app::user::LlmSettings) {
+        let result = self
+            .local_backend
+            .load_app_settings()
+            .and_then(|mut settings| {
+                settings.llm = llm;
+                self.local_backend.save_app_settings(&settings)
+            });
+        if let Err(e) = result {
+            log::warn!("Could not save the AI assistant settings: {e}");
+        }
+    }
+
     /// The file dialog's places: the folders the user added are kept in the
     /// user settings.
     pub fn attach_file_browser(self: &Arc<Self>, ui: &AppWindow) {

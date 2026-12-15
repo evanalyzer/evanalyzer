@@ -5,12 +5,13 @@ import { InkButton, InkButtonKind, InkDialog, InkDialogPlacement, InkDivider } f
 import { ConnectionState, DialogType, GlobalAppState } from "../api/state.slint";
 import { ProjectSettingsState, ViewportMemoryState } from "../api/project_settings.slint";
 import { TrustedScriptsState } from "../api/script_trust.slint";
+import { AiSettingsState } from "../api/ai_assistant.slint";
 import { ScrollView } from "std-widgets.slint";
 import { LineEdit, ComboBox, SpinBox, Switch } from "../ink/std_compat.slint";
 
 import { Ink } from "../ink/palette.slint";
 import { MultiClassDropdown } from "../editor/pipelines_panel.slint";
-import { InkSettingsCard, InkSettingRow, InkSettingBlock, InkSearchField, InkCaption, InkIcons, InkBadge, InkTone, InkHint } from "../ink/ink.slint";
+import { InkSettingsCard, InkSettingRow, InkSettingBlock, InkSearchField, InkCaption, InkIcons, InkBadge, InkTone, InkHint, InkSegmented } from "../ink/ink.slint";
 
 // The head of a group of sections: where its settings are kept (design
 // canvas "Settings dialog - project vs. this computer, trusted scripts",
@@ -175,6 +176,51 @@ component SectionToggle inherits Rectangle {
 // computer's (viewport memory, trusted scripts - the server's in remote
 // mode), each group headed by where it is kept. Sections that open and
 // close, or - while searching - every matching setting of all sections.
+// An API key in Settings › AI assistant: the stored one as "sk-ant-…3f9a"
+// with Change… and Remove, else a field to type one in (hidden like a
+// password). Nothing is saved before Apply.
+component ApiKeyField inherits HorizontalLayout {
+    in property <string> hint;
+    in property <string> placeholder;
+    in-out property <string> new-key;
+    in-out property <bool> removed;
+    property <bool> editing;
+    property <bool> shows-stored: root.hint != "" && !root.removed && !root.editing;
+
+    spacing: 6px;
+    if root.shows-stored: Text {
+        text: root.hint;
+        font-family: Ink.font-mono;
+        font-size: Ink.fs-body;
+        color: Ink.text;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+        overflow: elide;
+    }
+    if root.shows-stored: InkButton {
+        small: true;
+        text: "Change…";
+        clicked => {
+            root.editing = true;
+        }
+    }
+    if root.shows-stored: InkButton {
+        small: true;
+        kind: InkButtonKind.danger;
+        text: "Remove";
+        clicked => {
+            root.removed = true;
+            root.new-key = "";
+        }
+    }
+    if !root.shows-stored: LineEdit {
+        horizontal-stretch: 1;
+        input-type: InputType.password;
+        placeholder-text: root.placeholder;
+        text <=> root.new-key;
+    }
+}
+
 export component ProjectSettingsDialog inherits InkDialog {
     // Docked on the right; the image stays usable.
     placement: InkDialogPlacement.sheet;
@@ -187,12 +233,13 @@ export component ProjectSettingsDialog inherits InkDialog {
     private property <length> well_size: (ProjectSettingsState.settings.well_rows > 5 || ProjectSettingsState.settings.well_columns > 5) ? 30px : 45px;
 
     // Sections: 0 General, 1 Plate & grouping, 2 Object merging, 3 Viewport,
-    // 4 Trusted scripts - each opened or closed by its head.
+    // 4 Trusted scripts, 5 AI assistant - each opened or closed by its head.
     property <bool> open-0: true;
     property <bool> open-1: false;
     property <bool> open-2: false;
     property <bool> open-3: false;
     property <bool> open-4: false;
+    property <bool> open-5: false;
     property <string> query;
     property <bool> searching: root.query.replace-all(" ", "") != "";
 
@@ -227,6 +274,7 @@ export component ProjectSettingsDialog inherits InkDialog {
     property <string> kw-reduce-motion: "Reduce motion animation fly move accessibility";
     property <string> kw-auto-scale: "Auto-scale new images histogram open first time brightness contrast";
     property <string> kw-channel-colors: "Color channels without wavelength emission colour white open image";
+    property <string> kw-ai: "AI assistant LLM Claude Anthropic model API key local server Ollama llama.cpp provider prompt pipeline generate";
     property <string> kw-trust: "Trusted scripts trust allow allowed revoke folders R Python export security permission run";
 
     // Whether `words` contain the search text (ignoring case).
@@ -236,7 +284,7 @@ export component ProjectSettingsDialog inherits InkDialog {
 
     // Section `section` is open (searching: all are).
     pure function is-open(section: int) -> bool {
-        root.searching || (section == 0 ? root.open-0 : section == 1 ? root.open-1 : section == 2 ? root.open-2 : section == 3 ? root.open-3 : root.open-4)
+        root.searching || (section == 0 ? root.open-0 : section == 1 ? root.open-1 : section == 2 ? root.open-2 : section == 3 ? root.open-3 : section == 4 ? root.open-4 : root.open-5)
     }
 
     function toggle(section: int) {
@@ -248,8 +296,10 @@ export component ProjectSettingsDialog inherits InkDialog {
             root.open-2 = !root.open-2;
         } else if section == 3 {
             root.open-3 = !root.open-3;
-        } else {
+        } else if section == 4 {
             root.open-4 = !root.open-4;
+        } else {
+            root.open-5 = !root.open-5;
         }
     }
 
@@ -264,6 +314,7 @@ export component ProjectSettingsDialog inherits InkDialog {
         : section == 1 ? (root.matches(root.kw-grouping) || (ProjectSettingsState.settings.grouping_mode == 1 && root.matches(root.kw-regex)) || root.matches(root.kw-plate) || root.matches(root.kw-well-size) || (!ProjectSettingsState.settings.well_auto && root.matches(root.kw-well-images)))
         : section == 2 ? (root.matches(root.kw-merge) || root.matches(root.kw-masks) || (ProjectSettingsState.settings.tile_merge_enabled && (root.matches(root.kw-exclude) || root.matches(root.kw-connectivity) || root.matches(root.kw-fragments))))
         : section == 4 ? root.matches(root.kw-trust)
+        : section == 5 ? root.matches(root.kw-ai)
         : (root.matches(root.kw-history) || root.matches(root.kw-budget) || root.matches(root.kw-margin) || root.matches(root.kw-cache-auto) || root.matches(root.kw-tile-cache) || root.matches(root.kw-overview-cache) || root.matches(root.kw-preview-tiles) || root.matches(root.kw-breakpoint-tiles) || root.matches(root.kw-undo-history) || root.matches(root.kw-renderer) || root.matches(root.kw-max-threads) || root.matches(root.kw-max-ram) || root.matches(root.kw-free-caches) || root.matches(root.kw-objects-table) || root.matches(root.kw-reduce-motion) || root.matches(root.kw-auto-scale) || root.matches(root.kw-channel-colors))
     }
 
@@ -279,6 +330,7 @@ export component ProjectSettingsDialog inherits InkDialog {
     init => {
         ViewportMemoryState.load();
         TrustedScriptsState.load();
+        AiSettingsState.load();
         if ProjectSettingsState.focus-grouping {
             // Opened for the grouping: only its section open; the regex
             // field takes the focus (its row's init), else nothing.
@@ -998,6 +1050,123 @@ export component ProjectSettingsDialog inherits InkDialog {
                                     text: "“changed”: the file differs from the version allowed - the next export asks again. Revoking takes effect when you press Apply; what was revoked asks again before it runs.";
                                 }
                             }
+
+                            // -- AI assistant ------------------------------
+                            // Always this computer's: under the server's
+                            // settings it gets a head of its own.
+                            if ConnectionState.remote && root.shows-section(5): ScopeHeader {
+                                icon: InkIcons.computer;
+                                title: "THIS COMPUTER";
+                                line: "Saved for you on this computer - the AI is asked from here.";
+                            }
+                            if root.shows-section(5): VerticalLayout {
+                                spacing: 14px;
+                                SectionToggle {
+                                    title: "AI assistant";
+                                    summary: "Who answers “Ask AI”: Claude or a server on your network.";
+                                    open: root.is-open(5);
+                                    toggled => {
+                                        root.toggle(5);
+                                    }
+                                }
+
+                                if root.is-open(5): InkSettingsCard {
+                                    InkSettingRow {
+                                        control-width: 200px;
+                                        label: "Provider";
+                                        description: "Each keeps its own settings.";
+                                        InkSegmented {
+                                            label: "Provider";
+                                            equal: true;
+                                            model: ["Claude", "Local server"];
+                                            selected: AiSettingsState.provider;
+                                            picked(index) => {
+                                                AiSettingsState.provider = index;
+                                            }
+                                        }
+                                    }
+
+                                    if AiSettingsState.provider == 0: InkSettingRow {
+                                        control-width: 200px;
+                                        label: "Model";
+                                        description: "Opus is the strongest, Sonnet faster and cheaper.";
+                                        ComboBox {
+                                            model: AiSettingsState.claude-models;
+                                            current-index <=> AiSettingsState.claude-model;
+                                        }
+                                    }
+                                    if AiSettingsState.provider == 0: InkSettingBlock {
+                                        label: "API key";
+                                        description: "From console.anthropic.com - a claude.ai subscription can't be used. Kept only on this computer, never in the project or the settings.";
+                                        ApiKeyField {
+                                            hint: AiSettingsState.claude-key-hint;
+                                            placeholder: "sk-ant-…";
+                                            new-key <=> AiSettingsState.claude-new-key;
+                                            removed <=> AiSettingsState.claude-key-removed;
+                                        }
+                                    }
+                                    if AiSettingsState.provider == 0: InkSettingRow {
+                                        control-width: 200px;
+                                        label: "Thinking";
+                                        description: "More thinking: better pipelines, slower and costlier answers.";
+                                        InkSegmented {
+                                            label: "Thinking";
+                                            equal: true;
+                                            model: ["Low", "Medium", "High", "Max"];
+                                            selected: AiSettingsState.claude-effort;
+                                            picked(index) => {
+                                                AiSettingsState.claude-effort = index;
+                                            }
+                                        }
+                                    }
+
+                                    if AiSettingsState.provider == 1: InkSettingBlock {
+                                        label: "Server address";
+                                        description: "An OpenAI-compatible server up to its version, e.g. Ollama, llama.cpp, vLLM or LM Studio.";
+                                        LineEdit {
+                                            placeholder-text: "http://localhost:11434/v1";
+                                            text <=> AiSettingsState.local-url;
+                                        }
+                                    }
+                                    if AiSettingsState.provider == 1: InkSettingRow {
+                                        control-width: 200px;
+                                        label: "Model";
+                                        description: "Its name on the server.";
+                                        LineEdit {
+                                            placeholder-text: "qwen3:8b";
+                                            text <=> AiSettingsState.local-model;
+                                        }
+                                    }
+                                    if AiSettingsState.provider == 1: InkSettingRow {
+                                        control-width: 200px;
+                                        label: "JSON only";
+                                        description: "Asks the model for JSON only. Off for a server that rejects it.";
+                                        HorizontalLayout {
+                                            alignment: end;
+                                            Switch {
+                                                checked <=> AiSettingsState.local-json;
+                                            }
+                                        }
+                                    }
+                                    if AiSettingsState.provider == 1: InkSettingBlock {
+                                        label: "API key";
+                                        description: "Only if the server asks for one. Kept only on this computer.";
+                                        ApiKeyField {
+                                            hint: AiSettingsState.local-key-hint;
+                                            placeholder: "None";
+                                            new-key <=> AiSettingsState.local-new-key;
+                                            removed <=> AiSettingsState.local-key-removed;
+                                        }
+                                    }
+                                }
+
+                                if root.is-open(5) && AiSettingsState.provider == 1: InkHint {
+                                    text: "The project and EVAnalyzer's reference (over 110,000 tokens) go to the model with every request: set the server's context length that high (Ollama: OLLAMA_CONTEXT_LENGTH), else it cuts the request off without saying so.";
+                                }
+                                if root.is-open(5) && AiSettingsState.key-problem != "": InkHint {
+                                    text: AiSettingsState.key-problem;
+                                }
+                            }
                         }
                     }
                 }
@@ -1041,6 +1210,7 @@ export component ProjectSettingsDialog inherits InkDialog {
                             ProjectSettingsState.trigger_project_settings_accepted();
                             ViewportMemoryState.apply();
                             TrustedScriptsState.apply();
+                            AiSettingsState.apply();
                             GlobalAppState.active-dialog = DialogType.none;
                         }
                     }
