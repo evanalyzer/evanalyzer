@@ -20,19 +20,28 @@
 //!   the project and AI training schemas (with a description of each
 //!   command) and the script reference from `docs/reference`, embedded at
 //!   build time (the list is in `build.rs`).
-//! - [`prompt`] - the chat sent to the model: rules and references, the
-//!   examples, the conversation so far, the current project and the
-//!   user's prompt.
+//! - [`excerpts`] - the parts of the references that match a request, as
+//!   many as fit its [`Budget`]: the whole reference is far more than any
+//!   model reads at once.
+//! - [`prompt`] - the chat sent to the model: rules and the list of all
+//!   commands, the examples, the conversation so far, then the request
+//!   with its excerpts, the current project and the user's prompt.
 //! - [`reply`] - reads the project file out of a Build answer and loads it
 //!   like a saved file (migration, every problem with its place).
 //! - [`backends`] - the providers: Claude, and every server with OpenAI's
 //!   chat completions API (OpenAI, llama.cpp, Ollama, vLLM, LM Studio).
+//!
+//! A Build whose budget can't hold the settings of every command takes two
+//! requests: the model first chooses the commands it needs from the list
+//! of all ([`prompt::choose`]), then gets their settings to write the
+//! project. With a large budget (Claude) one request gets every command.
 //!
 //! A Build answer that doesn't load is sent back to the model with its
 //! problems, up to [`MAX_ATTEMPTS`] times in all.
 
 pub mod backends;
 mod errors;
+pub mod excerpts;
 pub mod prompt;
 pub mod reply;
 
@@ -102,6 +111,27 @@ pub struct PipelineRequest<'a> {
     /// More to know, e.g. the image's channels or pixel size. Empty for
     /// none.
     pub context: &'a str,
+    /// How many tokens the model may get: the reference excerpts fill
+    /// what the rest of the request leaves.
+    pub budget: Budget,
+}
+
+/// The tokens of one request to the model, prompt and answer together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Budget {
+    /// The most tokens the model reads and writes: its context window for
+    /// a local server, a cost limit for a paid one.
+    pub context: usize,
+    /// Of these, kept free for the answer (thinking included).
+    pub answer: usize,
+}
+
+impl Budget {
+    /// No limit: every reference chunk is sent.
+    pub const UNLIMITED: Self = Self {
+        context: usize::MAX,
+        answer: 0,
+    };
 }
 
 /// A [`Task::Build`] answer.
@@ -155,15 +185,24 @@ pub trait PipelineGenerator: Send + Sync {
     ///
     /// `messages` starts with one [`Role::System`] message and ends with a
     /// [`Role::User`] one. A provider without a system role puts the system
-    /// text in front of the first user message.
-    fn complete(&self, messages: &[Message]) -> Result<String, LlmError>;
+    /// text in front of the first user message. `task` says what answer is
+    /// expected: a provider that can ask for JSON only does so for
+    /// [`Task::Build`], never for [`Task::Ask`] (its answer is Markdown).
+    fn complete(&self, messages: &[Message], task: Task) -> Result<String, LlmError>;
 
-    /// [`Task::Build`]: the project made or changed as the prompt asks.
+    /// [`Task::Build`]: the project made or changed as the prompt asks -
+    /// first the commands it needs, if not all fit the budget.
     fn build(&self, request: &PipelineRequest) -> Result<Built, LlmError> {
-        let mut messages = prompt::build(Task::Build, request)?;
+        let chosen = match prompt::choose(request)? {
+            Some(chat) => {
+                prompt::read_chosen(&self.complete(&chat, Task::Build)?, request.references)
+            }
+            None => Vec::new(),
+        };
+        let mut messages = prompt::build_with(Task::Build, request, &chosen)?;
         let mut problem = String::new();
         for _ in 0..MAX_ATTEMPTS {
-            let answer = self.complete(&messages)?;
+            let answer = self.complete(&messages, Task::Build)?;
             match reply::read(&answer) {
                 Ok(built) => return Ok(built),
                 Err(e) => {
@@ -178,7 +217,7 @@ pub trait PipelineGenerator: Send + Sync {
 
     /// [`Task::Ask`]: the model's answer (Markdown).
     fn ask(&self, request: &PipelineRequest) -> Result<String, LlmError> {
-        let answer = self.complete(&prompt::build(Task::Ask, request)?)?;
+        let answer = self.complete(&prompt::build(Task::Ask, request)?, Task::Ask)?;
         Ok(answer.trim().to_string())
     }
 }
@@ -208,7 +247,7 @@ mod tests {
         fn name(&self) -> &str {
             "replay"
         }
-        fn complete(&self, messages: &[Message]) -> Result<String, LlmError> {
+        fn complete(&self, messages: &[Message], _task: Task) -> Result<String, LlmError> {
             self.chats.lock().unwrap().push(messages.to_vec());
             self.answers
                 .lock()
@@ -230,7 +269,7 @@ mod tests {
 
     const REFS: &[Reference] = &[Reference {
         name: "project.schema.json",
-        text: "{\"title\": \"schema\"}",
+        text: "{\"title\": \"nuclei schema\"}",
     }];
 
     fn request<'a>(
@@ -244,6 +283,7 @@ mod tests {
             examples: &[],
             history,
             context: "",
+            budget: Budget::UNLIMITED,
         }
     }
 
@@ -264,11 +304,9 @@ mod tests {
         let chats = llm.chats.lock().unwrap();
         let chat = &chats[0];
         assert_eq!(chat[0].role, Role::System);
-        assert!(
-            chat[0].content.contains("{\"title\":\"schema\"}"),
-            "compacted"
-        );
-        assert!(chat[0].content.contains("project.schema.json"));
+        let last = &chat.last().unwrap().content;
+        assert!(last.contains("{\"title\":\"nuclei schema\"}"), "compacted");
+        assert!(last.contains("=== project.schema.json ==="));
         assert_eq!(chat.last().unwrap().role, Role::User);
         assert!(chat.last().unwrap().content.ends_with("count nuclei"));
     }
@@ -330,6 +368,52 @@ mod tests {
         let ask = prompt::build(Task::Ask, &request(None, &[])).unwrap();
         assert_eq!(build[0], ask[0]);
         assert_ne!(build.last(), ask.last());
+    }
+
+    /// A budget too small for every command: the model chooses first, and
+    /// the Build gets the settings of the chosen command, not the other.
+    #[test]
+    fn a_small_budget_builds_in_two_steps() {
+        let pad = "x ".repeat(15_000);
+        let schema: &'static str = format!(
+            r##"{{"properties": {{"pipelines": {{"items": {{"$ref": "#/$defs/PipelineCommand"}}}}}},
+              "$defs": {{
+                "PipelineCommand": {{"oneOf": [
+                  {{"properties": {{"type": {{"const": "BLUR"}}}}, "$ref": "#/$defs/BlurSettings"}},
+                  {{"properties": {{"type": {{"const": "WATERSHED"}}}}, "$ref": "#/$defs/WatershedSettings"}}
+                ]}},
+                "BlurSettings": {{"description": "Smooths. {pad}blur_only"}},
+                "WatershedSettings": {{"description": "Splits. {pad}watershed_only"}}
+              }}}}"##
+        )
+        .leak();
+        let refs = [Reference {
+            name: "project.schema.json",
+            text: schema,
+        }];
+        let mut request = request(None, &[]);
+        request.references = &refs;
+        request.budget = Budget {
+            context: 20_000,
+            answer: 0,
+        };
+        let llm = Replay::new(&["{\"commands\": [\"WATERSHED\", \"NONE\"]}", &example_json()]);
+        llm.build(&request).unwrap();
+        let chats = llm.chats.lock().unwrap();
+        assert_eq!(chats.len(), 2);
+        let first = &chats[0].last().unwrap().content;
+        assert!(first.contains("Task: Choose commands"));
+        assert!(!first.contains("watershed_only"), "no settings yet");
+        let second = &chats[1].last().unwrap().content;
+        assert!(second.contains("watershed_only"));
+        assert!(!second.contains("blur_only"));
+
+        // Room for all: one request with every command.
+        request.budget = Budget::UNLIMITED;
+        assert!(prompt::choose(&request).unwrap().is_none());
+        let all = prompt::build(Task::Build, &request).unwrap();
+        let last = &all.last().unwrap().content;
+        assert!(last.contains("watershed_only") && last.contains("blur_only"));
     }
 
     #[test]

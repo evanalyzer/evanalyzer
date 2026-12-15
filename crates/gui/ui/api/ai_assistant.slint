@@ -17,6 +17,9 @@ export global AiSettingsState {
     in property <[string]> claude-models;
     in-out property <int> claude-model;
     in-out property <int> claude-effort;
+    // Most tokens of one request (0 32k, 1 64k, 2 128k, 3 200k; -1 another
+    // value set in the settings file).
+    in-out property <int> claude-context;
     // The stored key as "sk-ant-…3f9a" ("": none).
     in property <string> claude-key-hint;
 
@@ -25,6 +28,9 @@ export global AiSettingsState {
     in-out property <string> local-url;
     in-out property <string> local-model;
     in-out property <bool> local-json;
+    // The model's context window (0 4k, 1 8k, 2 16k, 3 32k, 4 64k; -1
+    // another value set in the settings file).
+    in-out property <int> local-context;
     in property <string> local-key-hint;
 
     // A new key typed in (""), or the stored one removed - per provider,

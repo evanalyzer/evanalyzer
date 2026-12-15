@@ -7,27 +7,35 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 //!
-//! The chat sent to the model: one system message (rules + references),
-//! each example as a user/assistant pair, the conversation so far, then
-//! the request. The system message is the same for every task, so a
-//! provider's prompt cache serves Build and Ask alike; what the task asks
-//! goes into the last message.
+//! The chat sent to the model: one system message (rules + the list of
+//! all commands), each example as a user/assistant pair, the conversation
+//! so far, then the request. The system message is the same for every
+//! request, so a provider's prompt cache serves them all; what differs
+//! goes into the last message: the task, the reference excerpts that
+//! match it ([`excerpts`]), the current project and the user's prompt.
+//! The excerpts get what the [`Budget`](crate::Budget) leaves after the
+//! rest of the chat and the answer.
 
+use crate::excerpts::{self, tokens};
 use crate::{LlmError, Message, PipelineRequest, Role, Task};
 use evanalyzer_cfg::settings::images_settings::ImageList;
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
+use std::collections::BTreeSet;
 
 const RULES: &str = "\
 You are the AI assistant of EVAnalyzer, a bioimage analysis program. Each \
 request says what to do:
 - Build: create or change an image analysis project. A project is a JSON \
-file described by project.schema.json below.
+file described by project.schema.json; a Build request brings its file \
+layout and the commands that match.
 - Ask: answer a question about EVAnalyzer or about image processing.
 
-The reference below is what this version of EVAnalyzer documents: the JSON \
-schemas of its files with a description of every command and setting, the \
-script reference and the user guide. Rely on it. Where it says nothing, say \
-so instead of guessing; never invent commands, settings or values.";
+Each request brings excerpts of what this version of EVAnalyzer documents, \
+chosen to match it: parts of the JSON schemas of its files (a description \
+of every command and setting), of the script reference and of the user \
+guide. Every command is listed below; a command's settings are only in its \
+excerpt. Rely on the excerpts. Where they say nothing, say so instead of \
+guessing; never invent commands, settings or values.";
 
 const BUILD: &str = "\
 Task: Build. Create a project for the request below or, if a current \
@@ -59,34 +67,210 @@ command, what it is for, the settings to start with (each in its own \
 backticks).
 - A code block only for a script.";
 
+const CHOOSE: &str = "\
+Task: Choose commands. A project for the request below is built in a \
+second step, which gets the settings of the commands you choose here - \
+only of those. Choose from the list of all commands every command the \
+project needs, in the order its steps would run: preprocessing, \
+segmentation, objects, measurements. If a current project is given, \
+choose the commands the requested change needs. Choose only commands of \
+the list, at most 15.
+Answer only with JSON: {\"commands\": [\"TYPE\", ...]}";
+
+/// The most commands taken from a [`choose`] answer.
+pub const MAX_CHOSEN: usize = 15;
+
+/// The most tokens of guide excerpts in a [`choose`] request: enough for
+/// the workflows that name the commands, so a large budget (Claude) doesn't
+/// pay for more just to pick names.
+pub const CHOOSE_EXCERPTS: usize = 16_000;
+
 /// The chat for `task`: system message, examples, conversation, request.
 pub fn build(task: Task, request: &PipelineRequest) -> Result<Vec<Message>, LlmError> {
-    let mut messages = Vec::with_capacity(2 + 2 * request.examples.len() + request.history.len());
-    let mut system = String::from(RULES);
-    for reference in request.references {
-        system.push_str("\n\n=== ");
-        system.push_str(reference.name);
-        system.push_str(" ===\n");
-        system.push_str(&compact(reference.text));
-    }
-    messages.push(Message::new(Role::System, system));
-    for example in request.examples {
-        messages.push(Message::new(Role::User, example.prompt.clone()));
-        messages.push(Message::new(Role::Assistant, example.project.clone()));
-    }
-    messages.extend(request.history.iter().cloned());
-    messages.push(Message::new(Role::User, request_text(task, request)?));
-    Ok(messages)
+    build_with(task, request, &[])
 }
 
-/// `json` without its indentation: a pretty-printed schema is about 30 %
-/// whitespace, which costs tokens and tells the model nothing. Text that
-/// isn't JSON (Markdown, the user guide) stays as it is.
-fn compact(json: &str) -> std::borrow::Cow<'_, str> {
-    match serde_json::from_str::<serde_json::Value>(json) {
-        Ok(value) => value.to_string().into(),
-        Err(_) => json.into(),
+/// [`build`], for a Build with the commands `chosen` in a first request
+/// ([`choose`]): their settings come first, after the file layout.
+pub fn build_with(
+    task: Task,
+    request: &PipelineRequest,
+    chosen: &[String],
+) -> Result<Vec<Message>, LlmError> {
+    let task_text = match task {
+        Task::Build => BUILD,
+        Task::Ask => ASK,
+    };
+    let mut parts = Parts::new(request, task_text)?;
+    let mut commands: Vec<String> = chosen.to_vec();
+    commands.extend(parts.in_use.iter().cloned());
+    // Every command fits (a large budget): all go, none left to chance.
+    if task == Task::Build && chosen.is_empty() && all_commands_fit(&parts) {
+        commands.extend(parts.chunks.iter().filter_map(|c| c.command.clone()));
     }
+    let must = excerpts::must(&parts.chunks, task, &commands);
+    let share = match task {
+        Task::Build => excerpts::BUILD_COMMAND_SHARE,
+        Task::Ask => 0.0,
+    };
+    let query = query(task, request, &parts.in_use);
+    let picked = excerpts::pick(&parts.chunks, &query, &must, share, parts.left);
+    let text = parts.request(task_text, &picked);
+    parts.messages.push(Message::new(Role::User, text));
+    Ok(parts.messages)
+}
+
+/// The first request of a Build whose budget can't hold the settings of
+/// every command: the model chooses the commands it needs from the list
+/// of all, helped by the guide's sections that match the request. `None`
+/// if all fit - then one request does, with every command.
+pub fn choose(request: &PipelineRequest) -> Result<Option<Vec<Message>>, LlmError> {
+    let parts = Parts::new(request, BUILD)?;
+    if all_commands_fit(&parts) {
+        return Ok(None);
+    }
+    let mut parts = Parts::new(request, CHOOSE)?;
+    // The guide's prose only: the schemas are what the second step gets.
+    let texts: Vec<excerpts::Chunk> = std::mem::take(&mut parts.chunks)
+        .into_iter()
+        .filter(|c| !c.source.ends_with(".json"))
+        .collect();
+    let query = query(Task::Build, request, &parts.in_use);
+    let picked = excerpts::pick(&texts, &query, &[], 0.0, parts.left.min(CHOOSE_EXCERPTS));
+    let text = parts.request(CHOOSE, &picked);
+    parts.messages.push(Message::new(Role::User, text));
+    Ok(Some(parts.messages))
+}
+
+/// The commands a [`choose`] answer names, in its order: every word that
+/// is a command type of `references`, at most [`MAX_CHOSEN`]. Whatever
+/// else the answer holds (thinking, a sentence, broken JSON) is ignored.
+pub fn read_chosen(answer: &str, references: &[crate::Reference]) -> Vec<String> {
+    let chunks = excerpts::chunks(references);
+    let known: BTreeSet<&str> = chunks.iter().filter_map(|c| c.command.as_deref()).collect();
+    let mut chosen: Vec<String> = Vec::new();
+    for word in answer.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
+        if known.contains(word) && !chosen.iter().any(|c| c == word) {
+            chosen.push(word.to_owned());
+            if chosen.len() == MAX_CHOSEN {
+                break;
+            }
+        }
+    }
+    chosen
+}
+
+/// Whether the file layout and every command's settings fit what a
+/// request leaves for excerpts.
+fn all_commands_fit(parts: &Parts) -> bool {
+    let all: usize = parts
+        .chunks
+        .iter()
+        .filter(|c| c.layout || c.command.is_some())
+        .map(excerpts::cost)
+        .sum();
+    all <= parts.left
+}
+
+/// What every request is made of, and the tokens it leaves for excerpts.
+struct Parts {
+    /// System message, examples, conversation - without the request.
+    messages: Vec<Message>,
+    /// Context, current project and the user's prompt.
+    rest: String,
+    chunks: Vec<excerpts::Chunk>,
+    /// The commands of the current project.
+    in_use: BTreeSet<String>,
+    /// Tokens left for the excerpts.
+    left: usize,
+}
+
+impl Parts {
+    fn new(request: &PipelineRequest, task_text: &str) -> Result<Self, LlmError> {
+        let mut messages =
+            Vec::with_capacity(2 + 2 * request.examples.len() + request.history.len());
+        let mut system = String::from(RULES);
+        let catalog = excerpts::catalog(request.references);
+        if !catalog.is_empty() {
+            system.push_str("\n\nAll commands (type: what it does):\n");
+            system.push_str(&catalog);
+        }
+        messages.push(Message::new(Role::System, system));
+        for example in request.examples {
+            messages.push(Message::new(Role::User, example.prompt.clone()));
+            messages.push(Message::new(Role::Assistant, example.project.clone()));
+        }
+        messages.extend(request.history.iter().cloned());
+
+        let project = request
+            .project
+            .map(|p| serde_json::to_value(shortened(p)))
+            .transpose()
+            .map_err(|e| LlmError::Backend(format!("cannot write the project: {e}")))?;
+        let rest = request_text(request, project.as_ref());
+        let used = messages.iter().map(|m| tokens(&m.content)).sum::<usize>()
+            + tokens(task_text)
+            + tokens(EXCERPTS)
+            + tokens(&rest);
+        let left = request
+            .budget
+            .context
+            .saturating_sub(used)
+            .saturating_sub(request.budget.answer);
+        let chunks = excerpts::chunks(request.references);
+        let in_use = project
+            .as_ref()
+            .map(|p| excerpts::used_commands(&chunks, p))
+            .unwrap_or_default();
+        Ok(Self {
+            messages,
+            rest,
+            chunks,
+            in_use,
+            left,
+        })
+    }
+
+    /// The last message: the task, the excerpts, the rest.
+    fn request(&self, task_text: &str, picked: &[&excerpts::Chunk]) -> String {
+        let mut text = String::from(task_text);
+        if !picked.is_empty() {
+            text.push_str(EXCERPTS);
+            text.push_str(&excerpts::render(picked));
+        }
+        text.push_str(&self.rest);
+        text
+    }
+}
+
+/// The heading of the excerpts in the request.
+const EXCERPTS: &str = "\n\nReference excerpts (the parts of EVAnalyzer's documentation \
+that match this request):\n";
+
+/// What the excerpts are ranked by: the prompt, the user's two prompts
+/// before it (a follow-up such as "and its settings?" names little), the
+/// context, and for Ask the commands the project uses.
+fn query(task: Task, request: &PipelineRequest, in_use: &BTreeSet<String>) -> String {
+    let mut query = String::from(request.user_prompt);
+    let earlier = request
+        .history
+        .iter()
+        .rev()
+        .filter(|m| m.role == Role::User)
+        .take(2);
+    for message in earlier {
+        query.push('\n');
+        query.push_str(&message.content);
+    }
+    query.push('\n');
+    query.push_str(request.context);
+    if task == Task::Ask {
+        for kind in in_use {
+            query.push(' ');
+            query.push_str(kind);
+        }
+    }
+    query
 }
 
 /// How many images of the project's list the model sees: enough for their
@@ -119,23 +303,20 @@ pub fn correction(problem: &str) -> String {
     )
 }
 
-fn request_text(task: Task, request: &PipelineRequest) -> Result<String, LlmError> {
-    let mut text = String::from(match task {
-        Task::Build => BUILD,
-        Task::Ask => ASK,
-    });
+/// The request after the task and the excerpts: the context, the current
+/// project (`shown`: shortened, as JSON, without indentation - it costs
+/// tokens and tells the model nothing) and the user's prompt.
+fn request_text(request: &PipelineRequest, shown: Option<&serde_json::Value>) -> String {
+    let mut text = String::new();
     if !request.context.is_empty() {
         text.push_str("\n\nContext:\n");
         text.push_str(request.context);
     }
-    if let Some(project) = request.project {
-        let shown = shortened(project);
-        let json = serde_json::to_string_pretty(&shown)
-            .map_err(|e| LlmError::Backend(format!("cannot write the project: {e}")))?;
+    if let (Some(project), Some(shown)) = (request.project, shown) {
         text.push_str("\n\nCurrent project:\n");
-        text.push_str(&json);
+        text.push_str(&shown.to_string());
         let all = project.images.list.0.len();
-        if all > shown.images.list.0.len() {
+        if all > SHOWN_IMAGES {
             text.push_str(&format!(
                 "\n(The image list shows {SHOWN_IMAGES} of its {all} images.)"
             ));
@@ -143,7 +324,7 @@ fn request_text(task: Task, request: &PipelineRequest) -> Result<String, LlmErro
     }
     text.push_str("\n\nRequest:\n");
     text.push_str(request.user_prompt);
-    Ok(text)
+    text
 }
 
 #[cfg(test)]
@@ -173,8 +354,10 @@ mod tests {
             examples: &[],
             history: &[],
             context: "",
+            budget: crate::Budget::UNLIMITED,
         };
-        let text = request_text(Task::Ask, &request).unwrap();
+        let shown = serde_json::to_value(shortened(&project)).unwrap();
+        let text = request_text(&request, Some(&shown));
         assert!(text.contains("img_2.tif"));
         assert!(!text.contains("img_3.tif"));
         assert!(text.contains("shows 3 of its 5 images"));

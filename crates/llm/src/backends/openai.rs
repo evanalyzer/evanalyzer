@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use ureq::Agent;
 
 use super::http;
-use crate::{LlmError, Message, PipelineGenerator, Role};
+use crate::{LlmError, Message, PipelineGenerator, Role, Task};
 
 /// Settings of [`OpenAiCompatible`].
 #[derive(Clone)]
@@ -31,7 +31,8 @@ pub struct OpenAiConfig {
     pub model: String,
     /// Sent as `Authorization: Bearer`. A local server mostly needs none.
     pub api_key: Option<String>,
-    /// Asks the server for JSON only (`response_format: json_object`).
+    /// Asks the server for JSON only (`response_format: json_object`) when
+    /// a project is built ([`Task::Build`]), never for an answer in words.
     /// Keeps small local models from writing text around the project.
     /// Turn off for a server that rejects it.
     pub json_mode: bool,
@@ -88,7 +89,7 @@ impl PipelineGenerator for OpenAiCompatible {
         &self.name
     }
 
-    fn complete(&self, messages: &[Message]) -> Result<String, LlmError> {
+    fn complete(&self, messages: &[Message], task: Task) -> Result<String, LlmError> {
         let url = format!("{}/chat/completions", self.config.base_url);
         let auth = self
             .config
@@ -103,13 +104,13 @@ impl PipelineGenerator for OpenAiCompatible {
             &self.agent,
             &url,
             &headers,
-            &request_body(&self.config, messages),
+            &request_body(&self.config, messages, task),
         )?;
         read_answer(&http::read_json(response)?)
     }
 }
 
-fn request_body(config: &OpenAiConfig, messages: &[Message]) -> Value {
+fn request_body(config: &OpenAiConfig, messages: &[Message], task: Task) -> Value {
     let messages: Vec<Value> = messages
         .iter()
         .map(|m| {
@@ -122,7 +123,7 @@ fn request_body(config: &OpenAiConfig, messages: &[Message]) -> Value {
         })
         .collect();
     let mut body = json!({"model": config.model, "messages": messages});
-    if config.json_mode {
+    if config.json_mode && task == Task::Build {
         body["response_format"] = json!({"type": "json_object"});
     }
     if let Some(max) = config.max_tokens {
@@ -161,14 +162,18 @@ mod tests {
                 Message::new(Role::System, "s"),
                 Message::new(Role::User, "u"),
             ],
+            Task::Build,
         );
         assert_eq!(body["messages"][0]["role"], "system");
         assert_eq!(body["messages"][1]["content"], "u");
         assert_eq!(body["response_format"]["type"], "json_object");
         assert_eq!(body["max_tokens"], 100);
+        // An answer in words: never JSON only, or "Hello" comes back as {}.
+        let body = request_body(&config, &[], Task::Ask);
+        assert!(body.get("response_format").is_none());
         config.json_mode = false;
         config.max_tokens = None;
-        let body = request_body(&config, &[]);
+        let body = request_body(&config, &[], Task::Build);
         assert!(body.get("response_format").is_none() && body.get("max_tokens").is_none());
     }
 
@@ -219,7 +224,9 @@ mod tests {
         let mut config = OpenAiConfig::local(url, "qwen3:8b");
         config.api_key = Some("secret".into());
         let backend = OpenAiCompatible::new(config);
-        let answer = backend.complete(&[Message::new(Role::User, "hi")]).unwrap();
+        let answer = backend
+            .complete(&[Message::new(Role::User, "hi")], Task::Ask)
+            .unwrap();
         assert_eq!(answer, "{}");
         let request = server.join().unwrap();
         assert!(
@@ -243,7 +250,7 @@ mod tests {
         );
         let backend = OpenAiCompatible::new(OpenAiConfig::local(url, "x"));
         let err = backend
-            .complete(&[Message::new(Role::User, "hi")])
+            .complete(&[Message::new(Role::User, "hi")], Task::Ask)
             .unwrap_err();
         server.join().unwrap();
         assert_eq!(

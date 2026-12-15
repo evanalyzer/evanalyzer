@@ -19,7 +19,7 @@
 use crate::args::{LlmKeyArgs, LlmProviderArg, LlmRunArgs, LlmSubCommand};
 use clap::ValueEnum;
 use evanalyzer_app::backend::Backend;
-use evanalyzer_app::llm::generator;
+use evanalyzer_app::llm::{budget, generator};
 use evanalyzer_app::project::{ProjectWithRuntime, load_project};
 use evanalyzer_app::user::folder::{llm_keys_file_in, settings_file_in};
 use evanalyzer_app::user::llm::{load_llm_keys_from, save_llm_keys_to, stored_key};
@@ -110,6 +110,7 @@ fn run_task(
         )));
     }
 
+    let settings = llm_settings(user_folder);
     let request = PipelineRequest {
         user_prompt: &args.prompt,
         references: evanalyzer_llm::references(),
@@ -117,30 +118,27 @@ fn run_task(
         examples: &examples,
         history: &[],
         context: &args.context,
+        budget: budget(&settings, args.backend.map(provider)),
     };
 
     if args.print_prompt {
-        let messages = evanalyzer_llm::prompt::build(task, &request).map_err(llm_error)?;
-        let chars: usize = messages.iter().map(|m| m.content.len()).sum();
-        for message in &messages {
-            let role = match message.role {
-                Role::System => "system",
-                Role::User => "user",
-                Role::Assistant => "assistant",
-            };
-            println!("===== {role} =====\n{}\n", message.content);
+        let first = match task {
+            Task::Build => evanalyzer_llm::prompt::choose(&request).map_err(llm_error)?,
+            Task::Ask => None,
+        };
+        if let Some(first) = &first {
+            println!("##### request 1 of 2: the model chooses the commands #####\n");
+            print_chat(first, &request);
+            println!("##### request 2 of 2: the build, here without chosen commands #####\n");
         }
-        eprintln!(
-            "{} messages, {chars} characters (about {} tokens)",
-            messages.len(),
-            chars / 4
-        );
+        let messages = evanalyzer_llm::prompt::build(task, &request).map_err(llm_error)?;
+        print_chat(&messages, &request);
         return Ok(());
     }
 
     let keys = load_llm_keys_from(&llm_keys_file_in(user_folder))?;
     let generator = generator(
-        &llm_settings(user_folder),
+        &settings,
         args.backend.map(provider),
         args.model.as_deref(),
         &keys,
@@ -162,6 +160,26 @@ fn run_task(
         written.display()
     );
     Ok(())
+}
+
+/// Prints a chat as `--print-prompt` shows it, its size to stderr.
+fn print_chat(messages: &[evanalyzer_llm::Message], request: &PipelineRequest) {
+    let chars: usize = messages.iter().map(|m| m.content.len()).sum();
+    for message in messages {
+        let role = match message.role {
+            Role::System => "system",
+            Role::User => "user",
+            Role::Assistant => "assistant",
+        };
+        println!("===== {role} =====\n{}\n", message.content);
+    }
+    eprintln!(
+        "{} messages, {chars} characters (about {} tokens of {} allowed, {} kept for the answer)",
+        messages.len(),
+        chars / 3,
+        request.budget.context,
+        request.budget.answer
+    );
 }
 
 fn llm_error(e: evanalyzer_llm::LlmError) -> InternalErrors {

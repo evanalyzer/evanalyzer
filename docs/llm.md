@@ -10,8 +10,9 @@ EVAnalyzer can ask a large language model in two ways:
 - **Ask** - a question about EVAnalyzer or image processing ("how do I
   separate touching nuclei?"). The model answers in text; nothing changes.
 
-Both send the current project, your request and what this version of
-EVAnalyzer documents, from `docs/reference`, built into the program:
+Both send the current project, your request and the parts of what this
+version of EVAnalyzer documents that match the request, from
+`docs/reference`, built into the program:
 
 | File | What |
 |---|---|
@@ -31,10 +32,45 @@ Two kinds of provider can be used:
 
 Models from Hugging Face run through one of the local servers.
 
-The request is large: the reference alone is about 110,000 tokens without
-the user guide. Claude reads it from its prompt cache after the first
-request (Build and Ask share it), so later requests cost a tenth for it.
-A local model needs a context window that large.
+## What the model gets
+
+The whole reference is about 500,000 tokens: more than any model reads at
+once, and a small local model reads 8,000 to 32,000. So each request gets
+excerpts (`crates/llm/src/excerpts.rs`):
+
+- The reference is cut into chunks: the texts at their headings (long
+  sections again at paragraphs), the schemas into the file layout, one
+  chunk per command and one per other top-level field, each with the
+  definitions it uses.
+- The chunks are ranked by the words of the request and the user's two
+  prompts before it (BM25), and the best are taken until the budget is
+  full. For Ask, the commands of the current project count as words of
+  the request.
+- A Build always gets the file layout and the commands the project uses.
+  If the budget holds every command's settings (about 75,000 tokens: Claude
+  with `contextSize` 200,000), it gets all of them in one request. Else it
+  takes two requests: first the model chooses the commands it needs from
+  the list of all, helped by up to 16,000 tokens of the guide sections that
+  match the request; then the Build gets the settings of those commands
+  first. What is left is filled with
+  commands up to 60 %: those the best matching guide sections name ("count
+  nuclei" never says Threshold, the guide's nucleus workflow does), then
+  the best ranked ones.
+- Every command is listed by name with its first sentence in the system
+  message, so the model knows what exists even without its settings.
+  That message is the same for every request, so Claude reads it from its
+  prompt cache.
+
+The budget is `contextSize`, the tokens of one request with the answer.
+Kept for the answer: `maxTokens`, at most half; for a local server without
+`maxTokens` a third. The excerpts get what the rules, the conversation,
+the project and the answer leave.
+
+A bigger model with a bigger `contextSize` gets more of the reference and
+answers harder questions: no code change, only the settings. Building
+pipelines needs about 32k: a command's settings are 500 to 3,000 tokens,
+and the answer is a whole project. `--print-prompt` shows what a request
+would get.
 
 ## Settings
 
@@ -50,13 +86,15 @@ field left out has the default shown:
     "maxTokens": 64000,
     "baseUrl": "https://api.anthropic.com",
     "refusalFallback": true,
-    "timeoutSecs": 1200
+    "timeoutSecs": 1200,
+    "contextSize": 128000
   },
   "openAiCompatible": {
     "baseUrl": "http://localhost:11434/v1",
     "model": "qwen3:8b",
     "jsonMode": true,
-    "timeoutSecs": 3600
+    "timeoutSecs": 3600,
+    "contextSize": 16384
   }
 }
 ```
@@ -69,8 +107,14 @@ field left out has the default shown:
   it (e.g. Haiku).
 - `baseUrl` of a local server, up to and with `/v1`: Ollama
   `http://localhost:11434/v1`, llama.cpp `http://localhost:8080/v1`.
-- `jsonMode` - asks the server for JSON only, which keeps small models from
-  writing text around the project. Turn it off for a server that rejects it.
+- `jsonMode` - asks the server for JSON only when building a project, which
+  keeps small models from writing text around it (never for Ask, whose
+  answer is text). Turn it off for a server that rejects it.
+- `contextSize` - the tokens of one request, prompt and answer (see "What
+  the model gets"). For Claude a cost limit; for a local server its context
+  window: start the server with at least this much, else it cuts the
+  request off without saying so. Ollama: `OLLAMA_CONTEXT_LENGTH=16384
+  ollama serve`; llama.cpp: `llama-server -c 16384`.
 - `maxTokens` (local) - left out, the server's limit applies.
 
 ## API keys
@@ -112,7 +156,8 @@ Options of `build` and `ask`:
   description is the example's prompt. Can be given several times.
 - `--context "<text>"` - more to know, e.g. the pixel size.
 - `--print-prompt` - prints what would be sent instead of sending it, with
-  its size; nothing is asked and no key is needed.
+  its size; nothing is asked and no key is needed. A Build in two requests
+  shows both; the second without the commands the model would choose.
 
 The input project is never changed and `--out` is never overwritten.
 Check the result with `evanalyzer cli project validate <out>`.

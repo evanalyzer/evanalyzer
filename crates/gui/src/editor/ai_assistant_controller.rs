@@ -170,6 +170,7 @@ impl AiAssistantController {
 
         let project = self.app_state.get_project().settings.clone();
         let history = self.chat.lock().expect("Poisoned").history.clone();
+        let budget = evanalyzer_app::llm::budget(&self.app_state.llm_settings(), None);
         let this = self.clone();
         ui_thread::spawn(move || {
             let request = PipelineRequest {
@@ -179,6 +180,7 @@ impl AiAssistantController {
                 examples: &[],
                 history: &history,
                 context: "",
+                budget,
             };
             let answer = match mode {
                 Mode::Build => generator.build(&request).map(|built| Answer::Built {
@@ -516,7 +518,7 @@ mod tests {
         fn complete(
             &self,
             messages: &[Message],
-            _task: evanalyzer_llm::Task,
+            _task: evanalyzer_app::llm::Task,
         ) -> Result<String, LlmError> {
             self.chats.lock().unwrap().push(messages.to_vec());
             let mut answers = self.answers.lock().unwrap();

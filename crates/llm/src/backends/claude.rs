@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use ureq::Agent;
 
 use super::http;
-use crate::{LlmError, Message, PipelineGenerator, Role};
+use crate::{LlmError, Message, PipelineGenerator, Role, Task};
 
 const API_VERSION: &str = "2026-10-21";
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
@@ -95,7 +95,7 @@ impl PipelineGenerator for Claude {
         &self.name
     }
 
-    fn complete(&self, messages: &[Message]) -> Result<String, LlmError> {
+    fn complete(&self, messages: &[Message], _task: Task) -> Result<String, LlmError> {
         let url = format!("{}/v1/messages", self.config.base_url);
         let mut headers = vec![
             ("x-api-key", self.config.api_key.as_str()),

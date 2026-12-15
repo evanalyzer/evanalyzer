@@ -59,6 +59,10 @@ pub struct ClaudeSettings {
     /// Off for models without server-side fallback (e.g. Haiku).
     pub refusal_fallback: bool,
     pub timeout_secs: u64,
+    /// The most tokens of one request, prompt and answer: the reference
+    /// excerpts fill what the rest leaves. A cost limit - the model reads
+    /// more.
+    pub context_size: u32,
 }
 
 impl Default for ClaudeSettings {
@@ -71,6 +75,7 @@ impl Default for ClaudeSettings {
             base_url: c.base_url,
             refusal_fallback: c.refusal_fallback,
             timeout_secs: c.timeout.as_secs(),
+            context_size: 128_000,
         }
     }
 }
@@ -88,6 +93,11 @@ pub struct OpenAiSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_tokens: Option<u32>,
     pub timeout_secs: u64,
+    /// The model's context window in tokens, prompt and answer: the
+    /// reference excerpts fill what the rest leaves. The server must be
+    /// started with at least this much (Ollama: `OLLAMA_CONTEXT_LENGTH`),
+    /// else it cuts the request off without saying so.
+    pub context_size: u32,
 }
 
 impl Default for OpenAiSettings {
@@ -99,6 +109,7 @@ impl Default for OpenAiSettings {
             json_mode: c.json_mode,
             max_tokens: c.max_tokens,
             timeout_secs: c.timeout.as_secs(),
+            context_size: 16_384,
         }
     }
 }

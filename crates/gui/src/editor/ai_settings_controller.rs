@@ -31,6 +31,21 @@ const CLAUDE_MODELS: [(&str, &str, bool); 3] = [
 /// The thinking levels shown (Low, Medium, High, Max).
 const EFFORTS: [&str; 4] = ["low", "medium", "high", "max"];
 
+/// The request sizes offered for Claude, in tokens.
+const CLAUDE_CONTEXTS: [u32; 4] = [32_000, 64_000, 128_000, 200_000];
+
+/// The context sizes offered for a local server, in tokens.
+const LOCAL_CONTEXTS: [u32; 5] = [4_096, 8_192, 16_384, 32_768, 65_536];
+
+/// The index of `size` in `offered`; -1 for a size set by hand in the
+/// settings file, which stays unless another one is picked.
+fn context_index(offered: &[u32], size: u32) -> i32 {
+    offered
+        .iter()
+        .position(|&s| s == size)
+        .map_or(-1, |i| i as i32)
+}
+
 pub struct AiSettingsController {
     ui: slint::Weak<AppWindow>,
     app_state: Arc<UiState>,
@@ -98,6 +113,14 @@ impl AiSettingsController {
                 .unwrap_or(0) as i32,
         );
         state.set_claude_effort(effort);
+        state.set_claude_context(context_index(
+            &CLAUDE_CONTEXTS,
+            settings.claude.context_size,
+        ));
+        state.set_local_context(context_index(
+            &LOCAL_CONTEXTS,
+            settings.open_ai_compatible.context_size,
+        ));
         state.set_local_url(settings.open_ai_compatible.base_url.as_str().into());
         state.set_local_model(settings.open_ai_compatible.model.as_str().into());
         state.set_local_json(settings.open_ai_compatible.json_mode);
@@ -160,6 +183,18 @@ impl AiSettingsController {
             && let Some(level) = EFFORTS.get(effort.max(0) as usize)
         {
             settings.claude.effort = level.to_string();
+        }
+        if let Some(&size) = usize::try_from(state.get_claude_context())
+            .ok()
+            .and_then(|i| CLAUDE_CONTEXTS.get(i))
+        {
+            settings.claude.context_size = size;
+        }
+        if let Some(&size) = usize::try_from(state.get_local_context())
+            .ok()
+            .and_then(|i| LOCAL_CONTEXTS.get(i))
+        {
+            settings.open_ai_compatible.context_size = size;
         }
         let local = &mut settings.open_ai_compatible;
         local.base_url = state.get_local_url().trim().to_string();

@@ -19,7 +19,7 @@ use evanalyzer_cfg::core_types::InternalErrors;
 use evanalyzer_llm::backends::claude::{Claude, ClaudeConfig};
 use evanalyzer_llm::backends::openai::{OpenAiCompatible, OpenAiConfig};
 pub use evanalyzer_llm::{
-    LlmError, Message, PipelineGenerator, PipelineRequest, Role, Task, references,
+    Budget, LlmError, Message, PipelineGenerator, PipelineRequest, Role, Task, references,
 };
 use std::time::Duration;
 
@@ -66,6 +66,28 @@ pub fn generator(
     })
 }
 
+/// The tokens one request to `provider` (default: the active one) may
+/// take, and how many of them are kept for the answer: the most it may
+/// write (`maxTokens`), at most half; for a local server without
+/// `maxTokens` a third, which holds a small project and the thinking
+/// before it.
+pub fn budget(settings: &LlmSettings, provider: Option<LlmProvider>) -> Budget {
+    let (context, answer) = match provider.unwrap_or(settings.active) {
+        LlmProvider::Claude => {
+            let s = &settings.claude;
+            (s.context_size, s.max_tokens)
+        }
+        LlmProvider::OpenAiCompatible => {
+            let s = &settings.open_ai_compatible;
+            (s.context_size, s.max_tokens.unwrap_or(s.context_size / 3))
+        }
+    };
+    Budget {
+        context: context as usize,
+        answer: answer.min(context / 2) as usize,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -84,5 +106,19 @@ mod tests {
         )
         .unwrap();
         assert_eq!(local.name(), "phi4 (http://localhost:11434/v1)");
+    }
+
+    #[test]
+    fn the_answer_gets_at_most_half_of_the_budget() {
+        let mut settings = LlmSettings::default();
+        let claude = budget(&settings, None);
+        assert_eq!((claude.context, claude.answer), (128_000, 64_000));
+        settings.claude.max_tokens = 200_000;
+        assert_eq!(budget(&settings, None).answer, 64_000);
+        let local = budget(&settings, Some(LlmProvider::OpenAiCompatible));
+        assert_eq!((local.context, local.answer), (16_384, 5_461));
+        settings.open_ai_compatible.max_tokens = Some(2_000);
+        let local = budget(&settings, Some(LlmProvider::OpenAiCompatible));
+        assert_eq!(local.answer, 2_000);
     }
 }

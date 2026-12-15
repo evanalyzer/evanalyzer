@@ -1119,6 +1119,20 @@ export component ProjectSettingsDialog inherits InkDialog {
                                             }
                                         }
                                     }
+                                    if AiSettingsState.provider == 0: InkSettingRow {
+                                        control-width: 200px;
+                                        label: "Request size";
+                                        description: "Tokens per request, the answer included. More: more of the documentation goes along, better answers, higher cost.";
+                                        InkSegmented {
+                                            label: "Request size";
+                                            equal: true;
+                                            model: ["32k", "64k", "128k", "200k"];
+                                            selected: AiSettingsState.claude-context;
+                                            picked(index) => {
+                                                AiSettingsState.claude-context = index;
+                                            }
+                                        }
+                                    }
 
                                     if AiSettingsState.provider == 1: InkSettingBlock {
                                         label: "Server address";
@@ -1135,6 +1149,20 @@ export component ProjectSettingsDialog inherits InkDialog {
                                         LineEdit {
                                             placeholder-text: "qwen3:8b";
                                             text <=> AiSettingsState.local-model;
+                                        }
+                                    }
+                                    if AiSettingsState.provider == 1: InkSettingRow {
+                                        control-width: 200px;
+                                        label: "Context size";
+                                        description: "Tokens the model reads and writes per request. Start the server with at least this much. 16k for questions, 32k for building pipelines.";
+                                        InkSegmented {
+                                            label: "Context size";
+                                            equal: true;
+                                            model: ["4k", "8k", "16k", "32k", "64k"];
+                                            selected: AiSettingsState.local-context;
+                                            picked(index) => {
+                                                AiSettingsState.local-context = index;
+                                            }
                                         }
                                     }
                                     if AiSettingsState.provider == 1: InkSettingRow {
@@ -1161,7 +1189,7 @@ export component ProjectSettingsDialog inherits InkDialog {
                                 }
 
                                 if root.is-open(5) && AiSettingsState.provider == 1: InkHint {
-                                    text: "The project and EVAnalyzer's reference (over 110,000 tokens) go to the model with every request: set the server's context length that high (Ollama: OLLAMA_CONTEXT_LENGTH), else it cuts the request off without saying so.";
+                                    text: "Only the parts of EVAnalyzer's documentation that match a request go along, as many as the context size holds. The server must be started with at least this context length (Ollama: OLLAMA_CONTEXT_LENGTH), else it cuts the request off without saying so.";
                                 }
                                 if root.is-open(5) && AiSettingsState.key-problem != "": InkHint {
                                     text: AiSettingsState.key-problem;
