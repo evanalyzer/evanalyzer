@@ -42,10 +42,22 @@ get new unique ids. Only the pipelines, modules and classes of your project \
 are used; the image list is shortened, leave it as it is.";
 
 const ASK: &str = "\
-Task: Ask. Answer the question below about EVAnalyzer or image processing: \
-short and practical, in Markdown. Name commands and settings as the program \
-shows them. Do not write a project file; if the user wants the project \
-changed, describe the steps and say that Build can apply them.";
+Task: Ask. Answer the question below about EVAnalyzer or image processing. \
+Do not write a project file; if the user wants the project changed, \
+describe the steps and say that Build can apply them.
+Your answer is shown in a narrow side panel (about 40 characters a line), \
+in Markdown:
+- Start with the answer itself in one or two sentences.
+- Then at most 3 to 5 bullets or a short paragraph; about 150 words in \
+all, unless the user asks for more.
+- Name commands and settings as the program shows them; a command in bold \
+(**Gaussian Blur**), a setting with its value in backticks \
+(`Kernel size = 5`).
+- No headings, no horizontal rules.
+- To compare commands, use one table with exactly three columns: the \
+command, what it is for, the settings to start with (each in its own \
+backticks).
+- A code block only for a script.";
 
 /// The chat for `task`: system message, examples, conversation, request.
 pub fn build(task: Task, request: &PipelineRequest) -> Result<Vec<Message>, LlmError> {

@@ -139,6 +139,161 @@ pub(crate) fn answer_markdown(text: &str) -> String {
     joined.trim_end().to_string()
 }
 
+/// A part of an AI assistant's answer, drawn on its own (canvas "LLM in
+/// the UI", boards B and C): with space between parts, a heading set off,
+/// code in a box, a table's rows as cards.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum AnswerBlock {
+    /// Markdown of one paragraph.
+    Paragraph(String),
+    Heading(String),
+    /// Markdown of a list's lines, nested items with their indent.
+    List(String),
+    /// A code block's lines as they are.
+    Code(String),
+    /// A table, a card per row (its header left out).
+    Cards(Vec<AnswerCard>),
+}
+
+/// A table row as a card: the first cell as its title, the second
+/// (markdown) dimmed below, the `code` of the others as chips - the shape
+/// the Ask prompt asks for (command, what it is for, settings). Other
+/// cells without code are added to the detail.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct AnswerCard {
+    pub title: String,
+    pub detail: String,
+    pub chips: Vec<String>,
+}
+
+/// `text` - a model's markdown - in parts (see [`AnswerBlock`]).
+pub(crate) fn answer_blocks(text: &str) -> Vec<AnswerBlock> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut blocks = Vec::new();
+    let mut i = 0;
+    let is_item = |line: &str| {
+        let t = line.trim_start();
+        t.starts_with("- ")
+            || t.starts_with("* ")
+            || t.starts_with("+ ")
+            || t.split_once(". ")
+                .is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+    };
+    while i < lines.len() {
+        let line = lines[i];
+        let trimmed = line.trim();
+        if trimmed.is_empty() || is_rule(trimmed) {
+            i += 1;
+            continue;
+        }
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            let mark = &trimmed[..3];
+            let mut code = Vec::new();
+            i += 1;
+            while i < lines.len() && !lines[i].trim().starts_with(mark) {
+                code.push(lines[i].trim_end());
+                i += 1;
+            }
+            i += 1;
+            blocks.push(AnswerBlock::Code(code.join("\n")));
+            continue;
+        }
+        if let Some(title) = heading(trimmed) {
+            blocks.push(AnswerBlock::Heading(title.replace("**", "")));
+            i += 1;
+            continue;
+        }
+        if trimmed.starts_with('|') {
+            let mut rows = Vec::new();
+            while i < lines.len() && lines[i].trim().starts_with('|') {
+                rows.push(lines[i].trim());
+                i += 1;
+            }
+            let has_head = rows.get(1).is_some_and(|r| is_table_rule(r));
+            let cards = rows
+                .iter()
+                .enumerate()
+                .filter(|&(n, row)| !is_table_rule(row) && !(has_head && n == 0))
+                .map(|(_, row)| card(&table_cells(row)))
+                .collect();
+            blocks.push(AnswerBlock::Cards(cards));
+            continue;
+        }
+        if is_item(line) {
+            // The items, their indented lines and nested items; blank
+            // lines between items don't end the list.
+            let mut items = Vec::new();
+            while i < lines.len() {
+                let l = lines[i];
+                if l.trim().is_empty() {
+                    let next = lines[i + 1..].iter().find(|l| !l.trim().is_empty());
+                    if next.is_some_and(|n| is_item(n) || n.starts_with("  ")) {
+                        i += 1;
+                        continue;
+                    }
+                    break;
+                }
+                if !is_item(l) && !l.starts_with("  ") && !items.is_empty() {
+                    break;
+                }
+                items.push(l.trim_end());
+                i += 1;
+            }
+            blocks.push(AnswerBlock::List(items.join("\n")));
+            continue;
+        }
+        // A paragraph: up to a blank line or something else starting.
+        let mut words = Vec::new();
+        while i < lines.len() {
+            let t = lines[i].trim();
+            let starts_other = t.is_empty()
+                || is_rule(t)
+                || heading(t).is_some()
+                || t.starts_with('|')
+                || t.starts_with("```")
+                || t.starts_with("~~~")
+                || (!words.is_empty() && is_item(lines[i]));
+            if starts_other {
+                break;
+            }
+            words.push(t.strip_prefix('>').map(str::trim_start).unwrap_or(t));
+            i += 1;
+        }
+        blocks.push(AnswerBlock::Paragraph(words.join(" ")));
+    }
+    blocks
+}
+
+/// A table row as a card (see [`AnswerCard`]).
+fn card(cells: &[&str]) -> AnswerCard {
+    let mut card = AnswerCard {
+        title: cells
+            .first()
+            .map(|c| c.replace("**", ""))
+            .unwrap_or_default(),
+        detail: cells.get(1).map(|c| c.to_string()).unwrap_or_default(),
+        chips: Vec::new(),
+    };
+    for cell in cells.iter().skip(2) {
+        let code: Vec<String> = cell
+            .split('`')
+            .skip(1)
+            .step_by(2)
+            .map(|c| c.trim().to_string())
+            .filter(|c| !c.is_empty())
+            .collect();
+        if code.is_empty() {
+            if !card.detail.is_empty() {
+                card.detail.push_str(" · ");
+            }
+            card.detail.push_str(cell);
+        } else {
+            card.chips.extend(code);
+        }
+    }
+    card
+}
+
 /// `# Title` -> "Title" (`#` to `######`).
 fn heading(line: &str) -> Option<&str> {
     let hashes = line.chars().take_while(|&c| c == '#').count();
@@ -261,6 +416,37 @@ mod tests {
     use super::*;
     use evanalyzer_cfg::settings::parameter_def::ParameterDef;
     use evanalyzer_cfg::settings::pipeline_command::{all_command_meta, default_command};
+
+    /// An answer in parts: paragraphs, a heading, a list with a nested
+    /// item and a blank line inside, a table as cards (its settings as
+    /// chips), code as it is; rules and quote marks go.
+    #[test]
+    fn an_answer_is_split_into_blocks() {
+        let answer = "Use **Gaussian Blur**.\nIt is the usual choice.\n\n---\n\n## Tips\n- one\n  - nested\n\n- two\nAfter the list.\n\n| Command | For | Settings |\n|---|---|---|\n| **Gaussian Blur** | Camera noise | `Kernel size = 5`, `Sigma = 1` |\n| Blur | Fast | odd sizes |\n\n> Note.\n\n```python\nif x:\n    eva.blur()\n```";
+        assert_eq!(
+            answer_blocks(answer),
+            vec![
+                AnswerBlock::Paragraph("Use **Gaussian Blur**. It is the usual choice.".into()),
+                AnswerBlock::Heading("Tips".into()),
+                AnswerBlock::List("- one\n  - nested\n- two".into()),
+                AnswerBlock::Paragraph("After the list.".into()),
+                AnswerBlock::Cards(vec![
+                    AnswerCard {
+                        title: "Gaussian Blur".into(),
+                        detail: "Camera noise".into(),
+                        chips: vec!["Kernel size = 5".into(), "Sigma = 1".into()],
+                    },
+                    AnswerCard {
+                        title: "Blur".into(),
+                        detail: "Fast · odd sizes".into(),
+                        chips: vec![],
+                    },
+                ]),
+                AnswerBlock::Paragraph("Note.".into()),
+                AnswerBlock::Code("if x:\n    eva.blur()".into()),
+            ]
+        );
+    }
 
     /// A model's answer with headings, a table, code, a rule and a quote:
     /// `StyledText` would refuse it whole - converted it draws.

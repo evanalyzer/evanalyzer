@@ -21,8 +21,9 @@
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
 use crate::editor::undo_redo_controller::UndoRedoController;
+use crate::helper::markdown::{AnswerBlock, answer_blocks as split_answer};
 use crate::helper::ui_thread;
-use crate::{AiAssistantState, AiChange, AiMessage, AppWindow, UiState};
+use crate::{AiAssistantState, AiBlock, AiCard, AiChange, AiMessage, AppWindow, UiState};
 use evanalyzer_app::llm::proposal::{ChangeKind, Proposal};
 use evanalyzer_app::llm::{Message, PipelineGenerator, PipelineRequest, Role, references};
 use evanalyzer_app::user::{LlmProvider, LlmSettings};
@@ -388,6 +389,11 @@ impl AiAssistantController {
             .map(|(kind, text)| AiMessage {
                 kind: *kind,
                 text: text.into(),
+                blocks: if *kind == ANSWER {
+                    answer_blocks(text)
+                } else {
+                    ModelRc::default()
+                },
             })
             .collect();
         let changes: Vec<AiChange> = chat
@@ -416,6 +422,43 @@ impl AiAssistantController {
         state.set_messages(ModelRc::new(VecModel::from(messages)));
         state.set_changes(ModelRc::new(VecModel::from(changes)));
     }
+}
+
+/// An answer in the parts the panel draws (see [`AnswerBlock`]).
+fn answer_blocks(text: &str) -> ModelRc<AiBlock> {
+    let block = |kind: i32, text: String, cards: Vec<AiCard>| AiBlock {
+        kind,
+        text: text.into(),
+        cards: ModelRc::new(VecModel::from(cards)),
+    };
+    let blocks: Vec<AiBlock> = split_answer(text)
+        .into_iter()
+        .map(|b| match b {
+            AnswerBlock::Paragraph(t) => block(0, t, Vec::new()),
+            AnswerBlock::Heading(t) => block(1, t, Vec::new()),
+            AnswerBlock::List(t) => block(2, t, Vec::new()),
+            AnswerBlock::Code(t) => block(3, t, Vec::new()),
+            AnswerBlock::Cards(cards) => block(
+                4,
+                String::new(),
+                cards
+                    .into_iter()
+                    .map(|c| AiCard {
+                        title: c.title.into(),
+                        detail: c.detail.into(),
+                        settings: c
+                            .chips
+                            .iter()
+                            .map(|chip| format!("`{chip}`"))
+                            .collect::<Vec<_>>()
+                            .join("  ")
+                            .into(),
+                    })
+                    .collect(),
+            ),
+        })
+        .collect();
+    ModelRc::new(VecModel::from(blocks))
 }
 
 /// The generator of the provider in the settings, with this computer's key.
@@ -470,7 +513,11 @@ mod tests {
         fn name(&self) -> &str {
             "fake"
         }
-        fn complete(&self, messages: &[Message]) -> Result<String, LlmError> {
+        fn complete(
+            &self,
+            messages: &[Message],
+            _task: evanalyzer_llm::Task,
+        ) -> Result<String, LlmError> {
             self.chats.lock().unwrap().push(messages.to_vec());
             let mut answers = self.answers.lock().unwrap();
             if answers.is_empty() {
@@ -661,6 +708,13 @@ mod tests {
                 (ANSWER, "Radius 2.".into()),
             ]
         );
+        // An answer comes in parts to draw.
+        let answer = state.get_messages().row_data(1).unwrap();
+        let block = answer.blocks.row_data(0).unwrap();
+        assert_eq!((answer.blocks.row_count(), block.kind), (1, 0));
+        assert_eq!(block.text, "Use a **Median**.");
+        let question = state.get_messages().row_data(0).unwrap();
+        assert_eq!(question.blocks.row_count(), 0);
         let chats = s.fake.chats.lock().unwrap();
         let second = &chats[1];
         assert!(

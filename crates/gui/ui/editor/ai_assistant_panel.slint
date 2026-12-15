@@ -9,12 +9,85 @@
 // Shift Enter a new line).
 import { ScrollView, TextEdit } from "std-widgets.slint";
 import { Ink, InkIcons, InkPanelHead, InkSegmented, InkButton, InkButtonKind, InkCheckbox, InkHint, InkMarkdownText, InkBusy, InkDivider } from "../ink/ink.slint";
-import { AiAssistantState, AiChange } from "../api/ai_assistant.slint";
+import { AiAssistantState, AiBlock, AiCard, AiChange } from "../api/ai_assistant.slint";
 import { PipelinesPanelState } from "../api/pipelines.slint";
+
+// A table row of an answer: the command, what it is for, its settings.
+component AnswerCard inherits Rectangle {
+    in property <AiCard> card;
+
+    background: Ink.raised;
+    border-radius: Ink.radius-md;
+    VerticalLayout {
+        padding: 8px;
+        padding-top: 6px;
+        padding-bottom: 7px;
+        spacing: 3px;
+        Text {
+            text: root.card.title;
+            font-weight: 600;
+            wrap: word-wrap;
+            color: Ink.text;
+        }
+        if root.card.detail != "": InkMarkdownText {
+            markdown: root.card.detail;
+            answer: true;
+            default-color: Ink.text-dim;
+            default-font-size: Ink.fs-secondary;
+        }
+        if root.card.settings != "": InkMarkdownText {
+            markdown: root.card.settings;
+            answer: true;
+            default-font-size: Ink.fs-secondary;
+        }
+    }
+}
+
+// An answer in its parts: space between them, a heading set off, code in
+// a box, a table's rows as cards.
+component AnswerBlocks inherits VerticalLayout {
+    in property <[AiBlock]> blocks;
+
+    spacing: 8px;
+    for b in root.blocks: VerticalLayout {
+        if b.kind == 0 || b.kind == 2: InkMarkdownText {
+            markdown: b.text;
+            answer: true;
+        }
+        if b.kind == 1: Text {
+            text: b.text;
+            wrap: word-wrap;
+            font-size: Ink.fs-heading;
+            font-weight: 600;
+            color: Ink.text;
+        }
+        if b.kind == 3: Rectangle {
+            background: Ink.raised;
+            border-radius: Ink.radius-md;
+            VerticalLayout {
+                padding: 8px;
+                Text {
+                    text: b.text;
+                    wrap: word-wrap;
+                    font-family: Ink.font-mono;
+                    font-size: Ink.fs-secondary;
+                    color: Ink.text;
+                }
+            }
+        }
+        if b.kind == 4: VerticalLayout {
+            spacing: 6px;
+            for c in b.cards: AnswerCard {
+                card: c;
+            }
+        }
+    }
+}
 
 component ChatBubble inherits Rectangle {
     in property <int> kind;
     in property <string> text;
+    in property <[AiBlock]> blocks;
 
     property <bool> mine: root.kind == 0;
     vertical-stretch: 0;
@@ -25,9 +98,8 @@ component ChatBubble inherits Rectangle {
         padding: root.mine || root.kind == 3 ? 8px : 0px;
         padding-top: root.mine || root.kind == 3 ? 6px : 2px;
         padding-bottom: root.mine || root.kind == 3 ? 6px : 2px;
-        if root.kind == 1: InkMarkdownText {
-            markdown: root.text;
-            answer: true;
+        if root.kind == 1: AnswerBlocks {
+            blocks: root.blocks;
         }
         if root.kind != 1: Text {
             text: root.text;
@@ -145,6 +217,7 @@ export component AiAssistantPanel inherits VerticalLayout {
             for m in AiAssistantState.messages: ChatBubble {
                 kind: m.kind;
                 text: m.text;
+                blocks: m.blocks;
             }
             if AiAssistantState.busy: HorizontalLayout {
                 spacing: 8px;

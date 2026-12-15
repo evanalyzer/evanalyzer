@@ -43,12 +43,33 @@ export global AiSettingsState {
     callback apply();
 }
 
+// A table row of an answer as a card (canvas "LLM in the UI", board C).
+export struct AiCard {
+    // The command.
+    title: string,
+    // What it is for (Markdown), dimmed.
+    detail: string,
+    // The settings to start with, as Markdown code ("`Sigma = 1`  `…`").
+    settings: string,
+}
+
+// A part of an answer, drawn on its own (board B).
+export struct AiBlock {
+    // 0 a paragraph, 1 a heading, 2 a list, 3 code, 4 cards.
+    kind: int,
+    // The paragraph's or list's Markdown, the heading, the code.
+    text: string,
+    cards: [AiCard],
+}
+
 // One message of the AI assistant's chat.
 export struct AiMessage {
     // 0 the user's prompt, 1 the model's answer (Markdown), 2 a note of the
     // app (what a proposal changes, applied, discarded), 3 an error.
     kind: int,
     text: string,
+    // An answer in parts (empty for the others).
+    blocks: [AiBlock],
 }
 
 // One change of a Build proposal, ticked on to take it.
