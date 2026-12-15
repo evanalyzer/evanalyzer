@@ -322,6 +322,8 @@ pub(crate) struct SectionUi {
     pub items: Vec<MultiSelectItem>,
     /// Per item: always picked, greyed (see `ColumnSection::locked`).
     pub locked: Vec<bool>,
+    /// Per item: a note after its name (see `ColumnSection::notes`).
+    pub notes: Vec<String>,
 }
 
 impl SectionUi {
@@ -332,6 +334,7 @@ impl SectionUi {
             open: self.open,
             items: ModelRc::from(Rc::new(VecModel::from(self.items))),
             locked: ModelRc::from(Rc::new(VecModel::from(self.locked))),
+            notes: model_of(self.notes.into_iter().map(Into::into).collect()),
         }
     }
 }
@@ -358,6 +361,7 @@ pub(crate) fn picker_sections(
             open: true,
             items: Vec::new(),
             locked: Vec::new(),
+            notes: Vec::new(),
         })
         .collect();
     for entry in available {
@@ -393,6 +397,7 @@ pub(crate) fn picker_sections(
                 open: true,
                 items: vec![item],
                 locked: Vec::new(),
+                notes: Vec::new(),
             }),
         }
     }
@@ -468,6 +473,7 @@ impl ResultsStateController {
             selected.push(chart.column.clone());
             selected.push(chart.y_column.clone());
         }
+        selected.extend(self.script_columns());
         *self.available_columns.lock().expect("Poisoned") =
             offered_columns(&raw, &settings, &selected, &classes);
     }
@@ -598,7 +604,10 @@ impl ResultsStateController {
                     changed = true;
                 }
             }
-            changed
+            let classes = self.classes.lock().expect("Poisoned");
+            let mut script = self.script.view.lock().expect("Poisoned");
+            let script = super::chart_script::adapt_coloc(&mut script, &settings, &classes);
+            changed || (script && chart.kind == ChartKind::Script)
         };
         self.refresh_offered_columns();
         self.push_view_controls_in_slint();

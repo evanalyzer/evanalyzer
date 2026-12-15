@@ -22,6 +22,12 @@ use std::any::Any;
 
 pub(crate) struct StrAccessor(pub(crate) SeriesData);
 
+/// What `.str[...]` picks from.
+enum Parts {
+    Text(Vec<char>),
+    Items(Vec<Value>),
+}
+
 impl StrAccessor {
     /// `f` on every text (a missing value stays one).
     fn map(
@@ -78,12 +84,86 @@ impl NativeObject for StrAccessor {
         Some(self.method(name, args))
     }
 
+    fn get_item(&self, key: &Value) -> Option<Result<Value, NativeError>> {
+        Some(integer(key, "").and_then(|i| self.get(i)))
+    }
+
+    fn get_slice(
+        &self,
+        lower: Option<i64>,
+        upper: Option<i64>,
+        step: Option<i64>,
+    ) -> Option<Result<Value, NativeError>> {
+        Some(self.slice(lower, upper, step))
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }
 }
 
 impl StrAccessor {
+    /// `f` on the characters of every text and the items of every list (of
+    /// `split`); anything else has no parts: missing.
+    fn map_parts(
+        &self,
+        mut f: impl FnMut(Parts) -> Result<Value, NativeError>,
+    ) -> Result<Value, NativeError> {
+        let values = match &self.0.col {
+            Col::Obj(values) => values
+                .iter()
+                .map(|v| match v {
+                    Value::Str(s) => f(Parts::Text(s.chars().collect())),
+                    Value::List(items) => f(Parts::Items(items.borrow().to_vec())),
+                    Value::None => Ok(Value::None),
+                    _ => Ok(nan()),
+                })
+                .collect::<Result<Vec<Value>, NativeError>>()?,
+            _ => vec![nan(); self.0.len()],
+        };
+        let col = Col::from_values(values);
+        Ok(series_value(col, self.0.index.clone(), self.0.name.clone()))
+    }
+
+    /// `.str[i]`: the character or item `i`, missing where there is none.
+    fn get(&self, i: i64) -> Result<Value, NativeError> {
+        let place = |len: usize| {
+            let at = if i < 0 { i + len as i64 } else { i };
+            usize::try_from(at).ok().filter(|at| *at < len)
+        };
+        self.map_parts(|parts| {
+            Ok(match parts {
+                Parts::Text(chars) => place(chars.len()).map(|at| str_value(chars[at].to_string())),
+                Parts::Items(items) => place(items.len()).map(|at| items[at].clone()),
+            }
+            .unwrap_or_else(nan))
+        })
+    }
+
+    /// `.str[start:stop:step]` of every text or list.
+    fn slice(
+        &self,
+        start: Option<i64>,
+        stop: Option<i64>,
+        step: Option<i64>,
+    ) -> Result<Value, NativeError> {
+        let places = |len: usize| {
+            let (first, by, count) = crate::interp::slice_indices(len, start, stop, step)
+                .map_err(|_| NativeError::value_error("slice step cannot be zero"))?;
+            Ok::<_, NativeError>((0..count).map(move |k| (first + k as i64 * by) as usize))
+        };
+        self.map_parts(|parts| {
+            Ok(match parts {
+                Parts::Text(chars) => {
+                    str_value(places(chars.len())?.map(|at| chars[at]).collect::<String>())
+                }
+                Parts::Items(items) => {
+                    Value::list(places(items.len())?.map(|at| items[at].clone()).collect())
+                }
+            })
+        })
+    }
+
     fn method(&self, name: &str, args: Args) -> Result<Value, NativeError> {
         match name {
             "strip" | "lstrip" | "rstrip" => {
@@ -181,7 +261,7 @@ impl StrAccessor {
                 let a = bind(args, name, &["pat", "n", "expand"], 0)?;
                 if flag(&a[2], false) {
                     return Err(NativeError::value_error(
-                        "str.split(expand=True) is not in the pandas subset - split into a list and pick the parts",
+                        "str.split(expand=True) is not in the pandas subset - pick the parts: .str.split(\"_\").str[0]",
                     ));
                 }
                 let n = if matches!(a[1], Value::None) {
@@ -204,34 +284,11 @@ impl StrAccessor {
             }
             "slice" => {
                 let a = bind(args, name, &["start", "stop", "step"], 0)?;
-                let start = a[0].as_int();
-                let stop = a[1].as_int();
-                let step = a[2].as_int();
-                self.map(|s| {
-                    let chars: Vec<char> = s.chars().collect();
-                    let (st, sp, count) =
-                        crate::interp::slice_indices(chars.len(), start, stop, step)
-                            .map_err(|_| NativeError::value_error("slice step cannot be zero"))?;
-                    Ok(str_value(
-                        (0..count)
-                            .map(|k| chars[(st + k as i64 * sp) as usize])
-                            .collect::<String>(),
-                    ))
-                })
+                self.slice(a[0].as_int(), a[1].as_int(), a[2].as_int())
             }
             "get" => {
                 let a = bind(args, name, &["i"], 1)?;
-                let i = integer(&a[0], "")?;
-                self.map(|s| {
-                    let chars: Vec<char> = s.chars().collect();
-                    let n = chars.len() as i64;
-                    let k = if i < 0 { i + n } else { i };
-                    Ok(if (0..n).contains(&k) {
-                        str_value(chars[k as usize].to_string())
-                    } else {
-                        nan()
-                    })
-                })
+                self.get(integer(&a[0], "")?)
             }
             _ => Err(no_method("StringMethods", name)),
         }

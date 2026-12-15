@@ -27,7 +27,10 @@ pub(crate) mod local;
 pub mod naming;
 mod types;
 
-pub use from_view::entry_from_view;
+pub use from_view::{entries_from_view, entry_from_view};
+pub(crate) use from_view::{script_chart_table, script_rows};
+pub use local::script_table::{script_table, script_table_csv};
+pub(crate) use local::table::table_column_name;
 
 /// Why a script didn't run: the user hasn't allowed it (its content) on
 /// this computer - `EntryStatus::Skipped` says so in these words.

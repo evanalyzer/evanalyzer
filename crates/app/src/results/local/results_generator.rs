@@ -80,6 +80,7 @@ mod grouped;
 mod images;
 mod list;
 mod measurement_rows;
+mod object_columns;
 mod parquet;
 mod plate;
 mod sql;

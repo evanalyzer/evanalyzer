@@ -397,6 +397,7 @@ component SectionList inherits VerticalLayout {
                 on: item.selected;
                 single: root.single;
                 locked: root.section.locked[i];
+                note: root.section.notes[i];
                 clicked => {
                     root.picked(item.key, root.single || !item.selected);
                 }

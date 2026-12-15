@@ -1555,11 +1555,20 @@ impl ExportsController {
         };
         let file = state.get_file().trim().to_string();
         let xlsx = state.get_format() == 1;
-        let Some(entry) = self.quick_entry(&view, database.as_deref(), &file, xlsx) else {
+        // A Script chart: its table and its code as a script, as Save as
+        // export keeps it - the script reads the table by its own name.
+        let mut entries = evanalyzer_app::exports::entries_from_view(&view);
+        if entries.len() == 1 {
+            entries = self
+                .quick_entry(&view, database.as_deref(), &file, xlsx)
+                .into_iter()
+                .collect();
+        }
+        if entries.is_empty() {
             state.set_error("This view can't be exported.".into());
             return;
-        };
-        let id = self.keep_entry(entry, 0, "", &view.name, false);
+        }
+        let id = self.keep_entry(entries, 0, "", &view.name, false);
         let name = self
             .app_state
             .get_project()
@@ -1688,12 +1697,12 @@ impl ExportsController {
         self.shown.lock().expect("Poisoned").quick_written = Some(report.folder);
     }
 
-    /// Keeps `entry` in the project: as a new export (`target` 0, named
+    /// Keeps `entries` in the project: as a new export (`target` 0, named
     /// `name`, else the view's) or added to the `target`-th export.
     /// Its id.
     fn keep_entry(
         &self,
-        entry: ExportEntry,
+        entries: Vec<ExportEntry>,
         target: usize,
         name: &str,
         view_name: &str,
@@ -1701,14 +1710,14 @@ impl ExportsController {
     ) -> u32 {
         self.change_exports(|exports| {
             if let Some(export) = target.checked_sub(1).and_then(|i| exports.get_mut(i)) {
-                export.entries.push(entry);
+                export.entries.extend(entries);
                 return export.id;
             }
             let id = exports.iter().map(|e| e.id).max().map_or(1, |max| max + 1);
             let wanted = if name.is_empty() { view_name } else { name };
             let mut export = new_export(id, free_export_name(exports, wanted));
             export.run_after_analysis = after;
-            export.entries.push(entry);
+            export.entries = entries;
             exports.push(export);
             id
         })
@@ -1729,13 +1738,15 @@ impl ExportsController {
     }
 
     /// A view's ⋯ › Save as export…: a new export of it (named like the
-    /// view), opened in the Exports tab - nothing written now.
+    /// view), opened in the Exports tab - nothing written now. A Script
+    /// chart is its table and its code as a script.
     fn quick_save_view(self: &Arc<Self>, view_id: i32) {
         let Some((view, _)) = self.view_and_results(view_id) else {
             return;
         };
-        if let Some(entry) = evanalyzer_app::exports::entry_from_view(&view) {
-            let id = self.keep_entry(entry, 0, "", &view.name, false);
+        let entries = evanalyzer_app::exports::entries_from_view(&view);
+        if !entries.is_empty() {
+            let id = self.keep_entry(entries, 0, "", &view.name, false);
             self.open_export(id);
         }
     }

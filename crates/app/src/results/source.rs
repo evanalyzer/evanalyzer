@@ -13,17 +13,25 @@
 use super::{
     BoxplotFilter, BoxplotResult, ColumnEntry, DatabaseResult, GroupedByImageFilter,
     HistogramFilter, HistogramResult, ImageEntry, ImageHeatmapFilter, ImageReviewChange,
-    ListFilter, PlateFilter, RunStatus, ScatterFilter, ScatterResult, TimeCourseFilter,
-    TimeCourseResult, View, WellFilter,
+    ListFilter, ObjectColumns, ObjectColumnsFilter, PlateFilter, RunStatus, ScatterFilter,
+    ScatterResult, TimeCourseFilter, TimeCourseResult, View, WellFilter,
 };
 use crate::backend::ExportProgressFn;
-use evanalyzer_cfg::core_types::InternalErrors;
+use evanalyzer_cfg::core_types::{InternalErrors, ObjectClass};
 use evanalyzer_cfg::settings::classification_settings::Class;
 use std::collections::BTreeMap;
 use std::sync::atomic::AtomicBool;
 
 pub trait ResultsSource: Send + Sync {
     fn get_object_list(&self, filter: &ListFilter) -> Result<DatabaseResult, InternalErrors>;
+    /// The rows of [`ResultsSource::get_object_list`] column by column, only
+    /// the columns asked for: for a table of all objects, many times faster
+    /// than its pages. `None`: these results (older ones) don't have
+    /// one of the columns in this form - read the pages.
+    fn get_object_columns(
+        &self,
+        filter: &ObjectColumnsFilter,
+    ) -> Result<Option<ObjectColumns>, InternalErrors>;
     /// Where object `object_id` lies in the object list `filter` asks for:
     /// the start (the `object_id` a page comes after) of every page before
     /// its own - it is on page `len()`, 0 the first. `None`: the list
@@ -154,6 +162,9 @@ pub trait ResultsSource: Send + Sync {
     ) -> Result<crate::results::TrackPaths, InternalErrors>;
     /// Some of the objects are tracked (Results › Tracks is offered).
     fn has_tracks(&self) -> Result<bool, InternalErrors>;
+    /// How many objects the results hold of `classes` (`None`: all), in
+    /// every image and plane.
+    fn count_objects(&self, classes: Option<Vec<ObjectClass>>) -> Result<u64, InternalErrors>;
     /// A tracking step recorded divisions or fusions (the tracks' history
     /// is offered).
     fn has_lineage(&self) -> Result<bool, InternalErrors>;

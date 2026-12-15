@@ -1,5 +1,5 @@
 {
-  "protocol_version": 87,
+  "protocol_version": 89,
   "postcard_types": {
     "Aggregation": {
       "ENUM": {
@@ -206,7 +206,7 @@
         },
         "3": {
           "Integer": {
-            "NEWTYPE": "I32"
+            "NEWTYPE": "I64"
           }
         },
         "4": {
@@ -1169,6 +1169,103 @@
         }
       }
     },
+    "ObjectColumns": {
+      "STRUCT": [
+        {
+          "images": {
+            "TYPENAME": "ObjectValues"
+          }
+        },
+        {
+          "columns": {
+            "SEQ": {
+              "TYPENAME": "ObjectValues"
+            }
+          }
+        },
+        {
+          "next": {
+            "OPTION": "STR"
+          }
+        }
+      ]
+    },
+    "ObjectColumnsFilter": {
+      "STRUCT": [
+        {
+          "plane": {
+            "TYPENAME": "PlaneFilter"
+          }
+        },
+        {
+          "images": {
+            "TYPENAME": "ImageSet"
+          }
+        },
+        {
+          "object_classes": {
+            "OPTION": {
+              "SEQ": {
+                "TYPENAME": "ObjectClass"
+              }
+            }
+          }
+        },
+        {
+          "columns": {
+            "SEQ": {
+              "TYPENAME": "Column"
+            }
+          }
+        },
+        {
+          "page": {
+            "TYPENAME": "Pagination"
+          }
+        }
+      ]
+    },
+    "ObjectValues": {
+      "ENUM": {
+        "0": {
+          "Texts": {
+            "STRUCT": [
+              {
+                "texts": {
+                  "SEQ": "STR"
+                }
+              },
+              {
+                "rows": {
+                  "SEQ": {
+                    "OPTION": "U32"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "1": {
+          "Ids": {
+            "NEWTYPE": "STR"
+          }
+        },
+        "2": {
+          "Numbers": {
+            "NEWTYPE": {
+              "SEQ": "F64"
+            }
+          }
+        },
+        "3": {
+          "Singles": {
+            "NEWTYPE": {
+              "SEQ": "F32"
+            }
+          }
+        }
+      }
+    },
     "Pagination": {
       "STRUCT": [
         {
@@ -1831,11 +1928,25 @@
           }
         },
         "33": {
+          "ObjectColumns": {
+            "NEWTYPE": {
+              "OPTION": {
+                "TYPENAME": "ObjectColumns"
+              }
+            }
+          }
+        },
+        "34": {
+          "CountObjects": {
+            "NEWTYPE": "U64"
+          }
+        },
+        "35": {
           "ZStacks": {
             "NEWTYPE": "U32"
           }
         },
-        "34": {
+        "36": {
           "TStacks": {
             "NEWTYPE": "U32"
           }
@@ -2171,9 +2282,35 @@
           }
         },
         "33": {
-          "ZStacks": "UNIT"
+          "ObjectColumns": {
+            "STRUCT": [
+              {
+                "filter": {
+                  "TYPENAME": "ObjectColumnsFilter"
+                }
+              }
+            ]
+          }
         },
         "34": {
+          "CountObjects": {
+            "STRUCT": [
+              {
+                "classes": {
+                  "OPTION": {
+                    "SEQ": {
+                      "TYPENAME": "ObjectClass"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "35": {
+          "ZStacks": "UNIT"
+        },
+        "36": {
           "TStacks": "UNIT"
         }
       }

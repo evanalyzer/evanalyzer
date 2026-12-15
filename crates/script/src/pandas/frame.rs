@@ -1343,6 +1343,25 @@ fn method(
         }
         "dropna" => {
             let a = bind(args, name, &["axis", "how", "subset"], 0)?;
+            let all = a[1].as_str() == Some("all");
+            if along_rows(&a[0])? {
+                if !matches!(a[2], Value::None) {
+                    return Err(NativeError::value_error(
+                        "dropna(axis=1, subset=...) is not offered in internal scripts",
+                    ));
+                }
+                // The columns with (any or all) missing values go.
+                let mut out = f.clone();
+                out.cols.retain(|(_, c)| {
+                    let na = (0..c.len()).filter(|i| c.is_na(*i)).count();
+                    if all {
+                        na < c.len() || c.len() == 0
+                    } else {
+                        na == 0
+                    }
+                });
+                return Ok(frame_value(out));
+            }
             let subset = labels_arg(ctx, &a[2])?;
             let cols: Vec<&Col> = if subset.is_empty() {
                 f.cols.iter().map(|(_, c)| c).collect()
@@ -1352,7 +1371,6 @@ fn method(
                     .map(|s| f.column(s))
                     .collect::<Result<_, _>>()?
             };
-            let all = a[1].as_str() == Some("all");
             let rows: Vec<usize> = (0..f.nrows())
                 .filter(|i| {
                     let na = cols.iter().filter(|c| c.is_na(*i)).count();
@@ -1480,6 +1498,15 @@ fn method(
         "sum" | "mean" | "median" | "min" | "max" | "count" | "std" | "var" | "nunique" => {
             let a = bind(args, name, &["axis", "numeric_only", "skipna", "ddof"], 0)?;
             let numeric_only = flag(&a[1], false);
+            let skipna = flag(&a[2], true);
+            if along_rows(&a[0])? {
+                let ddof = if matches!(a[3], Value::None) {
+                    1
+                } else {
+                    integer(&a[3], "")?
+                };
+                return reduce_rows(&f, name, numeric_only, skipna, ddof);
+            }
             let mut labels = Vec::new();
             let mut values = Vec::new();
             for (l, c) in &f.cols {
@@ -1491,6 +1518,10 @@ fn method(
                 let mut sub = Args::default();
                 if matches!(name, "std" | "var") && !matches!(a[3], Value::None) {
                     sub.keywords.push((std::rc::Rc::from("ddof"), a[3].clone()));
+                }
+                if !skipna && !matches!(name, "count" | "nunique") {
+                    sub.keywords
+                        .push((std::rc::Rc::from("skipna"), Value::Bool(false)));
                 }
                 let r = o
                     .call_method(ctx, name, sub)
@@ -1569,6 +1600,17 @@ fn method(
                     .collect::<Result<_, _>>()?
             };
             let keep_last = a[1].as_str() == Some("last");
+            // `keep=False`: every row that has a twin goes.
+            let keep_none = matches!(a[1], Value::Bool(false));
+            if !keep_none
+                && !matches!(a[1], Value::None)
+                && !keep_last
+                && a[1].as_str() != Some("first")
+            {
+                return Err(NativeError::value_error(
+                    "keep must be either \"first\", \"last\" or False",
+                ));
+            }
             let row_key = |i: usize| -> Vec<Value> { cols.iter().map(|c| c.get(i)).collect() };
             let same = |x: &[Value], y: &[Value]| {
                 x.iter()
@@ -1576,6 +1618,31 @@ fn method(
                     .all(|(p, q)| crate::ops::eq(p, q) || (is_missing(p) && is_missing(q)))
             };
             let mut seen: Vec<Vec<Value>> = Vec::new();
+            if keep_none {
+                // How often each key is there; a row stays when once.
+                let mut times: Vec<usize> = Vec::new();
+                let mut which: Vec<usize> = Vec::with_capacity(f.nrows());
+                for i in 0..f.nrows() {
+                    let k = row_key(i);
+                    match seen.iter().position(|s| same(s, &k)) {
+                        Some(at) => {
+                            times[at] += 1;
+                            which.push(at);
+                        }
+                        None => {
+                            seen.push(k);
+                            times.push(1);
+                            which.push(seen.len() - 1);
+                        }
+                    }
+                }
+                let rows: Vec<usize> = (0..f.nrows()).filter(|i| times[which[*i]] == 1).collect();
+                let mut out = f.take(&rows);
+                if flag(&a[2], false) {
+                    out.index = Index::range(out.nrows());
+                }
+                return Ok(frame_value(out));
+            }
             let order_: Vec<usize> = if keep_last {
                 (0..f.nrows()).rev().collect()
             } else {
@@ -1966,5 +2033,157 @@ impl NativeObject for SeriesIndexer {
 
     fn as_any(&self) -> &dyn Any {
         self
+    }
+}
+
+/// `axis`: `True` for along each row (`1`, `"columns"`), `False` for down
+/// each column (`0`, `"index"`, `"rows"`, `None`).
+fn along_rows(axis: &Value) -> Result<bool, NativeError> {
+    match axis {
+        Value::None | Value::Int(0) => Ok(false),
+        Value::Int(1) => Ok(true),
+        v => match v.as_str() {
+            Some("index" | "rows") => Ok(false),
+            Some("columns") => Ok(true),
+            _ => Err(NativeError::value_error(format!(
+                "No axis named {} for object type DataFrame",
+                crate::format::to_str(v)
+            ))),
+        },
+    }
+}
+
+/// A reduction along each row (`axis=1`): one value per row, in pandas'
+/// order of operations and dtype.
+fn reduce_rows(
+    f: &FrameData,
+    name: &str,
+    numeric_only: bool,
+    skipna: bool,
+    ddof: i64,
+) -> Result<Value, NativeError> {
+    let cols: Vec<&Col> = f
+        .cols
+        .iter()
+        .map(|(_, c)| c)
+        .filter(|c| !numeric_only || c.dtype().numeric())
+        .collect();
+    let n = f.nrows();
+    let col = match name {
+        "count" => Col::Int(
+            (0..n)
+                .map(|i| cols.iter().filter(|c| !c.is_na(i)).count() as i64)
+                .collect(),
+        ),
+        "nunique" => Col::Int(
+            (0..n)
+                .map(|i| {
+                    let mut seen: Vec<Value> = Vec::new();
+                    for c in &cols {
+                        let v = c.get(i);
+                        if !is_missing(&v) && !seen.iter().any(|x| crate::ops::eq(x, &v)) {
+                            seen.push(v);
+                        }
+                    }
+                    seen.len() as i64
+                })
+                .collect(),
+        ),
+        _ => {
+            if let Some((l, _)) = f
+                .cols
+                .iter()
+                .find(|(_, c)| !numeric_only && !c.dtype().numeric())
+            {
+                return Err(NativeError::type_error(format!(
+                    "Could not convert column '{}' to numeric (use numeric_only=True)",
+                    label_text(l)
+                )));
+            }
+            let ints = cols.iter().all(|c| c.dtype() == DType::Int);
+            let int_sum = cols
+                .iter()
+                .all(|c| matches!(c.dtype(), DType::Int | DType::Bool));
+            if name == "sum" && int_sum {
+                // No missing value in int and bool columns.
+                Col::Int(
+                    (0..n)
+                        .map(|i| {
+                            cols.iter().fold(0i64, |s, c| {
+                                s.wrapping_add(c.f64_at(i).unwrap_or(0.0) as i64)
+                            })
+                        })
+                        .collect(),
+                )
+            } else if matches!(name, "min" | "max") && ints && !cols.is_empty() {
+                let pick = |i: usize| {
+                    let v = cols.iter().map(|c| match c {
+                        Col::Int(v) => v[i],
+                        _ => 0,
+                    });
+                    if name == "max" { v.max() } else { v.min() }.unwrap_or(0)
+                };
+                Col::Int((0..n).map(pick).collect())
+            } else {
+                // NaN for a missing value; zero-filled copy for the sums.
+                let mut row: Vec<f64> = Vec::with_capacity(cols.len());
+                let mut zeroed: Vec<f64> = Vec::with_capacity(cols.len());
+                let mut out = Vec::with_capacity(n);
+                for i in 0..n {
+                    row.clear();
+                    row.extend(cols.iter().map(|c| c.f64_at(i).unwrap_or(f64::NAN)));
+                    out.push(reduce_row(name, &mut row, &mut zeroed, skipna, ddof));
+                }
+                Col::Float(out)
+            }
+        }
+    };
+    Ok(series_value(col, f.index.clone(), Value::None))
+}
+
+/// One row's `name`: pandas' `nansum`, `nanmean`, … on the row's values
+/// (`NaN` = missing).
+fn reduce_row(name: &str, row: &mut [f64], zeroed: &mut Vec<f64>, skipna: bool, ddof: i64) -> f64 {
+    let present = row.iter().filter(|x| !x.is_nan()).count();
+    if !skipna && present < row.len() {
+        return f64::NAN;
+    }
+    zeroed.clear();
+    zeroed.extend(row.iter().map(|x| if x.is_nan() { 0.0 } else { *x }));
+    match name {
+        "sum" => crate::pandas::np_sum(zeroed),
+        "mean" if present == 0 => f64::NAN,
+        "mean" => crate::pandas::np_sum(zeroed) / present as f64,
+        "min" | "max" => {
+            let v = row.iter().copied().filter(|x| !x.is_nan());
+            let best = if name == "max" {
+                v.fold(f64::NEG_INFINITY, f64::max)
+            } else {
+                v.fold(f64::INFINITY, f64::min)
+            };
+            if present == 0 { f64::NAN } else { best }
+        }
+        "median" => {
+            let mut v: Vec<f64> = row.iter().copied().filter(|x| !x.is_nan()).collect();
+            super::series::median(&mut v)
+        }
+        // "std" | "var": nanvar on the zero-filled values.
+        _ => {
+            let d = present as i64 - ddof;
+            let var = if d <= 0 {
+                f64::NAN
+            } else {
+                let avg = crate::pandas::np_sum(zeroed) / present as f64;
+                for (z, x) in zeroed.iter_mut().zip(row.iter()) {
+                    *z = if x.is_nan() {
+                        0.0
+                    } else {
+                        (avg - *z) * (avg - *z)
+                    };
+                }
+                crate::pandas::np_sum(zeroed) / d as f64
+            };
+            if name == "std" { var.sqrt() } else { var }
+        }
     }
 }

@@ -19,6 +19,9 @@ export struct ColumnSection {
     // Per item: always picked, shown ticked and greyed - not to untick
     // (the Exports tab's image, class, object id). Empty = none.
     locked: [bool],
+    // Per item: small after its name - a ticked value's column name in the
+    // Script chart's table. Empty = none.
+    notes: [string],
 }
 
 /// A cell of the List's intensity grid (channels × values): the column's
@@ -75,7 +78,7 @@ export enum ResultsRailMode { list, matrix, charts, tracks, paths, trees }
 // object (single image + detected objects).
 export enum MatrixLevel { plate, well, object }
 
-export enum ResultsChartKind2 { histogram, scatter, boxplot, over-time, profile, bar }
+export enum ResultsChartKind2 { histogram, scatter, boxplot, over-time, profile, bar, script }
 
 // One of the project's results views (the bar's tabs).
 export struct ResultsViewTab {

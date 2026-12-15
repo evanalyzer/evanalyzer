@@ -17,6 +17,7 @@ mod measurements;
 mod plate;
 mod reused;
 pub(crate) mod script;
+pub(crate) mod script_table;
 mod series;
 pub(crate) mod table;
 mod tracks;

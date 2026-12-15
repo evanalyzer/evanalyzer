@@ -1012,6 +1012,10 @@ fn method(
             } else {
                 integer(&a[3], "")?
             };
+            // `skipna=False`: a missing value makes the result missing.
+            if !flag(&a[1], true) && name != "count" && s.count() < s.col.len() {
+                return Ok(nan());
+            }
             match name {
                 "sum" => s.sum(),
                 "mean" => s.mean(),

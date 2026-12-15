@@ -1,0 +1,30 @@
+figure 6.4x4.8 dpi=100 axes=1
+axes 0
+  pos 0.124 0.081 0.852 0.888
+  title ''
+  xlabel '' ylabel 'area_px'
+  xlim 0.5 3.5 linear
+  ylim -141.75 3240.75 linear
+  xticks 1:'7' 2:'Nucleus' 3:'Spot'
+  yticks 0:'0' 500:'500' 1000:'1000' 1500:'1500' 2000:'2000' 2500:'2500' 3000:'3000'
+  line color=#000000 ls=- marker=None lw=1 label=None x=[0.85, 1.15, 1.15, 0.85, 0.85] y=[120, 120, 200.5, 200.5, 120]
+  line color=#000000 ls=- marker=None lw=1 label=None x=[1, 1] y=[120, 64]
+  line color=#000000 ls=- marker=None lw=1 label=None x=[1, 1] y=[200.5, 290]
+  line color=#000000 ls=- marker=None lw=1 label=None x=[0.925, 1.075] y=[64, 64]
+  line color=#000000 ls=- marker=None lw=1 label=None x=[0.925, 1.075] y=[290, 290]
+  line color=#ff7f0e ls=- marker=None lw=1 label=None x=[0.85, 1.15] y=[162, 162]
+  line color=#000000 ls=None marker=o lw=1 label=None x=[1, 1, 1] y=[324, 427, 351]
+  line color=#000000 ls=- marker=None lw=1 label=None x=[1.85, 2.15, 2.15, 1.85, 1.85] y=[871, 871, 1507, 1507, 871]
+  line color=#000000 ls=- marker=None lw=1 label=None x=[2, 2] y=[871, 528]
+  line color=#000000 ls=- marker=None lw=1 label=None x=[2, 2] y=[1507, 2287]
+  line color=#000000 ls=- marker=None lw=1 label=None x=[1.925, 2.075] y=[528, 528]
+  line color=#000000 ls=- marker=None lw=1 label=None x=[1.925, 2.075] y=[2287, 2287]
+  line color=#ff7f0e ls=- marker=None lw=1 label=None x=[1.85, 2.15] y=[1181, 1181]
+  line color=#000000 ls=None marker=o lw=1 label=None x=[2, 2, 2, 2, 2] y=[2921, 2705, 2771, 3087, 2507]
+  line color=#000000 ls=- marker=None lw=1 label=None x=[2.85, 3.15, 3.15, 2.85, 2.85] y=[23, 23, 43, 43, 23]
+  line color=#000000 ls=- marker=None lw=1 label=None x=[3, 3] y=[23, 12]
+  line color=#000000 ls=- marker=None lw=1 label=None x=[3, 3] y=[43, 71]
+  line color=#000000 ls=- marker=None lw=1 label=None x=[2.925, 3.075] y=[12, 12]
+  line color=#000000 ls=- marker=None lw=1 label=None x=[2.925, 3.075] y=[71, 71]
+  line color=#ff7f0e ls=- marker=None lw=1 label=None x=[2.85, 3.15] y=[33, 33]
+  line color=#000000 ls=None marker=o lw=1 label=None x=[3, 3] y=[88, 81]

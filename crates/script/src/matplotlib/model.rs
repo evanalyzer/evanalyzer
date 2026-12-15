@@ -546,6 +546,21 @@ pub(crate) struct State {
     pub rc: RcParams,
 }
 
+impl FigureData {
+    /// The points drawn as a marker each.
+    pub(crate) fn markers(&self) -> usize {
+        let of = |artist: &Artist| match artist {
+            Artist::Scatter(s) => s.x.len(),
+            Artist::Line(l) if l.marker.is_some() => l.x.len(),
+            _ => 0,
+        };
+        self.axes
+            .iter()
+            .map(|ax| ax.borrow().artists.iter().map(of).sum::<usize>())
+            .sum()
+    }
+}
+
 impl State {
     pub(crate) fn new_figure(
         &mut self,

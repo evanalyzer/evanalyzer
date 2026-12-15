@@ -1,0 +1,102 @@
+a     object
+b     object
+c    float64
+dtype: object
+,a,b,c
+0,007,1.50,1.0
+1,8,2,
+2,,x,3.0
+3,z,4,4.0
+
+a      int64
+b    float64
+c    float64
+dtype: object
+,a,b,c
+0,1,1.0,1.0
+1,2,,2.5
+2,-3,3.0,4.0
+
+a    float64
+b       bool
+c     object
+d     object
+dtype: object
+,a,b,c,d
+0,,True,True,
+1,,False,,Spot
+2,,True,False,
+
+a      int64
+b    float64
+c    float64
+dtype: object
+,a,b,c
+0,1,inf,1000.0
+1,2,-inf,0.02
+2,3,,
+
+a    object
+b    object
+dtype: object
+,a,b
+0,"x, y","he said ""no"""
+1,"two
+lines",3
+
+a      int64
+b      int64
+c    float64
+dtype: object
+,a,b,c
+0,1,2,
+1,3,4,5.0
+
+a             int64
+a.1           int64
+Unnamed: 2    int64
+a.2           int64
+dtype: object
+,a,a.1,Unnamed: 2,a.2
+0,1,2,3,4
+
+a    object
+b     int64
+dtype: object
+,a,b
+0,"1,5",2
+
+a    int64
+b    int64
+dtype: object
+,a,b
+0,1,2
+
+class    object
+area     object
+dtype: object
+,class,area
+0,Spot,1
+1,Spot,x
+2,Cell,2
+
+image    object
+class    object
+area      int64
+dtype: object
+,image,class,area
+0,A,Spot,1
+
+image    object
+area      int64
+dtype: object
+,image,area
+0,A,1
+1,B,2
+
+area    int64
+dtype: object
+image,area
+A,1
+B,2
+

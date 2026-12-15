@@ -40,7 +40,11 @@ pub(super) const ALIASES: &[(&str, &str)] = &[
 
 /// How a script names `f`'s module: its usual alias (`eva`, `pd`, `plt`),
 /// else the module.
+/// A method's is its type: `DataFrame`.
 pub(super) fn module_prefix(f: &ScriptFunctionDoc) -> &str {
+    if let Some(of) = f.of {
+        return of.label();
+    }
     ALIASES
         .iter()
         .find(|(_, module)| *module == f.module)
@@ -53,6 +57,7 @@ pub(super) fn entry_id(f: &ScriptFunctionDoc) -> String {
     match f.command_key {
         Some(key) => format!("cmd:{key}"),
         None if f.module == "evanalyzer" => format!("fn:{}", f.name),
+        None if f.of.is_some() => format!("fn:{}.{}", module_prefix(f), f.name),
         None => format!("fn:{}.{}", f.module, f.name),
     }
 }
