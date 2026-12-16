@@ -10,7 +10,7 @@ commands: [FIND_MAXIMA]
 
 In a project file it is `FIND_MAXIMA`.
 
-It works best on an image smoothed at the size of the spots, e.g. with [Gaussian Blur](/commands/image-processing/gaussian-blur/), or on the result of a spot filter - [Laplacian of Gaussian](/commands/edge-detection/laplacian-of-gaussian/), [Difference of Gaussians](/commands/edge-detection/difference-of-gaussians/) or [Wavelet Spots](/commands/edge-detection/wavelet-spots/), which also remove the background: each spot is then one peak. A typical spot pipeline:
+It works best on an image smoothed at the size of the spots, e.g. with [Gaussian Blur](/commands/filters/blur-gaussian/), or on the result of a spot filter - [Laplacian of Gaussian](/commands/filters/laplacian-of-gaussian/), [Difference of Gaussians](/commands/filters/difference-of-gaussians/) or [Wavelet Spots](/commands/filters/wavelet-spots/), which also remove the background: each spot is then one peak. A typical spot pipeline:
 
 **Laplacian of Gaussian** (or **Gaussian Blur**) → **Find Maxima** → [Extract Objects](/commands/object/extract-objects/) → [Transform Objects](/commands/object/transform-objects/) (**Draw circle**)
 

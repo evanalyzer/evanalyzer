@@ -34,14 +34,14 @@ Create a new pipeline named `EV Detection` and add the following steps in order:
 
 | Step                                                                                                   | Settings                                                                  |
 | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
-| [Rolling Ball](/commands/image-processing/rolling-ball/)                                               | Radius: 4, Type: Paraboloid - removes uneven background                   |
-| [Gaussian Blur](/commands/image-processing/gaussian-blur/) or [Blur](/commands/image-processing/blur/) | Kernel: 3, repeat 2× - reduces noise artefacts                            |
+| [Rolling Ball](/commands/filters/rolling-ball/)                                               | Radius: 4, Type: Paraboloid - removes uneven background                   |
+| [Gaussian Blur](/commands/filters/blur-gaussian/) or [Blur](/commands/filters/blur/) | Kernel: 3, repeat 2× - reduces noise artefacts                            |
 | [Threshold](/commands/segmentation/threshold/)                                                         | Method: Manual - **adapt to your images**; start with Min: 200            |
 | [Connected Components](/commands/segmentation/connected-components/)                                   | Min size: 3–10 px² recommended to suppress single-pixel noise            |
 | [Watershed](/commands/segmentation/watershed/)                                                         | Tolerance: 0.5 - separates closely touching spots                         |
 | [Extract Objects](/commands/object/extract-objects/)                                                   | No settings                                                               |
 | [Classify Objects](/commands/object/classify-objects/)                                                 | Target: `ch1@spot`; Min Size: 3 px²; Min circularity: 0.1                 |
-| [Save Image](/commands/object/save-image/)                                                             | Name: `control` - save a control image (remove if not needed)               |
+| [Save Image](/commands/math/save-image/)                                                             | Name: `control` - save a control image (remove if not needed)               |
 
 :::tip[Threshold selection]
 Open the **advanced preview** to display the image histogram alongside the segmentation result. Set the minimum threshold just above the highest background-noise peak.
@@ -73,5 +73,5 @@ Click **Run** at the top right to run the analysis. When complete:
 ## Tips
 
 - The **Tetraspeck** pipeline should be **disabled** if no calibration bead channel is available.
-- For many touching or faint spots, a spot filter ([Laplacian of Gaussian](/commands/edge-detection/laplacian-of-gaussian/), [Difference of Gaussians](/commands/edge-detection/difference-of-gaussians/) or [Wavelet Spots](/commands/edge-detection/wavelet-spots/)) followed by [Find Maxima](/commands/segmentation/find-maxima/) and [Grow Regions](/commands/object/grow-regions/) can take the place of Threshold, Connected Components and Watershed.
+- For many touching or faint spots, a spot filter ([Laplacian of Gaussian](/commands/filters/laplacian-of-gaussian/), [Difference of Gaussians](/commands/filters/difference-of-gaussians/) or [Wavelet Spots](/commands/filters/wavelet-spots/)) followed by [Find Maxima](/commands/segmentation/find-maxima/) and [Grow Regions](/commands/object/grow-regions/) can take the place of Threshold, Connected Components and Watershed.
 - Add a [Classify Objects](/commands/object/classify-objects/) step after the EV classifier with additional filters (e.g. `Min Size: 10`) to gate the population further without rerunning the full analysis.

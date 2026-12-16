@@ -30,14 +30,18 @@ excerpts (`crates/llm/src/excerpts.rs`):
 - The chunks are ranked by the words of the request and the user's two
   prompts before it (BM25), and the best are taken until the budget is
   full.
-- An Ask takes two requests. First the model chooses up to 5 commands
-  its answer needs from the list of all, without excerpts (about 3,300
-  tokens): it knows by what they do which fit, while a question rarely
-  names them ("noise" never finds Rolling Ball by its words). Then the
-  answer gets each chosen command's settings and the start of its guide
-  sections, found by their heading (up to 2,000 tokens a command), the
-  best first. Other chunks only if they score at least half of the best
-  one, however large the budget: "Hello" gets no excerpts at all.
+- An Ask takes one request (`crates/llm/src/help.rs`). The manual's
+  sections are ranked by the question and the user's two questions
+  before it, with a few words put in the manual's terms ("puncta" →
+  spot); the script reference only for a question about scripts. The
+  best sections scoring at least half of the best one go along, from at
+  most 5 pages and up to 12,000 tokens, each under "=== [n] Page >
+  Section ===". The pages come back as sources (title, section,
+  description, address on the website, command figure): the panel shows
+  them as cards before the answer, also without a model, and the model
+  cites them as [n]. The list of all commands only goes with a budget
+  from 32,000 tokens on; the project is left out where it would take
+  more than a third of the budget.
 - A Build always gets the file layout and the commands the project uses.
   If the budget holds every command's settings (about 75,000 tokens: Claude
   with `contextSize` 200,000), it gets all of them in one request. Else it
@@ -49,7 +53,8 @@ excerpts (`crates/llm/src/excerpts.rs`):
   nuclei" never says Threshold, the guide's nucleus workflow does), then
   the best ranked ones.
 - Every command is listed by name with its first sentence in the system
-  message, so the model knows what exists even without its settings.
+  message (for an Ask only from 32,000 tokens on), so the model knows
+  what exists even without its settings.
   That message is the same for every request, so Claude reads it from its
   prompt cache.
 

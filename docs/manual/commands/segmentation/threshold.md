@@ -39,7 +39,7 @@ By default, the threshold value is calculated from the same image it's applied t
 |---|---|
 | **Actual image** | Calculate from the pipeline's current image - the same image the threshold is applied to |
 | **Raw image** | Calculate from the unedited image this channel started the pipeline with, ignoring any preprocessing (blur, illumination correction, …) applied so far |
-| **Memory** | Calculate from a snapshot stored earlier in the pipeline via [Image Cache](/commands/image-processing/image-cache/) - pick its memory slot in the picker that appears below |
+| **Memory** | Calculate from a snapshot stored earlier in the pipeline via [Image Cache](/commands/math/image-cache/) - pick its memory slot in the picker that appears below |
 
 Whichever image the value is calculated from, the resulting cut-off is always applied against the pipeline's actual current image - only where the *number* comes from changes.
 
@@ -119,4 +119,4 @@ Setting **Max threshold** to a value below 65535 restricts detection to pixels w
 
 Threshold measures per image the lower threshold each entry used: **Threshold 1**, **Threshold 2**, … in the entry's unit. For an automatic method it is the cut-off the method computed on this image; for Manual the value set. The values are named after the step's **ID** (e.g. **threshold_01 · Threshold 1**). With them you can find images whose automatic threshold is off, and leave them out with [Exclude Image](/commands/measure/exclude-image/). On an image split into tiles each value is the median over the tiles.
 
-The **ID** is set on the step like that of a [measurement step](/guide/pipelines/#measurement-steps). A threshold in a [script](/commands/image-processing/script/) gets an ID of its own (`threshold_script_01`) unless the script [gives it one](/scripting/language/#measurement-ids). A threshold that another command runs has no ID and measures nothing.
+The **ID** is set on the step like that of a [measurement step](/guide/pipelines/#measurement-steps). A threshold in a [script](/commands/script/) gets an ID of its own (`threshold_script_01`) unless the script [gives it one](/scripting/language/#measurement-ids). A threshold that another command runs has no ID and measures nothing.

@@ -24,7 +24,9 @@
 //!
 //! `Source` is the page's address on the website, `Commands` the command
 //! types it describes (its front matter's `commands`), `Image` its first
-//! command figure (`assets/figures/cmd-*.svg`). An image becomes its
+//! command figure (`assets/figures/cmd-*.svg`). Every such figure is
+//! embedded too (`FIGURES`, by file name), for the AI assistant's source
+//! cards. An image becomes its
 //! description (`Figure: …`), an aside (`:::note`) a `Note:` line. A
 //! command a page names that the project schema doesn't know stops the
 //! build: the manual and the commands must not drift apart.
@@ -66,10 +68,16 @@ fn main() {
     let out = PathBuf::from(std::env::var("OUT_DIR").expect("set by cargo"));
 
     let mut code = String::from("pub static REFERENCES: &[Reference] = &[\n");
+    let mut figures = Vec::new();
     if pages.is_dir() {
         let schema = std::fs::read_to_string(reference.join("project.schema.json"))
             .unwrap_or_default();
         let manual = manual(&pages, &schema);
+        figures = manual
+            .lines()
+            .filter_map(|l| l.strip_prefix("Image: "))
+            .map(str::to_owned)
+            .collect();
         let path = reference.join(MANUAL);
         if std::fs::read_to_string(&path).ok().as_deref() != Some(manual.as_str()) {
             std::fs::write(&path, manual)
@@ -90,6 +98,24 @@ fn main() {
         writeln!(
             code,
             "    Reference {{ name: {name:?}, text: include_str!({:?}) }},",
+            path.display().to_string()
+        )
+        .expect("a String takes it");
+    }
+    code.push_str("];\n");
+
+    // Sorted, each once: looked up by binary search.
+    figures.sort();
+    figures.dedup();
+    code.push_str("pub static FIGURES: &[(&str, &[u8])] = &[\n");
+    for name in figures {
+        let path = pages.join("assets/figures").join(&name);
+        let path = path
+            .canonicalize()
+            .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        writeln!(
+            code,
+            "    ({name:?}, include_bytes!({:?})),",
             path.display().to_string()
         )
         .expect("a String takes it");

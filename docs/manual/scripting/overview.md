@@ -3,7 +3,7 @@ title: Scripting
 description: Write a pipeline, or a part of it, in Python - what a script can do, how it runs and when to use one instead of steps.
 ---
 
-A [Script](/commands/image-processing/script/) step builds a part of the pipeline in **Python**. It calls the same commands as the steps - `eva.gaussian_blur(...)` is the Gaussian Blur step - and adds what a list of steps can't have: loops, conditions, functions and calculated settings.
+A [Script](/commands/script/) step builds a part of the pipeline in **Python**. It calls the same commands as the steps - `eva.gaussian_blur(...)` is the Gaussian Blur step - and adds what a list of steps can't have: loops, conditions, functions and calculated settings.
 
 ```python
 import evanalyzer as eva

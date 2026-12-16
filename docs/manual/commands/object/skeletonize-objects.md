@@ -10,11 +10,11 @@ commands: [SKELETONIZE_OBJECTS]
 
 A typical pipeline:
 
-[Threshold](/commands/segmentation/threshold/) → [Extract Objects](/commands/object/extract-objects/) → **Skeletonize Objects** → [Relate Objects](/commands/object/relate-objects/) → [Measure Object Skeleton](/commands/measure/measure-object-skeleton/)
+[Threshold](/commands/segmentation/threshold/) → [Extract Objects](/commands/object/extract-objects/) → **Skeletonize Objects** → [Relate Objects](/commands/object/relate-objects/) → [Measure Object Skeleton](/commands/measure/object-skeleton/)
 
-For thin or faint fibres, [Vesselness](/commands/edge-detection/vesselness/) before the threshold helps. In a project file it is `SKELETONIZE_OBJECTS`.
+For thin or faint fibres, [Vesselness](/commands/filters/vesselness/) before the threshold helps. In a project file it is `SKELETONIZE_OBJECTS`.
 
-The input objects stay as they are. The skeletons and points are new objects without a parent: to link a skeleton to the object it was made of, or the points to their skeleton, use [Relate Objects](/commands/object/relate-objects/). [Measure Object Skeleton](/commands/measure/measure-object-skeleton/) needs that link for its diameter.
+The input objects stay as they are. The skeletons and points are new objects without a parent: to link a skeleton to the object it was made of, or the points to their skeleton, use [Relate Objects](/commands/object/relate-objects/). [Measure Object Skeleton](/commands/measure/object-skeleton/) needs that link for its diameter.
 
 ## Parameters
 

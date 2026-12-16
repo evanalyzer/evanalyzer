@@ -45,12 +45,14 @@ impl From<MathSubtractReferenceChannelAlignmentSettings> for Alignment {
     }
 }
 
-impl From<ObjectLoadAnnotaedObjectsAnnotationUseSettings> for AnnotationUse {
-    fn from(_s: ObjectLoadAnnotaedObjectsAnnotationUseSettings) -> Self {
+impl From<ObjectLoadAnnotatedObjectsAnnotationUseSettings> for AnnotationUse {
+    fn from(_s: ObjectLoadAnnotatedObjectsAnnotationUseSettings) -> Self {
         match _s {
-            ObjectLoadAnnotaedObjectsAnnotationUseSettings::OwnPlane => AnnotationUse::OwnPlane,
-            ObjectLoadAnnotaedObjectsAnnotationUseSettings::EveryPlane => AnnotationUse::EveryPlane,
-            ObjectLoadAnnotaedObjectsAnnotationUseSettings::EveryPlaneAndTimePoint => {
+            ObjectLoadAnnotatedObjectsAnnotationUseSettings::OwnPlane => AnnotationUse::OwnPlane,
+            ObjectLoadAnnotatedObjectsAnnotationUseSettings::EveryPlane => {
+                AnnotationUse::EveryPlane
+            }
+            ObjectLoadAnnotatedObjectsAnnotationUseSettings::EveryPlaneAndTimePoint => {
                 AnnotationUse::EveryPlaneAndTimePoint
             }
         }
@@ -388,12 +390,12 @@ impl From<FiltersIntensityTransformIntensityTransformModeSettings> for Intensity
     }
 }
 
-impl From<SpartialTransformTranslateImageInterpolationSettings> for Interpolation {
-    fn from(_s: SpartialTransformTranslateImageInterpolationSettings) -> Self {
+impl From<SpatialTransformTranslateImageInterpolationSettings> for Interpolation {
+    fn from(_s: SpatialTransformTranslateImageInterpolationSettings) -> Self {
         match _s {
-            SpartialTransformTranslateImageInterpolationSettings::Nearest => Interpolation::Nearest,
-            SpartialTransformTranslateImageInterpolationSettings::Linear => Interpolation::Linear,
-            SpartialTransformTranslateImageInterpolationSettings::Cubic => Interpolation::Cubic,
+            SpatialTransformTranslateImageInterpolationSettings::Nearest => Interpolation::Nearest,
+            SpatialTransformTranslateImageInterpolationSettings::Linear => Interpolation::Linear,
+            SpatialTransformTranslateImageInterpolationSettings::Cubic => Interpolation::Cubic,
         }
     }
 }
@@ -592,12 +594,12 @@ impl From<MathSubtractReferenceChannelOutputImageSettings> for OutputImage {
     }
 }
 
-impl From<SpartialTransformTranslateImagePaddingSettings> for Padding {
-    fn from(_s: SpartialTransformTranslateImagePaddingSettings) -> Self {
+impl From<SpatialTransformTranslateImagePaddingSettings> for Padding {
+    fn from(_s: SpatialTransformTranslateImagePaddingSettings) -> Self {
         match _s {
-            SpartialTransformTranslateImagePaddingSettings::Replicate => Padding::Replicate,
-            SpartialTransformTranslateImagePaddingSettings::Reflect => Padding::Reflect,
-            SpartialTransformTranslateImagePaddingSettings::Constant => Padding::Constant,
+            SpatialTransformTranslateImagePaddingSettings::Replicate => Padding::Replicate,
+            SpatialTransformTranslateImagePaddingSettings::Reflect => Padding::Reflect,
+            SpatialTransformTranslateImagePaddingSettings::Constant => Padding::Constant,
         }
     }
 }

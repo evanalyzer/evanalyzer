@@ -25,7 +25,7 @@ Modules and their steps carry the module color - pink - and are marked with **â—
    | **Internal (module only)** | The class becomes the module's own. Each use of the module has its own copy, and its objects **don't reach the results**.                       | The class is only used by the selected steps.                                                      |
    | **Fixed**                 | The class stays as it is.                                                                                                                     | Only a segmentation class without an Extract Objects among the steps.                              |
 
-   Change a role with its dropdown. Image channels of [Load Image Channel](/commands/image-processing/load-image-channel/) steps become module parameters too, and memory slots only the selected steps use become [module memory](#memory-slots-in-modules).
+   Change a role with its dropdown. Image channels of [Load Image Channel](/commands/math/load-channel/) steps become module parameters too, and memory slots only the selected steps use become [module memory](#memory-slots-in-modules).
 4. Click **Create module**. The steps are replaced by one module step - what runs doesn't change.
 
 ![The Create module dialog next to the steps panel: Module name, From / To, the classes with their roles](../assets/screenshots/screenshot-create-module.webp)
@@ -89,12 +89,12 @@ The rules that follow from this:
 - **Colocalize Objects links to internal objects** are removed when the module ends. If you want the numbers that come from them (e.g. a spot count per cell), the spot class must be a project class - a module parameter.
 - **[Relate Objects](/commands/object/relate-objects/) links to internal parents** are removed the same way: the results then have no children per parent for them. EVAnalyzer warns about both.
 - **Extract Objects** inside a module can map a segmentation class to one of the module's classes with its [class mapping](/commands/object/extract-objects/#class-mapping).
-- **Dataset steps** such as the [trackers](/commands/dataset/track-lap/) only work on project classes.
+- **Dataset steps** such as the [trackers](/commands/dataset/tracking/track-lap/) only work on project classes.
 - [Cross-tile merging](/fundamentals/cross-tile-merging/) merges internal objects of each use of a module separately.
 
 ## Memory slots in modules
 
-The slot picker of [Image Cache](/commands/image-processing/image-cache/) (and other steps that read a stored image) offers inside a module an additional kind, **Module memory**: slots that belong to one use of the module, so a module's intermediate image never overwrites a slot of the surrounding pipeline - or of a second use of the same module. They are freed when the module ends.
+The slot picker of [Image Cache](/commands/math/image-cache/) (and other steps that read a stored image) offers inside a module an additional kind, **Module memory**: slots that belong to one use of the module, so a module's intermediate image never overwrites a slot of the surrounding pipeline - or of a second use of the same module. They are freed when the module ends.
 
 ## Modules in the command picker
 

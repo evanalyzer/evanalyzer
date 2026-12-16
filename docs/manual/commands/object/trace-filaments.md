@@ -8,7 +8,7 @@ commands: [TRACE_FILAMENTS]
 
 ![A soma (blue) and the tips (orange dots): the cheapest paths from the tips back to the soma meet and go on as one; the tree is split at its branch points into segments, each linked to the next segment towards the soma; a short side branch is pruned; a tip beyond the reach is left out](../../assets/figures/cmd-trace-filaments.svg)
 
-Use it for neuron morphology: a typical pipeline finds the somata, thresholds the neurites, [skeletonizes](/commands/object/skeletonize-objects/) them with an end point class, and traces from the somata to those end points. [Measure Filament Tree](/commands/measure/measure-filament-tree/) then measures the trees, and [Results › Trees](/guide/results/#trees) shows each neuron's tree as a dendrogram.
+Use it for neuron morphology: a typical pipeline finds the somata, thresholds the neurites, [skeletonizes](/commands/object/skeletonize-objects/) them with an end point class, and traces from the somata to those end points. [Measure Filament Tree](/commands/measure/object-filament-tree/) then measures the trees, and [Results › Trees](/guide/results/#trees) shows each neuron's tree as a dendrogram.
 
 In a project file it is `TRACE_FILAMENTS`.
 
@@ -20,7 +20,7 @@ In a project file it is `TRACE_FILAMENTS`.
 | **Targets**           | The tips to reach (e.g. the end points of [Skeletonize Objects](/commands/object/skeletonize-objects/)).                                                                       |
 | **Output Class**      | The class the segments get.                                                                                                                                                    |
 | **Channel**           | The channel the neurites are in (their stain).                                                                                                                                 |
-| **Follow Fibres**     | Follow tube-shaped structures (the [vesselness](/commands/edge-detection/vesselness/) of the channel at the fibre widths), else the brightness alone, which also follows blobs and debris. On by default. |
+| **Follow Fibres**     | Follow tube-shaped structures (the [vesselness](/commands/filters/vesselness/) of the channel at the fibre widths), else the brightness alone, which also follows blobs and debris. On by default. |
 | **Min Width**         | With **Follow Fibres**: the thinnest fibres to follow (0.5 to 1000, default 2).                                                                                                |
 | **Max Width**         | With **Follow Fibres**: the widest fibres to follow (0.5 to 1000, default 6).                                                                                                  |
 | **Max Reach**         | How far from its soma a tip may be (1 to 100000, default 300). It sets the search window: the soma's bounding box grown by this on every side.                                 |

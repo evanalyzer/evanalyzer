@@ -21,7 +21,7 @@ Each rule:
 
 | Setting         | Description                                                                                                       |
 | --------------- | ----------------------------------------------------------------------------------------------------------------- |
-| **Measurement** | The measurement, picked from the values the project's measurement steps make, e.g. _"quality_01 · Focus score (channel 0)"_. It must have one value per image (an image measurement), not one per object. Besides the measurement steps, [Threshold](/commands/segmentation/threshold/#measurements) (the threshold used) and [Subtract Reference Channel](/commands/image-processing/subtract-reference-channel/#measurements) (factor, shift, fallback used, …) offer their values. |
+| **Measurement** | The measurement, picked from the values the project's measurement steps make, e.g. _"quality_01 · Focus score (channel 0)"_. It must have one value per image (an image measurement), not one per object. Besides the measurement steps, [Threshold](/commands/segmentation/threshold/#measurements) (the threshold used) and [Subtract Reference Channel](/commands/math/subtract-reference-channel/#measurements) (factor, shift, fallback used, …) offer their values. |
 | **Comparison**  | **Below**: met when the measurement is smaller than the value (e.g. a focus score too low). **Above**: met when it is larger (e.g. too many saturated pixels). |
 | **Value**       | The limit, in the measurement's unit (e.g. % for _Pixels at the maximum_).                                        |
 
@@ -53,5 +53,5 @@ Taking an image back in by hand removes the reason: if you later leave it out ag
 
 ## Limitations
 
-- Only image measurements can be used, not measurements per object (e.g. the values of [Measure Object Colocalization](/commands/measure/measure-colocalization/)).
+- Only image measurements can be used, not measurements per object (e.g. the values of [Measure Object Colocalization](/commands/measure/colocalization/)).
 - The rules of one step combine with either Any Rule or All Rules. For mixed logic, use several Exclude Image steps: each one can exclude the image on its own.

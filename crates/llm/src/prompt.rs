@@ -16,12 +16,13 @@
 //! The excerpts get what the [`Budget`](crate::Budget) leaves after the
 //! rest of the chat and the answer.
 //!
-//! An Ask takes two requests: the model first chooses the commands its
-//! answer needs from the list of all ([`choose`]) - by what they do, which
-//! a question needn't name ("noise" finds no Rolling Ball by its words) -
-//! then gets their settings and the guide's sections about them.
+//! An Ask takes one request ([`ask`]): the manual's pages that match the
+//! question, found without the model ([`help`]), numbered for the model
+//! to cite. The list of all commands only goes with a large budget: a
+//! small model needs its few thousand tokens for the manual.
 
 use crate::excerpts::{self, tokens};
+use crate::help::{self, Source};
 use crate::{LlmError, Message, PipelineRequest, Role, Task};
 use evanalyzer_cfg::settings::images_settings::ImageList;
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
@@ -38,8 +39,7 @@ layout and the commands that match.
 Each request brings excerpts of what this version of EVAnalyzer documents, \
 chosen to match it: parts of the JSON schemas of its files (a description \
 of every command and setting), of the script reference and of the user \
-guide. Every command is listed below; a command's settings are only in its \
-excerpt. Rely on the excerpts. Where they say nothing, say so instead of \
+guide. Rely on the excerpts. Where they say nothing, say so instead of \
 guessing; never invent commands, settings or values.";
 
 const BUILD: &str = "\
@@ -55,9 +55,15 @@ get new unique ids. Only the pipelines, modules and classes of your project \
 are used; the image list is shortened, leave it as it is.";
 
 const ASK: &str = "\
-Task: Ask. Answer the question below about EVAnalyzer or image processing. \
-Do not write a project file; if the user wants the project changed, \
-describe the steps and say that Build can apply them.
+Task: Ask. Answer the question below about EVAnalyzer or image processing \
+from the numbered excerpts of EVAnalyzer's manual. What you say about \
+EVAnalyzer - its commands, settings, menus and files - must come from \
+them: cite the excerpt after the sentence as [1], [2]. If they don't cover \
+the question, say that the manual doesn't say; don't guess. General image \
+processing knowledge needs no excerpt. Match the question: a how-to \
+question gets the steps, a problem gets an approach with the commands in \
+the order they would run. Do not write a project file; if the user wants \
+the project changed, describe the steps and say that Build can apply them.
 Your answer is shown in a narrow side panel (about 40 characters a line), \
 in Markdown:
 - Start with the answer itself in one or two sentences.
@@ -82,19 +88,16 @@ choose the commands the requested change needs. Choose only commands of \
 the list, at most 15.
 Answer only with JSON: {\"commands\": [\"TYPE\", ...]}";
 
-const ASK_CHOOSE: &str = "\
-Task: Choose commands. The question below is answered in a second step, \
-which gets the documentation of the commands you choose here - only of \
-those. Choose from the list of all commands those the answer needs, the \
-best fitting first, at most 5. Choose none if the question needs no \
-command, e.g. a greeting or a general question.
-Answer only with JSON: {\"commands\": [\"TYPE\", ...]}";
-
 /// The most commands taken from a Build's [`choose`] answer.
 pub const MAX_CHOSEN: usize = 15;
 
-/// The most commands taken from an Ask's [`choose`] answer.
-pub const MAX_ASK_CHOSEN: usize = 5;
+/// The smallest budget an Ask also gets the list of all commands with
+/// (about 3,300 tokens): below, the manual's excerpts need the room.
+pub const ASK_CATALOG_CONTEXT: usize = 32_000;
+
+/// The most tokens of manual excerpts an Ask gets: enough for five pages'
+/// sections, so a large budget (Claude) doesn't pay for more.
+pub const ASK_EXCERPTS: usize = 12_000;
 
 /// The most tokens of guide excerpts in a [`choose`] request: enough for
 /// the workflows that name the commands, so a large budget (Claude) doesn't
@@ -102,68 +105,115 @@ pub const MAX_ASK_CHOSEN: usize = 5;
 pub const CHOOSE_EXCERPTS: usize = 16_000;
 
 /// The chat for `task`: system message, examples, conversation, request.
+/// A Build's without commands chosen first, an Ask's as [`ask`] makes it.
 pub fn build(task: Task, request: &PipelineRequest) -> Result<Vec<Message>, LlmError> {
-    build_with(task, request, &[])
+    match task {
+        Task::Build => build_with(request, &[]),
+        Task::Ask => Ok(ask(request)?.messages),
+    }
 }
 
-/// [`build`], with the commands `chosen` in a first request ([`choose`]):
-/// their settings come first (for a Build after the file layout). An Ask
-/// gets besides only the sections that match its question and the chosen
-/// commands well ([`excerpts::ASK_MIN_SCORE`]), however large its budget.
-pub fn build_with(
-    task: Task,
-    request: &PipelineRequest,
-    chosen: &[String],
-) -> Result<Vec<Message>, LlmError> {
-    let task_text = match task {
-        Task::Build => BUILD,
-        Task::Ask => ASK,
-    };
-    let mut parts = Parts::new(request, task_text)?;
+/// A Build's chat, with the commands `chosen` in a first request
+/// ([`choose`]): the file layout, then their settings first.
+pub fn build_with(request: &PipelineRequest, chosen: &[String]) -> Result<Vec<Message>, LlmError> {
+    let mut parts = Parts::new(request, BUILD, true)?;
     let mut commands: Vec<String> = chosen.to_vec();
-    if task == Task::Build {
-        commands.extend(parts.in_use.iter().cloned());
-    }
+    commands.extend(parts.in_use.iter().cloned());
     // Every command fits (a large budget): all go, none left to chance.
-    if task == Task::Build && chosen.is_empty() && all_commands_fit(&parts) {
+    if chosen.is_empty() && all_commands_fit(&parts) {
         commands.extend(parts.chunks.iter().filter_map(|c| c.command.clone()));
     }
-    let must = excerpts::must(&parts.chunks, task, &commands);
-    let (share, min_score) = match task {
-        Task::Build => (excerpts::BUILD_COMMAND_SHARE, 0.0),
-        Task::Ask => (0.0, excerpts::ASK_MIN_SCORE),
-    };
+    let must = excerpts::must(&parts.chunks, &commands);
     let query = query(request);
-    let picked = excerpts::pick(&parts.chunks, &query, &must, share, min_score, parts.left);
-    let text = parts.request(task_text, &picked);
+    let picked = excerpts::pick(
+        &parts.chunks,
+        &query,
+        &must,
+        excerpts::BUILD_COMMAND_SHARE,
+        0.0,
+        parts.left,
+    );
+    let text = parts.request(BUILD, &picked);
     parts.messages.push(Message::new(Role::User, text));
     Ok(parts.messages)
 }
 
-/// The first request of a `task`: the model chooses the commands it needs
-/// from the list of all. `None` if there is nothing to choose - then one
-/// request does:
-/// - A Build whose budget can't hold the settings of every command (else
-///   it gets them all), helped by the guide's sections that match the
-///   request.
-/// - An Ask with the list of commands and the question only, no excerpts:
-///   the model knows from what the commands do which fit (`None` if the
-///   references have no commands).
+/// An Ask's chat and the manual's pages it is answered from.
+#[derive(Debug, Clone)]
+pub struct AskChat {
+    pub messages: Vec<Message>,
+    /// Numbered from 1 as the excerpts are: what the model cites.
+    pub sources: Vec<Source>,
+}
+
+/// An Ask: the rules (with the list of all commands from
+/// [`ASK_CATALOG_CONTEXT`] on), the conversation, then the task, the
+/// manual's excerpts that match the question ([`help::find`], at most
+/// [`ASK_EXCERPTS`] tokens), the current project and the question. The
+/// project is left out where it would take more than a third of the
+/// budget: the manual matters more for an answer.
+pub fn ask(request: &PipelineRequest) -> Result<AskChat, LlmError> {
+    let mut messages = Vec::with_capacity(2 + request.history.len());
+    messages.push(Message::new(
+        Role::System,
+        system(request, request.budget.context >= ASK_CATALOG_CONTEXT),
+    ));
+    messages.extend(request.history.iter().cloned());
+
+    let project = request
+        .project
+        .map(|p| serde_json::to_value(shortened(p)))
+        .transpose()
+        .map_err(|e| LlmError::Backend(format!("cannot write the project: {e}")))?;
+    let mut rest = request_text(request, project.as_ref());
+    if project.is_some() && tokens(&rest) > request.budget.context / 3 {
+        rest = format!(
+            "\n\n(The current project is left out: too large for this model.){}",
+            request_text(request, None)
+        );
+    }
+    let used = messages.iter().map(|m| tokens(&m.content)).sum::<usize>()
+        + tokens(ASK)
+        + tokens(ASK_HEADING)
+        + tokens(&rest);
+    let left = request
+        .budget
+        .context
+        .saturating_sub(used)
+        .saturating_sub(request.budget.answer)
+        .min(ASK_EXCERPTS);
+    let found = help::find(request, left);
+
+    let mut text = String::from(ASK);
+    if !found.text.is_empty() {
+        text.push_str(ASK_HEADING);
+        text.push_str(&found.text);
+    }
+    text.push_str(&rest);
+    messages.push(Message::new(Role::User, text));
+    Ok(AskChat {
+        messages,
+        sources: found.sources,
+    })
+}
+
+/// The heading of an Ask's excerpts.
+const ASK_HEADING: &str = "\n\nManual excerpts (numbered; cite them as [n]):\n";
+
+/// The first request of a Build whose budget can't hold the settings of
+/// every command: the model chooses the commands it needs from the list
+/// of all, helped by the guide's sections that match the request. `None`
+/// if all fit - then one request does - and always for an Ask (its pages
+/// are found by [`help::find`]).
 pub fn choose(task: Task, request: &PipelineRequest) -> Result<Option<Vec<Message>>, LlmError> {
     if task == Task::Ask {
-        if excerpts::catalog(request.references).is_empty() {
-            return Ok(None);
-        }
-        let mut parts = Parts::new(request, ASK_CHOOSE)?;
-        let text = parts.request(ASK_CHOOSE, &[]);
-        parts.messages.push(Message::new(Role::User, text));
-        return Ok(Some(parts.messages));
+        return Ok(None);
     }
-    let parts = Parts::new(request, BUILD)?;
+    let parts = Parts::new(request, BUILD, true)?;
     if all_commands_fit(&parts) {
         return Ok(None);
     }
-    let mut parts = Parts::new(request, CHOOSE)?;
+    let mut parts = Parts::new(request, CHOOSE, true)?;
     // The guide's prose only: the schemas are what the second step gets.
     let texts: Vec<excerpts::Chunk> = std::mem::take(&mut parts.chunks)
         .into_iter()
@@ -184,8 +234,8 @@ pub fn choose(task: Task, request: &PipelineRequest) -> Result<Option<Vec<Messag
 }
 
 /// The commands a [`choose`] answer names, in its order: every word that
-/// is a command type of `references`, at most `at_most` ([`MAX_CHOSEN`],
-/// [`MAX_ASK_CHOSEN`]). Whatever else the answer holds (thinking, a
+/// is a command type of `references`, at most `at_most` ([`MAX_CHOSEN`]).
+/// Whatever else the answer holds (thinking, a
 /// sentence, broken JSON) is ignored.
 pub fn read_chosen(answer: &str, references: &[crate::Reference], at_most: usize) -> Vec<String> {
     let chunks = excerpts::chunks(references);
@@ -228,16 +278,10 @@ struct Parts {
 }
 
 impl Parts {
-    fn new(request: &PipelineRequest, task_text: &str) -> Result<Self, LlmError> {
+    fn new(request: &PipelineRequest, task_text: &str, catalog: bool) -> Result<Self, LlmError> {
         let mut messages =
             Vec::with_capacity(2 + 2 * request.examples.len() + request.history.len());
-        let mut system = String::from(RULES);
-        let catalog = excerpts::catalog(request.references);
-        if !catalog.is_empty() {
-            system.push_str("\n\nAll commands (type: what it does):\n");
-            system.push_str(&catalog);
-        }
-        messages.push(Message::new(Role::System, system));
+        messages.push(Message::new(Role::System, system(request, catalog)));
         for example in request.examples {
             messages.push(Message::new(Role::User, example.prompt.clone()));
             messages.push(Message::new(Role::Assistant, example.project.clone()));
@@ -285,6 +329,26 @@ impl Parts {
     }
 }
 
+/// The rules, with the list of all commands if `catalog` (and there is a
+/// project schema). The same for Build and Ask, so a provider's prompt
+/// cache serves both.
+fn system(request: &PipelineRequest, catalog: bool) -> String {
+    let mut system = String::from(RULES);
+    let list = if catalog {
+        excerpts::catalog(request.references)
+    } else {
+        String::new()
+    };
+    if !list.is_empty() {
+        system.push_str(
+            "\n\nEvery command (type: what it does); a command's settings are only in \
+             its excerpt:\n",
+        );
+        system.push_str(&list);
+    }
+    system
+}
+
 /// The heading of the excerpts in the request.
 const EXCERPTS: &str = "\n\nReference excerpts (the parts of EVAnalyzer's documentation \
 that match this request):\n";
@@ -293,7 +357,7 @@ that match this request):\n";
 /// before it (a follow-up such as "and its settings?" names little) and
 /// the context. Not the commands of the project: they'd match half the
 /// guide for a question about none of them.
-fn query(request: &PipelineRequest) -> String {
+pub(crate) fn query(request: &PipelineRequest) -> String {
     let mut query = String::from(request.user_prompt);
     let earlier = request
         .history

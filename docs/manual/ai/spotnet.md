@@ -22,7 +22,7 @@ Start with the classical tools. They need no training, and for clean images they
 
 - **[Threshold](/commands/segmentation/threshold/)** + [Connected Components](/commands/segmentation/connected-components/) - well-separated spots on an even background.
 - **[Find Maxima](/commands/segmentation/find-maxima/)** - one point per local brightness peak with a prominence; fine when touching spots each have a clear peak.
-- **[Wavelet Spots](/commands/edge-detection/wavelet-spots/)** or **[Laplacian of Gaussian](/commands/edge-detection/laplacian-of-gaussian/)** - spots of a known size in noise or on an uneven background.
+- **[Wavelet Spots](/commands/filters/wavelet-spots/)** or **[Laplacian of Gaussian](/commands/filters/laplacian-of-gaussian/)** - spots of a known size in noise or on an uneven background.
 
 Reach for SpotNet when these keep failing and tuning doesn't help:
 

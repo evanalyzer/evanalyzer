@@ -125,6 +125,23 @@ export struct AiBlock {
     cards: [AiCard],
 }
 
+// A page of the manual an Ask's answer is made from (the answer cites it
+// as [number]).
+export struct AiSource {
+    number: int,
+    // The page, e.g. "AI Cellpose Segmentation".
+    title: string,
+    // The section found ("Usage"), "" for the page's start.
+    section: string,
+    // What the page is about, one sentence.
+    description: string,
+    // Its address on the website, at the section.
+    url: string,
+    // Its command figure, if it has one.
+    image: image,
+    has-image: bool,
+}
+
 // One message of the AI assistant's chat (canvas "AI assistant panel:
 // reading and layout", boards A and B). A turn is a prompt and what came
 // back for it; only the latest is open, an earlier one folds to its prompt.
@@ -132,11 +149,13 @@ export struct AiMessage {
     // 0 the user's prompt, 1 the model's answer (Markdown), 2 a note of the
     // app (what a proposal changes, applied, discarded), 3 an error, 4 what
     // the requests of an answer took ("2 requests · 38.2k in · 4.1k out ·
-    // 12.4 s").
+    // 12.4 s"), 5 the manual's pages an Ask's answer is made from.
     kind: int,
     text: string,
     // An answer in parts (empty for the others).
     blocks: [AiBlock],
+    // 5: the pages, numbered as the answer cites them.
+    sources: [AiSource],
     // Its turn, counted from 0 (toggle-turn takes it).
     turn: int,
     // A prompt: 0 of the latest turn, 1 of a folded turn (one row, the

@@ -75,7 +75,7 @@ $$
 
 Where Circularity penalises *any* deviation from round (including smooth elongation), Solidity specifically flags concave indentations - think of a crescent-shaped nucleus, a cell mid-division, or two touching objects that didn't get fully separated by segmentation.
 
-[Measure Object Shape](/commands/measure/measure-object-shape/) gives a second solidity the way CellProfiler counts it (over the pixel centres instead of the corners), which comes out a little different for small objects.
+[Measure Object Shape](/commands/measure/object-shape/) gives a second solidity the way CellProfiler counts it (over the pixel centres instead of the corners), which comes out a little different for small objects.
 
 ![The notch lies inside the convex hull (dashed) but not in the mask: 51 of 70 hull pixels, solidity 0.73](../assets/figures/metric-solidity.svg)
 
@@ -256,7 +256,7 @@ The children columns can aggregate with Mean, Min, Max, Std dev, Sum, Median and
 
 Links the objects that are the same physical object in consecutive time frames (**Track ID**). Every object of a tracked class gets a track ID; all objects of one track share it. Track IDs are numbered 1, 2, 3, ...; objects that were not tracked have none.
 
-Track IDs are assigned by a tracking step ([Track LAP](/commands/dataset/track-lap/), [Track Kalman](/commands/dataset/track-kalman/), [Track Overlap](/commands/dataset/track-overlap/) or [Track Nearest Neighbor](/commands/dataset/track-nearest-neighbor/)), which runs after all images have been analysed. See [Tracks](/guide/results/#tracks) for viewing them.
+Track IDs are assigned by a tracking step ([Track LAP](/commands/dataset/tracking/track-lap/), [Track Kalman](/commands/dataset/tracking/track-kalman/), [Track Overlap](/commands/dataset/tracking/track-overlap/) or [Track Nearest Neighbor](/commands/dataset/tracking/track-nearest-neighbor/)), which runs after all images have been analysed. See [Tracks](/guide/results/#tracks) for viewing them.
 
 ## Intersection
 
@@ -266,7 +266,7 @@ Whether an object overlaps an object of another class - the number of pixels bot
 
 ## Colocalization Partners
 
-Per partner class, how many objects of that class an object colocalises with (**Coloc with *class***), and their object IDs. Both are set by [Colocalize Objects](/commands/object/colocalization/); the partners and their values can be shown next to each object with [A row per: Coloc pairs](/guide/results/#coloc-pairs). The link goes both ways: each partner records the object as its partner too. The results can also count combinations of partner classes - an object with _at least_ or _exactly_ a cy5 and a cy7 partner, or with none - see [Coloc columns](/guide/results/#coloc-columns).
+Per partner class, how many objects of that class an object colocalises with (**Coloc with *class***), and their object IDs. Both are set by [Colocalize Objects](/commands/object/coloc-objects/); the partners and their values can be shown next to each object with [A row per: Coloc pairs](/guide/results/#coloc-pairs). The link goes both ways: each partner records the object as its partner too. The results can also count combinations of partner classes - an object with _at least_ or _exactly_ a cy5 and a cy7 partner, or with none - see [Coloc columns](/guide/results/#coloc-columns).
 
 ![A ch1 spot overlapped by two ch2 spots (a, b) has Coloc with ch2 = 2 and records both IDs; c doesn't overlap and doesn't count](../assets/figures/metric-coloc-partners.svg)
 
@@ -276,19 +276,19 @@ The commands of the **Measure** category add further values - only when they are
 
 | Command | Values |
 | --- | --- |
-| [Measure Object Shape](/commands/measure/measure-object-shape/) | Per object: convex area, solidity (CellProfiler's), Euler number, max / mean / median radius |
-| [Measure Object Neighbors](/commands/measure/measure-object-neighbors/) | Per object: number of neighbours, percent touching, first and second closest distance, angle between neighbours |
-| [Measure Object Distance To Parent](/commands/measure/measure-distance-to-parent/) | Per child: distance from its centroid to its parent's centroid and to its parent's edge |
-| [Measure Object Skeleton](/commands/measure/measure-object-skeleton/) | Per skeleton: total length, longest path, end points, branch points, segments, mean segment length, mean straightness, mean diameter |
-| [Measure Object Sholl](/commands/measure/measure-object-sholl/) | Per skeleton: the intersections per circle around the soma - a [profile](/guide/results/#profiles), one value per radius - and max and mean intersections, critical and enclosing radius, Sholl regression coefficient |
-| [Measure Filament Tree](/commands/measure/measure-filament-tree/) | Per traced segment: branch level, Strahler order, path distance from the soma, length, straightness; per neuron (on its soma): total length, primary neurites, branch points, tips, highest branch level, longest path |
-| [Measure Image Texture, Measure Object Texture](/commands/measure/measure-texture/) | Per image or per object: Haralick texture features (contrast, correlation, entropy, ...) |
-| [Measure Image Colocalization, Measure Object Colocalization](/commands/measure/measure-colocalization/) | Per image or per object: Pearson, Manders M1/M2 (also with Costes' threshold), overlap, K1/K2, RWC; slope per image only |
+| [Measure Object Shape](/commands/measure/object-shape/) | Per object: convex area, solidity (CellProfiler's), Euler number, max / mean / median radius |
+| [Measure Object Neighbors](/commands/measure/object-neighbors/) | Per object: number of neighbours, percent touching, first and second closest distance, angle between neighbours |
+| [Measure Object Distance To Parent](/commands/measure/object-distance-to-parent/) | Per child: distance from its centroid to its parent's centroid and to its parent's edge |
+| [Measure Object Skeleton](/commands/measure/object-skeleton/) | Per skeleton: total length, longest path, end points, branch points, segments, mean segment length, mean straightness, mean diameter |
+| [Measure Object Sholl](/commands/measure/object-sholl/) | Per skeleton: the intersections per circle around the soma - a [profile](/guide/results/#profiles), one value per radius - and max and mean intersections, critical and enclosing radius, Sholl regression coefficient |
+| [Measure Filament Tree](/commands/measure/object-filament-tree/) | Per traced segment: branch level, Strahler order, path distance from the soma, length, straightness; per neuron (on its soma): total length, primary neurites, branch points, tips, highest branch level, longest path |
+| [Measure Image Texture, Measure Object Texture](/commands/measure/texture/) | Per image or per object: Haralick texture features (contrast, correlation, entropy, ...) |
+| [Measure Image Colocalization, Measure Object Colocalization](/commands/measure/colocalization/) | Per image or per object: Pearson, Manders M1/M2 (also with Costes' threshold), overlap, K1/K2, RWC; slope per image only |
 | [Measure Image Intensity](/commands/measure/image-intensity/) | Per image: total, mean, std dev, min, max, median, quartiles and MAD of a channel |
 | [Measure Image Quality](/commands/measure/image-quality/) | Per image: focus score, power log-log slope, percent maximal / minimal, noise |
-| [Measure Image Area Occupied](/commands/measure/area-occupied/) | Per image: the area the objects of a class cover, and its part of the image |
+| [Measure Image Area Occupied](/commands/measure/image-area-occupied/) | Per image: the area the objects of a class cover, and its part of the image |
 
-The dataset step [Measure Track Motion](/commands/dataset/measure-track-motion/) adds 16 values per track (speeds, straightness, turning, MSD), shown in [Results › Tracks](/guide/results/#tracks).
+The dataset step [Measure Track Motion](/commands/dataset/tracking/measure-track-motion/) adds 16 values per track (speeds, straightness, turning, MSD), shown in [Results › Tracks](/guide/results/#tracks).
 
 Use [Exclude Image](/commands/measure/exclude-image/) to leave images out of the results based on these values.
 

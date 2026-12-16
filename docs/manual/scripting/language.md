@@ -43,7 +43,7 @@ eva.threshold(thresholds=[{"method": "otsu", "segmentation_class": 1}])
 | `eva.gaussian_blur(raw, …)` | Runs the command on `raw` instead of the current image |
 | `eva.set_image(raw)` | Makes an earlier image the current one again |
 | `eva.load_channel(channel=2)` | Loads a channel of the original image |
-| `a + b`, `a - b`, `a * b`, `a / b` | Calculates with two images, pixel by pixel (the [Image Math](/commands/image-processing/image-math/) command) |
+| `a + b`, `a - b`, `a * b`, `a / b` | Calculates with two images, pixel by pixel (the [Image Math](/commands/math/image-math/) command) |
 | `eva.show(img, "background")` | Offers the image in the preview while the editor is open. Does nothing in an analysis. |
 
 An image in a variable is only a reference to a result, so keeping one costs nothing until it is used again. Commands on objects (Classify Objects, the Measure commands, …) make no image and take none.

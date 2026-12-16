@@ -47,7 +47,7 @@ Each spot is one pixel at its centre: count, position and intensity at the centr
 - [Grow Regions](/commands/object/grow-regions/) from the spots into a thresholded mask of the spot channel, or
 - [Transform Objects](/commands/object/transform-objects/) with **Expand Without Overlap** to grow every spot by a fixed margin without merging neighbours.
 
-To relate spots to cells or nuclei, segment those in a second pipeline and use [Relate Objects](/commands/object/relate-objects/) or [Measure Colocalization](/commands/measure/measure-colocalization/).
+To relate spots to cells or nuclei, segment those in a second pipeline and use [Relate Objects](/commands/object/relate-objects/) or [Measure Colocalization](/commands/measure/colocalization/).
 
 ## The model file
 

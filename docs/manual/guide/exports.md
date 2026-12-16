@@ -49,7 +49,7 @@ Its settings have three parts, picked on top of the panel:
 | | **Images** | `images` - a row per image and class |
 | | **Groups** | `groups` - a row per group of images and class: the wells of a plate, or groups by name, from the project's [grouping](/guide/images/#grouping) |
 | | **Folders** | `folders` - a row per image folder and class |
-| | **Coloc pairs** | `coloc_pairs` - a row per pair of overlapping objects ([Colocalize Objects](/commands/object/colocalization/)) |
+| | **Coloc pairs** | `coloc_pairs` - a row per pair of overlapping objects ([Colocalize Objects](/commands/object/coloc-objects/)) |
 | | **Measurements** | `measurements` - a row per value of the [measurement steps](/guide/pipelines/#measurement-steps), with its unit |
 | | **Tracks** | `tracks` - a row per [track](/guide/results/#tracks) |
 | **OVER TIME AND RADIUS** | **Time course - per time point** | `time_course` - a row per time point and line, its values summed up over the line's objects there |

@@ -20,7 +20,7 @@ Connected Components is a required intermediate step between Threshold and Extra
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Min size** (px²)    | Objects with a pixel area below this threshold are discarded immediately after labelling, before any downstream step sees them. Useful for suppressing noise and speckle artifacts. Default `0` disables the filter |
 
-Setting **Min size** to a small positive value (e.g. 5–20 px²) is a lightweight alternative to running a [Morphological Transform](/commands/morphology/morphological-transform/) opening step just to remove speckle, and avoids inflating the object count seen by [Extract Objects](/commands/object/extract-objects/).
+Setting **Min size** to a small positive value (e.g. 5–20 px²) is a lightweight alternative to running a [Morphological Transform](/commands/morphology/morphological-transformation/) opening step just to remove speckle, and avoids inflating the object count seen by [Extract Objects](/commands/object/extract-objects/).
 
 ## Pipeline position
 

@@ -89,7 +89,7 @@ impl Default for MathSubtractReferenceChannelAlignmentSettings {
 /// On which planes an annotation is used.
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Default)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum ObjectLoadAnnotaedObjectsAnnotationUseSettings {
+pub enum ObjectLoadAnnotatedObjectsAnnotationUseSettings {
     /// Where it was drawn: an annotation of a plane on that plane, one
     /// drawn on a z-projection in analyses on a z-projection. An analysis on
     /// a z-projection uses every annotation of the time point.
@@ -728,7 +728,7 @@ pub enum FiltersIntensityTransformIntensityTransformModeSettings {
 /// How [`TranslateImage`] computes the values between pixels.
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Default)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum SpartialTransformTranslateImageInterpolationSettings {
+pub enum SpatialTransformTranslateImageInterpolationSettings {
     /// The nearest pixel (the only choice for label images).
     #[default]
     #[serde(alias = "nearest")]
@@ -1174,7 +1174,7 @@ pub enum MathSubtractReferenceChannelOutputImageSettings {
 /// What fills the strip [`TranslateImage`] empties at the image edge.
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Default)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum SpartialTransformTranslateImagePaddingSettings {
+pub enum SpatialTransformTranslateImagePaddingSettings {
     /// The edge pixel repeated.
     #[default]
     #[serde(alias = "replicate")]
@@ -2959,9 +2959,9 @@ pub struct TranslateImageSettings {
     #[schemars(range(min = -1000, max = 1000))]
     pub dx: f64,
     /// How pixel values between grid positions are computed.
-    pub interpolation: SpartialTransformTranslateImageInterpolationSettings,
+    pub interpolation: SpatialTransformTranslateImageInterpolationSettings,
     /// What fills the strip that the shift empties at the image edge.
-    pub padding: SpartialTransformTranslateImagePaddingSettings,
+    pub padding: SpatialTransformTranslateImagePaddingSettings,
     /// Fill value for padding = Constant.
     #[schemars(range(min = -65535, max = 65535))]
     pub pad_value: f32,
@@ -2972,8 +2972,8 @@ impl Default for TranslateImageSettings {
         Self {
             dy: 0.0f64,
             dx: 0.0f64,
-            interpolation: SpartialTransformTranslateImageInterpolationSettings::Linear,
-            padding: SpartialTransformTranslateImagePaddingSettings::Replicate,
+            interpolation: SpatialTransformTranslateImageInterpolationSettings::Linear,
+            padding: SpatialTransformTranslateImagePaddingSettings::Replicate,
             pad_value: 0.0f32,
         }
     }
@@ -4333,8 +4333,8 @@ impl Default for IntensityFilterSettings {
     }
 }
 
-fn _serde_default_loadannotatedobjects_use_on() -> ObjectLoadAnnotaedObjectsAnnotationUseSettings {
-    ObjectLoadAnnotaedObjectsAnnotationUseSettings::OwnPlane
+fn _serde_default_loadannotatedobjects_use_on() -> ObjectLoadAnnotatedObjectsAnnotationUseSettings {
+    ObjectLoadAnnotatedObjectsAnnotationUseSettings::OwnPlane
 }
 /// Loads the hand-annotated objects of the image into the pipeline.
 ///
@@ -4359,7 +4359,7 @@ pub struct LoadAnnotatedObjectsSettings {
     /// On which planes an annotation is used: where it was drawn, or on
     /// every plane (and time point) - e.g. a region outlined once.
     #[serde(default = "_serde_default_loadannotatedobjects_use_on")]
-    pub use_on: ObjectLoadAnnotaedObjectsAnnotationUseSettings,
+    pub use_on: ObjectLoadAnnotatedObjectsAnnotationUseSettings,
 }
 
 impl Default for LoadAnnotatedObjectsSettings {
@@ -4368,7 +4368,7 @@ impl Default for LoadAnnotatedObjectsSettings {
             input_classes: vec![],
             output_class: ObjectClass::default(),
             keep_annotated_classes: false,
-            use_on: ObjectLoadAnnotaedObjectsAnnotationUseSettings::OwnPlane,
+            use_on: ObjectLoadAnnotatedObjectsAnnotationUseSettings::OwnPlane,
         }
     }
 }

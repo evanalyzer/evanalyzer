@@ -1708,7 +1708,7 @@ fn ai_steps_saved_without_a_piece_size_get_auto() {
 /// Each annotation use setting becomes the same annotation use.
 #[test]
 fn every_annotation_use_setting_converts_to_its_own_variant() {
-    use ObjectLoadAnnotaedObjectsAnnotationUseSettings as S;
+    use ObjectLoadAnnotatedObjectsAnnotationUseSettings as S;
     assert!(matches!(
         AnnotationUse::from(S::OwnPlane),
         AnnotationUse::OwnPlane

@@ -22,10 +22,10 @@ Put such a decision into a command, which runs when the image is there:
 | You want to … | Use |
 | --- | --- |
 | adapt to the brightness of each image | an automatic method of [Threshold](/commands/segmentation/threshold/), e.g. `"method": "otsu"` |
-| multiply or shift the pixel values | [Intensity Transformation](/commands/image-processing/intensity-transform/) |
+| multiply or shift the pixel values | [Intensity Transformation](/commands/filters/intensity-transform/) |
 | keep objects by size, shape or intensity | [Classify Objects](/commands/object/classify-objects/) |
 | leave out images that are out of focus or too dim | a Measure command and [Exclude Image](/commands/measure/exclude-image/) |
-| subtract one channel from another with the right factor | [Subtract Reference Channel](/commands/image-processing/subtract-reference-channel/) |
+| subtract one channel from another with the right factor | [Subtract Reference Channel](/commands/math/subtract-reference-channel/) |
 
 There is also no access to single pixels or single objects. Scripts combine commands; they don't replace them.
 

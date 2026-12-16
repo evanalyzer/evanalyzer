@@ -31,7 +31,7 @@ To divide the whole image (or a mask) among seeds, with no stop level - cells ar
 | Parameter | Description |
 | --- | --- |
 | **Seeds** | Objects of this class are the seeds (e.g. the maxima of Find Maxima after Extract Objects, or nuclei). Each grows into one region. |
-| **Growth Channel** | The image the regions grow through. **Pipeline Step** (default): the pipeline's image as it is at this step, e.g. after a background subtraction. **Image Channel**: an image channel as it was read (the raw spot or nucleus stain), picked below. **Memory**: a memory slot as it is at this step, stored earlier by [Image Cache](/commands/image-processing/image-cache/), picked below. |
+| **Growth Channel** | The image the regions grow through. **Pipeline Step** (default): the pipeline's image as it is at this step, e.g. after a background subtraction. **Image Channel**: an image channel as it was read (the raw spot or nucleus stain), picked below. **Memory**: a memory slot as it is at this step, stored earlier by [Image Cache](/commands/math/image-cache/), picked below. |
 | **Smoothing** | Smooths the growth image before growing (noisy images): **None** (default) or **Gaussian**. The growth order, stop level, background and noise then come from the smoothed pixels. |
 | **Sigma** | With **Gaussian**: the standard deviation of the Gaussian. Noise smaller than σ no longer stops or splits a region. As a guide, 1-2 px for noisy spots, at most about a quarter of the smallest object's radius (larger blurs the outlines). Default 1, range 0.1-100. |
 | **Unit** | With **Gaussian**: unit of **Sigma**, **px** (default) or **nm**. |

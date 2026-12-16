@@ -1327,7 +1327,7 @@ fn determine_category(file_path: &Path) -> String {
         || path_str.contains("contrast")
         || path_str.contains("color")
         || path_str.contains("math")
-        || path_str.contains("spartial")
+        || path_str.contains("spatial")
     {
         "Preprocessing".to_string()
     } else if path_str.contains("segmentation") || path_str.contains("threshold") {

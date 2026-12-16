@@ -11,14 +11,14 @@ Every command belongs to a category: what goes in and what comes out. The catego
 
 | | Category | In → out | Commands |
 | --- | --- | --- | --- |
-| <span class="evx-cat evx-cat-preprocess"></span> | **Preprocess** | image → image | [Image Processing](#image-processing), [Edge & Feature Detection](#edge--feature-detection), [Morphological Transform](/commands/morphology/morphological-transform/) |
+| <span class="evx-cat evx-cat-preprocess"></span> | **Preprocess** | image → image | [Image Processing](#image-processing), [Edge & Feature Detection](#edge--feature-detection), [Morphological Transform](/commands/morphology/morphological-transformation/) |
 | <span class="evx-cat evx-cat-segment"></span> | **Segment** | image → segmentation mask | Threshold, Find Maxima, [AI Segmentation](#ai-segmentation) |
 | <span class="evx-cat evx-cat-object"></span> | **Instance Seg.** | mask → labelled mask | Connected Components, Watershed, Fill Holes, Morphological Transform |
 | <span class="evx-cat evx-cat-extract"></span> | **Extract** | labelled mask → objects | Extract Objects, Fill Object Holes |
 | <span class="evx-cat evx-cat-classify"></span> | **Object** | objects → objects | the other commands of [Object Processing](#object-processing) |
 | <span class="evx-cat evx-cat-measure"></span> | **Measure** | objects / image → values | [Measure](#measure) |
 | <span class="evx-cat evx-cat-dataset"></span> | **Dataset** | objects of all images → objects / values | [Dataset](#dataset) |
-| <span class="evx-cat evx-cat-utility"></span> | **Utility** | - | [Script](/commands/image-processing/script/), [Save Image](/commands/object/save-image/), [Image Cache](/commands/image-processing/image-cache/) |
+| <span class="evx-cat evx-cat-utility"></span> | **Utility** | - | [Script](/commands/script/), [Save Image](/commands/math/save-image/), [Image Cache](/commands/math/image-cache/) |
 
 :::note
 Not every command sequence is valid. The command picker starts on the categories that fit after the step before; the other chips can still be switched on.
@@ -30,7 +30,7 @@ Not every command sequence is valid. The command picker starts on the categories
 
 ### Commands in several categories
 
-A command can belong to more than one category. The first is its home. [Morphological Transform](/commands/morphology/morphological-transform/) is **Preprocess** (home) and **Instance Seg.**: before a segmentation it works on the image, after one (e.g. a Threshold) on the segmentation mask.
+A command can belong to more than one category. The first is its home. [Morphological Transform](/commands/morphology/morphological-transformation/) is **Preprocess** (home) and **Instance Seg.**: before a segmentation it works on the image, after one (e.g. a Threshold) on the segmentation mask.
 
 - The step's place decides which category it runs as - the first of its categories that may follow the step before it (utility steps skipped). The step's stripe shows that category's colour, and its settings show a read-only **Works on** line (_Image_ or _Segmentation mask_). Move the step to change it.
 - The command picker lists such a command once: under its home when that chip is on, else under the first of its other categories whose chip is on, with a hint naming its home (_also Preprocess_).
@@ -41,23 +41,23 @@ Commands for reducing noise and enhancing signal before segmentation.
 
 | Command                                                                | Purpose                                          |
 | ---------------------------------------------------------------------- | ------------------------------------------------ |
-| [Blur](/commands/image-processing/blur/)                               | Box/average blur to reduce noise                 |
-| [Gaussian Blur](/commands/image-processing/gaussian-blur/)             | Edge-preserving Gaussian blur                    |
-| [Rolling Ball](/commands/image-processing/rolling-ball/)               | Background subtraction                           |
-| [Bandpass](/commands/image-processing/bandpass/)                       | Remove fine noise and coarse background, keep objects of any size in between |
-| [Illumination Correction](/commands/image-processing/illumination-correction/) | Remove uneven illumination (vignetting) across the whole image |
-| [Rank Filter](/commands/image-processing/rank-filter/)                 | Min / median / max neighbourhood filter          |
-| [Enhance Contrast](/commands/image-processing/enhance-contrast/)       | Histogram-based contrast enhancement             |
-| [Color Filter](/commands/image-processing/color-filter/)               | Retain pixels within an HSV colour range         |
-| [Color to Grayscale](/commands/image-processing/color-to-grayscale/)   | Turn an RGB image into one gray value per pixel  |
-| [Intensity Transform](/commands/image-processing/intensity-transform/) | Brightness and contrast adjustment               |
-| [Median Subtract](/commands/image-processing/median-subtract/)         | Subtract the local median for background removal |
-| [Subtract Reference Channel](/commands/image-processing/subtract-reference-channel/) | Remove a signal with a channel that shows only it (e.g. filaments in a spot channel), shift and factor estimated per image |
-| [Translate Image](/commands/image-processing/translate-image/) | Shift the image by a fraction of a pixel |
-| [Image Math](/commands/image-processing/image-math/)                   | Combine two images mathematically                |
-| [Load Image Channel](/commands/image-processing/load-image-channel/)   | Load another channel as the current image        |
-| [Color Deconvolution](/commands/image-processing/color-deconvolution/) | Separate the stains of a brightfield RGB image (e.g. H&E, H-DAB) |
-| [Distance Transform](/commands/object/distance-transform/)             | Euclidean distance map of a binary image         |
+| [Blur](/commands/filters/blur/)                               | Box/average blur to reduce noise                 |
+| [Gaussian Blur](/commands/filters/blur-gaussian/)             | Edge-preserving Gaussian blur                    |
+| [Rolling Ball](/commands/filters/rolling-ball/)               | Background subtraction                           |
+| [Bandpass](/commands/filters/bandpass/)                       | Remove fine noise and coarse background, keep objects of any size in between |
+| [Illumination Correction](/commands/filters/illumination-correction/) | Remove uneven illumination (vignetting) across the whole image |
+| [Rank Filter](/commands/filters/rank-filter/)                 | Min / median / max neighbourhood filter          |
+| [Enhance Contrast](/commands/filters/enhance-contrast/)       | Histogram-based contrast enhancement             |
+| [Color Filter](/commands/filters/color-filter/)               | Retain pixels within an HSV colour range         |
+| [Color to Grayscale](/commands/filters/color-to-grayscale/)   | Turn an RGB image into one gray value per pixel  |
+| [Intensity Transform](/commands/filters/intensity-transform/) | Brightness and contrast adjustment               |
+| [Median Subtract](/commands/math/median-subtract/)         | Subtract the local median for background removal |
+| [Subtract Reference Channel](/commands/math/subtract-reference-channel/) | Remove a signal with a channel that shows only it (e.g. filaments in a spot channel), shift and factor estimated per image |
+| [Translate Image](/commands/spatial-transform/translate-image/) | Shift the image by a fraction of a pixel |
+| [Image Math](/commands/math/image-math/)                   | Combine two images mathematically                |
+| [Load Image Channel](/commands/math/load-channel/)   | Load another channel as the current image        |
+| [Color Deconvolution](/commands/filters/color-deconvolution/) | Separate the stains of a brightfield RGB image (e.g. H&E, H-DAB) |
+| [Distance Transform](/commands/spatial-transform/edm/)             | Euclidean distance map of a binary image         |
 
 ## Edge & Feature Detection
 
@@ -65,16 +65,16 @@ Commands for detecting edges, ridges, spots and other local structures.
 
 | Command                                                            | Purpose                                         |
 | ------------------------------------------------------------------ | ----------------------------------------------- |
-| [Canny Edge Detection](/commands/edge-detection/canny/)            | Gradient-based edge detection with thresholding |
-| [Sobel Edge Detection](/commands/edge-detection/sobel/)            | Fast gradient-magnitude edge detection          |
-| [Hessian](/commands/edge-detection/hessian/)                       | Second-order structure (blobs and ridges)       |
-| [Laplacian](/commands/edge-detection/laplacian/)                   | Zero-crossing edge detection                    |
-| [Laplacian of Gaussian](/commands/edge-detection/laplacian-of-gaussian/) | Enhance spots of one size before Find Maxima (scale-normalized LoG) |
-| [Difference of Gaussians](/commands/edge-detection/difference-of-gaussians/) | Enhance spots of one size before Find Maxima (approximates the LoG) |
-| [Wavelet Spots](/commands/edge-detection/wavelet-spots/)           | Enhance spots that stand out of the noise at several levels of detail |
-| [Structure Tensor](/commands/edge-detection/structure-tensor/)     | Local orientation and coherence                 |
-| [Weighted Deviation](/commands/edge-detection/weighted-deviation/) | Weighted local standard deviation               |
-| [Vesselness](/commands/edge-detection/vesselness/)                 | Highlight lines (fibres, neurites, vessels) of a chosen width (Frangi) |
+| [Canny Edge Detection](/commands/filters/edge-detection-canny/)            | Gradient-based edge detection with thresholding |
+| [Sobel Edge Detection](/commands/filters/edge-detection-sobel/)            | Fast gradient-magnitude edge detection          |
+| [Hessian](/commands/filters/hessian/)                       | Second-order structure (blobs and ridges)       |
+| [Laplacian](/commands/filters/laplacian/)                   | Zero-crossing edge detection                    |
+| [Laplacian of Gaussian](/commands/filters/laplacian-of-gaussian/) | Enhance spots of one size before Find Maxima (scale-normalized LoG) |
+| [Difference of Gaussians](/commands/filters/difference-of-gaussians/) | Enhance spots of one size before Find Maxima (approximates the LoG) |
+| [Wavelet Spots](/commands/filters/wavelet-spots/)           | Enhance spots that stand out of the noise at several levels of detail |
+| [Structure Tensor](/commands/filters/structure-tensor/)     | Local orientation and coherence                 |
+| [Weighted Deviation](/commands/filters/weighted-deviation/) | Weighted local standard deviation               |
+| [Vesselness](/commands/filters/vesselness/)                 | Highlight lines (fibres, neurites, vessels) of a chosen width (Frangi) |
 
 ## Segmentation
 
@@ -93,7 +93,7 @@ Commands for modifying the shape of regions. Morphological Transform is both **P
 
 | Command                                                                  | Purpose                             |
 | ------------------------------------------------------------------------ | ----------------------------------- |
-| [Morphological Transform](/commands/morphology/morphological-transform/) | Dilate, erode, open, close - the image or, after a segmentation, the mask |
+| [Morphological Transform](/commands/morphology/morphological-transformation/) | Dilate, erode, open, close - the image or, after a segmentation, the mask |
 
 ## AI Segmentation
 
@@ -113,13 +113,13 @@ Commands that operate on extracted objects.
 
 | Command                                                        | Purpose                                                                                                      |
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| [Fill Holes](/commands/object/fill-holes/)                     | Close enclosed background holes in the segmentation map                                                      |
-| [Fill Object Holes](/commands/object/fill-object-holes/)       | Fill the holes inside every object, one object at a time                                                     |
+| [Fill Holes](/commands/morphology/fill-holes/)                     | Close enclosed background holes in the segmentation map                                                      |
+| [Fill Object Holes](/commands/morphology/fill-object-holes/)       | Fill the holes inside every object, one object at a time                                                     |
 | [Load Annotated Objects](/commands/object/load-annotated-objects/) | Bring hand-annotated objects into the pipeline as regular objects                                        |
 | [Extract Objects](/commands/object/extract-objects/)           | Convert binary mask regions to segmentation-class objects                                                    |
 | [Classify Objects](/commands/object/classify-objects/)         | Filter and assign final object classes                                                                       |
 | [AI Object Classifier](/commands/object/ai-object-classifier/) | Classify objects with a Random Forest/k-NN/MLP model you [train yourself](/ai/training/) on painted examples |
-| [Colocalize Objects](/commands/object/colocalization/)         | Find overlapping objects across classes                                                                      |
+| [Colocalize Objects](/commands/object/coloc-objects/)         | Find overlapping objects across classes                                                                      |
 | [Voronoi](/commands/object/voronoi/)                           | Partition space from object centroids                                                                        |
 | [Object Transform](/commands/object/transform-objects/)        | Scale, snap, expand, shrink, or fit an ellipse to objects                                                    |
 | [Object Math](/commands/object/object-math/)                   | Boolean set operations (AND, OR, XOR, Subtract) between two object classes                                   |
@@ -135,18 +135,18 @@ Measure steps run once the objects are final. They measure the whole image or ev
 
 | Command                                                                         | Purpose                                                                       |
 | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| [Measure Image Area Occupied](/commands/measure/area-occupied/)                 | How much of the image the objects of a class cover                            |
+| [Measure Image Area Occupied](/commands/measure/image-area-occupied/)                 | How much of the image the objects of a class cover                            |
 | [Measure Image Intensity](/commands/measure/image-intensity/)                   | Brightness statistics of a channel over the whole image                       |
 | [Measure Image Quality](/commands/measure/image-quality/)                       | Focus, blur, saturation and noise of a channel                                |
 | [Exclude Image](/commands/measure/exclude-image/)                               | Leave an image out of the results when its measurements say it's bad         |
-| [Measure Image / Object Colocalization](/commands/measure/measure-colocalization/) | Pearson, Manders and related coefficients of two channels, over the image or per object |
-| [Measure Image / Object Texture](/commands/measure/measure-texture/)            | Haralick texture features, over the image or per object                       |
-| [Measure Object Shape](/commands/measure/measure-object-shape/)                 | Convex area, solidity, Euler number and radii of every object                 |
-| [Measure Object Neighbors](/commands/measure/measure-object-neighbors/)         | Neighbours, percent touching and closest objects                              |
-| [Measure Object Distance To Parent](/commands/measure/measure-distance-to-parent/) | Each child's distance to its parent (linked by Relate Objects)                |
-| [Measure Object Skeleton](/commands/measure/measure-object-skeleton/)           | Length, longest path, branch and end points, segments and straightness of skeletons |
-| [Measure Object Sholl](/commands/measure/measure-object-sholl/)                 | Sholl analysis of skeletons: crossings per circle around the soma (a profile) and its summary values |
-| [Measure Filament Tree](/commands/measure/measure-filament-tree/)               | Branch level, Strahler order, path distance and length per traced segment; totals per neuron |
+| [Measure Image / Object Colocalization](/commands/measure/colocalization/) | Pearson, Manders and related coefficients of two channels, over the image or per object |
+| [Measure Image / Object Texture](/commands/measure/texture/)            | Haralick texture features, over the image or per object                       |
+| [Measure Object Shape](/commands/measure/object-shape/)                 | Convex area, solidity, Euler number and radii of every object                 |
+| [Measure Object Neighbors](/commands/measure/object-neighbors/)         | Neighbours, percent touching and closest objects                              |
+| [Measure Object Distance To Parent](/commands/measure/object-distance-to-parent/) | Each child's distance to its parent (linked by Relate Objects)                |
+| [Measure Object Skeleton](/commands/measure/object-skeleton/)           | Length, longest path, branch and end points, segments and straightness of skeletons |
+| [Measure Object Sholl](/commands/measure/object-sholl/)                 | Sholl analysis of skeletons: crossings per circle around the soma (a profile) and its summary values |
+| [Measure Filament Tree](/commands/measure/object-filament-tree/)               | Branch level, Strahler order, path distance and length per traced segment; totals per neuron |
 
 ## Dataset
 
@@ -154,11 +154,11 @@ Measure steps run once the objects are final. They measure the whole image or ev
 
 | Command                                              | Purpose                                                         |
 | ---------------------------------------------------- | --------------------------------------------------------------- |
-| [Track LAP](/commands/dataset/track-lap/)  | Link objects into tracks by the globally best assignment - gaps, merges and splits (random motion) |
-| [Track Kalman](/commands/dataset/track-kalman/)  | As Track LAP, predicting each track's next position from its velocity (directed motion) |
-| [Track Overlap](/commands/dataset/track-overlap/)  | Link objects into tracks by mask overlap - for large objects such as cells |
-| [Track Nearest Neighbor](/commands/dataset/track-nearest-neighbor/)  | Link objects into tracks by nearest neighbour between consecutive frames |
-| [Measure Track Motion](/commands/dataset/measure-track-motion/)  | Measure how each track moved: speeds, straightness, turning and MSD (after a tracker) |
+| [Track LAP](/commands/dataset/tracking/track-lap/)  | Link objects into tracks by the globally best assignment - gaps, merges and splits (random motion) |
+| [Track Kalman](/commands/dataset/tracking/track-kalman/)  | As Track LAP, predicting each track's next position from its velocity (directed motion) |
+| [Track Overlap](/commands/dataset/tracking/track-overlap/)  | Link objects into tracks by mask overlap - for large objects such as cells |
+| [Track Nearest Neighbor](/commands/dataset/tracking/track-nearest-neighbor/)  | Link objects into tracks by nearest neighbour between consecutive frames |
+| [Measure Track Motion](/commands/dataset/tracking/measure-track-motion/)  | Measure how each track moved: speeds, straightness, turning and MSD (after a tracker) |
 
 ## Utility
 
@@ -166,9 +166,9 @@ Steps that fit anywhere in a pipeline - see [Utility commands](#utility-commands
 
 | Command                                                | Purpose                                                       |
 | ------------------------------------------------------ | ------------------------------------------------------------- |
-| [Script](/commands/image-processing/script/)           | Write a part of the pipeline in Python ([Scripting](/scripting/overview/))|
-| [Save Image](/commands/object/save-image/)             | Write a control image of this point of the pipeline to disk   |
-| [Image Cache](/commands/image-processing/image-cache/) | Store or retrieve an image from cache slots                   |
+| [Script](/commands/script/)           | Write a part of the pipeline in Python ([Scripting](/scripting/overview/))|
+| [Save Image](/commands/math/save-image/)             | Write a control image of this point of the pipeline to disk   |
+| [Image Cache](/commands/math/image-cache/) | Store or retrieve an image from cache slots                   |
 
 ## Modules
 

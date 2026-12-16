@@ -11,7 +11,12 @@ The AI assistant panel asks a large language model in two ways:
   project; if it doesn't load, the problems go back to the model, up to
   three tries in all.
 - **Ask** - a question about EVAnalyzer or image processing ("how do I
-  separate touching nuclei?"). The model answers in text; nothing changes.
+  separate touching nuclei?", "how do I save the project?"). EVAnalyzer
+  first looks up the pages of this manual that match the question and
+  shows them as cards under "From the manual": the command's figure, the
+  page and the section found. A click opens the page on the website. The
+  model then answers from these pages and cites them as [1], [2]; nothing
+  changes. The cards also come without an AI connection.
 
 With every request the model gets the parts of this manual and of the
 command reference that match it. They are built into the program, so the
@@ -96,8 +101,8 @@ vLLM, OpenAI, OpenRouter or any other server.
   it (e.g. Haiku).
 - `baseUrl` of a local server, up to and with `/v1`: Ollama
   `http://localhost:11434/v1`, llama.cpp `http://localhost:8080/v1`.
-- `jsonMode` - asks the server for JSON only when building a project or
-  choosing the commands of an Ask, which keeps small models from writing
+- `jsonMode` - asks the server for JSON only when building a project
+  (and choosing its commands), which keeps small models from writing
   text around it (never for an Ask's answer, which is text). Turn it off for a server that rejects it.
 - `contextSize` - the tokens of one request, prompt and answer (see [How much the model reads](#how-much-the-model-reads)). For Claude a cost limit; for a local server its context
   window: start the server with at least this much, else it cuts the
@@ -147,9 +152,10 @@ Options of `build` and `ask`:
   description is the example's prompt. Can be given several times.
 - `--context "<text>"` - more to know, e.g. the pixel size.
 - `--print-prompt` - prints what would be sent instead of sending it, with
-  its size; nothing is asked and no key is needed. A Build or Ask in two
-  requests shows both; the second without the commands the model would
-  choose.
+  its size; nothing is asked and no key is needed. A Build in two
+  requests shows both, the second without the commands the model would
+  choose; an Ask also lists the manual's pages it would be answered
+  from.
 
 The input project is never changed and `--out` is never overwritten.
 Check the result with `evanalyzer cli project validate <out>`.

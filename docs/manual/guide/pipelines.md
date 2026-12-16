@@ -55,9 +55,9 @@ A new pipeline - from **+**, an insert line or **New pipeline above** / **below*
 | Source                 | The pipeline starts with                                                                                                                                  |
 | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Channel**            | An image channel - the usual choice. The picker shows each channel's name and color.                                                                      |
-| **None**               | No image. The first step loads one with [Load Image Channel](/commands/image-processing/load-image-channel/) - useful when a pipeline reads several channels. |
+| **None**               | No image. The first step loads one with [Load Image Channel](/commands/math/load-channel/) - useful when a pipeline reads several channels. |
 | **Scratchpad**         | An empty image - for pipelines that only work on objects.                                                                                                 |
-| **Shared memory slot** | The image an earlier pipeline stored with [Image Cache](/commands/image-processing/image-cache/) in a **Shared** slot.                                       |
+| **Shared memory slot** | The image an earlier pipeline stored with [Image Cache](/commands/math/image-cache/) in a **Shared** slot.                                       |
 
 ![Pipeline name and Image source, next to the steps panel](../assets/screenshots/screenshot-add-pipeline-dialog.webp)
 
@@ -97,10 +97,10 @@ The stripe on a step and in the command picker tells what kind of data goes in a
 | <span class="evx-cat evx-cat-segment"></span> | **Segment** | image → segmentation mask | Threshold, UNet |
 | <span class="evx-cat evx-cat-object"></span> | **Instance Seg.** | mask → labelled mask | Connected Components, Watershed |
 | <span class="evx-cat evx-cat-extract"></span> | **Extract** | labelled mask → objects | Extract Objects, Fill Object Holes |
-| <span class="evx-cat evx-cat-classify"></span> | **Object** | objects → objects | Classify Objects, Object Math, Voronoi, [Colocalize Objects](/commands/object/colocalization/), [Relate Objects](/commands/object/relate-objects/), [Propagation](/commands/object/propagation/) |
-| <span class="evx-cat evx-cat-measure"></span> | **Measure** <span class="evx-new">NEW</span> | objects / image → values | [Measure Image Intensity](/commands/measure/image-intensity/), [Measure Image / Object Texture](/commands/measure/measure-texture/), [Exclude Image](/commands/measure/exclude-image/) - see [Measurement steps](#measurement-steps) |
-| <span class="evx-cat evx-cat-dataset"></span> | **Dataset** | all images' objects | the trackers, e.g. [Track LAP](/commands/dataset/track-lap/), and [Measure Track Motion](/commands/dataset/measure-track-motion/) - see [Dataset steps](#dataset-steps) |
-| <span class="evx-cat evx-cat-utility"></span> | **Utility** <span class="evx-new">NEW</span> | - | [Script](/commands/image-processing/script/), [Save Image](/commands/object/save-image/), [Image Cache](/commands/image-processing/image-cache/) - fit anywhere |
+| <span class="evx-cat evx-cat-classify"></span> | **Object** | objects → objects | Classify Objects, Object Math, Voronoi, [Colocalize Objects](/commands/object/coloc-objects/), [Relate Objects](/commands/object/relate-objects/), [Propagation](/commands/object/propagation/) |
+| <span class="evx-cat evx-cat-measure"></span> | **Measure** <span class="evx-new">NEW</span> | objects / image → values | [Measure Image Intensity](/commands/measure/image-intensity/), [Measure Image / Object Texture](/commands/measure/texture/), [Exclude Image](/commands/measure/exclude-image/) - see [Measurement steps](#measurement-steps) |
+| <span class="evx-cat evx-cat-dataset"></span> | **Dataset** | all images' objects | the trackers, e.g. [Track LAP](/commands/dataset/tracking/track-lap/), and [Measure Track Motion](/commands/dataset/tracking/measure-track-motion/) - see [Dataset steps](#dataset-steps) |
+| <span class="evx-cat evx-cat-utility"></span> | **Utility** <span class="evx-new">NEW</span> | - | [Script](/commands/script/), [Save Image](/commands/math/save-image/), [Image Cache](/commands/math/image-cache/) - fit anywhere |
 | <span class="evx-cat evx-cat-component"></span> | **Module ◆** | | A [module](/guide/modules/): several steps bundled into one, with its own parameters |
 
 A typical pipeline flow:
@@ -116,9 +116,9 @@ A step can only follow the categories that fit before it: Extract after Instance
 
 **Utility** steps fit anywhere and don't count for the step after them: it looks past them to the step before.
 
-A command can belong to several categories <span class="evx-new">NEW</span> - [Morphological Transform](/commands/morphology/morphological-transform/) is **Preprocess** and **Instance Seg.**. Its place decides which one it runs as: before a segmentation on the image (Preprocess stripe), after one, e.g. a Threshold, on the segmentation mask (Instance Seg. stripe). Its settings show this as a read-only **Works on** line (_Image_ or _Segmentation mask_); move the step to change it. See [Commands in several categories](/commands/overview/#commands-in-several-categories).
+A command can belong to several categories <span class="evx-new">NEW</span> - [Morphological Transform](/commands/morphology/morphological-transformation/) is **Preprocess** and **Instance Seg.**. Its place decides which one it runs as: before a segmentation on the image (Preprocess stripe), after one, e.g. a Threshold, on the segmentation mask (Instance Seg. stripe). Its settings show this as a read-only **Works on** line (_Image_ or _Segmentation mask_); move the step to change it. See [Commands in several categories](/commands/overview/#commands-in-several-categories).
 
-When a fixed sequence of steps isn't enough - for example to repeat steps for a series of values - use a [Script](/commands/image-processing/script/) step: a short Python script that calls the same commands with loops and conditions. The [Scripting](/scripting/overview/) chapter shows how.
+When a fixed sequence of steps isn't enough - for example to repeat steps for a series of values - use a [Script](/commands/script/) step: a short Python script that calls the same commands with loops and conditions. The [Scripting](/scripting/overview/) chapter shows how.
 
 ### Sections
 
@@ -142,7 +142,7 @@ The note is shown at the top of the step's settings. To read all notes in the st
 
 ### Steps as a script
 
-**⋯ › Copy as Python** of a pipeline copies it as a script, **Convert pipeline to script** replaces its steps by one [Script](/commands/image-processing/script/) step <span class="evx-new">NEW</span>. A Script step's **⋯ › Convert to steps** goes back. See [Steps to a script, and back](/scripting/overview/#steps-to-a-script-and-back).
+**⋯ › Copy as Python** of a pipeline copies it as a script, **Convert pipeline to script** replaces its steps by one [Script](/commands/script/) step <span class="evx-new">NEW</span>. A Script step's **⋯ › Convert to steps** goes back. See [Steps to a script, and back](/scripting/overview/#steps-to-a-script-and-back).
 
 ### Adding steps
 
@@ -240,7 +240,7 @@ While comparing, the [histogram](/guide/images/#histogram) offers **Original | B
 
 ### Measurement steps
 
-**Measure** steps - category **Measure** in the command picker - add values to the results without changing any object. They come after the objects are final (after the Extract and Object steps), so they measure what ends up in the results. Some measure the **image** - one value per image plane, of the whole image or of the area a class covers (the **Measure Image …** commands, e.g. [Measure Image Quality](/commands/measure/image-quality/), [Measure Image Area Occupied](/commands/measure/area-occupied/)) -, others measure **each object** of a class (the **Measure Object …** commands, e.g. [Measure Object Shape](/commands/measure/measure-object-shape/), [Measure Object Distance To Parent](/commands/measure/measure-distance-to-parent/)). Colocalization and texture come as a pair: [Measure Image / Object Colocalization](/commands/measure/measure-colocalization/) and [Measure Image / Object Texture](/commands/measure/measure-texture/). A value that points to another object - the nearest neighbour, the parent - stores that object too.
+**Measure** steps - category **Measure** in the command picker - add values to the results without changing any object. They come after the objects are final (after the Extract and Object steps), so they measure what ends up in the results. Some measure the **image** - one value per image plane, of the whole image or of the area a class covers (the **Measure Image …** commands, e.g. [Measure Image Quality](/commands/measure/image-quality/), [Measure Image Area Occupied](/commands/measure/image-area-occupied/)) -, others measure **each object** of a class (the **Measure Object …** commands, e.g. [Measure Object Shape](/commands/measure/object-shape/), [Measure Object Distance To Parent](/commands/measure/object-distance-to-parent/)). Colocalization and texture come as a pair: [Measure Image / Object Colocalization](/commands/measure/colocalization/) and [Measure Image / Object Texture](/commands/measure/texture/). A value that points to another object - the nearest neighbour, the parent - stores that object too.
 
 Every measurement step has an **ID**, unique in the project, which names its values: a value's key is _ID/measurement_, and the results show it as **ID · measurement** (e.g. **coloc_01 · Pearson**). A new step gets the next free ID of its kind (`coloc_01`, `coloc_02`, …); a duplicated step gets a new one. An ID may only have letters, digits and `_`, and IDs that differ only in case count as the same - both are reported as [problems](#problems) on the step. A module with a measurement step that is used twice measures under the same ID twice: make the ID a [module parameter](/guide/modules/#exposing-settings-as-parameters), so each use gets its own.
 
@@ -248,7 +248,7 @@ Later steps choose measurements by these names - [Exclude Image](/commands/measu
 
 ### Dataset steps
 
-Most steps work on one image (or one tile of it) at a time. **Dataset steps** - category **Dataset** in the command picker - run **once after every image has been analysed**, on the stored objects of all images, frames and wells, without pixels. Tracking objects through a time-lapse is the main example: [Track LAP](/commands/dataset/track-lap/), [Track Kalman](/commands/dataset/track-kalman/), [Track Overlap](/commands/dataset/track-overlap/) or [Track Nearest Neighbor](/commands/dataset/track-nearest-neighbor/) - followed by [Measure Track Motion](/commands/dataset/measure-track-motion/), which measures how each track moved. Dataset steps run in the order of the pipeline, so Measure Track Motion goes after its tracker.
+Most steps work on one image (or one tile of it) at a time. **Dataset steps** - category **Dataset** in the command picker - run **once after every image has been analysed**, on the stored objects of all images, frames and wells, without pixels. Tracking objects through a time-lapse is the main example: [Track LAP](/commands/dataset/tracking/track-lap/), [Track Kalman](/commands/dataset/tracking/track-kalman/), [Track Overlap](/commands/dataset/tracking/track-overlap/) or [Track Nearest Neighbor](/commands/dataset/tracking/track-nearest-neighbor/) - followed by [Measure Track Motion](/commands/dataset/tracking/measure-track-motion/), which measures how each track moved. Dataset steps run in the order of the pipeline, so Measure Track Motion goes after its tracker.
 
 Add dataset steps at the end of a pipeline, after the objects they use are classified. They only work on project classes, and they don't run in the live preview - only in an analysis. A dataset step reads the stored results, so it finds no objects of an [intermediate class](/guide/classification/#what-goes-into-the-results): the step gets a warning, and **Store class _N_** sets the class back to **Objects**.
 

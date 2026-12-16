@@ -12,7 +12,7 @@
 // ⤢ widens the panel for reading, its edge is dragged in the workspace (C).
 import { ScrollView } from "std-widgets.slint";
 import { Ink, InkIcons, InkTipZone, InkTipSide, InkPanelHead, InkSegmented, InkButton, InkButtonKind, InkCheckbox, InkHint, InkMarkdownText, InkBusy, InkDivider, InkIconButton, InkChip, InkMenuFrame, InkMenuItem, InkMenuCaption, InkMenuSeparator } from "../ink/ink.slint";
-import { AiAssistantState, AiBlock, AiCard, AiChange, AiSettingsState } from "../api/ai_assistant.slint";
+import { AiAssistantState, AiBlock, AiCard, AiChange, AiSettingsState, AiSource } from "../api/ai_assistant.slint";
 import { DialogType, GlobalAppState } from "../api/state.slint";
 import { PipelinesPanelState } from "../api/pipelines.slint";
 
@@ -43,6 +43,75 @@ component AnswerCard inherits Rectangle {
             markdown: root.card.settings;
             answer: true;
             default-font-size: Ink.fs-secondary;
+        }
+    }
+}
+
+// A page of the manual an Ask's answer is made from: its command figure,
+// the number the answer cites, its title, the section found and what it
+// is about. Clicked: the page opens on the website. Inside the panel: no
+// blur of its own.
+component SourceCard inherits Rectangle {
+    in property <AiSource> source;
+
+    background: touch.has-hover ? Ink.hover : Ink.raised;
+    border-radius: Ink.radius-md;
+    accessible-role: button;
+    accessible-label: "Open in the manual: " + root.source.title;
+    accessible-action-default => {
+        Platform.open-url(root.source.url);
+    }
+    touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            Platform.open-url(root.source.url);
+        }
+    }
+    VerticalLayout {
+        padding: 8px;
+        padding-top: 7px;
+        spacing: 4px;
+        // The figure has its own light ground and frame.
+        if root.source.has-image: Image {
+            source: root.source.image;
+            height: 110px;
+            image-fit: contain;
+            horizontal-alignment: left;
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: "[" + root.source.number + "]";
+                font-weight: 600;
+                color: Ink.info;
+                vertical-alignment: top;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.source.title;
+                font-weight: 600;
+                wrap: word-wrap;
+                color: Ink.text;
+            }
+            Image {
+                y: 2px;
+                width: 13px;
+                height: 13px;
+                source: InkIcons.open-external;
+                colorize: Ink.text-mute;
+            }
+        }
+        if root.source.section != "": Text {
+            text: root.source.section;
+            wrap: word-wrap;
+            font-size: Ink.fs-caption;
+            color: Ink.text-mute;
+        }
+        if root.source.description != "": Text {
+            text: root.source.description;
+            wrap: word-wrap;
+            font-size: Ink.fs-secondary;
+            color: Ink.text-dim;
         }
     }
 }
@@ -166,6 +235,7 @@ component ChatBubble inherits Rectangle {
     in property <int> kind;
     in property <string> text;
     in property <[AiBlock]> blocks;
+    in property <[AiSource]> sources;
     in property <int> fold;
     in property <string> prompt;
     in property <string> detail;
@@ -227,7 +297,20 @@ component ChatBubble inherits Rectangle {
                 }
             }
         }
-        if !root.is-row && root.kind != 4: VerticalLayout {
+        // The manual's pages the answer is made from, under a caption.
+        if root.kind == 5: VerticalLayout {
+            spacing: 6px;
+            Text {
+                text: "From the manual";
+                font-size: Ink.fs-caption;
+                font-weight: 600;
+                color: Ink.text-mute;
+            }
+            for source in root.sources: SourceCard {
+                source: source;
+            }
+        }
+        if !root.is-row && root.kind != 4 && root.kind != 5: VerticalLayout {
             padding: root.mine ? 11px : root.kind == 3 ? 8px : 0px;
             padding-top: root.mine ? 9px : root.kind == 3 ? 6px : 2px;
             padding-bottom: root.mine ? 9px : root.kind == 3 ? 6px : 2px;
@@ -424,6 +507,7 @@ export component AiAssistantPanel inherits VerticalLayout {
                 kind: m.kind;
                 text: m.text;
                 blocks: m.blocks;
+                sources: m.sources;
                 fold: m.fold;
                 prompt: m.prompt;
                 detail: m.detail;
@@ -443,6 +527,7 @@ export component AiAssistantPanel inherits VerticalLayout {
                     kind: m.kind;
                     text: m.text;
                     blocks: m.blocks;
+                    sources: m.sources;
                     fold: m.fold;
                     prompt: m.prompt;
                     detail: m.detail;

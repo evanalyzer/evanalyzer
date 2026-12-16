@@ -114,6 +114,12 @@ fn run_task(
             print_chat(first, &request);
             println!("##### request 2 of 2: here without chosen commands #####\n");
         }
+        if task == Task::Ask {
+            let chat = evanalyzer_llm::prompt::ask(&request).map_err(llm_error)?;
+            print_chat(&chat.messages, &request);
+            print_sources(&chat.sources);
+            return Ok(());
+        }
         let messages = evanalyzer_llm::prompt::build(task, &request).map_err(llm_error)?;
         print_chat(&messages, &request);
         return Ok(());
@@ -130,6 +136,7 @@ fn run_task(
     if task == Task::Ask {
         let asked = generator.ask(&request).map_err(llm_error)?;
         println!("{}", asked.text);
+        print_sources(&asked.sources);
         print_requests(&asked.requests);
         return Ok(());
     }
@@ -159,6 +166,23 @@ fn print_requests(requests: &evanalyzer_llm::Requests) {
     }
     if let Some(warning) = requests.cut_warning() {
         eprintln!("Warning: {warning}");
+    }
+}
+
+/// The manual's pages an Ask was answered from, as the answer cites them:
+/// "[1] AI Cellpose Segmentation > Usage - https://…".
+fn print_sources(sources: &[evanalyzer_llm::help::Source]) {
+    if sources.is_empty() {
+        return;
+    }
+    println!("\nSources:");
+    for (n, source) in sources.iter().enumerate() {
+        let place = if source.section.is_empty() {
+            source.title.clone()
+        } else {
+            format!("{} > {}", source.title, source.section)
+        };
+        println!("[{}] {place} - {}", n + 1, source.url);
     }
 }
 
@@ -474,11 +498,8 @@ mod tests {
     #[test]
     fn ask_needs_no_out() {
         let dir = tempfile::tempdir().unwrap();
-        // Two requests: the commands chosen, then the answer.
-        let (url, server) = serve_answers(vec![
-            "{\"commands\": [\"RANK_FILTER\"]}".into(),
-            "Use a Median first.".into(),
-        ]);
+        // One request: the manual's pages are found without the model.
+        let (url, server) = serve_answers(vec!["Use a Median first [1].".into()]);
         user_with_local_backend(dir.path(), &url);
         run(
             LlmSubCommand::Ask(run_args("how do I remove noise?")),

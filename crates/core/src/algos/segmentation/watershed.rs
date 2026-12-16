@@ -16,7 +16,7 @@ use crate::{
         segmentation::maximum_finder::{
             find_intensity_seeds, watershed_segment_edm, watershed_segment_from_seeds,
         },
-        spartial_transform::edm::DistanceTransform,
+        spatial_transform::edm::DistanceTransform,
     },
     image::ImageContainer,
     pipeline::{pipeline_cache::GlobalPipelineCache, pipeline_context::PipelineContext},

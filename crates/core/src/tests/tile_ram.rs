@@ -64,7 +64,7 @@ fn configured(command: PipelineCommand, spotnet: &std::path::Path) -> PipelineCo
         C::TranslateImage(s) => C::TranslateImage(TranslateImageSettings {
             dy: 0.5,
             dx: -1.2,
-            interpolation: SpartialTransformTranslateImageInterpolationSettings::Cubic,
+            interpolation: SpatialTransformTranslateImageInterpolationSettings::Cubic,
             ..s
         }),
         C::WeightedDeviation(_) => C::WeightedDeviation(WeightedDeviationSettings {

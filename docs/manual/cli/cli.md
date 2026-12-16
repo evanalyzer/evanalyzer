@@ -528,7 +528,7 @@ It prints each problem with its line and column, or _"No problems"_. With a prob
 | Argument | Description |
 | --- | --- |
 | `<file>` | The Python file (required) |
-| `--pipeline` | Check it as the script of a [Script](/commands/image-processing/script/) step. Without it: as a script that an [export](/guide/exports/#scripts-that-run-in-the-app) runs in the app |
+| `--pipeline` | Check it as the script of a [Script](/commands/script/) step. Without it: as a script that an [export](/guide/exports/#scripts-that-run-in-the-app) runs in the app |
 
 ## train classifier
 

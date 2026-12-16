@@ -27,11 +27,13 @@ use crate::editor::undo_redo_controller::UndoRedoController;
 use crate::helper::markdown::{AnswerBlock, answer_blocks as split_answer};
 use crate::helper::ui_thread;
 use crate::{
-    AiAssistantState, AiBlock, AiCard, AiChange, AiListItem, AiMessage, AppWindow, UiState,
+    AiAssistantState, AiBlock, AiCard, AiChange, AiListItem, AiMessage, AiSource, AppWindow,
+    UiState,
 };
 use evanalyzer_app::llm::proposal::{ChangeKind, Proposal};
+use evanalyzer_app::llm::help::Source;
 use evanalyzer_app::llm::{
-    Message, PipelineGenerator, PipelineRequest, Requests, Role, references,
+    Message, PipelineGenerator, PipelineRequest, Requests, Role, figure, prompt, references,
 };
 use evanalyzer_app::user::{LlmConnectionKind, LlmSettings};
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
@@ -88,12 +90,14 @@ fn shown_messages<'a>(shown: &'a [(i32, String)], open: &BTreeSet<i32>) -> Vec<S
 type MakeGenerator = dyn Fn(&UiState) -> Result<Box<dyn PipelineGenerator>, String> + Send + Sync;
 
 /// A chat message shown: 0 the user's, 1 an answer, 2 a note, 3 an error,
-/// 4 what the requests of an answer took (tokens, time).
+/// 4 what the requests of an answer took (tokens, time), 5 the manual's
+/// pages an Ask's answer is made from.
 const USER: i32 = 0;
 const ANSWER: i32 = 1;
 const NOTE: i32 = 2;
 const ERROR: i32 = 3;
 const USAGE: i32 = 4;
+const SOURCES: i32 = 5;
 
 pub struct AiAssistantController {
     ui: slint::Weak<AppWindow>,
@@ -115,6 +119,8 @@ struct Chat {
     open_turns: BTreeSet<i32>,
     /// What each turn's requests took, by turn.
     usage: HashMap<i32, Requests>,
+    /// The manual's pages each Ask was answered from, by turn.
+    sources: HashMap<i32, Vec<Source>>,
     pending: Option<Pending>,
 }
 
@@ -129,6 +135,16 @@ impl Chat {
             self.shown.push((ERROR, warning));
         }
         self.usage.insert(turn, requests);
+    }
+
+    /// The latest turn's sources moved to its end: they come before the
+    /// answer, and stay under it once it is there.
+    fn sources_last(&mut self) {
+        let start = self.shown.iter().rposition(|(k, _)| *k == USER).unwrap_or(0);
+        if let Some(at) = self.shown[start..].iter().position(|(k, _)| *k == SOURCES) {
+            let sources = self.shown.remove(start + at);
+            self.shown.push(sources);
+        }
     }
 }
 
@@ -301,6 +317,8 @@ impl AiAssistantController {
         self.discard_quietly();
 
         let generator = (self.make_generator)(&self.app_state);
+        // Without a model an Ask still shows the manual's pages.
+        let search_only = generator.is_err() && mode == Mode::Ask;
         let generation = {
             let mut chat = self.chat.lock().expect("Poisoned");
             // Only the new turn is open.
@@ -317,9 +335,10 @@ impl AiAssistantController {
         };
         state.set_draft(SharedString::new());
         self.push();
-        let Ok(generator) = generator else {
+        let generator = generator.ok();
+        if generator.is_none() && !search_only {
             return;
-        };
+        }
 
         let project = self.app_state.get_project().settings.clone();
         let history = self.chat.lock().expect("Poisoned").history.clone();
@@ -338,16 +357,35 @@ impl AiAssistantController {
                 context: "",
                 budget,
             };
-            let answer = match mode {
-                Mode::Build => generator.build(&request).map(|built| Answer::Built {
-                    project: built.project,
-                    note: built.note,
-                    requests: built.requests,
-                }),
-                Mode::Ask => generator.ask(&request).map(|asked| Answer::Text {
-                    text: asked.text,
-                    requests: asked.requests,
-                }),
+            let answer = match (mode, generator) {
+                (Mode::Build, Some(generator)) => {
+                    generator.build(&request).map(|built| Answer::Built {
+                        project: built.project,
+                        note: built.note,
+                        requests: built.requests,
+                    })
+                }
+                (Mode::Ask, generator) => {
+                    let chat = prompt::ask(&request);
+                    // The pages are shown while the model answers.
+                    if let Ok(chat) = &chat {
+                        let sources = chat.sources.clone();
+                        let this = this.clone();
+                        ui_thread::invoke_from_event_loop(move || {
+                            this.found(generation, sources);
+                        })
+                        .ok();
+                    }
+                    let Some(generator) = generator else {
+                        return;
+                    };
+                    chat.and_then(|chat| generator.answer(chat))
+                        .map(|asked| Answer::Text {
+                            text: asked.text,
+                            requests: asked.requests,
+                        })
+                }
+                (Mode::Build, None) => return,
             }
             .map_err(|e| e.to_string());
             ui_thread::invoke_from_event_loop(move || {
@@ -355,6 +393,20 @@ impl AiAssistantController {
             })
             .ok();
         });
+    }
+
+    /// The manual's pages for request `generation`, before its answer.
+    fn found(&self, generation: u64, sources: Vec<Source>) {
+        {
+            let mut chat = self.chat.lock().expect("Poisoned");
+            if chat.generation != generation || sources.is_empty() {
+                return;
+            }
+            let turn = chat.shown.iter().filter(|(k, _)| *k == USER).count() as i32 - 1;
+            chat.sources.insert(turn, sources);
+            chat.shown.push((SOURCES, String::new()));
+        }
+        self.push();
     }
 
     /// The model answered request `generation`.
@@ -367,7 +419,7 @@ impl AiAssistantController {
             chat.busy = false;
             // The turn this answers: its prompt is shown already.
             let turn = chat.shown.iter().filter(|(k, _)| *k == USER).count() as i32 - 1;
-            match answer {
+            let preview = match answer {
                 Err(e) => {
                     chat.shown.push((ERROR, e));
                     None
@@ -409,7 +461,9 @@ impl AiAssistantController {
                         Some((proposal, ticked))
                     }
                 }
-            }
+            };
+            chat.sources_last();
+            preview
         };
         if let Some((proposal, ticked)) = preview {
             // One undo step from the project before to the preview; the
@@ -536,6 +590,7 @@ impl AiAssistantController {
             chat.shown.clear();
             chat.open_turns.clear();
             chat.usage.clear();
+            chat.sources.clear();
         }
         self.push();
     }
@@ -568,6 +623,10 @@ impl AiAssistantController {
                         answer_blocks(m.text)
                     } else {
                         ModelRc::default()
+                    },
+                    sources: match (m.kind, chat.sources.get(&m.turn)) {
+                        (SOURCES, Some(found)) => source_cards(found),
+                        _ => ModelRc::default(),
                     },
                     turn: m.turn,
                     fold: m.fold,
@@ -612,6 +671,31 @@ impl AiAssistantController {
         state.set_message_count(chat.shown.len() as i32);
         state.set_changes(ModelRc::new(VecModel::from(changes)));
     }
+}
+
+/// The manual's pages as cards, numbered as the answer cites them; a
+/// command's figure decoded only now, for the turn shown.
+fn source_cards(sources: &[Source]) -> ModelRc<AiSource> {
+    let cards: Vec<AiSource> = sources
+        .iter()
+        .enumerate()
+        .map(|(n, s)| {
+            let image = s
+                .image
+                .and_then(figure)
+                .and_then(|svg| slint::Image::load_from_svg_data(svg).ok());
+            AiSource {
+                number: n as i32 + 1,
+                title: s.title.as_str().into(),
+                section: s.section.as_str().into(),
+                description: s.description.as_str().into(),
+                url: s.url.as_str().into(),
+                has_image: image.is_some(),
+                image: image.unwrap_or_default(),
+            }
+        })
+        .collect();
+    ModelRc::new(VecModel::from(cards))
 }
 
 /// An answer in the parts the panel draws (see [`AnswerBlock`]).
@@ -872,9 +956,8 @@ mod tests {
                 received: sent.map(|_| 500),
             };
             let reply = |text: String| Completion { text, tokens };
-            // The first request of a Build or an Ask, choosing its
-            // commands: none chosen, not kept - the tests are about the
-            // answer.
+            // The first request of a Build, choosing its commands: none
+            // chosen, not kept - the tests are about the answer.
             if messages
                 .last()
                 .is_some_and(|m| m.content.starts_with("Task: Choose commands"))
@@ -959,7 +1042,7 @@ mod tests {
     fn messages(ui: &AppWindow) -> Vec<(i32, String)> {
         all_messages(ui)
             .into_iter()
-            .filter(|m| m.kind != USAGE)
+            .filter(|m| m.kind != USAGE && m.kind != SOURCES)
             .map(|m| (m.kind, m.text.to_string()))
             .collect()
     }
@@ -1079,28 +1162,21 @@ mod tests {
         let shown = all_messages(&s.ui);
         let usage = &shown[2];
         assert_eq!(usage.kind, USAGE);
-        // An Ask takes two: choosing the commands, then the answer.
+        // An Ask takes one request: its pages are found without the model.
         assert!(
-            usage
-                .text
-                .starts_with("2 requests · 28.4k in · 1.0k out · "),
+            usage.text.starts_with("1 request · 14.2k in · 500 out · "),
             "{}",
             usage.text
         );
         let lines: Vec<&str> = usage.detail.lines().collect();
-        assert_eq!(lines.len(), 2, "{}", usage.detail);
-        assert!(
-            lines[0].starts_with("Choose commands: 14.2k in"),
-            "{}",
-            usage.detail
-        );
-        assert!(lines[1].starts_with("Ask: 14.2k in"), "{}", usage.detail);
+        assert_eq!(lines.len(), 1, "{}", usage.detail);
+        assert!(lines[0].starts_with("Ask: 14.2k in"), "{}", usage.detail);
 
         s.controller.send("Which radius?");
         drain_ui_queue();
         let folded = &all_messages(&s.ui)[0];
         assert_eq!((folded.kind, folded.fold), (USER, 1));
-        assert_eq!(folded.detail, "28.4k in · 1.0k out");
+        assert_eq!(folded.detail, "14.2k in · 500 out");
     }
 
     #[test]
@@ -1150,8 +1226,14 @@ mod tests {
             ]
         );
         assert_eq!(all_messages(&s.ui)[0].fold, 1);
-        // Prompt, answer and what its request took.
-        assert_eq!(state.get_latest().row_count(), 3, "the latest turn apart");
+        // Prompt, answer and what its request took (and the manual's pages).
+        let latest: Vec<i32> = state
+            .get_latest()
+            .iter()
+            .map(|m| m.kind)
+            .filter(|&k| k != SOURCES)
+            .collect();
+        assert_eq!(latest, [USER, ANSWER, USAGE], "the latest turn apart");
         state.invoke_toggle_turn(0);
         assert_eq!(
             messages(&s.ui),
@@ -1180,6 +1262,69 @@ mod tests {
         );
         assert!(!state.get_busy());
         assert!(!state.get_proposal(), "Ask never changes the project");
+    }
+
+    /// An Ask shows the manual's pages it is answered from as cards
+    /// under the answer: numbered, with address and command figure.
+    #[test]
+    fn ask_shows_the_manual_s_pages_under_the_answer() {
+        let s = setup(&["Yes: **AI Cellpose Segmentation** [1].".into()]);
+        let state = s.ui.global::<AiAssistantState>();
+        state.set_mode(1);
+        s.controller.send("Is there a command which can run Cellpose?");
+        drain_ui_queue();
+
+        let kinds: Vec<i32> = state.get_latest().iter().map(|m| m.kind).collect();
+        assert_eq!(kinds, [USER, ANSWER, USAGE, SOURCES]);
+        let found = state.get_latest().row_data(3).unwrap().sources;
+        let cards: Vec<AiSource> = found.iter().collect();
+        assert_eq!(cards[0].number, 1);
+        let cellpose = cards
+            .iter()
+            .find(|c| c.title == "AI Cellpose Segmentation")
+            .expect("the Cellpose page is found");
+        assert!(cellpose.has_image, "its command figure");
+        assert!(
+            cellpose
+                .url
+                .starts_with("https://evanalyzer.org/commands/ai-segmentation/cellpose/")
+        );
+        // The model got the same pages, numbered.
+        let chats = s.fake.chats.lock().unwrap();
+        let last = &chats[0].last().unwrap().content;
+        assert!(last.contains("=== [1] "), "{last}");
+
+        s.controller.new_chat();
+        assert_eq!(state.get_latest().row_count(), 0);
+    }
+
+    /// Without a working AI connection an Ask still shows the manual's
+    /// pages, under the connection's error.
+    #[test]
+    fn ask_without_a_model_still_shows_the_manual_s_pages() {
+        let ui = test_ui_window();
+        let app_state = ui_state_with_window(&ui, project_with_one_image());
+        let controller = Arc::new(AiAssistantController::with_generator(
+            ui.as_weak(),
+            app_state.clone(),
+            controller_for(ui.as_weak(), app_state),
+            Box::new(|_: &UiState| Err("No API key for Claude.".into())),
+        ));
+        controller.attach_callbacks();
+        let state = ui.global::<AiAssistantState>();
+        state.set_mode(1);
+        controller.send("How do I save the project?");
+        drain_ui_queue();
+
+        let kinds: Vec<i32> = state.get_latest().iter().map(|m| m.kind).collect();
+        assert_eq!(kinds, [USER, ERROR, SOURCES]);
+        assert!(!state.get_busy());
+        // A Build without a model shows only the error.
+        state.set_mode(0);
+        controller.send("count nuclei");
+        drain_ui_queue();
+        let kinds: Vec<i32> = state.get_latest().iter().map(|m| m.kind).collect();
+        assert_eq!(kinds, [USER, ERROR]);
     }
 
     #[test]

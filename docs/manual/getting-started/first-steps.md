@@ -39,7 +39,7 @@ The **New pipeline** dialog opens. Enter a **Pipeline name**, pick the **Image s
 
 - **Channel** - an image channel; the usual choice.
 - **Scratchpad** - an empty image, for a pipeline that only works on objects other pipelines found.
-- **Shared memory slot** - an image an earlier pipeline stored with [Image Cache](/commands/image-processing/image-cache/).
+- **Shared memory slot** - an image an earlier pipeline stored with [Image Cache](/commands/math/image-cache/).
 
 ![The New pipeline dialog next to the steps panel: Pipeline name, Image source (Channel picked, the channel picker open), Cancel and Add](../assets/screenshots/screenshot-add-pipeline-dialog.webp)
 

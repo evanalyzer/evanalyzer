@@ -920,7 +920,7 @@ fn make_fate_table() -> [i32; 256] {
 mod reference_tests {
     use super::*;
     use crate::algos::ImageAlgorithm;
-    use crate::algos::spartial_transform::edm::DistanceTransform;
+    use crate::algos::spatial_transform::edm::DistanceTransform;
     use crate::image::{Image, ImageSize};
     use crate::pipeline::pipeline_cache::GlobalPipelineCache;
     use crate::pipeline::pipeline_context::PipelineContext;

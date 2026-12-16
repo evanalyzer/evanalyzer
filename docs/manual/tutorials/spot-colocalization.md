@@ -28,7 +28,7 @@ Create **one pipeline per channel** following the [Spot Count](/tutorials/spot-c
 
 Create a third pipeline with **Empty input** (no image channel needed). Add a single step:
 
-**[Colocalize Objects](/commands/object/colocalization/)**
+**[Colocalize Objects](/commands/object/coloc-objects/)**
 
 | Setting            | Value                                          |
 | ------------------ | ---------------------------------------------- |

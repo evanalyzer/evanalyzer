@@ -23,6 +23,8 @@
 //! - [`excerpts`] - the parts of the references that match a request, as
 //!   many as fit its [`Budget`]: the whole reference is far more than any
 //!   model reads at once.
+//! - [`help`] - the manual's pages an Ask is answered from, found without
+//!   the model and shown to the user as numbered sources.
 //! - [`prompt`] - the chat sent to the model: rules and the list of all
 //!   commands, the examples, the conversation so far, then the request
 //!   with its excerpts, the current project and the user's prompt.
@@ -36,9 +38,8 @@
 //! requests: the model first chooses the commands it needs from the list
 //! of all ([`prompt::choose`]), then gets their settings to write the
 //! project. With a large budget (Claude) one request gets every command.
-//! An Ask always takes two: the model chooses the commands its answer
-//! needs, then gets their settings and guide sections - a question names
-//! what it wants done, rarely the command that does it.
+//! An Ask takes one: the manual's pages that match the question
+//! ([`help::find`]), numbered for the model to cite.
 //!
 //! A Build answer that doesn't load is sent back to the model with its
 //! problems, up to [`MAX_ATTEMPTS`] times in all.
@@ -46,6 +47,7 @@
 pub mod backends;
 mod errors;
 pub mod excerpts;
+pub mod help;
 pub mod prompt;
 pub mod reply;
 pub mod usage;
@@ -72,6 +74,15 @@ include!(concat!(env!("OUT_DIR"), "/references.rs"));
 /// nothing is read or kept at run time.
 pub fn references() -> &'static [Reference] {
     REFERENCES
+}
+
+/// A command figure of the manual (`cmd-cellpose.svg`), as SVG; `None`
+/// for a name no page names. Part of the program like the references.
+pub fn figure(name: &str) -> Option<&'static [u8]> {
+    FIGURES
+        .binary_search_by(|(n, _)| (*n).cmp(name))
+        .ok()
+        .map(|i| FIGURES[i].1)
 }
 
 /// How often the model is asked in all for one Build request: the first
@@ -175,9 +186,11 @@ impl Completion {
 /// A [`Task::Ask`] answer.
 #[derive(Debug, Clone)]
 pub struct Asked {
-    /// The answer (Markdown).
+    /// The answer (Markdown), citing `sources` as `[1]`.
     pub text: String,
     pub requests: Requests,
+    /// The manual's pages it was answered from, numbered from 1.
+    pub sources: Vec<help::Source>,
 }
 
 /// Who wrote a [`Message`] of the chat.
@@ -238,7 +251,7 @@ pub trait PipelineGenerator: Send + Sync {
             }
             None => Vec::new(),
         };
-        let mut messages = prompt::build_with(Task::Build, request, &chosen)?;
+        let mut messages = prompt::build_with(request, &chosen)?;
         let mut problem = String::new();
         for attempt in 0..MAX_ATTEMPTS {
             let label = if attempt == 0 { "Build" } else { "Correction" };
@@ -255,23 +268,22 @@ pub trait PipelineGenerator: Send + Sync {
         Err(LlmError::InvalidReply(problem))
     }
 
-    /// [`Task::Ask`]: the model's answer (Markdown) - first the commands
-    /// it needs.
+    /// [`Task::Ask`]: the model's answer (Markdown), from the manual's
+    /// pages that match the question - [`prompt::ask`], then
+    /// [`answer`](Self::answer).
     fn ask(&self, request: &PipelineRequest) -> Result<Asked, LlmError> {
+        self.answer(prompt::ask(request)?)
+    }
+
+    /// The model's answer to an Ask's chat, made with [`prompt::ask`]: the
+    /// app shows the chat's sources while the model answers.
+    fn answer(&self, chat: prompt::AskChat) -> Result<Asked, LlmError> {
         let mut requests = Requests::default();
-        // Asked as a Build: the choice is JSON, which a provider can ask for.
-        let chosen = match prompt::choose(Task::Ask, request)? {
-            Some(chat) => {
-                let reply = timed(self, &chat, Task::Build, "Choose commands", &mut requests)?;
-                prompt::read_chosen(&reply, request.references, prompt::MAX_ASK_CHOSEN)
-            }
-            None => Vec::new(),
-        };
-        let messages = prompt::build_with(Task::Ask, request, &chosen)?;
-        let answer = timed(self, &messages, Task::Ask, "Ask", &mut requests)?;
+        let answer = timed(self, &chat.messages, Task::Ask, "Ask", &mut requests)?;
         Ok(Asked {
             text: answer.trim().to_string(),
             requests,
+            sources: chat.sources,
         })
     }
 }
@@ -456,14 +468,58 @@ mod tests {
         assert!(last.contains("Current project:"));
     }
 
-    /// The system message is the same for Build and Ask, so a provider's
-    /// prompt cache serves both.
+    /// With a large budget the system message is the same for Build and
+    /// Ask, so a provider's prompt cache serves both. A small one keeps
+    /// the list of commands out of an Ask: the manual needs the room.
     #[test]
-    fn build_and_ask_share_the_system_message() {
-        let build = prompt::build(Task::Build, &request(None, &[])).unwrap();
-        let ask = prompt::build(Task::Ask, &request(None, &[])).unwrap();
+    fn a_large_ask_shares_the_system_message_a_small_one_has_no_command_list() {
+        let schema = r##"{"properties": {"pipelines": {"items": {"$ref": "#/$defs/PipelineCommand"}}},
+          "$defs": {
+            "PipelineCommand": {"oneOf": [
+              {"properties": {"type": {"const": "BLUR"}}, "$ref": "#/$defs/BlurSettings"}
+            ]},
+            "BlurSettings": {"description": "Smooths noise."}
+          }}"##;
+        let refs = [Reference {
+            name: "project.schema.json",
+            text: schema,
+        }];
+        let mut request = request(None, &[]);
+        request.references = &refs;
+        let build = prompt::build(Task::Build, &request).unwrap();
+        let ask = prompt::build(Task::Ask, &request).unwrap();
         assert_eq!(build[0], ask[0]);
+        assert!(ask[0].content.contains("- BLUR: Smooths noise."));
         assert_ne!(build.last(), ask.last());
+
+        request.budget = Budget {
+            context: 4_096,
+            answer: 1_000,
+        };
+        let small = prompt::build(Task::Ask, &request).unwrap();
+        assert!(!small[0].content.contains("BLUR"), "{}", small[0].content);
+    }
+
+    /// An Ask is one request: the manual's matching pages go along
+    /// numbered, and come back as the answer's sources.
+    #[test]
+    fn ask_is_answered_from_the_manual_s_pages() {
+        let manual = "# AI Cellpose Segmentation\nSource: /commands/ai-segmentation/cellpose/\n\n> Runs Cellpose-SAM.\n\nCellpose segments cells.\n";
+        let refs = [Reference {
+            name: help::MANUAL,
+            text: manual,
+        }];
+        let mut request = request(None, &[]);
+        request.user_prompt = "is there a cellpose command?";
+        request.references = &refs;
+        let llm = Replay::new(&["Yes, **AI Cellpose Segmentation** [1]."]);
+        let answer = llm.ask(&request).unwrap();
+        assert_eq!(answer.requests.len(), 1);
+        assert_eq!(answer.sources.len(), 1);
+        assert_eq!(answer.sources[0].title, "AI Cellpose Segmentation");
+        let chats = llm.chats.lock().unwrap();
+        let last = &chats[0].last().unwrap().content;
+        assert!(last.contains("=== [1] AI Cellpose Segmentation ==="), "{last}");
     }
 
     /// A budget too small for every command: the model chooses first, and
@@ -510,45 +566,6 @@ mod tests {
         let all = prompt::build(Task::Build, &request).unwrap();
         let last = &all.last().unwrap().content;
         assert!(last.contains("watershed_only") && last.contains("blur_only"));
-    }
-
-    /// An Ask: the model chooses the commands from the list first, without
-    /// excerpts, then gets the settings of the chosen command only.
-    #[test]
-    fn ask_chooses_the_commands_first() {
-        let schema = r##"{"properties": {"pipelines": {"items": {"$ref": "#/$defs/PipelineCommand"}}},
-          "$defs": {
-            "PipelineCommand": {"oneOf": [
-              {"properties": {"type": {"const": "BLUR"}}, "$ref": "#/$defs/BlurSettings"},
-              {"properties": {"type": {"const": "ROLLING_BALL"}}, "$ref": "#/$defs/RollingBallSettings"}
-            ]},
-            "BlurSettings": {"description": "Smooths noise. blur_only"},
-            "RollingBallSettings": {"description": "Removes uneven background. ball_only"}
-          }}"##;
-        let refs = [Reference {
-            name: "project.schema.json",
-            text: schema,
-        }];
-        let mut request = request(None, &[]);
-        request.user_prompt = "how do I get rid of noise?";
-        request.references = &refs;
-        let llm = Replay::new(&[
-            "{\"commands\": [\"ROLLING_BALL\"]}",
-            "Use **Rolling Ball**.",
-        ]);
-        let answer = llm.ask(&request).unwrap();
-        assert_eq!(answer.text, "Use **Rolling Ball**.");
-        let labels: Vec<_> = answer.requests.0.iter().map(|r| r.label).collect();
-        assert_eq!(labels, ["Choose commands", "Ask"]);
-        let chats = llm.chats.lock().unwrap();
-        let first = &chats[0].last().unwrap().content;
-        assert!(first.contains("Task: Choose commands"));
-        assert!(!first.contains("Reference excerpts"), "{first}");
-        // The question matches Blur by its words, but only the chosen
-        // command's settings are sure to come; Blur's only if it scores well.
-        let second = &chats[1].last().unwrap().content;
-        assert!(second.contains("Task: Ask"));
-        assert!(second.contains("ball_only"), "{second}");
     }
 
     #[test]

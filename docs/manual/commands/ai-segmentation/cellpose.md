@@ -15,7 +15,7 @@ Rather than predicting a shape directly, the model predicts a vector field: at e
 
 1. **Download the model.** The Cellpose-SAM model file (`.safetensors`) is on the [Add-ons page](/add-ons/#ai-models). See [Getting a model](#getting-a-model) below if you need a different checkpoint.
 2. **Add AI Cellpose Segmentation to the pipeline.** Point **Model path** at the downloaded model file and tune the parameters below. The step normalizes the image itself (see **Normalization**), so no contrast step is needed before it.
-3. **Fill the holes (optional).** Cellpose fills the holes inside every object as the last post-processing step. Add [Fill Object Holes](/commands/object/fill-object-holes/) directly after this command to get the same result.
+3. **Fill the holes (optional).** Cellpose fills the holes inside every object as the last post-processing step. Add [Fill Object Holes](/commands/morphology/fill-object-holes/) directly after this command to get the same result.
 4. **Follow with Extract Objects.** Append [Extract Objects](/commands/object/extract-objects/) after this command (or after Fill Object Holes) - AI Cellpose Segmentation already writes a per-instance label map, so Extract Objects can turn it straight into object records without a Connected Components/Watershed step in between. From there, [Classify Objects](/commands/object/classify-objects/) assigns the final object class.
 
 ## Parameters

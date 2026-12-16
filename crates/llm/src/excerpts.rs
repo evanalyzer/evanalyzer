@@ -32,7 +32,7 @@
 //! milliseconds, nothing compared with the model's answer, and keep no
 //! RAM while the assistant isn't asked.
 
-use crate::{Reference, Task};
+use crate::Reference;
 use serde_json::{Map, Value, json};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -54,21 +54,18 @@ pub const BUILD_COMMAND_SHARE: f32 = 0.6;
 /// with chunks that match one word of the question.
 pub const ASK_MIN_SCORE: f32 = 0.5;
 
-/// The most tokens of the guide's sections about one command an Ask gets,
-/// from its start: what it does and when to use it.
-pub const ASK_PAGE_TOKENS: usize = 2_000;
-
 /// How many of the best ranked text chunks name the commands that go
 /// first into a Build's share.
 const NAMING_CHUNKS: usize = 5;
 
 /// Words too common to tell chunks apart. "command" is in every
 /// question about one, and in hundreds of chunks.
-const STOP_WORDS: [&str; 42] = [
+const STOP_WORDS: [&str; 53] = [
     "a", "an", "and", "are", "as", "at", "be", "by", "can", "do", "does", "for", "from", "how",
     "i", "if", "in", "into", "is", "it", "my", "of", "on", "or", "so", "that", "the", "this", "to",
     "use", "want", "what", "when", "which", "why", "with", "you", "your", "me", "we", "command",
-    "tell",
+    "tell", "there", "any", "other", "way", "possibility", "option", "have", "get", "need",
+    "should", "would",
 ];
 
 /// About how many tokens `text` costs. Rather too many than too few: a
@@ -244,17 +241,12 @@ fn whole_word(text: &str, at: usize, end: usize) -> bool {
     !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
 }
 
-/// The chunks a task always gets: for a Build the file layout; then the
-/// `commands` in their order - for a Build those chosen for it and those
-/// the current project uses (it is written anew in full), for an Ask those
-/// chosen for the answer, each with the start of its guide sections
-/// ([`ASK_PAGE_TOKENS`], [`pages`]). Each once; a name that is no command
+/// The chunks a Build always gets: the file layout, then the `commands`
+/// in their order - those chosen for it and those the current project
+/// uses (it is written anew in full). Each once; a name that is no command
 /// is left out.
-pub fn must(chunks: &[Chunk], task: Task, commands: &[String]) -> Vec<usize> {
-    let mut out: Vec<usize> = match task {
-        Task::Build => (0..chunks.len()).filter(|&i| chunks[i].layout).collect(),
-        Task::Ask => Vec::new(),
-    };
+pub fn must(chunks: &[Chunk], commands: &[String]) -> Vec<usize> {
+    let mut out: Vec<usize> = (0..chunks.len()).filter(|&i| chunks[i].layout).collect();
     for name in commands {
         let Some(i) = chunks.iter().position(|c| c.command.as_ref() == Some(name)) else {
             continue;
@@ -262,47 +254,8 @@ pub fn must(chunks: &[Chunk], task: Task, commands: &[String]) -> Vec<usize> {
         if !out.contains(&i) {
             out.push(i);
         }
-        if task == Task::Ask {
-            let mut left = ASK_PAGE_TOKENS;
-            for page in pages(chunks, name) {
-                let cost = cost(&chunks[page]);
-                if cost > left {
-                    break;
-                }
-                left -= cost;
-                if !out.contains(&page) {
-                    out.push(page);
-                }
-            }
-        }
     }
     out
-}
-
-/// The text chunks about the command `kind` (`ROLLING_BALL`), in their
-/// order: those with a heading of just its words ("Rolling Ball", also
-/// "Rolling Ball > When to use"; not "Gaussian Blur" for `BLUR`). A
-/// trailing `_COMMAND` isn't part of its name (a stop word).
-pub fn pages(chunks: &[Chunk], kind: &str) -> Vec<usize> {
-    let name = |text: &str| {
-        let mut set = BTreeSet::new();
-        words(text, |w| {
-            set.insert(w);
-        });
-        set
-    };
-    let wanted = name(kind);
-    if wanted.is_empty() {
-        return Vec::new();
-    }
-    (0..chunks.len())
-        .filter(|&i| chunks[i].command.is_none() && !chunks[i].layout)
-        .filter(|&i| {
-            let title = chunks[i].title.as_str();
-            let title = title.rsplit_once(" (part ").map_or(title, |(t, _)| t);
-            title.split(" > ").any(|part| name(part) == wanted)
-        })
-        .collect()
 }
 
 /// The command types (`WATERSHED`) `project` (as JSON) uses: every
@@ -613,7 +566,7 @@ fn first_sentence(text: &str) -> String {
 /// The words of `text` for ranking: lower case, `camelCase` and
 /// `SNAKE_CASE` also as their parts, plurals as the singular, without
 /// [`STOP_WORDS`].
-fn words(text: &str, mut each: impl FnMut(String)) {
+pub(crate) fn words(text: &str, mut each: impl FnMut(String)) {
     for word in text.split(|c: char| !c.is_alphanumeric()) {
         if word.len() < 2 {
             continue;
@@ -650,8 +603,15 @@ fn emit(word: &str, each: &mut impl FnMut(String)) {
 }
 
 /// English plural to singular, roughly: `cells` → `cell`, `classes` →
-/// `class`, `intensities` → `intensity`. Enough for ranking.
+/// `class`, `intensities` → `intensity`, `nuclei` → `nucleus`. Enough for
+/// ranking.
 fn singular(word: &str) -> String {
+    match word {
+        "nuclei" => return "nucleus".to_owned(),
+        "foci" => return "focus".to_owned(),
+        "puncta" => return "punctum".to_owned(),
+        _ => {}
+    }
     let n = word.len();
     if n > 4 && word.ends_with("ies") {
         return format!("{}y", &word[..n - 3]);
@@ -667,7 +627,7 @@ fn singular(word: &str) -> String {
 
 /// BM25 score of each chunk for `query` (0: no word of it). A word of a
 /// chunk's title counts three times.
-fn rank(chunks: &[Chunk], query: &str) -> Vec<f32> {
+pub(crate) fn rank(chunks: &[Chunk], query: &str) -> Vec<f32> {
     let mut terms: Vec<String> = Vec::new();
     words(query, |w| {
         if !terms.contains(&w) {
@@ -941,23 +901,12 @@ Tables of every object, also after a Blur.
         let used = used_commands(&chunks, &project);
         assert_eq!(used.into_iter().collect::<Vec<_>>(), ["BLUR"]);
         let used: Vec<String> = used_commands(&chunks, &project).into_iter().collect();
-        let must = must(&chunks, Task::Build, &used);
+        let must = must(&chunks, &used);
         let titles: Vec<&str> = must.iter().map(|&i| chunks[i].title.as_str()).collect();
         assert_eq!(titles, ["file layout", "command BLUR"]);
-        // An Ask gets the commands chosen for it, no layout.
-        let ask = super::must(&chunks, Task::Ask, &used);
-        let titles: Vec<&str> = ask.iter().map(|&i| chunks[i].title.as_str()).collect();
-        assert_eq!(titles, ["command BLUR"]);
-        // With the start of its guide sections, found by their heading.
-        let ask = super::must(&chunks, Task::Ask, &["WATERSHED".to_string()]);
-        let titles: Vec<&str> = ask.iter().map(|&i| chunks[i].title.as_str()).collect();
-        assert_eq!(
-            titles,
-            ["command WATERSHED", "Guide > Segmentation > Watershed"]
-        );
         // Chosen first, each once, in their order; unknown names left out.
         let chosen = ["WATERSHED", "NOPE", "BLUR", "WATERSHED"].map(String::from);
-        let order = super::must(&chunks, Task::Build, &chosen);
+        let order = super::must(&chunks, &chosen);
         let titles: Vec<&str> = order.iter().map(|&i| chunks[i].title.as_str()).collect();
         assert_eq!(titles, ["file layout", "command WATERSHED", "command BLUR"]);
         let picked = pick(&chunks, "", &must, 0.0, 0.0, usize::MAX);

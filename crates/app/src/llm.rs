@@ -21,7 +21,7 @@ use evanalyzer_llm::backends::openai::{OpenAiCompatible, OpenAiConfig};
 pub use evanalyzer_llm::backends::openai::{ServerModel, list_models};
 pub use evanalyzer_llm::{
     Budget, Completion, LlmError, Message, PipelineGenerator, PipelineRequest, Requests, Role,
-    Task, Tokens, references,
+    Task, Tokens, figure, help, prompt, references,
 };
 use std::time::Duration;
 

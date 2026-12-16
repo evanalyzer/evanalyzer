@@ -24,7 +24,7 @@ It is the step that links objects - the one exception is [Trace Filaments](/comm
 For every child and every parent class, the parent is chosen among the objects of that class whose bounding box overlaps the child's:
 
 - **Its centre is in the parent**: the child's centre of mass (the mean position of its pixels, see [Centroid](/fundamentals/metrics/)) is rounded to the nearest pixel, and the child goes to the parent that has this pixel in its mask. Robust for small children such as spots in a cell.
-- **It overlaps the parent most**: the child goes to the parent it shares the most pixels with. A parent it doesn't overlap at all is never chosen. For children whose centre can lie outside themselves, such as crescents or the overlap regions of [Colocalization](/commands/object/colocalization/).
+- **It overlaps the parent most**: the child goes to the parent it shares the most pixels with. A parent it doesn't overlap at all is never chosen. For children whose centre can lie outside themselves, such as crescents or the overlap regions of [Colocalization](/commands/object/coloc-objects/).
 
 If two parents qualify equally (they overlap each other, or have the same overlap), the one that comes first in reading order wins: the one whose first pixel lies higher in the image, then further left. So the link is the same in every run.
 
@@ -49,7 +49,7 @@ In the exported results database, each object stores its links in `parent_ids`, 
 Relate Objects replaces the earlier **Parent Object ID**, which some commands set on their own. Today Relate Objects links objects (and [Trace Filaments](/commands/object/trace-filaments/) its own segments); its link per parent class takes that place.
 :::
 
-[Measure Object Distance To Parent](/commands/measure/measure-distance-to-parent/) measures how far each child lies from its parent. [Propagation](/commands/object/propagation/) grows cells from nuclei; relate them afterwards to get each cell's nucleus.
+[Measure Object Distance To Parent](/commands/measure/object-distance-to-parent/) measures how far each child lies from its parent. [Propagation](/commands/object/propagation/) grows cells from nuclei; relate them afterwards to get each cell's nucleus.
 
 ## Limitations
 

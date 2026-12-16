@@ -112,7 +112,7 @@ The series is chosen once per project and used for every image. EVAnalyzer asks 
 <details>
 <summary>How are z-stacks and time-lapses handled?</summary>
 
-A z-stack is analysed as a projection (e.g. Max intensity), one plane, or plane by plane - a project setting. A time-lapse is analysed frame by frame, and a [tracking step](/commands/dataset/track-lap/) can link objects across frames. See [Z-stack](/guide/images/#z-stack), [Time-lapse](/guide/images/#time-lapse) and [Orthogonal views and 3D view](/guide/images/#orthogonal-views-and-3d-view).
+A z-stack is analysed as a projection (e.g. Max intensity), one plane, or plane by plane - a project setting. A time-lapse is analysed frame by frame, and a [tracking step](/commands/dataset/tracking/track-lap/) can link objects across frames. See [Z-stack](/guide/images/#z-stack), [Time-lapse](/guide/images/#time-lapse) and [Orthogonal views and 3D view](/guide/images/#orthogonal-views-and-3d-view).
 
 </details>
 
@@ -135,7 +135,7 @@ Detect the cells and the spots in their own pipelines, then link each spot to it
 <details>
 <summary>What's the difference between Colocalize Objects and Measure Image / Object Colocalization?</summary>
 
-[Colocalize Objects](/commands/object/colocalization/) works with **objects**: which objects of different classes overlap, and optionally new objects for the overlap regions. [Measure Image / Object Colocalization](/commands/measure/measure-colocalization/) works with **intensities**: how two channels' brightness goes together (Pearson, Manders, …), over the whole image or per object.
+[Colocalize Objects](/commands/object/coloc-objects/) works with **objects**: which objects of different classes overlap, and optionally new objects for the overlap regions. [Measure Image / Object Colocalization](/commands/measure/colocalization/) works with **intensities**: how two channels' brightness goes together (Pearson, Manders, …), over the whole image or per object.
 
 </details>
 
@@ -193,7 +193,7 @@ Several factors influence the processing speed of a pipeline:
 - Bigger images take longer to analyze.
 - The longer the pipeline, the longer the analysis time.
 - The more objects detected in an image, the longer the analysis time.
-- [Rolling Ball](/commands/image-processing/rolling-ball/), [Watershed](/commands/segmentation/watershed/), and [Rank Filter](/commands/image-processing/rank-filter/) are commands that cost a lot of time.
+- [Rolling Ball](/commands/filters/rolling-ball/), [Watershed](/commands/segmentation/watershed/), and [Rank Filter](/commands/filters/rank-filter/) are commands that cost a lot of time.
 - Classical object segmentation is faster than AI-based object detection - and AI segmentation steps run substantially faster on a discrete GPU (see [Checking the GPU](/getting-started/installation/#checking-the-gpu)).
 
 EVAnalyzer tries to use all available CPU cores to run an analysis (see the [`--threads` CLI option](/cli/cli/#analyze)). Using a machine with more cores can significantly reduce processing time.

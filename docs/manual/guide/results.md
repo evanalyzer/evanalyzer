@@ -51,7 +51,7 @@ With no analysis open, Results shows the **Analyses** card: every analysis of th
 **Delete from disk…** in the Analyses card - or **Delete “_name_”** in the **Analysis ▾** menu for the open one - deletes an analysis you no longer need, to free its disk space. The dialog **Delete the analysis “_name_”?** shows what goes:
 
 - the analysis' folder, relative to the project (e.g. `results/20261023T091000Z__serum/`),
-- **Results** (the results database), **Control images (_N_ files)** from [Save Image](/commands/object/save-image/) steps, **Settings of the run** and **Other files**, each with its size,
+- **Results** (the results database), **Control images (_N_ files)** from [Save Image](/commands/math/save-image/) steps, **Settings of the run** and **Other files**, each with its size,
 - **Freed** - the total.
 
 ![The dialog Delete the analysis “dilution_series”?: its folder, Results 19.5 MB, Settings of the run 102 KB, Freed 19.6 MB, and the buttons Cancel and Delete 19.6 MB](../assets/screenshots/screenshot-results-delete-analysis.webp)
@@ -133,7 +133,7 @@ The **CLASSES** list decides which classes become column blocks.
 
 ### Coloc columns
 
-When the analysis has [Colocalize Objects](/commands/object/colocalization/) partners, **Columns** has a **COLOC** box. Its columns tell for each object which of the partner classes it overlaps with:
+When the analysis has [Colocalize Objects](/commands/object/coloc-objects/) partners, **Columns** has a **COLOC** box. Its columns tell for each object which of the partner classes it overlaps with:
 
 | Column | An object counts when it has |
 | --- | --- |
@@ -198,7 +198,7 @@ The charts:
 - **Histogram** bins the value and shows the object count per bin. Under **Look**: the number of **Bins**, **Counts on a log scale**, **Grid lines** and **Whole range**.
 - **Scatter** plots two values (**X** and **Y**). Large datasets are downsampled for drawing - **Points drawn** sets how many (**500**, **2 000**, **10 000** or **All**; _"2000 of 41227 objects plotted"_). **X on a log scale**, **Y on a log scale**, **Grid lines**. Click a point to see its object on its image.
 - **Boxplot** and **Bar** <span class="evx-new">NEW</span> draw a box (quartile box, median line, whiskers, outlier dots) or a bar (the mean with an error bar) per group. Under **Groups**: **A BOX PER** / **A BAR PER** **Class**, **Image**, **Group**, **Plate row** or **Plate column**; **A VALUE PER** **Object** or **Image - a dot each** (_"Each image one value: its objects' count, or the mean of the value over them - images compared, not objects."_); **BOXES SHOWN** / **BARS SHOWN** ticks which groups are drawn. A class without objects in an image counts as 0 there. Under **Look**: for bars the **ERROR BAR** **± SD**, **± SEM** or **95 % CI (Student's t)**; for boxes **Log scale**, **Mean (diamond)** and the **WHISKERS** **To 1.5 × IQR - the values beyond as dots** or **Min - max**; for both **Grid lines**, **A dot per image**, **n under each box** / **bar**, **% of control (the first box)** / **bar** and the **COLOURS** **A colour per group**, **One colour** or **Control dark, the others grey**. Below the chart, **NUMBERS** lists each box's n, median, quartiles, mean, SD and SEM; **Copy table** copies them. Click a box or bar for its numbers, its colour, **Reset its colour** and **Its objects in the List ›**.
-- **Over time** <span class="evx-new">NEW</span> follows a value through the frames of a time-lapse. Under **Groups**, a line per **Class**, **Image**, **Group** or **Track** ([tracked objects](/commands/dataset/track-lap/)). Under **Look**: each line's spread as a band - **Summary** **Mean ± SD** or **Median + IQR** -, **Grid lines**, **Relative to the first time point** (the change instead of the value), **Individual tracks, faint** (every track behind the lines). For results with divisions or fusions, **History** picks **Own track** (default: each track its own line) or **With parents'** (a line per cell from its first ancestor: a daughter's line starts with its mother's track) - with lines per **Track** or individual tracks. **Export data…** above the chart writes the lines' values per time point - it opens [Export this view](/guide/exports/#export-this-view).
+- **Over time** <span class="evx-new">NEW</span> follows a value through the frames of a time-lapse. Under **Groups**, a line per **Class**, **Image**, **Group** or **Track** ([tracked objects](/commands/dataset/tracking/track-lap/)). Under **Look**: each line's spread as a band - **Summary** **Mean ± SD** or **Median + IQR** -, **Grid lines**, **Relative to the first time point** (the change instead of the value), **Individual tracks, faint** (every track behind the lines). For results with divisions or fusions, **History** picks **Own track** (default: each track its own line) or **With parents'** (a line per cell from its first ancestor: a daughter's line starts with its mother's track) - with lines per **Track** or individual tracks. **Export data…** above the chart writes the lines' values per time point - it opens [Export this view](/guide/exports/#export-this-view).
 
 **Save chart…** in the view bar saves the chart: **Format** **PNG**, **SVG** or **CSV data** (the plotted numbers: a row per image, box, bin, point or position). For a picture, **Width** × **Height** or **Size** **One column**, **Two columns** or **As on screen**, for PNG the **Resolution** **150 dpi**, **300 dpi** or **600 dpi**, and **Transparent ground**. _"Exactly the chart on screen - the same look, light colours. Text is about 8 pt."_ **Save…** asks where.
 
@@ -214,14 +214,14 @@ The charts:
 
 ### Profiles
 
-<span class="evx-new">NEW</span> A **profile** is a measurement with several values per object, each at a position - for example the number of intersections per radius of [Measure Object Sholl](/commands/measure/measure-object-sholl/). The value pickers of the List, Plate and the other charts leave profiles out; the **Profile** chart draws them.
+<span class="evx-new">NEW</span> A **profile** is a measurement with several values per object, each at a position - for example the number of intersections per radius of [Measure Object Sholl](/commands/measure/object-sholl/). The value pickers of the List, Plate and the other charts leave profiles out; the **Profile** chart draws them.
 
 - **Value** › **PROFILE** picks the profile measurement, when there is more than one.
 - **Groups**: a line per **Class**, **Image**, **Group** or **Plate**; each line's spread is drawn as a band - **Look** › **Summary** **Mean ± SD** or **Median + IQR**. An object without a value at a position its line has counts as 0 there (it doesn't reach that radius) - for the median and quartiles too.
 - **Look** › **The selected object's curve** - select an object in the [List](#list-view) or in the [split view](#split-with-the-image) to draw its own profile on top. **Mark its highest value** marks where it peaks, and the cards below the chart show **SELECTED · MAX** (the highest value and its position), **REACHES** (its last position) and **MEAN UP TO THERE**.
 - **Export data…** above the chart writes the profile - it opens [Export this view](/guide/exports/#export-this-view).
 
-With **Split with image**, the Profile chart has the image beside it. Click an object on the image - or use **‹ ›** (or `↑` / `↓`) - to see its curve and its circles: **‹ ›** step through the objects with the profile on all images, the image's head showing which one (_n / total_). For [Measure Object Sholl](/commands/measure/measure-object-sholl/) the circles are drawn on the image around the object it was measured around (its **Centre From** parent, e.g. the soma), else around the skeleton itself; the circle of the highest value is drawn stronger.
+With **Split with image**, the Profile chart has the image beside it. Click an object on the image - or use **‹ ›** (or `↑` / `↓`) - to see its curve and its circles: **‹ ›** step through the objects with the profile on all images, the image's head showing which one (_n / total_). For [Measure Object Sholl](/commands/measure/object-sholl/) the circles are drawn on the image around the object it was measured around (its **Centre From** parent, e.g. the soma), else around the skeleton itself; the circle of the highest value is drawn stronger.
 
 ![Charts › Profile: the Sholl intersections per radius of the skeletons, mean ± SD as a line with its band; the selected skeleton's curve on top, its highest value marked, and the cards SELECTED · MAX, REACHES and MEAN UP TO THERE below](../assets/screenshots/screenshot-results-profile.webp)
 
@@ -301,7 +301,7 @@ The innermost level bins a single image's objects into square tiles - the **Squa
 
 ## Tracks
 
-When an analysis has tracked objects - from a tracking step such as [Track LAP](/commands/dataset/track-lap/), [Track Kalman](/commands/dataset/track-kalman/), [Track Overlap](/commands/dataset/track-overlap/) or [Track Nearest Neighbor](/commands/dataset/track-nearest-neighbor/) - the results bar offers a fourth view, **Tracks**: one row per track instead of one per object.
+When an analysis has tracked objects - from a tracking step such as [Track LAP](/commands/dataset/tracking/track-lap/), [Track Kalman](/commands/dataset/tracking/track-kalman/), [Track Overlap](/commands/dataset/tracking/track-overlap/) or [Track Nearest Neighbor](/commands/dataset/tracking/track-nearest-neighbor/) - the results bar offers a fourth view, **Tracks**: one row per track instead of one per object.
 
 One row per track. The table's columns:
 
@@ -311,7 +311,7 @@ One row per track. The table's columns:
 | **Class** | The class of the tracked objects. |
 | **Image** | The image the track is on. |
 | **Time points** | The first and last time point and, in brackets, at how many time points the track has an object: _3–41 (37)_ - fewer than the span when it has gaps. |
-| _the motion columns_ | The values of [Measure Track Motion](/commands/dataset/measure-track-motion/), see below - by default **Moved**, **VCL**, **LIN**, **Turning**, **Max distance** and **MSD alpha**. |
+| _the motion columns_ | The values of [Measure Track Motion](/commands/dataset/tracking/measure-track-motion/), see below - by default **Moved**, **VCL**, **LIN**, **Turning**, **Max distance** and **MSD alpha**. |
 | **Area px** | The track's mean object area over its time points, in pixels. |
 | **Area over time** | A small curve of the object's area from the first to the last time point, scaled to the track's own smallest and largest area - a cell that grows, divides or shrinks shows at a glance. |
 
@@ -338,7 +338,7 @@ Click **Track**, **Time points** or a motion column's head to sort by it - the t
 | **MSD alpha** | - | The exponent of the mean squared displacement over the lag: about 1 a random walk, 2 a straight line, below 1 a track that stays in a bounded area. |
 | **MSD D** | length²/time | The coefficient of the mean squared displacement - how fast the track spreads out. |
 
-Lengths (**Moved**, **Path length**, **Max distance**, **ALH**) are in µm when every image listed has a pixel size and a [frame interval](/guide/images/#frame-interval), otherwise in px. **Look** › **SPEED IN** picks **px/frame**, **µm/min** or **µm/s** for the speeds, and the time of **BCF**, **Angular speed** and **MSD D** (per frame, minute or second; MSD D in px² with px/frame, else µm²). Without a pixel size and frame interval, the table stays in px and px/frame. Measure Track Motion leaves out a value a track can't have - with too few positions for the MSD, say - and the cell shows _–_. How each value is computed is on the [Measure Track Motion](/commands/dataset/measure-track-motion/#measurements) page.
+Lengths (**Moved**, **Path length**, **Max distance**, **ALH**) are in µm when every image listed has a pixel size and a [frame interval](/guide/images/#frame-interval), otherwise in px. **Look** › **SPEED IN** picks **px/frame**, **µm/min** or **µm/s** for the speeds, and the time of **BCF**, **Angular speed** and **MSD D** (per frame, minute or second; MSD D in px² with px/frame, else µm²). Without a pixel size and frame interval, the table stays in px and px/frame. Measure Track Motion leaves out a value a track can't have - with too few positions for the MSD, say - and the cell shows _–_. How each value is computed is on the [Measure Track Motion](/commands/dataset/tracking/measure-track-motion/#measurements) page.
 
 The bar above the table also sums up what is listed: _"412 tracks · 9864 objects · median 31 time points"_.
 
@@ -349,7 +349,7 @@ The panel's parts **Class** (**TRACKS OF**) and **Image** (**TRACKS IN**) pick w
 - **Not touching the edge** - leave out tracks that touch the image's edge, which may have left or entered the field of view.
 - **Reset filters** - back to all tracks.
 
-With [Track LAP](/commands/dataset/track-lap/), [Track Kalman](/commands/dataset/track-kalman/) or [Track Overlap](/commands/dataset/track-overlap/) and merges or splits switched on, tracks have a **lineage**: a division ends a track and starts two, a fusion ends two and starts one. The summary then also counts them (_"· 3 divisions · 1 fusion"_), and a selected track's card names where it came **From** and what it goes **Into** (_"#3 (division)"_, _"#7 (fusion)"_). On the image, a line joins a track to its parent's last point, with a ring where the division or fusion happened; a selected track is drawn together with its parents and children.
+With [Track LAP](/commands/dataset/tracking/track-lap/), [Track Kalman](/commands/dataset/tracking/track-kalman/) or [Track Overlap](/commands/dataset/tracking/track-overlap/) and merges or splits switched on, tracks have a **lineage**: a division ends a track and starts two, a fusion ends two and starts one. The summary then also counts them (_"· 3 divisions · 1 fusion"_), and a selected track's card names where it came **From** and what it goes **Into** (_"#3 (division)"_, _"#7 (fusion)"_). On the image, a line joins a track to its parent's last point, with a ring where the division or fusion happened; a selected track is drawn together with its parents and children.
 
 Click a track to see it on the right: its numbers - **Time points**, **Moved**, **Speed**, **Straightness** and, with Measure Track Motion, **Max distance**, **MSD α** and **Turning** -, its **Path from its start** (drawn from the origin, with the drift the step corrected taken away), with Measure Track Motion its **MSD over lag (log–log)**, its **Area over time**, and **The track's time points** with the position (**X px**, **Y px**) and area at each. **Show in image** opens the split layout at that track.
 
@@ -370,7 +370,7 @@ To follow a property of the tracks over time, use the [Over time](#charts) chart
 <span class="evx-new">NEW</span> A **Paths** view (**+** › **Paths**, offered when the analysis has tracks) compares how the tracks move, side by side:
 
 - **Paths from their start** - every track drawn from the same origin, so straight movers point outwards and wandering ones stay in a tangle near the centre. At most 2000 paths are drawn (an even sample); the header says how many there are.
-- **Motion map** - a dot per track: its straightness (**LIN**, 0 to 1) against its **Turning** angle or its **MSD α**, picked under **Look** › **MOTION MAP, Y AXIS**. Directed movers sit at the right, confined or randomly moving ones to the left; an MSD α above 1 means directed, below 1 confined motion. At most 5000 dots are shown. The map needs a [Measure Track Motion](/commands/dataset/measure-track-motion/) step after the tracking - without one, it says so.
+- **Motion map** - a dot per track: its straightness (**LIN**, 0 to 1) against its **Turning** angle or its **MSD α**, picked under **Look** › **MOTION MAP, Y AXIS**. Directed movers sit at the right, confined or randomly moving ones to the left; an MSD α above 1 means directed, below 1 confined motion. At most 5000 dots are shown. The map needs a [Measure Track Motion](/commands/dataset/tracking/measure-track-motion/) step after the tracking - without one, it says so.
 
 Click a dot to select its track: its path is highlighted, and the caption names it with its values (_"#12 · A01_01 · LIN 0.91 · turning +2.3° · MSD α 1.84"_).
 
@@ -382,7 +382,7 @@ The panel's parts: **Class** (**TRACKS OF**) and **Image** (**TRACKS IN**); **Fi
 
 <span class="evx-new">NEW</span> A **Trees** view (**+** › **Trees**, offered when the analysis has traced neurons from [Trace Filaments](/commands/object/trace-filaments/)) shows each neuron's branching:
 
-- **NEURONS** - the head counts them (_"12 in 3 images"_). Each image is a group row, its neurons below it by number (_#1_, _#2_ …) with their **Length px**, **Primary** branches, **Branch points** and **Tips**, the values of [Measure Filament Tree](/commands/measure/measure-filament-tree/). Click a column's head to sort by it (▾ marks the column; **Length px** at first) - the neurons are sorted within their image. With only Trace Filaments, the list says _"Add Measure Filament Tree for branch levels and lengths."_
+- **NEURONS** - the head counts them (_"12 in 3 images"_). Each image is a group row, its neurons below it by number (_#1_, _#2_ …) with their **Length px**, **Primary** branches, **Branch points** and **Tips**, the values of [Measure Filament Tree](/commands/measure/object-filament-tree/). Click a column's head to sort by it (▾ marks the column; **Length px** at first) - the neurons are sorted within their image. With only Trace Filaments, the list says _"Add Measure Filament Tree for branch levels and lengths."_
 - **The dendrogram** of the selected neuron, its totals in the header (_"Length 1374.85 · Primary 6 · Branch points 19 · Tips 25 · Highest level 4 · Longest path 156.58"_): left to right the path distance from the soma, a row per tip, each branch point between its children. The panel's **Look** › **Colour by** **Branch level** or **Strahler order**. Zoom with the mouse wheel, pan by dragging.
 
 Click a branch to select its segment: the cards show its **BRANCH LEVEL**, **STRAHLER ORDER**, **PATH DISTANCE**, **LENGTH** and **STRAIGHTNESS**, and with **Split with image** the segment is selected on the image. A click on the image selects the neuron and segment under it.
