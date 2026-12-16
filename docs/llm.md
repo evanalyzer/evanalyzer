@@ -144,6 +144,8 @@ evanalyzer cli llm set-key claude --remove
 
 ```sh
 evanalyzer cli llm list                    # providers, models, which have a key
+evanalyzer cli llm models                  # the models the OpenAI-compatible server offers
+evanalyzer cli llm models --url https://openrouter.ai/api/v1
 
 # a new project
 evanalyzer cli llm build --prompt "count DAPI nuclei" --out nuclei.evaproj

@@ -11,7 +11,7 @@ import { LineEdit, ComboBox, SpinBox, Switch } from "../ink/std_compat.slint";
 
 import { Ink } from "../ink/palette.slint";
 import { MultiClassDropdown } from "../editor/pipelines_panel.slint";
-import { InkSettingsCard, InkSettingRow, InkSettingBlock, InkSearchField, InkCaption, InkIcons, InkBadge, InkTone, InkHint, InkSegmented } from "../ink/ink.slint";
+import { InkSettingsCard, InkSettingRow, InkSettingBlock, InkSearchField, InkCaption, InkIcons, InkBadge, InkTone, InkHint, InkSegmented, InkMenuFrame, InkMenuItem } from "../ink/ink.slint";
 
 // The head of a group of sections: where its settings are kept (design
 // canvas "Settings dialog - project vs. this computer, trusted scripts",
@@ -218,6 +218,80 @@ component ApiKeyField inherits HorizontalLayout {
         input-type: InputType.password;
         placeholder-text: root.placeholder;
         text <=> root.new-key;
+    }
+}
+
+// An OpenAI-compatible server's model: typed in, or picked from the list
+// the server sends (its address as given), searchable - OpenRouter has
+// hundreds.
+component ServerModelField inherits VerticalLayout {
+    spacing: 4px;
+    HorizontalLayout {
+        spacing: 6px;
+        field := LineEdit {
+            horizontal-stretch: 1;
+            placeholder-text: "qwen3:8b";
+            text <=> AiSettingsState.local-model;
+        }
+        list-button := InkButton {
+            small: true;
+            icon: InkIcons.caret-down;
+            text: "Models";
+            tip: "The models this server offers";
+            clicked => {
+                AiSettingsState.fetch-models();
+                AiSettingsState.filter-models("");
+                list.show();
+            }
+        }
+    }
+    if AiSettingsState.local-models-note != "": Text {
+        text: AiSettingsState.local-models-note;
+        font-size: Ink.fs-caption;
+        color: Ink.text-mute;
+        wrap: word-wrap;
+    }
+
+    list := PopupWindow {
+        x: 0px;
+        y: field.y + field.height + 4px;
+        close-policy: close-on-click-outside;
+        InkMenuFrame {
+            menu-width: root.width;
+            open-y: root.absolute-position.y + field.y + field.height + 4px;
+            max-menu-height: 340px;
+            VerticalLayout {
+                padding: 4px;
+                // Made anew, empty, each time the list opens.
+                InkSearchField {
+                    placeholder: "Search the models";
+                    init => {
+                        self.focus-input();
+                    }
+                    edited(text) => {
+                        AiSettingsState.filter-models(text);
+                    }
+                }
+            }
+            if AiSettingsState.local-models.length == 0: HorizontalLayout {
+                padding: 8px;
+                Text {
+                    text: AiSettingsState.local-models-note == "" ? "No server address" : AiSettingsState.local-models-note;
+                    font-size: Ink.fs-secondary;
+                    color: Ink.text-mute;
+                    wrap: word-wrap;
+                }
+            }
+            for name[i] in AiSettingsState.local-models: InkMenuItem {
+                text: name;
+                detail: AiSettingsState.local-model-details[i];
+                checked: name == AiSettingsState.local-model;
+                clicked => {
+                    AiSettingsState.local-model = name;
+                    list.close();
+                }
+            }
+        }
     }
 }
 
@@ -1087,6 +1161,9 @@ export component ProjectSettingsDialog inherits InkDialog {
                                             selected: AiSettingsState.provider;
                                             picked(index) => {
                                                 AiSettingsState.provider = index;
+                                                if index == 1 {
+                                                    AiSettingsState.fetch-models();
+                                                }
                                             }
                                         }
                                     }
@@ -1145,16 +1222,24 @@ export component ProjectSettingsDialog inherits InkDialog {
                                         LineEdit {
                                             placeholder-text: "http://localhost:11434/v1";
                                             text <=> AiSettingsState.local-url;
+                                            edited => {
+                                                url-pause.restart();
+                                            }
+                                        }
+                                        // The server is asked for its models once typing paused.
+                                        url-pause := Timer {
+                                            interval: 700ms;
+                                            running: false;
+                                            triggered => {
+                                                self.stop();
+                                                AiSettingsState.fetch-models();
+                                            }
                                         }
                                     }
-                                    if AiSettingsState.provider == 1: InkSettingRow {
-                                        control-width: 200px;
+                                    if AiSettingsState.provider == 1: InkSettingBlock {
                                         label: "Model";
-                                        description: "Its name on the server, e.g. qwen3:8b, or anthropic/claude-sonnet-4.5 on OpenRouter.";
-                                        LineEdit {
-                                            placeholder-text: "qwen3:8b";
-                                            text <=> AiSettingsState.local-model;
-                                        }
+                                        description: "Its name on the server, e.g. qwen3:8b, or anthropic/claude-sonnet-4.5 on OpenRouter. Models lists those the server offers.";
+                                        ServerModelField { }
                                     }
                                     if AiSettingsState.provider == 1: InkSettingRow {
                                         control-width: 200px;

@@ -39,9 +39,33 @@ pub fn post(
     for (name, value) in headers {
         request = request.header(*name, *value);
     }
-    let mut response = request
+    let response = request
         .send(body.to_string())
         .map_err(|e| LlmError::Backend(format!("{url}: {e}")))?;
+    success(response)
+}
+
+/// GETs `url` with `headers`, like [`post`].
+pub fn get(
+    agent: &Agent,
+    url: &str,
+    headers: &[(&str, &str)],
+) -> Result<ureq::http::Response<ureq::Body>, LlmError> {
+    let mut request = agent.get(url);
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let response = request
+        .call()
+        .map_err(|e| LlmError::Backend(format!("{url}: {e}")))?;
+    success(response)
+}
+
+/// The response if its status is 2xx, else [`LlmError::Backend`] with the
+/// provider's message.
+fn success(
+    mut response: ureq::http::Response<ureq::Body>,
+) -> Result<ureq::http::Response<ureq::Body>, LlmError> {
     let status = response.status();
     if status.is_success() {
         return Ok(response);

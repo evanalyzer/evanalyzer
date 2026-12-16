@@ -33,6 +33,13 @@ export global AiSettingsState {
     // another value set in the settings file).
     in-out property <int> local-context;
     in property <string> local-key-hint;
+    // The server's models: those matching the list's search, at most 200,
+    // each with its context window if the server tells it ("200k"), else "".
+    in property <[string]> local-models;
+    in property <[string]> local-model-details;
+    // About the list: "12 models on the server", "Asking the server…",
+    // "Not reachable: …" ("": no address).
+    in property <string> local-models-note;
 
     // A new key typed in (""), or the stored one removed - per provider,
     // saved on Apply.
@@ -51,6 +58,12 @@ export global AiSettingsState {
     in-out property <bool> focus-ai;
     // Saves what changed (Apply).
     callback apply();
+    // Asks the server for its models, unless asked already at this
+    // address and key (the dialog opened, the address changed, the list
+    // opened).
+    callback fetch-models();
+    // Shows the models whose name holds every word of the search.
+    callback filter-models(string);
 }
 
 // A table row of an answer as a card (canvas "LLM in the UI", board C).

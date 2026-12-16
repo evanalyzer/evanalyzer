@@ -115,6 +115,51 @@ impl PipelineGenerator for OpenAiCompatible {
     }
 }
 
+/// A model a server offers ([`list_models`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerModel {
+    /// Its name for requests, e.g. `qwen3:8b` or `anthropic/claude-sonnet-4.5`.
+    pub id: String,
+    /// Its context window in tokens, if the server tells it (OpenRouter).
+    pub context: Option<u32>,
+}
+
+/// The models the server at `base_url` offers (`GET {base_url}/models`,
+/// which OpenAI, OpenRouter, Ollama, llama.cpp, vLLM and LM Studio all
+/// answer), sorted by name. `api_key` only for a server that asks for one
+/// (OpenAI). Gives up after 10 s: a server that doesn't answer by then is
+/// shown as not reachable.
+pub fn list_models(base_url: &str, api_key: Option<&str>) -> Result<Vec<ServerModel>, LlmError> {
+    let url = format!("{}/models", base_url.trim_end_matches('/'));
+    let auth = api_key.map(|key| format!("Bearer {key}"));
+    let headers: Vec<(&str, &str)> = auth
+        .as_deref()
+        .map(|a| vec![("authorization", a)])
+        .unwrap_or_default();
+    let agent = http::agent(Duration::from_secs(10));
+    read_models(&http::read_json(http::get(&agent, &url, &headers)?)?)
+}
+
+fn read_models(answer: &Value) -> Result<Vec<ServerModel>, LlmError> {
+    let list = answer["data"]
+        .as_array()
+        .ok_or_else(|| LlmError::Backend("the server sent no list of models".into()))?;
+    let mut models: Vec<ServerModel> = list
+        .iter()
+        .filter_map(|m| {
+            Some(ServerModel {
+                id: m["id"].as_str()?.to_owned(),
+                context: m["context_length"]
+                    .as_u64()
+                    .and_then(|c| u32::try_from(c).ok()),
+            })
+        })
+        .collect();
+    models.sort_by(|a, b| a.id.cmp(&b.id));
+    models.dedup_by(|a, b| a.id == b.id);
+    Ok(models)
+}
+
 fn request_body(config: &OpenAiConfig, messages: &[Message], task: Task) -> Value {
     let messages: Vec<Value> = messages
         .iter()
@@ -292,6 +337,32 @@ mod tests {
         );
         assert!(request.contains("\"model\":\"qwen3:8b\""));
         assert!(!format!("{backend:?}").contains("secret"));
+    }
+
+    /// The models of a server, sorted, with the context window where the
+    /// server tells it (OpenRouter), the key sent if there is one.
+    #[test]
+    fn lists_the_models_of_a_server() {
+        let (url, server) = serve_once(
+            "200 OK",
+            r#"{"object":"list","data":[{"id":"qwen3:8b","object":"model"},{"id":"gemma3:4b"},{"id":"anthropic/claude-sonnet-4.5","context_length":200000},{"object":"model"}]}"#,
+        );
+        let models = list_models(&format!("{url}/"), Some("secret")).unwrap();
+        let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["anthropic/claude-sonnet-4.5", "gemma3:4b", "qwen3:8b"]
+        );
+        assert_eq!(models[0].context, Some(200_000));
+        assert_eq!(models[1].context, None);
+        let request = server.join().unwrap();
+        assert!(request.starts_with("GET /v1/models "), "{request}");
+        assert!(
+            request
+                .to_ascii_lowercase()
+                .contains("authorization: bearer secret")
+        );
+        assert!(read_models(&json!({"error": "x"})).is_err());
     }
 
     #[test]

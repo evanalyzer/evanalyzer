@@ -1,8 +1,8 @@
 //! # llm
 //!
 //! `evanalyzer cli llm ...`: build or change a project's pipelines with an
-//! LLM, ask it about EVAnalyzer or image processing, list the providers,
-//! store their API keys.
+//! LLM, ask it about EVAnalyzer or image processing, list the providers
+//! and the models of the OpenAI-compatible server, store their API keys.
 //!
 //! The providers come from the settings (`llm` in `settings.json`), their
 //! keys from `llm_keys.json` - both in this computer's user folder: the
@@ -16,10 +16,10 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
-use crate::args::{LlmKeyArgs, LlmProviderArg, LlmRunArgs, LlmSubCommand};
+use crate::args::{LlmKeyArgs, LlmModelsArgs, LlmProviderArg, LlmRunArgs, LlmSubCommand};
 use clap::ValueEnum;
 use evanalyzer_app::backend::Backend;
-use evanalyzer_app::llm::{budget, generator};
+use evanalyzer_app::llm::{budget, generator, server_models};
 use evanalyzer_app::project::{ProjectWithRuntime, load_project};
 use evanalyzer_app::user::folder::{llm_keys_file_in, settings_file_in};
 use evanalyzer_app::user::llm::{load_llm_keys_from, save_llm_keys_to, stored_key};
@@ -42,6 +42,10 @@ pub fn run(
         LlmSubCommand::Ask(args) => run_task(Task::Ask, args, backend, user_folder),
         LlmSubCommand::List => {
             print!("{}", list_text(user_folder)?);
+            Ok(())
+        }
+        LlmSubCommand::Models(args) => {
+            print!("{}", models_text(&args, user_folder)?);
             Ok(())
         }
         LlmSubCommand::SetKey(args) => {
@@ -241,6 +245,25 @@ fn save_result(
 }
 
 /// Every provider: model, address, key - the active one marked.
+/// The server's models, one per line: the saved one marked with `*`, the
+/// context window where the server tells it.
+fn models_text(args: &LlmModelsArgs, user_folder: &Path) -> Result<String, InternalErrors> {
+    let settings = llm_settings(user_folder);
+    let keys = load_llm_keys_from(&llm_keys_file_in(user_folder))?;
+    let models = server_models(&settings, args.url.as_deref(), &keys).map_err(llm_error)?;
+    let saved = &settings.open_ai_compatible.model;
+    let mut text = String::new();
+    for model in models {
+        text.push_str(if model.id == *saved { "* " } else { "  " });
+        text.push_str(&model.id);
+        if let Some(context) = model.context {
+            text.push_str(&format!("  ({}k context)", context / 1000));
+        }
+        text.push('\n');
+    }
+    Ok(text)
+}
+
 fn list_text(user_folder: &Path) -> Result<String, InternalErrors> {
     let settings = llm_settings(user_folder);
     let keys = load_llm_keys_from(&llm_keys_file_in(user_folder))?;
@@ -425,6 +448,37 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.to_string().contains("--out"), "{err}");
+    }
+
+    /// The models of the server given, the saved one marked.
+    #[test]
+    fn models_lists_the_servers_models() {
+        let dir = tempfile::tempdir().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap();
+            let body =
+                r#"{"data":[{"id":"qwen3:8b"},{"id":"llama3:70b","context_length":131072}]}"#;
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            String::from_utf8_lossy(&buf[..n]).into_owned()
+        });
+        let args = LlmModelsArgs {
+            url: Some(url.clone()),
+        };
+        let text = models_text(&args, dir.path()).unwrap();
+        assert!(server.join().unwrap().starts_with("GET /v1/models "));
+        assert_eq!(text, "  llama3:70b  (131k context)\n* qwen3:8b\n");
+        // Nobody there: the problem, no list.
+        let err = models_text(&args, dir.path()).unwrap_err();
+        assert!(err.to_string().contains(&url), "{err}");
     }
 
     #[test]

@@ -53,6 +53,9 @@ pub enum LlmSubCommand {
     Ask(LlmRunArgs),
     /// The providers, their settings and which have an API key
     List,
+    /// The models the OpenAI-compatible server offers (the saved one is
+    /// marked with *), one per line
+    Models(LlmModelsArgs),
     /// Store the API key of a provider, read from the input (not an
     /// argument: it would stay in the shell history)
     SetKey(LlmKeyArgs),
@@ -101,6 +104,14 @@ pub struct LlmRunArgs {
     /// goes to stderr)
     #[arg(long)]
     pub print_prompt: bool,
+}
+
+#[derive(Args)]
+pub struct LlmModelsArgs {
+    /// Ask this server instead of the saved one, up to its version, e.g.
+    /// https://openrouter.ai/api/v1
+    #[arg(long)]
+    pub url: Option<String>,
 }
 
 #[derive(Args)]

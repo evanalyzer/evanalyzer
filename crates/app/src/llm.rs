@@ -18,6 +18,7 @@ use crate::user::llm::{LlmKeys, LlmProvider, LlmSettings, stored_key};
 use evanalyzer_cfg::core_types::InternalErrors;
 use evanalyzer_llm::backends::claude::{Claude, ClaudeConfig};
 use evanalyzer_llm::backends::openai::{OpenAiCompatible, OpenAiConfig};
+pub use evanalyzer_llm::backends::openai::{ServerModel, list_models};
 pub use evanalyzer_llm::{
     Budget, Completion, LlmError, Message, PipelineGenerator, PipelineRequest, Requests, Role,
     Task, Tokens, references,
@@ -67,6 +68,23 @@ pub fn generator(
     })
 }
 
+/// The models the OpenAI-compatible server offers, sorted by name: the one
+/// at `base_url` (default: the saved address), asked with the key from
+/// `keys` if there is one.
+pub fn server_models(
+    settings: &LlmSettings,
+    base_url: Option<&str>,
+    keys: &LlmKeys,
+) -> Result<Vec<ServerModel>, LlmError> {
+    let url = base_url
+        .unwrap_or(&settings.open_ai_compatible.base_url)
+        .trim();
+    if url.is_empty() {
+        return Err(LlmError::Backend("no server address".into()));
+    }
+    list_models(url, stored_key(keys, LlmProvider::OpenAiCompatible))
+}
+
 /// The tokens one request to `provider` (default: the active one) may
 /// take, and how many of them are kept for the answer: the most it may
 /// write (`maxTokens`), at most half; for a local server without
@@ -92,6 +110,15 @@ pub fn budget(settings: &LlmSettings, provider: Option<LlmProvider>) -> Budget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Without an address there is no one to ask.
+    #[test]
+    fn server_models_need_an_address() {
+        let mut settings = LlmSettings::default();
+        settings.open_ai_compatible.base_url = " ".into();
+        let err = server_models(&settings, None, &LlmKeys::default()).unwrap_err();
+        assert!(err.to_string().contains("no server address"), "{err}");
+    }
 
     #[test]
     fn claude_needs_a_key_a_local_server_does_not() {

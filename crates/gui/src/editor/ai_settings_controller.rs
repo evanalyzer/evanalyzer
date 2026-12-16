@@ -7,6 +7,11 @@
 //! connected to a server. A key is never shown whole, and a new one is
 //! saved on Apply only; Cancel forgets it.
 //!
+//! An OpenAI-compatible server is asked for its models (`GET /models`)
+//! when the dialog opens, its address was typed or the list opens, in the
+//! background; the list is kept while the dialog is open, for one address
+//! and key.
+//!
 //! **Author:** Joachim Danmayr
 //! **Date:** 2026-12-15
 //!
@@ -14,7 +19,9 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
+use crate::helper::ui_thread;
 use crate::{AiSettingsState, AppWindow, UiState};
+use evanalyzer_app::llm::{LlmError, ServerModel, list_models};
 use evanalyzer_app::user::llm::stored_key;
 use evanalyzer_app::user::{LlmKeys, LlmProvider, LlmSettings};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
@@ -47,10 +54,29 @@ fn context_index(offered: &[u32], size: u32) -> i32 {
         .map_or(-1, |i| i as i32)
 }
 
+/// The most models shown in the list at once: a search narrows the rest.
+const SHOWN_MODELS: usize = 200;
+
 pub struct AiSettingsController {
     ui: slint::Weak<AppWindow>,
     app_state: Arc<UiState>,
     loaded: Mutex<Loaded>,
+    models: Mutex<ServerModels>,
+}
+
+/// The OpenAI-compatible server's models.
+#[derive(Default)]
+struct ServerModels {
+    /// The address and key they were asked with (`None`: not asked).
+    asked: Option<(String, Option<String>)>,
+    /// Counts the requests: only the last one's answer is shown.
+    generation: u64,
+    busy: bool,
+    list: Vec<ServerModel>,
+    /// Why the server sent none ("": it did, or wasn't asked).
+    problem: String,
+    /// What the list's search holds.
+    search: String,
 }
 
 /// What the dialog opened with - Apply saves only what differs from it.
@@ -71,6 +97,7 @@ impl AiSettingsController {
             ui,
             app_state,
             loaded: Mutex::new(Loaded::default()),
+            models: Mutex::new(ServerModels::default()),
         }
     }
 
@@ -80,9 +107,126 @@ impl AiSettingsController {
         };
         let state = ui.global::<AiSettingsState>();
         let this = self.clone();
-        state.on_load(move || this.load());
+        state.on_load(move || {
+            this.load();
+            *this.models.lock().expect("Poisoned") = ServerModels::default();
+            this.show_models();
+            if this.app_state.llm_settings().active == LlmProvider::OpenAiCompatible {
+                this.fetch_models();
+            }
+        });
         let this = self.clone();
         state.on_apply(move || this.apply());
+        let this = self.clone();
+        state.on_fetch_models(move || this.fetch_models());
+        let this = self.clone();
+        state.on_filter_models(move |search| {
+            this.models.lock().expect("Poisoned").search = search.to_string();
+            this.show_models();
+        });
+    }
+
+    /// Asks the server at the address shown for its models, in the
+    /// background - unless asked already with this address and key, and
+    /// not failed.
+    fn fetch_models(self: &Arc<Self>) {
+        let Some(ui) = self.ui.upgrade() else {
+            return;
+        };
+        let state = ui.global::<AiSettingsState>();
+        let url = state
+            .get_local_url()
+            .trim()
+            .trim_end_matches('/')
+            .to_string();
+        // The key typed in, else the stored one unless removed.
+        let typed = state.get_local_new_key().trim().to_string();
+        let key = if !typed.is_empty() {
+            Some(typed)
+        } else if state.get_local_key_removed() {
+            None
+        } else {
+            self.loaded
+                .lock()
+                .expect("Poisoned")
+                .keys
+                .as_ref()
+                .and_then(|k| stored_key(k, LlmProvider::OpenAiCompatible))
+                .map(str::to_owned)
+        };
+        let generation = {
+            let mut models = self.models.lock().expect("Poisoned");
+            let asking = Some((url.clone(), key.clone()));
+            if models.asked == asking && models.problem.is_empty() {
+                return;
+            }
+            models.asked = asking;
+            models.generation += 1;
+            models.list.clear();
+            models.problem.clear();
+            models.busy = !url.is_empty();
+            models.generation
+        };
+        self.show_models();
+        if url.is_empty() {
+            return;
+        }
+        let this = self.clone();
+        ui_thread::spawn(move || {
+            let answer = list_models(&url, key.as_deref()).map_err(|e| match e {
+                LlmError::Backend(message) => message,
+                other => other.to_string(),
+            });
+            ui_thread::invoke_from_event_loop(move || this.models_arrived(generation, answer)).ok();
+        });
+    }
+
+    /// The server answered request `generation`.
+    fn models_arrived(&self, generation: u64, answer: Result<Vec<ServerModel>, String>) {
+        {
+            let mut models = self.models.lock().expect("Poisoned");
+            if models.generation != generation {
+                return;
+            }
+            models.busy = false;
+            match answer {
+                Ok(list) => models.list = list,
+                Err(problem) => models.problem = problem,
+            }
+        }
+        self.show_models();
+    }
+
+    /// The models matching the search, and the line about them.
+    fn show_models(&self) {
+        let Some(ui) = self.ui.upgrade() else {
+            return;
+        };
+        let state = ui.global::<AiSettingsState>();
+        let models = self.models.lock().expect("Poisoned");
+        let words: Vec<String> = models
+            .search
+            .split_whitespace()
+            .map(str::to_lowercase)
+            .collect();
+        let matching: Vec<&ServerModel> = models
+            .list
+            .iter()
+            .filter(|m| {
+                let id = m.id.to_lowercase();
+                words.iter().all(|w| id.contains(w.as_str()))
+            })
+            .collect();
+        let shown = &matching[..matching.len().min(SHOWN_MODELS)];
+        let names: Vec<SharedString> = shown.iter().map(|m| m.id.as_str().into()).collect();
+        let details: Vec<SharedString> = shown
+            .iter()
+            .map(|m| m.context.map(context_label).unwrap_or_default().into())
+            .collect();
+        state.set_local_models(ModelRc::new(VecModel::from(names)));
+        state.set_local_model_details(ModelRc::new(VecModel::from(details)));
+        let note = models_note(&models, matching.len());
+        state.set_local_models_note(note.into());
     }
 
     /// Reads the settings and keys anew (the dialog opened).
@@ -246,6 +390,41 @@ impl AiSettingsController {
     }
 }
 
+/// The line about the server's models; `matching` of them match the
+/// search.
+fn models_note(models: &ServerModels, matching: usize) -> String {
+    if models.busy {
+        return "Asking the server for its models…".into();
+    }
+    if !models.problem.is_empty() {
+        return format!("The server sent no models: {}", models.problem);
+    }
+    if models.asked.as_ref().is_none_or(|(url, _)| url.is_empty()) {
+        return String::new();
+    }
+    let all = models.list.len();
+    let mut note = match all {
+        0 => "The server offers no models.".to_string(),
+        1 => "1 model on the server.".to_string(),
+        n => format!("{n} models on the server."),
+    };
+    if matching > SHOWN_MODELS {
+        note.push_str(&format!(
+            " {SHOWN_MODELS} of {matching} shown - search to narrow."
+        ));
+    }
+    note
+}
+
+/// "128k context" for a context window in tokens.
+fn context_label(tokens: u32) -> String {
+    if tokens >= 1000 {
+        format!("{}k context", tokens / 1000)
+    } else {
+        format!("{tokens} context")
+    }
+}
+
 /// "Claude Sonnet 5.5" - an id not offered is shown as it is.
 pub(crate) fn claude_model_name(id: &str) -> String {
     CLAUDE_MODELS
@@ -281,6 +460,7 @@ fn key_hint(key: &str) -> String {
 mod tests {
     use super::*;
     use crate::editor::test_support::*;
+    use slint::Model;
 
     fn controller() -> (AppWindow, Arc<UiState>, Arc<AiSettingsController>) {
         let ui = test_ui_window();
@@ -366,6 +546,98 @@ mod tests {
         );
         assert_eq!(settings.open_ai_compatible.model, "qwen3.8:27b");
         assert!(!settings.open_ai_compatible.json_mode);
+    }
+
+    /// Answers one `GET /v1/models` with `body`; the URL up to `/v1`.
+    fn serve_models(body: &'static str) -> (String, std::thread::JoinHandle<String>) {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let handle = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut head = String::new();
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                head.push_str(&line);
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            reader.get_mut().write_all(reply.as_bytes()).unwrap();
+            head
+        });
+        (url, handle)
+    }
+
+    /// The server is asked once per address for its models; the search
+    /// narrows them, the context window shows where the server tells it.
+    #[test]
+    fn the_servers_models_are_listed_and_searched() {
+        ui_thread::fresh_test_queue();
+        let (ui, _ui_state, _controller) = controller();
+        let state = ui.global::<AiSettingsState>();
+        state.invoke_load();
+        assert_eq!(state.get_local_models().row_count(), 0);
+
+        let (url, server) = serve_models(
+            r#"{"data":[{"id":"qwen3:8b"},{"id":"gemma3:4b"},{"id":"qwen3:32b","context_length":40960}]}"#,
+        );
+        state.set_provider(1);
+        state.set_local_url(format!("{url}/").into());
+        state.invoke_fetch_models();
+        assert_eq!(
+            state.get_local_models_note(),
+            "Asking the server for its models…"
+        );
+        ui_thread::drain_ui_queue();
+        assert!(server.join().unwrap().starts_with("GET /v1/models "));
+        assert_eq!(state.get_local_models_note(), "3 models on the server.");
+        let names = |state: &AiSettingsState| -> Vec<String> {
+            state
+                .get_local_models()
+                .iter()
+                .map(|n| n.to_string())
+                .collect()
+        };
+        assert_eq!(names(&state), ["gemma3:4b", "qwen3:32b", "qwen3:8b"]);
+        assert_eq!(
+            state.get_local_model_details().row_data(1).unwrap(),
+            "40k context"
+        );
+
+        state.invoke_filter_models("QWEN 32".into());
+        assert_eq!(names(&state), ["qwen3:32b"]);
+        // Asked already at this address: no second request (none is served).
+        state.invoke_fetch_models();
+        ui_thread::drain_ui_queue();
+        assert_eq!(state.get_local_models_note(), "3 models on the server.");
+    }
+
+    /// A server that isn't there says so; asked again it is tried again.
+    #[test]
+    fn an_unreachable_server_shows_its_problem() {
+        ui_thread::fresh_test_queue();
+        let (ui, _ui_state, _controller) = controller();
+        let state = ui.global::<AiSettingsState>();
+        state.invoke_load();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        drop(listener);
+        state.set_local_url(url.into());
+        state.invoke_fetch_models();
+        ui_thread::drain_ui_queue();
+        let note = state.get_local_models_note().to_string();
+        assert!(note.starts_with("The server sent no models: "), "{note}");
+        assert_eq!(state.get_local_models().row_count(), 0);
+        state.set_local_url("".into());
+        state.invoke_fetch_models();
+        assert_eq!(state.get_local_models_note(), "");
     }
 
     /// A level set by hand that isn't offered (xhigh) shows as High and is
