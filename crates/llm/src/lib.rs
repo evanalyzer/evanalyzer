@@ -143,6 +143,51 @@ pub struct Built {
     /// What the model says it did, e.g. "Added a Median before the
     /// threshold." Empty if it said nothing.
     pub note: String,
+    /// The tokens of each request it took.
+    pub sent: Sent,
+}
+
+/// What one request returned: the answer, and how many tokens the model
+/// read for it (the prompt; `None` if the provider didn't say).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Completion {
+    pub text: String,
+    pub sent_tokens: Option<u32>,
+}
+
+impl Completion {
+    /// An answer whose token count isn't known.
+    pub fn text(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            sent_tokens: None,
+        }
+    }
+}
+
+/// The tokens sent to the model, one entry per request (a Build sends more
+/// than one: the commands first, a correction after an invalid answer).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Sent(pub Vec<Option<u32>>);
+
+impl Sent {
+    /// The tokens of the requests that told them; `None` if none did.
+    pub fn total(&self) -> Option<u64> {
+        let known: Vec<u64> = self.0.iter().flatten().map(|&t| u64::from(t)).collect();
+        (!known.is_empty()).then(|| known.iter().sum())
+    }
+
+    pub fn requests(&self) -> usize {
+        self.0.len()
+    }
+}
+
+/// A [`Task::Ask`] answer.
+#[derive(Debug, Clone)]
+pub struct Asked {
+    /// The answer (Markdown).
+    pub text: String,
+    pub sent: Sent,
 }
 
 /// Who wrote a [`Message`] of the chat.
@@ -182,33 +227,38 @@ pub trait PipelineGenerator: Send + Sync {
     /// Shown to the user, e.g. "Claude Sonnet 5.5" or "local: qwen3-8b".
     fn name(&self) -> &str;
 
-    /// Sends the chat to the model and returns its answer as text.
+    /// Sends the chat to the model and returns its answer as text, with
+    /// the tokens the model read if the provider tells them.
     ///
     /// `messages` starts with one [`Role::System`] message and ends with a
     /// [`Role::User`] one. A provider without a system role puts the system
     /// text in front of the first user message. `task` says what answer is
     /// expected: a provider that can ask for JSON only does so for
     /// [`Task::Build`], never for [`Task::Ask`] (its answer is Markdown).
-    fn complete(&self, messages: &[Message], task: Task) -> Result<String, LlmError>;
+    fn complete(&self, messages: &[Message], task: Task) -> Result<Completion, LlmError>;
 
     /// [`Task::Build`]: the project made or changed as the prompt asks -
     /// first the commands it needs, if not all fit the budget.
     fn build(&self, request: &PipelineRequest) -> Result<Built, LlmError> {
+        let mut sent = Sent::default();
         let chosen = match prompt::choose(request)? {
             Some(chat) => {
-                prompt::read_chosen(&self.complete(&chat, Task::Build)?, request.references)
+                let reply = self.complete(&chat, Task::Build)?;
+                sent.0.push(reply.sent_tokens);
+                prompt::read_chosen(&reply.text, request.references)
             }
             None => Vec::new(),
         };
         let mut messages = prompt::build_with(Task::Build, request, &chosen)?;
         let mut problem = String::new();
         for _ in 0..MAX_ATTEMPTS {
-            let answer = self.complete(&messages, Task::Build)?;
-            match reply::read(&answer) {
-                Ok(built) => return Ok(built),
+            let reply = self.complete(&messages, Task::Build)?;
+            sent.0.push(reply.sent_tokens);
+            match reply::read(&reply.text) {
+                Ok(built) => return Ok(Built { sent, ..built }),
                 Err(e) => {
                     problem = e;
-                    messages.push(Message::new(Role::Assistant, answer));
+                    messages.push(Message::new(Role::Assistant, reply.text));
                     messages.push(Message::new(Role::User, prompt::correction(&problem)));
                 }
             }
@@ -217,9 +267,12 @@ pub trait PipelineGenerator: Send + Sync {
     }
 
     /// [`Task::Ask`]: the model's answer (Markdown).
-    fn ask(&self, request: &PipelineRequest) -> Result<String, LlmError> {
-        let answer = self.complete(&prompt::build(Task::Ask, request)?, Task::Ask)?;
-        Ok(answer.trim().to_string())
+    fn ask(&self, request: &PipelineRequest) -> Result<Asked, LlmError> {
+        let reply = self.complete(&prompt::build(Task::Ask, request)?, Task::Ask)?;
+        Ok(Asked {
+            text: reply.text.trim().to_string(),
+            sent: Sent(vec![reply.sent_tokens]),
+        })
     }
 }
 
@@ -248,12 +301,16 @@ mod tests {
         fn name(&self) -> &str {
             "replay"
         }
-        fn complete(&self, messages: &[Message], _task: Task) -> Result<String, LlmError> {
+        fn complete(&self, messages: &[Message], _task: Task) -> Result<Completion, LlmError> {
             self.chats.lock().unwrap().push(messages.to_vec());
             self.answers
                 .lock()
                 .unwrap()
                 .pop()
+                .map(|text| Completion {
+                    sent_tokens: Some(messages.iter().map(|m| m.content.len() as u32).sum()),
+                    text,
+                })
                 .ok_or_else(|| LlmError::Backend("no more answers".into()))
         }
     }
@@ -316,9 +373,16 @@ mod tests {
     fn invalid_answer_is_sent_back_with_its_problem() {
         let good = example_json();
         let llm = Replay::new(&["no json here", &good]);
-        llm.build(&request(None, &[])).unwrap();
+        let built = llm.build(&request(None, &[])).unwrap();
         let chats = llm.chats.lock().unwrap();
         assert_eq!(chats.len(), 2);
+        // Both requests count, the invalid one too.
+        assert_eq!(built.sent.requests(), 2);
+        let sizes: u64 = chats
+            .iter()
+            .map(|c| c.iter().map(|m| m.content.len() as u64).sum::<u64>())
+            .sum();
+        assert_eq!(built.sent.total(), Some(sizes));
         let retry = &chats[1];
         assert_eq!(retry[retry.len() - 2].content, "no json here");
         assert!(
@@ -328,6 +392,15 @@ mod tests {
                 .content
                 .contains("contains no JSON object")
         );
+    }
+
+    /// Requests whose provider didn't tell their tokens add nothing; none
+    /// told: no total.
+    #[test]
+    fn sent_adds_the_known_requests() {
+        assert_eq!(Sent(vec![Some(10), None, Some(5)]).total(), Some(15));
+        assert_eq!(Sent(vec![None]).total(), None);
+        assert_eq!(Sent::default().total(), None);
     }
 
     #[test]
@@ -349,7 +422,9 @@ mod tests {
         ];
         let llm = Replay::new(&["  Use **Median** first.\n"]);
         let answer = llm.ask(&request(Some(&current), &history)).unwrap();
-        assert_eq!(answer, "Use **Median** first.");
+        assert_eq!(answer.text, "Use **Median** first.");
+        assert_eq!(answer.sent.requests(), 1);
+        assert!(answer.sent.total().is_some());
 
         let chats = llm.chats.lock().unwrap();
         assert_eq!(chats.len(), 1);

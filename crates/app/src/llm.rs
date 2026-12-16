@@ -19,7 +19,8 @@ use evanalyzer_cfg::core_types::InternalErrors;
 use evanalyzer_llm::backends::claude::{Claude, ClaudeConfig};
 use evanalyzer_llm::backends::openai::{OpenAiCompatible, OpenAiConfig};
 pub use evanalyzer_llm::{
-    Budget, LlmError, Message, PipelineGenerator, PipelineRequest, Role, Task, references,
+    Budget, Completion, LlmError, Message, PipelineGenerator, PipelineRequest, Role, Sent, Task,
+    references,
 };
 use std::time::Duration;
 

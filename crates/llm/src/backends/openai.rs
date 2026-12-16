@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use ureq::Agent;
 
 use super::http;
-use crate::{LlmError, Message, PipelineGenerator, Role, Task};
+use crate::{Completion, LlmError, Message, PipelineGenerator, Role, Task};
 
 /// Settings of [`OpenAiCompatible`].
 #[derive(Clone)]
@@ -94,7 +94,7 @@ impl PipelineGenerator for OpenAiCompatible {
         &self.name
     }
 
-    fn complete(&self, messages: &[Message], task: Task) -> Result<String, LlmError> {
+    fn complete(&self, messages: &[Message], task: Task) -> Result<Completion, LlmError> {
         let url = format!("{}/chat/completions", self.config.base_url);
         let auth = self
             .config
@@ -140,7 +140,7 @@ fn request_body(config: &OpenAiConfig, messages: &[Message], task: Task) -> Valu
 /// The text of the first choice. A router (OpenRouter) answers 200 also
 /// when the model behind it failed: with an `error` object at the top or
 /// in the choice and the finish reason `error` - its message is the error.
-fn read_answer(answer: &Value) -> Result<String, LlmError> {
+fn read_answer(answer: &Value) -> Result<Completion, LlmError> {
     let choice = &answer["choices"][0];
     let failed = choice["finish_reason"].as_str() == Some("error");
     if failed || answer["error"].is_object() || choice["error"].is_object() {
@@ -155,10 +155,16 @@ fn read_answer(answer: &Value) -> Result<String, LlmError> {
         Some("content_filter") => return Err(LlmError::Refused),
         _ => {}
     }
-    choice["message"]["content"]
+    let text = choice["message"]["content"]
         .as_str()
         .map(str::to_owned)
-        .ok_or_else(|| LlmError::Backend(format!("answer without text: {answer}")))
+        .ok_or_else(|| LlmError::Backend(format!("answer without text: {answer}")))?;
+    // Every server we know reports it (Ollama, llama.cpp, LM Studio,
+    // vLLM, OpenRouter, OpenAI); one that doesn't shows none.
+    let sent_tokens = answer["usage"]["prompt_tokens"]
+        .as_u64()
+        .and_then(|t| u32::try_from(t).ok());
+    Ok(Completion { text, sent_tokens })
 }
 
 #[cfg(test)]
@@ -252,7 +258,7 @@ mod tests {
     fn completes_against_a_server() {
         let (url, server) = serve_once(
             "200 OK",
-            r#"{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"{}"}}]}"#,
+            r#"{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"{}"}}],"usage":{"prompt_tokens":812,"completion_tokens":2}}"#,
         );
         let mut config = OpenAiConfig::local(url, "qwen3:8b");
         config.api_key = Some("secret".into());
@@ -260,7 +266,8 @@ mod tests {
         let answer = backend
             .complete(&[Message::new(Role::User, "hi")], Task::Ask)
             .unwrap();
-        assert_eq!(answer, "{}");
+        assert_eq!(answer.text, "{}");
+        assert_eq!(answer.sent_tokens, Some(812));
         let request = server.join().unwrap();
         assert!(
             request.starts_with("POST /v1/chat/completions"),

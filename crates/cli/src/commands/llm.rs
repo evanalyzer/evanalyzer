@@ -145,10 +145,13 @@ fn run_task(
     )?;
     eprintln!("Asking {} ...", generator.name());
     if task == Task::Ask {
-        println!("{}", generator.ask(&request).map_err(llm_error)?);
+        let asked = generator.ask(&request).map_err(llm_error)?;
+        println!("{}", asked.text);
+        print_sent(&asked.sent);
         return Ok(());
     }
     let built = generator.build(&request).map_err(llm_error)?;
+    print_sent(&built.sent);
     if !built.note.is_empty() {
         println!("{}", built.note);
     }
@@ -160,6 +163,13 @@ fn run_task(
         written.display()
     );
     Ok(())
+}
+
+/// The tokens sent to the model, to stderr (the answer stays on stdout).
+fn print_sent(sent: &evanalyzer_llm::Sent) {
+    if let Some(total) = sent.total() {
+        eprintln!("Tokens sent: {total} in {} request(s)", sent.requests());
+    }
 }
 
 /// Prints a chat as `--print-prompt` shows it, its size to stderr.
@@ -331,42 +341,44 @@ mod tests {
         save_app_settings_to(&settings_file_in(folder), &settings).unwrap();
     }
 
-    /// Answers one chat completions request with `content`.
-    fn serve_answer(content: String) -> (String, std::thread::JoinHandle<()>) {
+    /// Answers chat completions requests with `contents`, one each in turn.
+    fn serve_answers(contents: Vec<String>) -> (String, std::thread::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/v1", listener.local_addr().unwrap());
-        let body = serde_json::json!({
-            "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": content}}]
-        })
-        .to_string();
         let handle = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            // Read the request up to its body's end.
-            let mut seen = Vec::new();
-            let mut buf = [0u8; 65536];
-            loop {
-                let n = stream.read(&mut buf).unwrap();
-                seen.extend_from_slice(&buf[..n]);
-                let text = String::from_utf8_lossy(&seen);
-                if let Some(head_end) = text.find("\r\n\r\n") {
-                    let length: usize = text[..head_end]
-                        .lines()
-                        .find_map(|l| {
-                            l.to_ascii_lowercase()
-                                .strip_prefix("content-length:")
-                                .map(|v| v.trim().parse().unwrap())
-                        })
-                        .unwrap_or(0);
-                    if seen.len() >= head_end + 4 + length {
-                        break;
+            for content in contents {
+                let body = serde_json::json!({
+                    "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": content}}]
+                })
+                .to_string();
+                let (mut stream, _) = listener.accept().unwrap();
+                // Read the request up to its body's end.
+                let mut seen = Vec::new();
+                let mut buf = [0u8; 65536];
+                loop {
+                    let n = stream.read(&mut buf).unwrap();
+                    seen.extend_from_slice(&buf[..n]);
+                    let text = String::from_utf8_lossy(&seen);
+                    if let Some(head_end) = text.find("\r\n\r\n") {
+                        let length: usize = text[..head_end]
+                            .lines()
+                            .find_map(|l| {
+                                l.to_ascii_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .map(|v| v.trim().parse().unwrap())
+                            })
+                            .unwrap_or(0);
+                        if seen.len() >= head_end + 4 + length {
+                            break;
+                        }
                     }
                 }
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(reply.as_bytes()).unwrap();
             }
-            let reply = format!(
-                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            stream.write_all(reply.as_bytes()).unwrap();
         });
         (url, handle)
     }
@@ -376,10 +388,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut answer = ProjectSettings::default();
         answer.meta.name = "from the model".into();
-        let (url, server) = serve_answer(format!(
-            "Made a new project.\n```json\n{}\n```",
-            serde_json::to_string(&answer).unwrap()
-        ));
+        // A Build first chooses its commands (the reference doesn't fit
+        // the local context), then builds.
+        let (url, server) = serve_answers(vec![
+            r#"{"commands": []}"#.into(),
+            format!(
+                "Made a new project.\n```json\n{}\n```",
+                serde_json::to_string(&answer).unwrap()
+            ),
+        ]);
         user_with_local_backend(dir.path(), &url);
         let out = dir.path().join("new.evaproj");
         let backend = LocalBackend::default();
@@ -412,7 +429,7 @@ mod tests {
     #[test]
     fn ask_needs_no_out() {
         let dir = tempfile::tempdir().unwrap();
-        let (url, server) = serve_answer("Use a Median first.".into());
+        let (url, server) = serve_answers(vec!["Use a Median first.".into()]);
         user_with_local_backend(dir.path(), &url);
         run(
             LlmSubCommand::Ask(run_args("how do I remove noise?")),

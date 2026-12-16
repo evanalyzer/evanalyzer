@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use ureq::Agent;
 
 use super::http;
-use crate::{LlmError, Message, PipelineGenerator, Role, Task};
+use crate::{Completion, LlmError, Message, PipelineGenerator, Role, Task};
 
 const API_VERSION: &str = "2026-10-21";
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
@@ -95,7 +95,7 @@ impl PipelineGenerator for Claude {
         &self.name
     }
 
-    fn complete(&self, messages: &[Message], _task: Task) -> Result<String, LlmError> {
+    fn complete(&self, messages: &[Message], _task: Task) -> Result<Completion, LlmError> {
         let url = format!("{}/v1/messages", self.config.base_url);
         let mut headers = vec![
             ("x-api-key", self.config.api_key.as_str()),
@@ -146,11 +146,12 @@ fn request_body(config: &ClaudeConfig, messages: &[Message]) -> Value {
     body
 }
 
-/// Collects the answer text of a Messages API event stream. Thinking and
-/// other blocks are skipped.
-fn read_stream(reader: impl BufRead) -> Result<String, LlmError> {
+/// Collects the answer text of a Messages API event stream, and the input
+/// tokens the model read. Thinking and other blocks are skipped.
+fn read_stream(reader: impl BufRead) -> Result<Completion, LlmError> {
     let mut text = String::new();
     let mut stop_reason = String::new();
+    let mut sent_tokens = None;
     for line in reader.lines() {
         let line = line.map_err(|e| LlmError::Backend(format!("stream broke off: {e}")))?;
         let Some(data) = line.strip_prefix("data:") else {
@@ -163,10 +164,15 @@ fn read_stream(reader: impl BufRead) -> Result<String, LlmError> {
             Some("content_block_delta") if event["delta"]["type"] == "text_delta" => {
                 text.push_str(event["delta"]["text"].as_str().unwrap_or_default());
             }
+            // The input at the start; the end may repeat it, final.
+            Some("message_start") => {
+                sent_tokens = input_tokens(&event["message"]["usage"]).or(sent_tokens);
+            }
             Some("message_delta") => {
                 if let Some(reason) = event["delta"]["stop_reason"].as_str() {
                     stop_reason = reason.to_owned();
                 }
+                sent_tokens = input_tokens(&event["usage"]).or(sent_tokens);
             }
             Some("error") => {
                 return Err(LlmError::Backend(
@@ -182,8 +188,24 @@ fn read_stream(reader: impl BufRead) -> Result<String, LlmError> {
     match stop_reason.as_str() {
         "max_tokens" => Err(LlmError::Truncated),
         "refusal" => Err(LlmError::Refused),
-        _ => Ok(text),
+        _ => Ok(Completion { text, sent_tokens }),
     }
+}
+
+/// All the input of a request: read uncached, written to the cache and
+/// read from it (`input_tokens` alone is only the first).
+fn input_tokens(usage: &Value) -> Option<u32> {
+    let parts = [
+        "input_tokens",
+        "cache_creation_input_tokens",
+        "cache_read_input_tokens",
+    ]
+    .map(|field| usage[field].as_u64());
+    if parts.iter().all(Option::is_none) {
+        return None;
+    }
+    let sum: u64 = parts.into_iter().flatten().sum();
+    u32::try_from(sum).ok()
 }
 
 #[cfg(test)]
@@ -213,7 +235,7 @@ mod tests {
     fn stream_collects_only_answer_text() {
         let stream = "\
 event: message_start
-data: {\"type\":\"message_start\"}
+data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":120,\"cache_creation_input_tokens\":30,\"cache_read_input_tokens\":9000,\"output_tokens\":1}}}
 
 event: content_block_delta
 data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"hm\"}}
@@ -228,9 +250,12 @@ event: content_block_delta
 data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"1}\"}}
 
 event: message_delta
-data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}
+data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":8}}
 ";
-        assert_eq!(read_stream(stream.as_bytes()).unwrap(), "{\"a\":1}");
+        let reply = read_stream(stream.as_bytes()).unwrap();
+        assert_eq!(reply.text, "{\"a\":1}");
+        // Uncached, written to and read from the cache: all sent.
+        assert_eq!(reply.sent_tokens, Some(9150));
     }
 
     #[test]

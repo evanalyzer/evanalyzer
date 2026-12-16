@@ -176,7 +176,7 @@ component ChatBubble inherits Rectangle {
     property <bool> mine: root.kind == 0;
     property <bool> is-row: root.mine && root.fold != 0;
     // Its prompt pinned while its own top is scrolled out of view.
-    property <bool> pin: !root.mine && root.prompt != "" && root.view-top > root.y + 2px;
+    property <bool> pin: root.kind == 1 && root.prompt != "" && root.view-top > root.y + 2px;
     property <length> pin-h: 30px;
     vertical-stretch: 0;
     // The question a white card with a thin border (canvas "AI assistant
@@ -206,9 +206,10 @@ component ChatBubble inherits Rectangle {
             if root.kind != 1: Text {
                 text: root.text;
                 wrap: word-wrap;
-                font-size: root.kind == 2 ? Ink.fs-secondary : Ink.fs-body;
+                // 4: the tokens the answer took, small under it.
+                font-size: root.kind == 4 ? Ink.fs-caption : root.kind == 2 ? Ink.fs-secondary : Ink.fs-body;
                 font-italic: root.kind == 2;
-                color: root.kind == 3 ? Ink.err : root.kind == 2 ? Ink.text-dim : Ink.text;
+                color: root.kind == 3 ? Ink.err : root.kind == 4 ? Ink.text-mute : root.kind == 2 ? Ink.text-dim : Ink.text;
             }
         }
     }
@@ -367,7 +368,8 @@ export component AiAssistantPanel inherits VerticalLayout {
 
     function scroll-to-new() {
         if !AiAssistantState.busy && AiAssistantState.latest.length > 1
-            && AiAssistantState.latest[AiAssistantState.latest.length - 1].kind == 1 {
+            && (AiAssistantState.latest[AiAssistantState.latest.length - 1].kind == 1
+                || AiAssistantState.latest[AiAssistantState.latest.length - 1].kind == 4) {
             chat.content-y = -max(0px, min(latest.y - 4px, chat.content-height - chat.visible-height));
         } else {
             chat.content-y = min(0px, chat.visible-height - chat.content-height);
