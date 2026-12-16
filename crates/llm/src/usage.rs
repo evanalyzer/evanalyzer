@@ -32,8 +32,17 @@ pub struct Request {
     /// "Choose commands", "Build", "Correction", "Ask".
     pub label: &'static str,
     pub tokens: Tokens,
+    /// What was sent by our own estimate ([`crate::excerpts::tokens`]),
+    /// to see whether the server read all of it.
+    pub estimated: usize,
     pub duration: Duration,
 }
+
+/// The server read less than this share of our estimate: it cut the
+/// request. Our estimate (3 bytes a token) runs high, a whole request is
+/// read as 0.6 to 0.9 of it; a cut one as far less (Ollama with its
+/// default 4,096 tokens read 2.0k of 10.8k).
+const CUT_SHARE: f64 = 0.4;
 
 /// The requests of one Build or Ask, in order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -73,6 +82,32 @@ impl Requests {
 
     pub fn duration(&self) -> Duration {
         self.0.iter().map(|r| r.duration).sum()
+    }
+
+    /// The first request the server read only part of, as (read, sent
+    /// by our estimate): a local server cuts a request longer than its
+    /// context without saying so (Ollama keeps its own default, whatever
+    /// the connection's context size says).
+    pub fn cut(&self) -> Option<(u64, u64)> {
+        self.0.iter().find_map(|r| {
+            let read = u64::from(r.tokens.sent?);
+            let sent = r.estimated as u64;
+            ((read as f64) < sent as f64 * CUT_SHARE).then_some((read, sent))
+        })
+    }
+
+    /// What to tell the user if [`Self::cut`]: the answer may miss what
+    /// the documentation says.
+    pub fn cut_warning(&self) -> Option<String> {
+        let (read, sent) = self.cut()?;
+        Some(format!(
+            "The server read only {} of about {} tokens: it cut the request, so the \
+             answer may miss parts of the documentation. Raise the server's context \
+             length (Ollama: OLLAMA_CONTEXT_LENGTH or its Context length setting) or \
+             lower the connection's context size to match it.",
+            amount(read),
+            amount(sent)
+        ))
     }
 
     /// "2 requests · 38.2k in (31.0k from cache) · 4.1k out · 12.4 s";
@@ -155,8 +190,41 @@ mod tests {
         Request {
             label,
             tokens,
+            estimated: 0,
             duration: Duration::from_millis(ms),
         }
+    }
+
+    fn read(sent: u32, estimated: usize) -> Request {
+        Request {
+            estimated,
+            ..request(
+                "Ask",
+                Tokens {
+                    sent: Some(sent),
+                    ..Tokens::default()
+                },
+                0,
+            )
+        }
+    }
+
+    /// Ollama with its default context read 2.0k of 10.8k: cut. A whole
+    /// request reads as 0.6+ of the estimate; a server that tells no
+    /// tokens is never called cut.
+    #[test]
+    fn a_request_the_server_read_only_part_of_is_cut() {
+        let cut = Requests(vec![read(2_200, 3_303), read(2_000, 10_809)]);
+        assert_eq!(cut.cut(), Some((2_000, 10_809)));
+        let warning = cut.cut_warning().unwrap();
+        assert!(warning.contains("2.0k of about 10.8k"), "{warning}");
+
+        assert_eq!(Requests(vec![read(2_200, 3_303)]).cut(), None);
+        let untold = Requests(vec![Request {
+            estimated: 10_809,
+            ..request("Ask", Tokens::default(), 0)
+        }]);
+        assert_eq!(untold.cut_warning(), None);
     }
 
     #[test]

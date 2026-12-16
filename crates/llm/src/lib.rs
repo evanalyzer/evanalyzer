@@ -290,6 +290,10 @@ fn timed<G: PipelineGenerator + ?Sized>(
     requests.0.push(Request {
         label,
         tokens: reply.tokens,
+        estimated: messages
+            .iter()
+            .map(|m| excerpts::tokens(&m.content))
+            .sum(),
         duration: start.elapsed(),
     });
     Ok(reply.text)
