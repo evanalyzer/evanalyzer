@@ -188,6 +188,22 @@ impl Completion {
     }
 }
 
+/// A piece of an answer while the model writes it: every provider streams
+/// ([`PipelineGenerator::complete_streamed`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Delta<'a> {
+    /// The model thinks: its thoughts as far as the provider shows them,
+    /// often nothing (a sign that it thinks).
+    Thinking(&'a str),
+    /// The next piece of the answer's text.
+    Text(&'a str),
+}
+
+/// Gets each [`Delta`] of a streamed answer; `false` stops the request
+/// ([`LlmError::Stopped`]) - the connection is closed, a local server
+/// stops writing.
+pub type OnDelta<'a> = dyn for<'d> FnMut(Delta<'d>) -> bool + 'a;
+
 /// A [`Task::Ask`] answer.
 #[derive(Debug, Clone)]
 pub struct Asked {
@@ -227,10 +243,15 @@ impl Message {
 
 /// The interface of the app to an LLM.
 ///
-/// A provider implements [`complete`](Self::complete) only; the other
-/// methods are the same for every provider and should not be overridden.
-/// The calls block until the model answered: the app runs them off the UI
-/// thread.
+/// A provider implements [`complete`](Self::complete) and, if it can
+/// stream (both backends do), [`complete_streamed`](Self::complete_streamed);
+/// the other methods are the same for every provider and should not be
+/// overridden. The calls block until the model answered: the app runs
+/// them off the UI thread.
+///
+/// The `*_streamed` methods tell each piece of the answer as it comes
+/// ([`Delta`]), so the app can show the model thinking and writing, and
+/// stop it.
 pub trait PipelineGenerator: Send + Sync {
     /// Shown to the user, e.g. "Claude Sonnet 5.5" or "local: qwen3-8b".
     fn name(&self) -> &str;
@@ -245,13 +266,46 @@ pub trait PipelineGenerator: Send + Sync {
     /// [`Task::Build`], never for [`Task::Ask`] (its answer is Markdown).
     fn complete(&self, messages: &[Message], task: Task) -> Result<Completion, LlmError>;
 
+    /// [`complete`](Self::complete), telling `on` each piece of the answer
+    /// as the model writes it. This default (a provider that can't stream)
+    /// tells the whole answer at once.
+    fn complete_streamed(
+        &self,
+        messages: &[Message],
+        task: Task,
+        on: &mut OnDelta<'_>,
+    ) -> Result<Completion, LlmError> {
+        let reply = self.complete(messages, task)?;
+        if !on(Delta::Text(&reply.text)) {
+            return Err(LlmError::Stopped);
+        }
+        Ok(reply)
+    }
+
     /// [`Task::Build`]: the project made or changed as the prompt asks -
     /// first the commands it needs, if not all fit the budget.
     fn build(&self, request: &PipelineRequest) -> Result<Built, LlmError> {
+        self.build_streamed(request, &mut |_| true)
+    }
+
+    /// [`build`](Self::build), telling `on` each piece of every request's
+    /// answer.
+    fn build_streamed(
+        &self,
+        request: &PipelineRequest,
+        on: &mut OnDelta<'_>,
+    ) -> Result<Built, LlmError> {
         let mut requests = Requests::default();
         let chosen = match prompt::choose(Task::Build, request)? {
             Some(chat) => {
-                let reply = timed(self, &chat, Task::Build, "Choose commands", &mut requests)?;
+                let reply = timed(
+                    self,
+                    &chat,
+                    Task::Build,
+                    "Choose commands",
+                    &mut requests,
+                    on,
+                )?;
                 prompt::read_chosen(&reply, request.references, prompt::MAX_CHOSEN)
             }
             None => Vec::new(),
@@ -260,7 +314,7 @@ pub trait PipelineGenerator: Send + Sync {
         let mut problem = String::new();
         for attempt in 0..MAX_ATTEMPTS {
             let label = if attempt == 0 { "Build" } else { "Correction" };
-            let answer = timed(self, &messages, Task::Build, label, &mut requests)?;
+            let answer = timed(self, &messages, Task::Build, label, &mut requests, on)?;
             match reply::read(&answer) {
                 Ok(built) => return Ok(Built { requests, ..built }),
                 Err(e) => {
@@ -283,8 +337,18 @@ pub trait PipelineGenerator: Send + Sync {
     /// The model's answer to an Ask's chat, made with [`prompt::ask`]: the
     /// app shows the chat's sources while the model answers.
     fn answer(&self, chat: prompt::AskChat) -> Result<Asked, LlmError> {
+        self.answer_streamed(chat, &mut |_| true)
+    }
+
+    /// [`answer`](Self::answer), telling `on` each piece of it as the
+    /// model writes it.
+    fn answer_streamed(
+        &self,
+        chat: prompt::AskChat,
+        on: &mut OnDelta<'_>,
+    ) -> Result<Asked, LlmError> {
         let mut requests = Requests::default();
-        let answer = timed(self, &chat.messages, Task::Ask, "Ask", &mut requests)?;
+        let answer = timed(self, &chat.messages, Task::Ask, "Ask", &mut requests, on)?;
         Ok(Asked {
             text: answer.trim().to_string(),
             requests,
@@ -301,9 +365,10 @@ fn timed<G: PipelineGenerator + ?Sized>(
     task: Task,
     label: &'static str,
     requests: &mut Requests,
+    on: &mut OnDelta<'_>,
 ) -> Result<String, LlmError> {
     let start = Instant::now();
-    let reply = generator.complete(messages, task)?;
+    let reply = generator.complete_streamed(messages, task, on)?;
     requests.0.push(Request {
         label,
         tokens: reply.tokens,

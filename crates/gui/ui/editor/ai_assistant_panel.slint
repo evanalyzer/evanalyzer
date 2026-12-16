@@ -115,7 +115,7 @@ component SourceLink inherits Rectangle {
 // a box, a table's rows as cards.
 component AnswerBlocks inherits VerticalLayout {
     in property <[AiBlock]> blocks;
-    // A command's link clicked ("eva:command/12", "eva:add/12").
+    // A command's link clicked ("eva:command/12"): its details.
     callback link(string);
 
     spacing: 8px;
@@ -437,24 +437,60 @@ component WaitStep inherits HorizontalLayout {
 }
 
 // The answer's place under the question while the model works (board
-// G1): who answers, for how long, what is done; the answer replaces it
-// right here.
+// G1): who answers, for how long, what is done - the model's phases come
+// as it streams (reading, thinking, writing). An Ask's answer then types
+// in right here (board G3); the finished answer takes its place.
 component WaitingSlot inherits Rectangle {
+    property <bool> build: AiAssistantState.waiting-build;
+    property <int> phase: AiAssistantState.waiting-phase;
+    // The answer's text is coming: shown as it is written, no box.
+    property <bool> typing: !root.build && root.phase == 2 && AiAssistantState.waiting-blocks.length > 0;
     property <string> doing: AiAssistantState.waiting-model
-        + (AiAssistantState.waiting-build ? " is building" : " is answering");
+        + (root.build ? " is building" : " is answering");
+    property <string> thought: AiAssistantState.waiting-thought >= 0
+        ? "Thought for " + AiAssistantState.waiting-thought + " s" : "";
     property <float> pulse: ViewportMemoryState.reduce_motion ? 1.0 : 0.55 + 0.45 * abs(cos(animation-tick() / 1.6s * 180deg));
-    background: Ink.panel.transparentize(0.35);
-    border-width: 1px;
+    background: root.typing ? transparent : Ink.panel.transparentize(0.35);
+    border-width: root.typing ? 0px : 1px;
     border-color: Ink.info.transparentize(0.6);
     border-radius: Ink.radius-md;
     accessible-role: text;
-    accessible-label: root.doing + ", " + AiAssistantState.waiting-seconds + " seconds";
+    accessible-label: root.typing
+        ? "Writing the answer, " + AiAssistantState.waiting-seconds + " seconds"
+        : root.doing + ", " + AiAssistantState.waiting-seconds + " seconds";
     VerticalLayout {
-        padding: 10px;
-        padding-left: 12px;
-        padding-right: 12px;
+        padding: root.typing ? 0px : 10px;
+        padding-left: root.typing ? 0px : 12px;
+        padding-right: root.typing ? 0px : 12px;
+        padding-top: root.typing ? 2px : 10px;
         spacing: 7px;
-        HorizontalLayout {
+        // The answer as it is written: a small line, then its text.
+        if root.typing: HorizontalLayout {
+            spacing: 8px;
+            InkBusy {
+                y: (parent.height - self.height) / 2;
+                size: 12px;
+                tint: Ink.info;
+                still: ViewportMemoryState.reduce_motion;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: "Writing · " + AiAssistantState.waiting-seconds + " s";
+                font-size: Ink.fs-secondary;
+                color: Ink.text-dim;
+                vertical-alignment: center;
+            }
+            if root.thought != "": Text {
+                text: root.thought;
+                font-size: Ink.fs-secondary;
+                color: Ink.text-dim;
+                vertical-alignment: center;
+            }
+        }
+        if root.typing: AnswerBlocks {
+            blocks: AiAssistantState.waiting-blocks;
+        }
+        if !root.typing: HorizontalLayout {
             spacing: 8px;
             InkBusy {
                 y: (parent.height - self.height) / 2;
@@ -476,17 +512,30 @@ component WaitingSlot inherits Rectangle {
                 vertical-alignment: center;
             }
         }
-        if !AiAssistantState.waiting-build: WaitStep {
+        if !root.typing && !root.build: WaitStep {
             state: AiAssistantState.waiting-searched ? 2 : 1;
             label: AiAssistantState.waiting-searched ? "Searched the manual" : "Searching the manual";
             detail: AiAssistantState.waiting-pages;
         }
-        WaitStep {
-            state: AiAssistantState.waiting-build || AiAssistantState.waiting-searched ? 1 : 0;
-            label: AiAssistantState.waiting-build ? "Reading the pipelines and the commands" : "Reading and answering";
+        if !root.typing: WaitStep {
+            state: root.phase >= 1 ? 2 : root.build || AiAssistantState.waiting-searched ? 1 : 0;
+            label: root.build ? "Reading the pipelines and the commands" : "Reading your question and the pages";
             detail: AiAssistantState.waiting-tokens;
         }
-        VerticalLayout {
+        // Only a model that thinks (and a provider that says so).
+        if !root.typing && root.phase >= 1 && AiAssistantState.waiting-think-from >= 0: WaitStep {
+            state: root.phase == 1 ? 1 : 2;
+            label: root.phase == 1 ? "Thinking" : "Thought";
+            detail: root.phase == 1
+                ? max(0, AiAssistantState.waiting-seconds - AiAssistantState.waiting-think-from) + " s"
+                : AiAssistantState.waiting-thought + " s";
+        }
+        if !root.typing && root.phase == 2: WaitStep {
+            state: 1;
+            label: root.build ? "Writing the project" : "Writing the answer";
+            detail: AiAssistantState.waiting-written;
+        }
+        if !root.typing && root.phase < 2: VerticalLayout {
             spacing: 6px;
             padding-top: 2px;
             // Lines where the text will come, as wide as 92 % and 70 %.
@@ -787,38 +836,24 @@ export component AiAssistantPanel inherits VerticalLayout {
 
     InkDivider { }
 
-    // A new message: an answer, and a request still running (its place
-    // under the question, the pages found meanwhile), scroll up to the
-    // question - it is read from the start, the question stays pinned
-    // while it scrolls; anything else (a note, an error) to the bottom.
-    // Folding a turn changes no count: the chat stays where it is.
-    property <int> message-count: AiAssistantState.message-count;
-    changed message-count => {
-        root.scroll-to-new();
+    // Scrolls only when the controller asks (`scroll-seq`): a prompt sent
+    // brings its question to the top - its answer types in under it and
+    // is read from there, so the answer finishing moves nothing; a note
+    // at the end scrolls there. Folding a turn changes nothing.
+    property <int> scroll-seq: AiAssistantState.scroll-seq;
+    changed scroll-seq => {
+        if AiAssistantState.scroll-bottom {
+            chat.content-y = min(0px, chat.visible-height - chat.content-height);
+        } else {
+            chat.content-y = -max(0px, min(latest.y - 4px, chat.content-height - chat.visible-height));
+        }
     }
-    changed busy => {
-        root.scroll-to-new();
-    }
-    property <bool> busy: AiAssistantState.busy;
     // The waiting slot's seconds.
     Timer {
         interval: 1s;
         running: AiAssistantState.busy;
         triggered => {
             AiAssistantState.waiting-seconds += 1;
-        }
-    }
-
-    function scroll-to-new() {
-        // An answer, or the pages found while it is written (the slot
-        // under the question says it's coming): from the question.
-        if AiAssistantState.latest.length > 1
-            && (AiAssistantState.busy
-                || AiAssistantState.latest[AiAssistantState.latest.length - 1].kind == 1
-                || AiAssistantState.latest[AiAssistantState.latest.length - 1].kind == 4) {
-            chat.content-y = -max(0px, min(latest.y - 4px, chat.content-height - chat.visible-height));
-        } else {
-            chat.content-y = min(0px, chat.visible-height - chat.content-height);
         }
     }
 

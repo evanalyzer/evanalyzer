@@ -11,17 +11,24 @@
 //! routers like OpenRouter (`https://openrouter.ai/api/v1`, model ids like
 //! `anthropic/claude-sonnet-4.5`), and the local servers that speak it -
 //! llama.cpp's `llama-server` (`http://localhost:8080/v1`), Ollama
-//! (`http://localhost:11434/v1`), vLLM, LM Studio. Not streamed: a local
-//! server on the same machine has no proxy that would cut an idle
-//! connection.
+//! (`http://localhost:11434/v1`), vLLM, LM Studio.
+//!
+//! Streamed (`stream: true`, the tokens in the last chunk): a local model
+//! on a CPU writes slowly, and the app shows its thinking and its text as
+//! they come ([`Delta`]). The thinking comes as `reasoning_content`
+//! (llama.cpp, vLLM), `reasoning` (Ollama, OpenRouter) or, from a server
+//! that doesn't split it off, as a `<think>` block at the start of the
+//! text - never part of the answer. A server that answers in one piece
+//! anyway is read so.
 
+use std::io::{BufRead, BufReader};
 use std::time::Duration;
 
 use serde_json::{Value, json};
 use ureq::Agent;
 
 use super::http;
-use crate::{Completion, LlmError, Message, PipelineGenerator, Role, Task, Tokens};
+use crate::{Completion, Delta, LlmError, Message, OnDelta, PipelineGenerator, Role, Task, Tokens};
 
 /// Settings of [`OpenAiCompatible`].
 #[derive(Clone)]
@@ -95,6 +102,15 @@ impl PipelineGenerator for OpenAiCompatible {
     }
 
     fn complete(&self, messages: &[Message], task: Task) -> Result<Completion, LlmError> {
+        self.complete_streamed(messages, task, &mut |_| true)
+    }
+
+    fn complete_streamed(
+        &self,
+        messages: &[Message],
+        task: Task,
+        on: &mut OnDelta<'_>,
+    ) -> Result<Completion, LlmError> {
         let url = format!("{}/chat/completions", self.config.base_url);
         let auth = self
             .config
@@ -111,7 +127,7 @@ impl PipelineGenerator for OpenAiCompatible {
             &headers,
             &request_body(&self.config, messages, task),
         )?;
-        read_answer(&http::read_json(response)?)
+        read_stream(BufReader::new(response.into_body().into_reader()), on)
     }
 }
 
@@ -172,7 +188,12 @@ fn request_body(config: &OpenAiConfig, messages: &[Message], task: Task) -> Valu
             json!({"role": role, "content": m.content})
         })
         .collect();
-    let mut body = json!({"model": config.model, "messages": messages});
+    let mut body = json!({
+        "model": config.model,
+        "messages": messages,
+        "stream": true,
+        "stream_options": {"include_usage": true},
+    });
     if config.json_mode && task == Task::Build {
         body["response_format"] = json!({"type": "json_object"});
     }
@@ -182,10 +203,142 @@ fn request_body(config: &OpenAiConfig, messages: &[Message], task: Task) -> Valu
     body
 }
 
-/// The text of the first choice. A router (OpenRouter) answers 200 also
-/// when the model behind it failed: with an `error` object at the top or
-/// in the choice and the finish reason `error` - its message is the error.
-fn read_answer(answer: &Value) -> Result<Completion, LlmError> {
+/// The answer of a streamed request (`data:` lines, one chunk each, up to
+/// `data: [DONE]`): its text, telling `on` the thinking and each piece of
+/// text, and its tokens (the last chunk's `usage`). A body without
+/// `data:` lines is a whole answer ([`read_answer`]).
+fn read_stream(reader: impl BufRead, on: &mut OnDelta<'_>) -> Result<Completion, LlmError> {
+    let mut content = Content::default();
+    let mut tokens = Tokens::default();
+    let mut finish = String::new();
+    let mut streamed = false;
+    let mut whole = String::new();
+    for line in reader.lines() {
+        let line = line.map_err(|e| LlmError::Backend(format!("stream broke off: {e}")))?;
+        let Some(data) = line.strip_prefix("data:") else {
+            // Comments (`: OPENROUTER PROCESSING`), blank lines - or a
+            // whole answer.
+            if !streamed {
+                whole.push_str(&line);
+                whole.push('\n');
+            }
+            continue;
+        };
+        streamed = true;
+        let data = data.trim();
+        if data == "[DONE]" {
+            break;
+        }
+        let Ok(chunk) = serde_json::from_str::<Value>(data) else {
+            continue;
+        };
+        failed(&chunk)?;
+        let delta = &chunk["choices"][0]["delta"];
+        let go_on = match ["reasoning_content", "reasoning"]
+            .iter()
+            .find_map(|f| delta[*f].as_str().filter(|t| !t.is_empty()))
+        {
+            Some(thought) => on(Delta::Thinking(thought)),
+            None => true,
+        } && match delta["content"].as_str() {
+            Some(piece) if !piece.is_empty() => match content.push(piece) {
+                Piece::Thinking => on(Delta::Thinking("")),
+                Piece::Text(new) if !new.is_empty() => on(Delta::Text(new)),
+                _ => true,
+            },
+            _ => true,
+        };
+        if !go_on {
+            return Err(LlmError::Stopped);
+        }
+        if let Some(reason) = chunk["choices"][0]["finish_reason"].as_str() {
+            finish = reason.to_owned();
+        }
+        if chunk["usage"].is_object() {
+            tokens = usage(&chunk["usage"]);
+        }
+    }
+    if !streamed {
+        let answer = serde_json::from_str(&whole)
+            .map_err(|e| LlmError::Backend(format!("answer is no JSON: {e}")))?;
+        let reply = read_answer(&answer)?;
+        if !on(Delta::Text(&reply.text)) {
+            return Err(LlmError::Stopped);
+        }
+        return Ok(reply);
+    }
+    match finish.as_str() {
+        "length" => Err(LlmError::Truncated),
+        "content_filter" => Err(LlmError::Refused),
+        _ => Ok(Completion {
+            text: content.text().to_owned(),
+            tokens,
+        }),
+    }
+}
+
+/// What a piece of text is ([`Content::push`]).
+enum Piece<'a> {
+    /// Inside a `<think>` block at the start.
+    Thinking,
+    /// New text of the answer (maybe nothing yet: a `<` that may start
+    /// `<think>`).
+    Text(&'a str),
+}
+
+/// The streamed text, a `<think>` block at its start kept apart.
+#[derive(Default)]
+struct Content {
+    raw: String,
+    /// Where the answer starts in `raw`, once known.
+    start: Option<usize>,
+    /// How much of `raw` was told.
+    told: usize,
+}
+
+impl Content {
+    const OPEN: &'static str = "<think>";
+    const CLOSE: &'static str = "</think>";
+
+    fn push(&mut self, piece: &str) -> Piece<'_> {
+        self.raw.push_str(piece);
+        if self.start.is_none() {
+            let lead = self.raw.len() - self.raw.trim_start().len();
+            let rest = &self.raw[lead..];
+            if rest.starts_with(Self::OPEN) {
+                let Some(end) = rest.find(Self::CLOSE) else {
+                    return Piece::Thinking;
+                };
+                self.start = Some(lead + end + Self::CLOSE.len());
+            } else if Self::OPEN.starts_with(rest) {
+                // Maybe the start of `<think>`.
+                return Piece::Text("");
+            } else {
+                self.start = Some(0);
+            }
+            self.told = self.start.unwrap_or(0);
+        }
+        let new = &self.raw[self.told..];
+        self.told = self.raw.len();
+        Piece::Text(new)
+    }
+
+    /// The answer: without a `<think>` block, without the space after it.
+    fn text(&self) -> &str {
+        match self.start {
+            Some(start) if start > 0 => self.raw[start..].trim_start(),
+            Some(_) => &self.raw,
+            // Ended inside an open `<think>`: no answer; else what came.
+            None if self.raw.trim_start().starts_with(Self::OPEN) => "",
+            None => &self.raw,
+        }
+    }
+}
+
+/// A chunk or answer that says the model failed: a router (OpenRouter)
+/// answers 200 also when the model behind it failed, with an `error`
+/// object at the top or in the choice and the finish reason `error`.
+fn failed(answer: &Value) -> Result<(), LlmError> {
     let choice = &answer["choices"][0];
     let failed = choice["finish_reason"].as_str() == Some("error");
     if failed || answer["error"].is_object() || choice["error"].is_object() {
@@ -195,26 +348,42 @@ fn read_answer(answer: &Value) -> Result<Completion, LlmError> {
             .unwrap_or("the model stopped with an error");
         return Err(LlmError::Backend(message.to_owned()));
     }
+    Ok(())
+}
+
+/// What a server tells of the tokens. Every server we know reports the
+/// prompt and the answer (Ollama, llama.cpp, LM Studio, vLLM, OpenRouter,
+/// OpenAI), the cached part only some (OpenAI, OpenRouter); what one
+/// doesn't tell shows none.
+fn usage(usage: &Value) -> Tokens {
+    let count = |v: &Value| v.as_u64().and_then(|t| u32::try_from(t).ok());
+    Tokens {
+        sent: count(&usage["prompt_tokens"]),
+        cached: count(&usage["prompt_tokens_details"]["cached_tokens"]),
+        received: count(&usage["completion_tokens"]),
+    }
+}
+
+/// The text of the first choice of a whole (not streamed) answer. A router (OpenRouter) answers 200 also
+/// when the model behind it failed: with an `error` object at the top or
+/// in the choice and the finish reason `error` - its message is the error.
+fn read_answer(answer: &Value) -> Result<Completion, LlmError> {
+    failed(answer)?;
+    let choice = &answer["choices"][0];
     match choice["finish_reason"].as_str() {
         Some("length") => return Err(LlmError::Truncated),
         Some("content_filter") => return Err(LlmError::Refused),
         _ => {}
     }
-    let text = choice["message"]["content"]
+    let raw = choice["message"]["content"]
         .as_str()
-        .map(str::to_owned)
         .ok_or_else(|| LlmError::Backend(format!("answer without text: {answer}")))?;
-    // Every server we know reports the prompt and the answer (Ollama,
-    // llama.cpp, LM Studio, vLLM, OpenRouter, OpenAI), the cached part
-    // only some (OpenAI, OpenRouter); what one doesn't tell shows none.
-    let usage = &answer["usage"];
-    let count = |v: &Value| v.as_u64().and_then(|t| u32::try_from(t).ok());
-    let tokens = Tokens {
-        sent: count(&usage["prompt_tokens"]),
-        cached: count(&usage["prompt_tokens_details"]["cached_tokens"]),
-        received: count(&usage["completion_tokens"]),
-    };
-    Ok(Completion { text, tokens })
+    let mut content = Content::default();
+    content.push(raw);
+    Ok(Completion {
+        text: content.text().to_owned(),
+        tokens: usage(&answer["usage"]),
+    })
 }
 
 #[cfg(test)]
@@ -239,6 +408,8 @@ mod tests {
         assert_eq!(body["messages"][1]["content"], "u");
         assert_eq!(body["response_format"]["type"], "json_object");
         assert_eq!(body["max_tokens"], 100);
+        assert_eq!(body["stream"], true);
+        assert_eq!(body["stream_options"]["include_usage"], true);
         // An answer in words: never JSON only, or "Hello" comes back as {}.
         let body = request_body(&config, &[], Task::Ask);
         assert!(body.get("response_format").is_none());
@@ -246,6 +417,96 @@ mod tests {
         config.max_tokens = None;
         let body = request_body(&config, &[], Task::Build);
         assert!(body.get("response_format").is_none() && body.get("max_tokens").is_none());
+    }
+
+    /// A streamed answer: thinking (as a field or a `<think>` block) told
+    /// as such and never part of the text, the text piece by piece, the
+    /// tokens from the last chunk.
+    #[test]
+    fn a_stream_tells_thinking_and_text_and_its_tokens() {
+        let stream = "\
+data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"reasoning\":\"hm\"}}]}
+
+: OPENROUTER PROCESSING
+
+data: {\"choices\":[{\"delta\":{\"content\":\"Use \"}}]}
+
+data: {\"choices\":[{\"delta\":{\"content\":\"Watershed.\"},\"finish_reason\":\"stop\"}]}
+
+data: {\"choices\":[],\"usage\":{\"prompt_tokens\":900,\"completion_tokens\":12}}
+
+data: [DONE]
+";
+        let mut told = Vec::new();
+        let reply = read_stream(stream.as_bytes(), &mut |d| {
+            told.push(format!("{d:?}"));
+            true
+        })
+        .unwrap();
+        assert_eq!(reply.text, "Use Watershed.");
+        assert_eq!(
+            told,
+            ["Thinking(\"hm\")", "Text(\"Use \")", "Text(\"Watershed.\")"]
+        );
+        assert_eq!(reply.tokens.sent, Some(900));
+        assert_eq!(reply.tokens.received, Some(12));
+
+        // A server that leaves the thinking in the text, the tags cut in
+        // pieces.
+        let tagged = ["<th", "ink>let me ", "see</thi", "nk>\n\nUse ", "Otsu."]
+            .map(|c| {
+                format!(
+                    "data: {}\n",
+                    json!({"choices": [{"delta": {"content": c}}]})
+                )
+            })
+            .concat();
+        let mut told = Vec::new();
+        let reply = read_stream(tagged.as_bytes(), &mut |d| {
+            told.push(format!("{d:?}"));
+            true
+        })
+        .unwrap();
+        assert_eq!(reply.text, "Use Otsu.");
+        assert_eq!(
+            told,
+            [
+                "Thinking(\"\")",
+                "Thinking(\"\")",
+                "Text(\"\\n\\nUse \")",
+                "Text(\"Otsu.\")"
+            ]
+        );
+
+        // Stopped: no answer.
+        assert!(matches!(
+            read_stream(stream.as_bytes(), &mut |_| false),
+            Err(LlmError::Stopped)
+        ));
+        // Cut off, and a router's error in the stream.
+        let cut =
+            "data: {\"choices\":[{\"delta\":{\"content\":\"{\"},\"finish_reason\":\"length\"}]}\n";
+        assert!(matches!(
+            read_stream(cut.as_bytes(), &mut |_| true),
+            Err(LlmError::Truncated)
+        ));
+        let error = "data: {\"error\":{\"message\":\"upstream timed out\"}}\n";
+        let err = read_stream(error.as_bytes(), &mut |_| true).unwrap_err();
+        assert_eq!(err.to_string(), "LLM backend error: upstream timed out");
+    }
+
+    /// A whole answer keeps only the text after a `<think>` block.
+    #[test]
+    fn a_think_block_is_no_part_of_the_answer() {
+        let mut content = Content::default();
+        content.push("<think>\nhm\n</think>\n\nYes.");
+        assert_eq!(content.text(), "Yes.");
+        let mut content = Content::default();
+        content.push("<b>bold</b>");
+        assert_eq!(content.text(), "<b>bold</b>");
+        let mut content = Content::default();
+        content.push("<think>never done");
+        assert_eq!(content.text(), "");
     }
 
     #[test]

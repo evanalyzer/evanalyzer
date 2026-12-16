@@ -41,7 +41,8 @@ use crate::{
 use evanalyzer_app::llm::help::Source;
 use evanalyzer_app::llm::proposal::{ChangeKind, Proposal};
 use evanalyzer_app::llm::{
-    Message, PipelineGenerator, PipelineRequest, Requests, Role, excerpts, help, prompt, references,
+    Delta, Message, PipelineGenerator, PipelineRequest, Requests, Role, excerpts, help, prompt,
+    references,
 };
 use evanalyzer_app::user::{LlmConnectionKind, LlmSettings};
 use evanalyzer_cfg::settings::pipeline_command::{all_command_meta, default_command};
@@ -172,6 +173,10 @@ struct Chat {
     opened: BTreeSet<i32>,
     /// The library's modules as the latest request saw them.
     library: Vec<LibraryModule>,
+    /// Where the next [`AiAssistantController::push`] scrolls the chat;
+    /// none: it stays where the user reads (an answer done, a step
+    /// added, a turn folded).
+    scroll: Option<Scroll>,
     last_added: Option<LastAdded>,
     pending: Option<Pending>,
 }
@@ -223,6 +228,15 @@ impl Chat {
             self.shown.push(message);
         }
     }
+}
+
+/// Where the chat scrolls ([`Chat::scroll`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Scroll {
+    /// The latest question at the top: its answer is read from there.
+    Question,
+    /// The end: a note at the end (applied, discarded).
+    Bottom,
 }
 
 /// A Build answer shown as a preview in the project.
@@ -312,17 +326,14 @@ impl AiAssistantController {
         state.on_undo_add(move || this.undo_add());
     }
 
-    /// A link of an answer: a command's name opens its details, its "+"
-    /// adds it.
+    /// A link of an answer: a command's name opens its details (with
+    /// Add to pipeline).
     fn answer_link(&self, url: &str) {
-        let id = |prefix: &str| {
-            url.strip_prefix(prefix)
-                .and_then(|id| id.parse::<i32>().ok())
-        };
-        if let Some(id) = id("eva:command/") {
+        if let Some(id) = url
+            .strip_prefix("eva:command/")
+            .and_then(|id| id.parse::<i32>().ok())
+        {
             self.open_command(id);
-        } else if let Some(id) = id("eva:add/") {
-            self.add_command(id);
         }
     }
 
@@ -543,6 +554,7 @@ impl AiAssistantController {
                 Some(Err(e)) => chat.shown.push((ERROR, e.clone())),
                 None => {}
             }
+            chat.scroll = Some(Scroll::Question);
             chat.generation
         };
         state.set_draft(SharedString::new());
@@ -554,6 +566,11 @@ impl AiAssistantController {
         state.set_waiting_pages(SharedString::new());
         state.set_waiting_tokens(SharedString::new());
         state.set_waiting_seconds(0);
+        state.set_waiting_phase(0);
+        state.set_waiting_think_from(-1);
+        state.set_waiting_thought(-1);
+        state.set_waiting_written(SharedString::new());
+        state.set_waiting_blocks(ModelRc::default());
         // The new answer is read in the chat, not a command's details.
         state.set_detail_id(-1);
         self.push();
@@ -592,50 +609,101 @@ impl AiAssistantController {
                 modules: &modules,
                 budget,
             };
-            let answer = match (mode, generator) {
-                (Mode::Build, Some(generator)) => {
-                    generator.build(&request).map(|built| Answer::Built {
-                        project: built.project,
-                        note: built.note,
-                        requests: built.requests,
-                    })
+            // The model's phases and an Ask's text as they stream, to the
+            // panel at most every 100 ms; Stop (a newer generation) ends
+            // the request.
+            let mut stream = Streaming::new(mode == Mode::Ask);
+            let streamer = this.clone();
+            let mut on = move |delta: Delta<'_>| -> bool {
+                if streamer.chat.lock().expect("Poisoned").generation != generation {
+                    return false;
                 }
-                (Mode::Ask, generator) => {
-                    let chat = prompt::ask(&request);
-                    // The pages and their commands, shown at once - a fast
-                    // first list, which the answer then sorts.
-                    if let Ok(chat) = &chat {
-                        let sources = chat.sources.clone();
-                        let mut commands = page_commands(&sources);
-                        commands.extend(matching_modules(&prompt, &library));
-                        let tokens: usize = chat
-                            .messages
-                            .iter()
-                            .map(|m| excerpts::tokens(&m.content))
-                            .sum();
-                        let this = this.clone();
-                        ui_thread::invoke_from_event_loop(move || {
-                            this.found(generation, sources, commands, tokens);
-                        })
+                if let Some(update) = stream.take(delta) {
+                    let this = streamer.clone();
+                    ui_thread::invoke_from_event_loop(move || this.streamed(generation, update))
                         .ok();
-                    }
-                    let Some(generator) = generator else {
-                        return;
-                    };
-                    chat.and_then(|chat| generator.answer(chat))
-                        .map(|asked| Answer::Text {
-                            text: asked.text,
-                            requests: asked.requests,
-                        })
                 }
-                (Mode::Build, None) => return,
-            }
-            .map_err(|e| e.to_string());
+                true
+            };
+            let answer =
+                match (mode, generator) {
+                    (Mode::Build, Some(generator)) => generator
+                        .build_streamed(&request, &mut on)
+                        .map(|built| Answer::Built {
+                            project: built.project,
+                            note: built.note,
+                            requests: built.requests,
+                        }),
+                    (Mode::Ask, generator) => {
+                        let chat = prompt::ask(&request);
+                        // The pages and their commands, shown at once - a fast
+                        // first list, which the answer then sorts.
+                        if let Ok(chat) = &chat {
+                            let sources = chat.sources.clone();
+                            let mut commands = page_commands(&sources);
+                            commands.extend(matching_modules(&prompt, &library));
+                            let tokens: usize = chat
+                                .messages
+                                .iter()
+                                .map(|m| excerpts::tokens(&m.content))
+                                .sum();
+                            let this = this.clone();
+                            ui_thread::invoke_from_event_loop(move || {
+                                this.found(generation, sources, commands, tokens);
+                            })
+                            .ok();
+                        }
+                        let Some(generator) = generator else {
+                            return;
+                        };
+                        chat.and_then(|chat| generator.answer_streamed(chat, &mut on))
+                            .map(|asked| Answer::Text {
+                                text: asked.text,
+                                requests: asked.requests,
+                            })
+                    }
+                    (Mode::Build, None) => return,
+                }
+                .map_err(|e| e.to_string());
             ui_thread::invoke_from_event_loop(move || {
                 this.answered(generation, prompt, answer);
             })
             .ok();
         });
+    }
+
+    /// What the model of request `generation` does now (it streams): the
+    /// waiting slot's phase, how long it thought, how much it wrote, and an
+    /// Ask's text so far.
+    fn streamed(&self, generation: u64, update: StreamUpdate) {
+        {
+            let chat = self.chat.lock().expect("Poisoned");
+            if chat.generation != generation || !chat.busy {
+                return;
+            }
+        }
+        let Some(ui) = self.ui.upgrade() else {
+            return;
+        };
+        let state = ui.global::<AiAssistantState>();
+        let seconds = state.get_waiting_seconds();
+        let was = state.get_waiting_phase();
+        if update.phase != was {
+            if update.phase == 1 {
+                state.set_waiting_think_from(seconds);
+            }
+            if was == 1 && update.phase == 2 {
+                let from = state.get_waiting_think_from().max(0);
+                state.set_waiting_thought((seconds - from).max(1));
+            }
+            state.set_waiting_phase(update.phase);
+        }
+        if update.phase == 2 {
+            state.set_waiting_written(format!("{} tokens", short_count(update.written)).into());
+        }
+        if !update.text.is_empty() {
+            state.set_waiting_blocks(answer_blocks(update.text.trim_start(), &[]));
+        }
     }
 
     /// The manual's pages for request `generation` and the commands they
@@ -671,6 +739,12 @@ impl AiAssistantController {
             if !commands.is_empty() {
                 chat.commands.insert(turn, commands);
                 chat.shown.push((COMMANDS, String::new()));
+            }
+            // Without a model they are the answer: read from the
+            // question. With one the chat is there already, and stays
+            // where the user reads.
+            if !chat.busy {
+                chat.scroll = Some(Scroll::Question);
             }
             if !sources.is_empty() {
                 chat.sources.insert(turn, sources);
@@ -915,12 +989,11 @@ impl AiAssistantController {
         self.push();
     }
 
+    /// A note at the end of the chat, scrolled to.
     fn say(&self, kind: i32, text: &str) {
-        self.chat
-            .lock()
-            .expect("Poisoned")
-            .shown
-            .push((kind, text.into()));
+        let mut chat = self.chat.lock().expect("Poisoned");
+        chat.shown.push((kind, text.into()));
+        chat.scroll = Some(Scroll::Bottom);
     }
 
     /// Shows the chat and the pending proposal in the panel.
@@ -929,22 +1002,19 @@ impl AiAssistantController {
             return;
         };
         let state = ui.global::<AiAssistantState>();
-        let chat = self.chat.lock().expect("Poisoned");
+        let mut chat = self.chat.lock().expect("Poisoned");
         let shown = shown_messages(&chat.shown, &chat.open_turns);
         let last_turn = shown.iter().map(|m| m.turn).max().unwrap_or(0);
         let (latest, earlier): (Vec<Shown>, Vec<Shown>) =
             shown.into_iter().partition(|m| m.turn == last_turn);
         // The commands a turn's answer names: their names become links.
-        let links = |turn: i32| -> Vec<(String, i32, bool)> {
+        let links = |turn: i32| -> Vec<(String, i32)> {
             chat.commands
                 .get(&turn)
                 .into_iter()
                 .flatten()
                 .filter_map(|n| Some((chat.name_of(n.id)?, n.id)))
-                .flat_map(|(name, id)| {
-                    let added = chat.added.get(&id).is_some_and(|c| *c > 0);
-                    spellings(&name).into_iter().map(move |n| (n, id, added))
-                })
+                .flat_map(|(name, id)| spellings(&name).into_iter().map(move |n| (n, id)))
                 .collect()
         };
         // Library modules are listed as the picker lists them.
@@ -1019,8 +1089,11 @@ impl AiAssistantController {
         state.set_proposal(chat.pending.is_some());
         state.set_messages(ModelRc::new(VecModel::from(messages)));
         state.set_latest(ModelRc::new(VecModel::from(latest)));
-        state.set_message_count(chat.shown.len() as i32);
         state.set_changes(ModelRc::new(VecModel::from(changes)));
+        if let Some(scroll) = chat.scroll.take() {
+            state.set_scroll_bottom(scroll == Scroll::Bottom);
+            state.set_scroll_seq(state.get_scroll_seq().wrapping_add(1));
+        }
     }
 }
 
@@ -1040,8 +1113,8 @@ fn source_cards(sources: &[Source]) -> ModelRc<AiSource> {
 }
 
 /// An answer in the parts the panel draws (see [`AnswerBlock`]); the
-/// names of `commands` (name, id, added) in its text and lists as links.
-fn answer_blocks(text: &str, commands: &[(String, i32, bool)]) -> ModelRc<AiBlock> {
+/// names of `commands` (name, id) in its text and lists as links.
+fn answer_blocks(text: &str, commands: &[(String, i32)]) -> ModelRc<AiBlock> {
     let linked = |t: String| match commands.is_empty() {
         true => t,
         false => link_commands(&t, commands),
@@ -1122,23 +1195,16 @@ fn find_names(text: &str, names: &[(&str, i32)]) -> Vec<(usize, usize, i32)> {
     found
 }
 
-/// `text` with the names of `commands` (name, id, added) as links: the
-/// name opens the command's details, a "+" after it (✓ once added) adds it.
-fn link_commands(text: &str, commands: &[(String, i32, bool)]) -> String {
-    let names: Vec<(&str, i32)> = commands
-        .iter()
-        .map(|(n, id, _)| (n.as_str(), *id))
-        .collect();
+/// `text` with the names of `commands` (name, id) as links: the name
+/// opens the command's details, where Add to pipeline adds it (the list
+/// under the answer has a + of its own).
+fn link_commands(text: &str, commands: &[(String, i32)]) -> String {
+    let names: Vec<(&str, i32)> = commands.iter().map(|(n, id)| (n.as_str(), *id)).collect();
     let mut out = String::with_capacity(text.len() + 64);
     let mut last = 0;
     for (at, len, id) in find_names(text, &names) {
-        let added = commands.iter().any(|(_, i, a)| *i == id && *a);
         out.push_str(&text[last..at]);
-        out.push_str(&format!(
-            "[{}](eva:command/{id})\u{a0}[{}](eva:add/{id})",
-            &text[at..at + len],
-            if added { "✓" } else { "+" }
-        ));
+        out.push_str(&format!("[{}](eva:command/{id})", &text[at..at + len]));
         last = at + len;
     }
     out.push_str(&text[last..]);
@@ -1194,6 +1260,67 @@ fn page_commands(sources: &[Source]) -> Vec<Named> {
         }
     }
     out
+}
+
+/// What the panel is told of a streaming answer ([`Streaming::take`]).
+struct StreamUpdate {
+    /// 1 thinking, 2 writing (the waiting slot's `waiting-phase`).
+    phase: i32,
+    /// About how many tokens of text came.
+    written: usize,
+    /// An Ask's text so far ("" for a Build: its JSON isn't shown).
+    text: String,
+}
+
+/// A streaming answer on the worker thread: its phase and text, told to
+/// the panel when the phase changes and else at most every 100 ms - the
+/// panel lays out the text anew each time.
+struct Streaming {
+    show_text: bool,
+    phase: i32,
+    text: String,
+    told: Option<std::time::Instant>,
+}
+
+impl Streaming {
+    const EVERY: std::time::Duration = std::time::Duration::from_millis(100);
+
+    fn new(show_text: bool) -> Self {
+        Self {
+            show_text,
+            phase: 0,
+            text: String::new(),
+            told: None,
+        }
+    }
+
+    /// Takes `delta`; what to tell the panel now, if anything.
+    fn take(&mut self, delta: Delta<'_>) -> Option<StreamUpdate> {
+        let phase = match delta {
+            // Thinking after text (a Build's next request): still writing.
+            Delta::Thinking(_) => self.phase.max(1),
+            Delta::Text(piece) => {
+                self.text.push_str(piece);
+                2
+            }
+        };
+        let changed = phase != self.phase;
+        self.phase = phase;
+        let due = self.told.is_none_or(|t| t.elapsed() >= Self::EVERY);
+        if !changed && (phase != 2 || !due) {
+            return None;
+        }
+        self.told = Some(std::time::Instant::now());
+        Some(StreamUpdate {
+            phase,
+            written: excerpts::tokens(&self.text),
+            text: if self.show_text {
+                self.text.clone()
+            } else {
+                String::new()
+            },
+        })
+    }
 }
 
 /// A token count as the usage line writes it: `850`, `25.1k`.
@@ -2019,6 +2146,114 @@ mod tests {
         assert_eq!(state.get_added_name(), "Nuclei Count");
     }
 
+    /// A stream tells the panel each new phase at once, the text at most
+    /// every 100 ms; a Build's text (JSON) not at all.
+    #[test]
+    fn a_stream_tells_phases_at_once_and_text_now_and_then() {
+        let mut ask = Streaming::new(true);
+        assert_eq!(ask.take(Delta::Thinking("hm")).unwrap().phase, 1);
+        assert!(
+            ask.take(Delta::Thinking("more")).is_none(),
+            "still thinking"
+        );
+        let first = ask.take(Delta::Text("Use ")).unwrap();
+        assert_eq!((first.phase, first.text.as_str()), (2, "Use "));
+        assert!(ask.take(Delta::Text("Otsu.")).is_none(), "within 100 ms");
+        std::thread::sleep(Streaming::EVERY);
+        assert_eq!(
+            ask.take(Delta::Text(" Done.")).unwrap().text,
+            "Use Otsu. Done."
+        );
+        // Thinking again (a Build's next request) stays writing.
+        assert!(ask.take(Delta::Thinking("")).is_none());
+
+        let mut build = Streaming::new(false);
+        let update = build.take(Delta::Text("{\"pipelines\": []}")).unwrap();
+        assert_eq!(update.phase, 2);
+        assert!(update.text.is_empty() && update.written > 0);
+    }
+
+    /// The waiting slot follows the model: thinking from its second,
+    /// thought for how long once it writes, the text as written - then the
+    /// answer takes its place.
+    #[test]
+    fn the_waiting_slot_follows_the_stream_and_the_answer_replaces_it() {
+        let s = setup(&[]);
+        let generation = {
+            let mut chat = s.controller.chat.lock().unwrap();
+            chat.shown.push((USER, "How do I split nuclei?".into()));
+            chat.shown.push((WAITING, String::new()));
+            chat.busy = true;
+            chat.generation
+        };
+        let state = s.ui.global::<AiAssistantState>();
+        state.set_waiting_seconds(5);
+        let update = |phase: i32, text: &str| StreamUpdate {
+            phase,
+            written: 210,
+            text: text.into(),
+        };
+        s.controller.streamed(generation, update(1, ""));
+        assert_eq!(state.get_waiting_phase(), 1);
+        assert_eq!(state.get_waiting_think_from(), 5);
+        assert_eq!(state.get_waiting_thought(), -1);
+
+        state.set_waiting_seconds(12);
+        s.controller
+            .streamed(generation, update(2, "\n\nUse **Watershed**"));
+        assert_eq!(state.get_waiting_phase(), 2);
+        assert_eq!(state.get_waiting_thought(), 7);
+        assert_eq!(state.get_waiting_written(), "210 tokens");
+        let blocks: Vec<String> = state
+            .get_waiting_blocks()
+            .iter()
+            .map(|b| b.text.to_string())
+            .collect();
+        assert_eq!(blocks, ["Use **Watershed**"]);
+
+        // An old request's stream changes nothing.
+        s.controller.streamed(generation + 1, update(1, ""));
+        assert_eq!(state.get_waiting_phase(), 2);
+        let scrolled = state.get_scroll_seq();
+
+        s.controller.answered(
+            generation,
+            "How do I split nuclei?".into(),
+            Ok(Answer::Text {
+                text: "Use Watershed.".into(),
+                requests: Requests::default(),
+            }),
+        );
+        let kinds: Vec<i32> = all_messages(&s.ui).iter().map(|m| m.kind).collect();
+        assert!(!kinds.contains(&WAITING), "{kinds:?}");
+        assert!(kinds.contains(&ANSWER));
+        // The user reads it where it was typed: the chat doesn't move.
+        assert_eq!(state.get_scroll_seq(), scrolled);
+    }
+
+    /// A prompt sent brings its question to the top; a note at the end
+    /// scrolls there.
+    #[test]
+    fn a_prompt_scrolls_to_its_question_a_note_to_the_end() {
+        let s = setup(&["Yes.".into()]);
+        let state = s.ui.global::<AiAssistantState>();
+        state.set_mode(1);
+        let before = state.get_scroll_seq();
+        s.controller.send("Hello?");
+        assert_eq!(state.get_scroll_seq(), before + 1);
+        assert!(!state.get_scroll_bottom());
+        drain_ui_queue();
+        assert_eq!(
+            state.get_scroll_seq(),
+            before + 1,
+            "the answer moves nothing"
+        );
+        s.controller.say(NOTE, "Discarded.");
+        s.controller.push();
+        assert_eq!(state.get_scroll_seq(), before + 2);
+        assert!(state.get_scroll_bottom());
+    }
+
     #[test]
     fn a_name_in_one_word_is_found_in_words_too() {
         assert_eq!(spellings("GaussianBlur"), ["GaussianBlur", "Gaussian Blur"]);
@@ -2124,7 +2359,7 @@ mod tests {
         let text = answer_text(&s.ui);
         assert!(
             text.contains(&format!(
-                "[AI Cellpose Segmentation](eva:command/{cellpose})\u{a0}[+](eva:add/{cellpose})"
+                "[AI Cellpose Segmentation](eva:command/{cellpose})"
             )),
             "{text}"
         );
@@ -2218,7 +2453,7 @@ mod tests {
         });
         let cellpose = command_id("AI Cellpose Segmentation");
 
-        state.invoke_answer_link(format!("eva:add/{cellpose}").into());
+        state.invoke_add_command(cellpose);
         assert_eq!(state.get_added_name(), "AI Cellpose Segmentation");
         assert_eq!(state.get_added_place(), "after step 3 · Nuclei");
         let row = rows(&s.ui)
@@ -2226,7 +2461,7 @@ mod tests {
             .find(|r| r.def.id == cellpose)
             .unwrap();
         assert!(row.added, "its + is a ✓");
-        assert!(answer_text(&s.ui).contains(&format!("[✓](eva:add/{cellpose})")));
+        assert!(!answer_text(&s.ui).contains("eva:add/"), "no + in the text");
 
         state.invoke_undo_add();
         assert_eq!(
@@ -2267,8 +2502,8 @@ mod tests {
             .map(|(_, _, id)| id)
             .collect();
         assert_eq!(found, [2, 1, 3]);
-        let linked = link_commands("Use Blur.", &[("Blur".to_string(), 3, true)]);
-        assert_eq!(linked, "Use [Blur](eva:command/3)\u{a0}[✓](eva:add/3).");
+        let linked = link_commands("Use Blur.", &[("Blur".to_string(), 3)]);
+        assert_eq!(linked, "Use [Blur](eva:command/3).");
     }
 
     /// Without a working AI connection an Ask still shows the manual's

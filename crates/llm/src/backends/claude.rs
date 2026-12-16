@@ -9,7 +9,8 @@
 //!
 //! Claude through Anthropic's Messages API (`POST /v1/messages`), streamed:
 //! a whole project file is a long answer, and a stream keeps the connection
-//! busy instead of idle until the answer is done.
+//! busy instead of idle until the answer is done; the app shows the
+//! thinking and the text as they come ([`Delta`]).
 //!
 //! The system message (rules + project schema) is the same for every
 //! request, so it is marked for prompt caching: after the first request it
@@ -22,7 +23,7 @@ use serde_json::{Value, json};
 use ureq::Agent;
 
 use super::http;
-use crate::{Completion, LlmError, Message, PipelineGenerator, Role, Task, Tokens};
+use crate::{Completion, Delta, LlmError, Message, OnDelta, PipelineGenerator, Role, Task, Tokens};
 
 const API_VERSION: &str = "2026-10-21";
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
@@ -95,7 +96,16 @@ impl PipelineGenerator for Claude {
         &self.name
     }
 
-    fn complete(&self, messages: &[Message], _task: Task) -> Result<Completion, LlmError> {
+    fn complete(&self, messages: &[Message], task: Task) -> Result<Completion, LlmError> {
+        self.complete_streamed(messages, task, &mut |_| true)
+    }
+
+    fn complete_streamed(
+        &self,
+        messages: &[Message],
+        _task: Task,
+        on: &mut OnDelta<'_>,
+    ) -> Result<Completion, LlmError> {
         let url = format!("{}/v1/messages", self.config.base_url);
         let mut headers = vec![
             ("x-api-key", self.config.api_key.as_str()),
@@ -106,7 +116,7 @@ impl PipelineGenerator for Claude {
         }
         let body = request_body(&self.config, messages);
         let response = http::post(&self.agent, &url, &headers, &body)?;
-        read_stream(BufReader::new(response.into_body().into_reader()))
+        read_stream(BufReader::new(response.into_body().into_reader()), on)
     }
 }
 
@@ -146,9 +156,10 @@ fn request_body(config: &ClaudeConfig, messages: &[Message]) -> Value {
     body
 }
 
-/// Collects the answer text of a Messages API event stream, and its tokens.
-/// Thinking and other blocks are skipped.
-fn read_stream(reader: impl BufRead) -> Result<Completion, LlmError> {
+/// Collects the answer text of a Messages API event stream, and its tokens,
+/// telling `on` the thinking (a thinking block, also one whose text the
+/// API leaves out) and each piece of text. Other blocks are skipped.
+fn read_stream(reader: impl BufRead, on: &mut OnDelta<'_>) -> Result<Completion, LlmError> {
     let mut text = String::new();
     let mut stop_reason = String::new();
     let mut tokens = Tokens::default();
@@ -160,18 +171,35 @@ fn read_stream(reader: impl BufRead) -> Result<Completion, LlmError> {
         let Ok(event) = serde_json::from_str::<Value>(data.trim()) else {
             continue;
         };
-        match event["type"].as_str() {
+        let go_on = match event["type"].as_str() {
+            Some("content_block_start")
+                if matches!(
+                    event["content_block"]["type"].as_str(),
+                    Some("thinking" | "redacted_thinking")
+                ) =>
+            {
+                on(Delta::Thinking(""))
+            }
+            Some("content_block_delta") if event["delta"]["type"] == "thinking_delta" => on(
+                Delta::Thinking(event["delta"]["thinking"].as_str().unwrap_or_default()),
+            ),
             Some("content_block_delta") if event["delta"]["type"] == "text_delta" => {
-                text.push_str(event["delta"]["text"].as_str().unwrap_or_default());
+                let piece = event["delta"]["text"].as_str().unwrap_or_default();
+                text.push_str(piece);
+                on(Delta::Text(piece))
             }
             // The input at the start, the output (so far) at the end; the
             // end may repeat the input, final.
-            Some("message_start") => read_usage(&event["message"]["usage"], &mut tokens),
+            Some("message_start") => {
+                read_usage(&event["message"]["usage"], &mut tokens);
+                true
+            }
             Some("message_delta") => {
                 if let Some(reason) = event["delta"]["stop_reason"].as_str() {
                     stop_reason = reason.to_owned();
                 }
                 read_usage(&event["usage"], &mut tokens);
+                true
             }
             Some("error") => {
                 return Err(LlmError::Backend(
@@ -181,7 +209,10 @@ fn read_stream(reader: impl BufRead) -> Result<Completion, LlmError> {
                         .to_owned(),
                 ));
             }
-            _ => {}
+            _ => true,
+        };
+        if !go_on {
+            return Err(LlmError::Stopped);
         }
     }
     match stop_reason.as_str() {
@@ -259,8 +290,23 @@ data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_d
 event: message_delta
 data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":8}}
 ";
-        let reply = read_stream(stream.as_bytes()).unwrap();
+        let mut told = Vec::new();
+        let reply = read_stream(stream.as_bytes(), &mut |d| {
+            told.push(format!("{d:?}"));
+            true
+        })
+        .unwrap();
         assert_eq!(reply.text, "{\"a\":1}");
+        // Thinking, then the text piece by piece.
+        assert_eq!(
+            told,
+            ["Thinking(\"hm\")", "Text(\"{\\\"a\\\":\")", "Text(\"1}\")"]
+        );
+        // Stopped at the first piece: no answer.
+        assert!(matches!(
+            read_stream(stream.as_bytes(), &mut |_| false),
+            Err(LlmError::Stopped)
+        ));
         // Uncached, written to and read from the cache: all sent; the
         // output as the end tells it.
         assert_eq!(
@@ -277,17 +323,17 @@ data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usa
     fn stream_reports_cut_off_refused_and_error() {
         let cut = "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}\n";
         assert!(matches!(
-            read_stream(cut.as_bytes()),
+            read_stream(cut.as_bytes(), &mut |_| true),
             Err(LlmError::Truncated)
         ));
         let refused =
             "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\"}}\n";
         assert!(matches!(
-            read_stream(refused.as_bytes()),
+            read_stream(refused.as_bytes(), &mut |_| true),
             Err(LlmError::Refused)
         ));
         let error = "data: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n";
-        let Err(LlmError::Backend(text)) = read_stream(error.as_bytes()) else {
+        let Err(LlmError::Backend(text)) = read_stream(error.as_bytes(), &mut |_| true) else {
             panic!()
         };
         assert_eq!(text, "Overloaded");

@@ -31,4 +31,9 @@ pub enum LlmError {
     /// [`MAX_ATTEMPTS`](crate::MAX_ATTEMPTS) tries. The problems of that last answer.
     #[error("the model's answer is not a valid project file: {0}")]
     InvalidReply(String),
+
+    /// Stopped while the model wrote: the [`OnDelta`](crate::OnDelta)
+    /// callback said so.
+    #[error("stopped")]
+    Stopped,
 }

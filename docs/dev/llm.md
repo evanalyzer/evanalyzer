@@ -83,3 +83,26 @@ answers harder questions: no code change, only the settings. Building
 pipelines needs about 32k: a command's settings are 500 to 3,000 tokens,
 and the answer is a whole project. `--print-prompt` shows what a request
 would get.
+
+## How the answer comes back
+
+Every request is streamed, with every provider: Claude (`stream: true`,
+Messages API events) and the OpenAI-compatible servers (`stream: true`,
+`stream_options.include_usage`, the tokens in the last chunk). The
+backends tell each piece as a `Delta` (`crates/llm/src/lib.rs`):
+`Thinking` (Claude's thinking blocks; `reasoning` from Ollama and
+OpenRouter, `reasoning_content` from llama.cpp and vLLM, or a `<think>`
+block at the start of the text, which is never part of the answer) and
+`Text`. A server that answers in one piece anyway is read as a whole
+answer.
+
+- `complete_streamed`, `answer_streamed` and `build_streamed` take the
+  callback; `complete`, `answer` and `build` are the same without one.
+  The callback returning `false` stops the request (`LlmError::Stopped`)
+  and closes the connection, so a local server stops writing.
+- The panel's waiting slot (`waiting-*` in `AiAssistantState`) shows the
+  phases: reading, thinking (seconds), writing (tokens). An Ask's text
+  types into it; a Build's JSON is not shown. The worker tells the panel
+  each new phase at once and the text at most every 100 ms
+  (`Streaming` in `gui/src/editor/ai_assistant_controller.rs`); the
+  finished answer then replaces the slot, with its command links.

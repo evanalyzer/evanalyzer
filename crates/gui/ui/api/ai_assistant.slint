@@ -241,12 +241,25 @@ export global AiAssistantState {
     in property <string> waiting-pages;
     in property <string> waiting-tokens;
     in-out property <int> waiting-seconds;
+    // What the model does, as it streams: 0 reading, 1 thinking, 2
+    // writing; when it began to think (in waiting-seconds, -1 it didn't)
+    // and how long it thought (-1 not yet); how much it wrote ("210
+    // tokens"); an Ask's answer as written so far.
+    in property <int> waiting-phase;
+    in property <int> waiting-think-from: -1;
+    in property <int> waiting-thought: -1;
+    in property <string> waiting-written;
+    in property <[AiBlock]> waiting-blocks;
     // The earlier turns (folded or not), then the latest turn on its own:
     // a new answer scrolls its question to the top.
     in property <[AiMessage]> messages;
     in property <[AiMessage]> latest;
-    // How many messages the chat has had: grows with each one.
-    in property <int> message-count;
+    // A scroll asked for: each new number scrolls once - the latest
+    // question to the top (a prompt sent: its answer is read from there),
+    // or to the end (a note there). Nothing else moves the chat: an
+    // answer finished stays where the user reads.
+    in property <int> scroll-seq;
+    in property <bool> scroll-bottom;
     // A Build answer waits to be applied or discarded: its changes.
     in property <bool> proposal;
     in property <[AiChange]> changes;
@@ -275,7 +288,7 @@ export global AiAssistantState {
     callback send(string);
     callback stop();
     // A link of an answer clicked: a command's name ("eva:command/12")
-    // opens its details, its "+" ("eva:add/12") adds it.
+    // opens its details.
     callback answer-link(string);
     callback open-command(int);
     callback add-command(int);

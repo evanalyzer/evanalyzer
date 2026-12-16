@@ -20,17 +20,22 @@ The AI assistant panel asks a large language model in two ways:
 
   The commands the answer names are links: a command's name opens its
   details in the panel (the same as in **Add step**: description, RAM,
-  what to cite, its manual page), its **+** adds it to the pipeline that
-  is open. Under the answer, "Commands in this answer" lists them by
-  category, with the number of the page about each. A command is added
+  what to cite, its manual page), where **Add to pipeline** adds it to
+  the pipeline that is open. Under the answer, "Commands in this answer"
+  lists them by category, with the number of the page about each and a
+  **+** that adds one at once. A command is added
   at its defaults after the selected step - else at the end - and is
   selected then, so the next one goes after it. A bar above the prompt
   says where it went; **Undo** takes it out again (Ctrl+Z works too:
   every add is one undo step).
 
   While the model works, the answer's place under your question shows
-  who answers, for how long, and what is done (manual searched, how
-  much the model got); the answer then appears right there.
+  who answers, for how long, and what is done: the manual searched, how
+  much the model got, how long it thinks (a model that thinks first,
+  e.g. qwen3 or Claude) and how much it has written. The answer then
+  types in right there as the model writes it; its command links come
+  once it is complete. Stop ends the request at once - a local model
+  stops writing too.
 
   The list comes at once with the pages, while the model still thinks:
   the commands of the pages found, and the modules of your module
