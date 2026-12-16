@@ -1,6 +1,6 @@
 //! # exports
 //!
-//! The project's exports (`ProjectSettings::exports`, see `docs/exports.md`):
+//! The project's exports (`ProjectSettings::exports`, see `docs/dev/exports.md`):
 //! named recipes of the tables, plate layouts, drawn images and scripts to
 //! write from a run's results.
 //!

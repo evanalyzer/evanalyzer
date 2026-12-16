@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="440" height="230" viewBox="0 0 440 230">
+  <style>
+    .bg { fill: #f7f8fa; stroke: #d8dce1; stroke-width: 1; }
+    .lbl { font: 13px sans-serif; fill: #1f2937; }
+    .lbl-sm { font: 11px sans-serif; fill: #4b5563; }
+    .lbl-bold { font: 13px sans-serif; font-weight: 600; fill: #1f2937; }
+  </style>
+  <defs>
+    <marker id="aB" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563eb"/></marker>
+    <marker id="aO" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#ea580c"/></marker>
+    <marker id="aG" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#16a34a"/></marker>
+    <marker id="aP" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9333ea"/></marker>
+    <marker id="aK" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4b5563"/></marker>
+  </defs>
+<rect class="bg" x="0.5" y="0.5" width="439" height="229" rx="10"/>
+<rect x="68" y="29" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="82" y="29" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="54" y="43" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="68" y="43" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="82" y="43" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="96" y="43" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="54" y="57" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="68" y="57" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="82" y="57" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="96" y="57" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="110" y="57" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="68" y="71" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="82" y="71" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="96" y="71" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="110" y="71" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="124" y="71" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="82" y="85" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="96" y="85" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="110" y="85" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="124" y="85" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="138" y="85" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="152" y="85" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="96" y="99" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="110" y="99" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="124" y="99" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="138" y="99" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="152" y="99" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="166" y="99" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="110" y="113" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="124" y="113" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="138" y="113" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="152" y="113" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="166" y="113" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="124" y="127" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="138" y="127" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="152" y="127" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="166" y="127" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="180" y="127" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="138" y="141" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="152" y="141" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="166" y="141" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="180" y="141" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="152" y="155" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="166" y="155" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<polygon points="61.0,50.0 75.0,36.0 89.0,36.0 159.0,92.0 173.0,106.0 187.0,134.0 187.0,148.0 173.0,162.0 159.0,162.0 61.0,64.0" fill="none" stroke="#6b7280" stroke-width="1.5" stroke-dasharray="4 3"/>
+<circle cx="61.0" cy="50.0" r="2.5" fill="#4b5563"/>
+<circle cx="75.0" cy="36.0" r="2.5" fill="#4b5563"/>
+<circle cx="89.0" cy="36.0" r="2.5" fill="#4b5563"/>
+<circle cx="159.0" cy="92.0" r="2.5" fill="#4b5563"/>
+<circle cx="173.0" cy="106.0" r="2.5" fill="#4b5563"/>
+<circle cx="187.0" cy="134.0" r="2.5" fill="#4b5563"/>
+<circle cx="187.0" cy="148.0" r="2.5" fill="#4b5563"/>
+<circle cx="173.0" cy="162.0" r="2.5" fill="#4b5563"/>
+<circle cx="159.0" cy="162.0" r="2.5" fill="#4b5563"/>
+<circle cx="61.0" cy="64.0" r="2.5" fill="#4b5563"/>
+<line x1="61.0" y1="50.0" x2="187.0" y2="148.0" stroke="#ea580c" stroke-width="2.5"/>
+<circle cx="61.0" cy="50.0" r="4.5" fill="#ea580c"/>
+<circle cx="187.0" cy="148.0" r="4.5" fill="#ea580c"/>
+<text class="lbl-bold" style="fill:#ea580c" x="270.0" y="50.0" text-anchor="start">Max Feret = 11.4 px</text>
+<text class="lbl-sm" x="270.0" y="66.0" text-anchor="start">the two pixel centres</text>
+<text class="lbl-sm" x="270.0" y="80.0" text-anchor="start">farthest apart</text>
+<text class="lbl-sm" style="fill:#4b5563" x="270.0" y="108.0" text-anchor="start">dots: the hull of the</text>
+<text class="lbl-sm" style="fill:#4b5563" x="270.0" y="122.0" text-anchor="start">pixel centres (dashed)</text>
+<text class="lbl-bold" x="220" y="200" text-anchor="middle">Max Feret = longest caliper length</text>
+<text class="lbl-sm" x="220" y="216" text-anchor="middle">measured on the convex hull of the pixel centres, at any angle</text>
+</svg>

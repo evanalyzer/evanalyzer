@@ -16,7 +16,7 @@
       }
     },
     "exports": {
-      "description": "The project's exports: the tables, images and scripts written from\na run's results, where to and whether after analysis - see\n`docs/exports.md`. Absent in projects before schema 5.",
+      "description": "The project's exports: the tables, images and scripts written from\na run's results, where to and whether after analysis - see\n`docs/dev/exports.md`. Absent in projects before schema 5.",
       "type": "array",
       "default": [],
       "items": {

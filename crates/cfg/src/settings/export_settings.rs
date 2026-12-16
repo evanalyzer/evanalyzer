@@ -3,7 +3,7 @@
 // The project's exports (`ProjectSettings::exports`): named recipes of the
 // tables, images and scripts to write from a run's results, where to and
 // whether after analysis. The reference for every key, its values, its
-// default and the files written is `docs/exports.md` - keep both in step.
+// default and the files written is `docs/dev/exports.md` - keep both in step.
 //
 // These are part of the project file and must keep reading:
 // - a new key comes with a default (an older app ignores it);
@@ -584,7 +584,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// The example of `docs/exports.md` reads, with every default filled in.
+    /// The example of `docs/dev/exports.md` reads, with every default filled in.
     #[test]
     fn the_documented_example_reads() {
         let export: ExportSettings = serde_json::from_value(json!({

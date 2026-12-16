@@ -1,6 +1,6 @@
 //! # exports
 //!
-//! `evanalyzer cli export ...`: a project's exports (`docs/exports.md`) -
+//! `evanalyzer cli export ...`: a project's exports (`docs/dev/exports.md`) -
 //! list them, show one.
 //!
 //! **Author:** Joachim Danmayr

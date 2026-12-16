@@ -22,7 +22,7 @@ lcov.info
 /coverage-summary.txt
 
 # release.yml's local packaging output, if the release steps are ever run
-# outside CI (see docs/releasing.md).
+# outside CI (see docs/dev/releasing.md).
 /dist/
 /evanalyzer-*.tar.gz
 /evanalyzer-*.zip

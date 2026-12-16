@@ -14,14 +14,14 @@
 
 <a href="https://slint.dev">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/MadeWithSlint-logo-dark.svg">
-    <img src="docs/MadeWithSlint-logo-light.svg" height="40" alt="Made with Slint">
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/MadeWithSlint-logo-dark.svg">
+    <img src=".github/assets/MadeWithSlint-logo-light.svg" height="40" alt="Made with Slint">
   </picture>
 </a>
 
 **Find, classify and measure objects in microscopy images - reproducibly, on ordinary computers.**
 
-![EVAnalyzer](docs/screenshot.png)
+![EVAnalyzer](.github/assets/screenshot.webp)
 
 </div>
 
@@ -125,17 +125,17 @@ evanalyzer/
 Copy `settings.json` and `templates/` to move your settings to another
 computer. `trust.json`, `llm_keys.json` and `cache/` belong to this one: trust
 is given to folders and scripts by their path, and API keys should not travel
-with your settings ([docs/llm.md](docs/llm.md)). When you work on a server, the same folder
+with your settings ([docs/manual/guide/ai-assistant.md](docs/manual/guide/ai-assistant.md)). When you work on a server, the same folder
 is in your home folder on the server. What a server itself stores is described in
-[docs/server.md](docs/server.md#where-things-are-stored).
+[the server manual](docs/manual/remote/remote-control.md#server-data-folder).
 
 ## Documentation and help
 
 - **User guide:** [evanalyzer.org](https://evanalyzer.org) - getting started,
   every pipeline step, the command line and running a server.
-- **Running a server:** [docs/server.md](docs/server.md).
-- **Export files and how results are grouped:** [docs/exports.md](docs/exports.md).
-- **Creating pipelines with an LLM (Claude or a local model):** [docs/llm.md](docs/llm.md).
+- **Running a server:** [docs/manual/remote/remote-control.md](docs/manual/remote/remote-control.md).
+- **Export files and how results are grouped:** [docs/dev/exports.md](docs/dev/exports.md).
+- **Creating pipelines with an LLM (Claude or a local model):** [docs/manual/guide/ai-assistant.md](docs/manual/guide/ai-assistant.md).
 - **Known limitations:** [LIMITATIONS](LIMITATIONS) - worth reading before you
   rely on a result, above all for whole slides.
 - **Questions:** ask on the [image.sc forum](https://forum.image.sc/tag/evanalyzer)

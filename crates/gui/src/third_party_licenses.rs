@@ -4,7 +4,7 @@
 //!
 //! `generated/third_party_licenses.json` is produced by cargo-about (the
 //! exact command is in `about.toml` at the repo root, template:
-//! `docs/about.hbs`; CI fails when it's out of date) and
+//! `about.hbs`; CI fails when it's out of date) and
 //! committed to the repo. It is not regenerated at build time so a plain
 //! `cargo build` never depends on `cargo-about` being installed.
 //!
@@ -159,7 +159,7 @@ mod tests {
                 "generate",
                 "--locked",
                 "--workspace",
-                "docs/about.hbs",
+                "about.hbs",
                 "-o",
             ])
             .arg(generated)

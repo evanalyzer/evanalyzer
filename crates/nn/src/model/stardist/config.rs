@@ -13,7 +13,7 @@
 //! values). The tensors keep the Keras layer names (`down_level_0_no_0`,
 //! `middle_2`, `features`, `prob`, `dist`; the grid's unnamed convolutions
 //! `grid.{i}`), `[out, in, kh, kw]` - `network::StarDistNet::load`. Written by
-//! `docs/convert_stardist.py`.
+//! `tools/convert_stardist.py`.
 //!
 //! Any change in this file (a field, a name, a serde attribute) is a
 //! breaking change of the file format: either old files still read as
@@ -99,7 +99,7 @@ impl StarDistConfig {
 mod tests {
     use super::*;
 
-    /// The JSON shipped model files carry (`docs/convert_stardist.py`):
+    /// The JSON shipped model files carry (`tools/convert_stardist.py`):
     /// changing it breaks them - change this test only with `ARCH_VERSION`.
     #[test]
     fn the_file_format_is_pinned() {

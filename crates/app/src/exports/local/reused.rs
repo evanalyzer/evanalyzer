@@ -2,7 +2,7 @@
 //!
 //! The entries the results' own export already draws - the plate layout
 //! and the drawn images: written by it into a scratch folder, then moved
-//! to their names in table format 1's naming (`docs/exports.md` §2).
+//! to their names in table format 1's naming (`docs/dev/exports.md` §2).
 //!
 //! **Author:** Joachim Danmayr
 //! **Date:** 2026-11-24

@@ -1,0 +1,142 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="520" viewBox="0 0 800 520" font-family="sans-serif">
+  <style>
+    .bg { fill: #f7f8fa; stroke: #d8dce1; stroke-width: 1; }
+    .panel { fill: #ffffff; stroke: #e1e4e8; stroke-width: 1; }
+    .tile { fill: #1c2230; }
+    .slab { fill: #e8eefb; stroke: #5b7bd5; stroke-width: 1.2; }
+    .slab-out { fill: #dbe4fb; stroke: #2a6bdf; stroke-width: 1.4; }
+    .arrow { stroke: #6b7280; stroke-width: 1.4; fill: none; marker-end: url(#ah); }
+    .lbl { font: 12px sans-serif; fill: #1f2937; }
+    .lbl-b { font: 12px sans-serif; font-weight: 600; fill: #1f2937; }
+    .lbl-h { font: 13px sans-serif; font-weight: 600; fill: #111827; }
+    .lbl-sm { font: 11px sans-serif; fill: #4b5563; }
+    .lbl-xs { font: 10px sans-serif; fill: #6b7280; }
+    .lbl-blue { font: 11px sans-serif; font-weight: 600; fill: #1f55b8; }
+    .lbl-or { font: 11px sans-serif; font-weight: 600; fill: #b45309; }
+    .lbl-gr { font: 11px sans-serif; font-weight: 600; fill: #15803d; }
+    .lbl-pu { font: 10px sans-serif; font-weight: 600; fill: #7e22ce; }
+    .axis { stroke: #9ca3af; stroke-width: 1; }
+    .thr { stroke: #b45309; stroke-width: 1.2; stroke-dasharray: 5 4; }
+  </style>
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#6b7280"/>
+    </marker>
+    <radialGradient id="gspot"><stop offset="0" stop-color="#b7f5c4"/><stop offset="0.35" stop-color="#51cf66" stop-opacity="0.85"/><stop offset="1" stop-color="#51cf66" stop-opacity="0"/></radialGradient>
+    <radialGradient id="gref"><stop offset="0" stop-color="#e599f7" stop-opacity="0.85"/><stop offset="0.6" stop-color="#cc5de8" stop-opacity="0.45"/><stop offset="1" stop-color="#cc5de8" stop-opacity="0"/></radialGradient>
+    <radialGradient id="gprob"><stop offset="0" stop-color="#ffffff"/><stop offset="0.3" stop-color="#ffd43b" stop-opacity="0.9"/><stop offset="1" stop-color="#ff922b" stop-opacity="0"/></radialGradient>
+    <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="#cbd0d6" stroke-width="2"/></pattern>
+  </defs>
+
+  <rect class="bg" x="0.5" y="0.5" width="799" height="519" rx="10"/>
+  <text class="lbl-h" x="20" y="26">From image to spots: one pass, every pixel at once</text>
+  <rect class="tile" x="24" y="52" width="72" height="72" rx="4"/>
+  <g transform="translate(24,52) scale(1.125)"><circle cx="14" cy="14" r="6" fill="url(#gspot)"/><circle cx="40" cy="12" r="6" fill="url(#gspot)"/><circle cx="50" cy="30" r="6" fill="url(#gspot)"/><circle cx="20" cy="44" r="6" fill="url(#gspot)"/><circle cx="27" cy="47" r="6" fill="url(#gspot)"/><circle cx="46" cy="52" r="6" fill="url(#gspot)"/><circle cx="36" cy="34" r="6" fill="url(#gspot)"/><circle cx="31" cy="27" r="6" fill="url(#gspot)"/></g>
+  <text class="lbl-b" x="60.0" y="140" text-anchor="middle">Spot channel</text>
+  <rect class="tile" x="24" y="160" width="72" height="72" rx="4" stroke="#9ca3af" stroke-dasharray="4 3"/>
+  <g transform="translate(24,160) scale(1.125)"><ellipse cx="34" cy="31" rx="15" ry="12.0" fill="url(#gref)"/><circle cx="14" cy="14" r="6" fill="none"/><circle cx="40" cy="12" r="6" fill="none"/><circle cx="50" cy="30" r="6" fill="none"/><circle cx="20" cy="44" r="6" fill="none"/><circle cx="27" cy="47" r="6" fill="none"/><circle cx="46" cy="52" r="6" fill="none"/></g>
+  <text class="lbl-b" x="60.0" y="248" text-anchor="middle">Reference</text>
+  <text class="lbl-xs" x="60.0" y="261" text-anchor="middle">optional</text>
+  <path class="arrow" d="M102,124 L140,124"/>
+  <text class="lbl-xs" x="121" y="112" text-anchor="middle">scaled</text>
+  <text class="lbl-xs" x="121" y="140" text-anchor="middle">0 – 1</text>
+  <rect class="slab" x="160" y="64" width="34" height="108" rx="2"/>
+  <rect class="slab" x="156" y="68" width="34" height="108" rx="2"/>
+  <rect class="slab" x="152" y="72" width="34" height="108" rx="2"/>
+  <text class="lbl-blue" x="173.0" y="56" text-anchor="middle">d = 1</text>
+  <text class="lbl-sm" x="173.0" y="198" text-anchor="middle">3 px</text>
+  <path class="arrow" d="M195,126.0 L208,126.0"/>
+  <rect class="slab" x="218" y="64" width="34" height="108" rx="2"/>
+  <rect class="slab" x="214" y="68" width="34" height="108" rx="2"/>
+  <rect class="slab" x="210" y="72" width="34" height="108" rx="2"/>
+  <text class="lbl-blue" x="231.0" y="56" text-anchor="middle">d = 1</text>
+  <text class="lbl-sm" x="231.0" y="198" text-anchor="middle">5 px</text>
+  <path class="arrow" d="M253,126.0 L266,126.0"/>
+  <rect class="slab" x="276" y="64" width="34" height="108" rx="2"/>
+  <rect class="slab" x="272" y="68" width="34" height="108" rx="2"/>
+  <rect class="slab" x="268" y="72" width="34" height="108" rx="2"/>
+  <text class="lbl-blue" x="289.0" y="56" text-anchor="middle">d = 2</text>
+  <text class="lbl-sm" x="289.0" y="198" text-anchor="middle">9 px</text>
+  <path class="arrow" d="M311,126.0 L324,126.0"/>
+  <rect class="slab" x="334" y="64" width="34" height="108" rx="2"/>
+  <rect class="slab" x="330" y="68" width="34" height="108" rx="2"/>
+  <rect class="slab" x="326" y="72" width="34" height="108" rx="2"/>
+  <text class="lbl-blue" x="347.0" y="56" text-anchor="middle">d = 4</text>
+  <text class="lbl-sm" x="347.0" y="198" text-anchor="middle">17 px</text>
+  <path class="arrow" d="M369,126.0 L382,126.0"/>
+  <rect class="slab" x="392" y="64" width="34" height="108" rx="2"/>
+  <rect class="slab" x="388" y="68" width="34" height="108" rx="2"/>
+  <rect class="slab" x="384" y="72" width="34" height="108" rx="2"/>
+  <text class="lbl-blue" x="405.0" y="56" text-anchor="middle">d = 8</text>
+  <text class="lbl-sm" x="405.0" y="198" text-anchor="middle">33 px</text>
+  <path class="arrow" d="M427,126.0 L440,126.0"/>
+  <rect class="slab" x="450" y="64" width="34" height="108" rx="2"/>
+  <rect class="slab" x="446" y="68" width="34" height="108" rx="2"/>
+  <rect class="slab" x="442" y="72" width="34" height="108" rx="2"/>
+  <text class="lbl-blue" x="463.0" y="56" text-anchor="middle">d = 1</text>
+  <text class="lbl-sm" x="463.0" y="198" text-anchor="middle">35 px</text>
+  <text class="lbl-b" x="318.0" y="220" text-anchor="middle">6 convolutions 3 × 3 · 16 feature maps each · ReLU</text>
+  <text class="lbl-xs" x="318.0" y="235" text-anchor="middle">d = dilation: the gap between the 9 pixels a filter reads · px = how far an output pixel sees</text>
+  <path class="arrow" d="M484,126.0 L504,126.0"/>
+  <rect class="slab-out" x="506" y="72" width="12" height="108" rx="2"/>
+  <text class="lbl-blue" x="512" y="198" text-anchor="middle">1 × 1</text>
+  <text class="lbl-blue" x="512" y="212" text-anchor="middle">sigmoid</text>
+  <path class="arrow" d="M522,126.0 L536,126.0"/>
+  <rect class="tile" x="540" y="90" width="72" height="72" rx="4"/>
+  <g transform="translate(540,90) scale(1.125)"><circle cx="14" cy="14" r="4.2" fill="url(#gprob)"/><circle cx="40" cy="12" r="4.2" fill="url(#gprob)"/><circle cx="50" cy="30" r="4.2" fill="url(#gprob)"/><circle cx="20" cy="44" r="4.2" fill="url(#gprob)"/><circle cx="27" cy="47" r="4.2" fill="url(#gprob)"/><circle cx="46" cy="52" r="4.2" fill="url(#gprob)"/></g>
+  <text class="lbl-b" x="576.0" y="178" text-anchor="middle">Probability</text>
+  <text class="lbl-xs" x="576.0" y="191" text-anchor="middle">of a spot centre</text>
+  <path class="arrow" d="M616,126 L648,126"/>
+  <text class="lbl-xs" x="632" y="114" text-anchor="middle">peaks</text>
+  <text class="lbl-xs" x="632" y="142" text-anchor="middle">&gt; 0.5</text>
+  <rect class="tile" x="652" y="90" width="72" height="72" rx="4"/>
+  <g transform="translate(652,90) scale(1.125)"><circle cx="14" cy="14" r="3.2" fill="none" stroke="#ff922b" stroke-width="1.2"/><rect x="13.25" y="13.25" width="1.5" height="1.5" fill="#ffffff"/><circle cx="40" cy="12" r="3.2" fill="none" stroke="#ff922b" stroke-width="1.2"/><rect x="39.25" y="11.25" width="1.5" height="1.5" fill="#ffffff"/><circle cx="50" cy="30" r="3.2" fill="none" stroke="#ff922b" stroke-width="1.2"/><rect x="49.25" y="29.25" width="1.5" height="1.5" fill="#ffffff"/><circle cx="20" cy="44" r="3.2" fill="none" stroke="#ff922b" stroke-width="1.2"/><rect x="19.25" y="43.25" width="1.5" height="1.5" fill="#ffffff"/><circle cx="27" cy="47" r="3.2" fill="none" stroke="#ff922b" stroke-width="1.2"/><rect x="26.25" y="46.25" width="1.5" height="1.5" fill="#ffffff"/><circle cx="46" cy="52" r="3.2" fill="none" stroke="#ff922b" stroke-width="1.2"/><rect x="45.25" y="51.25" width="1.5" height="1.5" fill="#ffffff"/></g>
+  <text class="lbl-b" x="688.0" y="178" text-anchor="middle">Spots</text>
+  <text class="lbl-xs" x="688.0" y="191" text-anchor="middle">one pixel each</text>
+  <rect class="panel" x="16" y="272" width="370" height="232" rx="8"/>
+  <text class="lbl-h" x="30" y="296">What one output pixel sees</text>
+  <circle cx="88" cy="370" r="7" fill="url(#gspot)"/>
+  <circle cx="142" cy="382" r="7" fill="url(#gspot)"/>
+  <circle cx="100" cy="426" r="7" fill="url(#gspot)"/>
+  <circle cx="148" cy="434" r="7" fill="url(#gspot)"/>
+  <circle cx="74" cy="408" r="7" fill="url(#gspot)"/>
+  <rect x="61.2" y="349.2" width="101.5" height="101.5" fill="none" stroke="#2a6bdf" stroke-width="1.3"/>
+  <rect x="64.2" y="352.1" width="95.7" height="95.7" fill="none" stroke="#4b74d8" stroke-width="1.3"/>
+  <rect x="87.3" y="375.4" width="49.3" height="49.3" fill="none" stroke="#6a8de0" stroke-width="1.3"/>
+  <rect x="99.0" y="386.9" width="26.1" height="26.1" fill="none" stroke="#89a6e8" stroke-width="1.3"/>
+  <rect x="104.8" y="392.8" width="14.5" height="14.5" fill="none" stroke="#a9bff0" stroke-width="1.3"/>
+  <rect x="107.7" y="395.6" width="8.7" height="8.7" fill="none" stroke="#c7d5f6" stroke-width="1.3"/>
+  <rect x="110.5" y="398.6" width="2.9" height="2.9" fill="#ff922b"/>
+  <rect x="196" y="321" width="10" height="10" fill="none" stroke="#c7d5f6" stroke-width="1.6"/>
+  <text class="lbl-sm" x="214" y="330">after layer 1: 3 × 3 px</text>
+  <rect x="196" y="342" width="10" height="10" fill="none" stroke="#a9bff0" stroke-width="1.6"/>
+  <text class="lbl-sm" x="214" y="351">after layer 2: 5 × 5 px</text>
+  <rect x="196" y="363" width="10" height="10" fill="none" stroke="#89a6e8" stroke-width="1.6"/>
+  <text class="lbl-sm" x="214" y="372">after layer 3: 9 × 9 px</text>
+  <rect x="196" y="384" width="10" height="10" fill="none" stroke="#6a8de0" stroke-width="1.6"/>
+  <text class="lbl-sm" x="214" y="393">after layer 4: 17 × 17 px</text>
+  <rect x="196" y="405" width="10" height="10" fill="none" stroke="#4b74d8" stroke-width="1.6"/>
+  <text class="lbl-sm" x="214" y="414">after layer 5: 33 × 33 px</text>
+  <rect x="196" y="426" width="10" height="10" fill="none" stroke="#2a6bdf" stroke-width="1.6"/>
+  <text class="lbl-sm" x="214" y="435">after layer 6: 35 × 35 px</text>
+  <text class="lbl-xs" x="30" y="476">Dilated filters widen the view without shrinking the image:</text>
+  <text class="lbl-xs" x="30" y="490">the map keeps every pixel. In practice the centre ~20 px count most.</text>
+  <rect class="panel" x="400" y="272" width="384" height="232" rx="8"/>
+  <text class="lbl-h" x="414" y="296">Two touching spots, one line through them</text>
+  <line class="axis" x1="424" y1="448" x2="764" y2="448"/>
+  <path d="M424.0,438.8 L426.0,438.8 L428.0,438.8 L430.0,438.7 L432.0,438.7 L434.0,438.7 L436.0,438.7 L438.0,438.7 L440.0,438.7 L442.0,438.7 L444.0,438.7 L446.0,438.7 L448.0,438.6 L450.0,438.6 L452.0,438.6 L454.0,438.5 L456.0,438.4 L458.0,438.4 L460.0,438.3 L462.0,438.1 L464.0,438.0 L466.0,437.8 L468.0,437.6 L470.0,437.4 L472.0,437.1 L474.0,436.8 L476.0,436.4 L478.0,435.9 L480.0,435.4 L482.0,434.7 L484.0,434.0 L486.0,433.2 L488.0,432.3 L490.0,431.3 L492.0,430.1 L494.0,428.8 L496.0,427.4 L498.0,425.8 L500.0,424.0 L502.0,422.1 L504.0,420.0 L506.0,417.8 L508.0,415.4 L510.0,412.8 L512.0,410.0 L514.0,407.2 L516.0,404.1 L518.0,401.0 L520.0,397.8 L522.0,394.4 L524.0,391.0 L526.0,387.6 L528.0,384.2 L530.0,380.7 L532.0,377.4 L534.0,374.1 L536.0,370.9 L538.0,367.9 L540.0,365.1 L542.0,362.4 L544.0,360.0 L546.0,357.8 L548.0,355.9 L550.0,354.3 L552.0,353.0 L554.0,352.0 L556.0,351.3 L558.0,350.8 L560.0,350.7 L562.0,350.8 L564.0,351.2 L566.0,351.7 L568.0,352.5 L570.0,353.4 L572.0,354.4 L574.0,355.5 L576.0,356.7 L578.0,357.9 L580.0,359.0 L582.0,360.0 L584.0,361.0 L586.0,361.8 L588.0,362.5 L590.0,363.0 L592.0,363.3 L594.0,363.4 L596.0,363.3 L598.0,363.0 L600.0,362.5 L602.0,361.8 L604.0,361.0 L606.0,360.0 L608.0,359.0 L610.0,357.9 L612.0,356.7 L614.0,355.5 L616.0,354.4 L618.0,353.4 L620.0,352.5 L622.0,351.7 L624.0,351.2 L626.0,350.8 L628.0,350.7 L630.0,350.8 L632.0,351.3 L634.0,352.0 L636.0,353.0 L638.0,354.3 L640.0,355.9 L642.0,357.8 L644.0,360.0 L646.0,362.4 L648.0,365.1 L650.0,367.9 L652.0,370.9 L654.0,374.1 L656.0,377.4 L658.0,380.7 L660.0,384.2 L662.0,387.6 L664.0,391.0 L666.0,394.4 L668.0,397.8 L670.0,401.0 L672.0,404.1 L674.0,407.2 L676.0,410.0 L678.0,412.8 L680.0,415.4 L682.0,417.8 L684.0,420.0 L686.0,422.1 L688.0,424.0 L690.0,425.8 L692.0,427.4 L694.0,428.8 L696.0,430.1 L698.0,431.3 L700.0,432.3 L702.0,433.2 L704.0,434.0 L706.0,434.7 L708.0,435.4 L710.0,435.9 L712.0,436.4 L714.0,436.8 L716.0,437.1 L718.0,437.4 L720.0,437.6 L722.0,437.8 L724.0,438.0 L726.0,438.1 L728.0,438.3 L730.0,438.4 L732.0,438.4 L734.0,438.5 L736.0,438.6 L738.0,438.6 L740.0,438.6 L742.0,438.7 L744.0,438.7 L746.0,438.7 L748.0,438.7 L750.0,438.7 L752.0,438.7 L754.0,438.7 L756.0,438.7 L758.0,438.7 L760.0,438.8 L762.0,438.8 L764.0,438.8" fill="none" stroke="#51cf66" stroke-width="2.2"/>
+  <path d="M424.0,445.4 L426.0,445.4 L428.0,445.4 L430.0,445.4 L432.0,445.4 L434.0,445.4 L436.0,445.4 L438.0,445.4 L440.0,445.4 L442.0,445.4 L444.0,445.4 L446.0,445.4 L448.0,445.4 L450.0,445.4 L452.0,445.4 L454.0,445.4 L456.0,445.4 L458.0,445.4 L460.0,445.4 L462.0,445.4 L464.0,445.4 L466.0,445.4 L468.0,445.4 L470.0,445.4 L472.0,445.4 L474.0,445.4 L476.0,445.4 L478.0,445.4 L480.0,445.4 L482.0,445.4 L484.0,445.4 L486.0,445.4 L488.0,445.4 L490.0,445.4 L492.0,445.4 L494.0,445.4 L496.0,445.4 L498.0,445.4 L500.0,445.4 L502.0,445.4 L504.0,445.4 L506.0,445.4 L508.0,445.4 L510.0,445.3 L512.0,445.3 L514.0,445.3 L516.0,445.2 L518.0,445.0 L520.0,444.8 L522.0,444.3 L524.0,443.6 L526.0,442.4 L528.0,440.6 L530.0,437.8 L532.0,434.0 L534.0,428.7 L536.0,421.9 L538.0,413.2 L540.0,402.7 L542.0,390.7 L544.0,377.7 L546.0,364.2 L548.0,351.1 L550.0,339.6 L552.0,330.5 L554.0,324.6 L556.0,322.6 L558.0,324.6 L560.0,330.5 L562.0,339.6 L564.0,351.1 L566.0,364.2 L568.0,377.7 L570.0,390.7 L572.0,402.7 L574.0,413.2 L576.0,421.9 L578.0,428.7 L580.0,434.0 L582.0,437.8 L584.0,440.6 L586.0,442.4 L588.0,443.6 L590.0,444.3 L592.0,444.8 L594.0,445.0 L596.0,444.8 L598.0,444.3 L600.0,443.6 L602.0,442.4 L604.0,440.6 L606.0,437.8 L608.0,434.0 L610.0,428.7 L612.0,421.9 L614.0,413.2 L616.0,402.7 L618.0,390.7 L620.0,377.7 L622.0,364.2 L624.0,351.1 L626.0,339.6 L628.0,330.5 L630.0,324.6 L632.0,322.6 L634.0,324.6 L636.0,330.5 L638.0,339.6 L640.0,351.1 L642.0,364.2 L644.0,377.7 L646.0,390.7 L648.0,402.7 L650.0,413.2 L652.0,421.9 L654.0,428.7 L656.0,434.0 L658.0,437.8 L660.0,440.6 L662.0,442.4 L664.0,443.6 L666.0,444.3 L668.0,444.8 L670.0,445.0 L672.0,445.2 L674.0,445.3 L676.0,445.3 L678.0,445.3 L680.0,445.4 L682.0,445.4 L684.0,445.4 L686.0,445.4 L688.0,445.4 L690.0,445.4 L692.0,445.4 L694.0,445.4 L696.0,445.4 L698.0,445.4 L700.0,445.4 L702.0,445.4 L704.0,445.4 L706.0,445.4 L708.0,445.4 L710.0,445.4 L712.0,445.4 L714.0,445.4 L716.0,445.4 L718.0,445.4 L720.0,445.4 L722.0,445.4 L724.0,445.4 L726.0,445.4 L728.0,445.4 L730.0,445.4 L732.0,445.4 L734.0,445.4 L736.0,445.4 L738.0,445.4 L740.0,445.4 L742.0,445.4 L744.0,445.4 L746.0,445.4 L748.0,445.4 L750.0,445.4 L752.0,445.4 L754.0,445.4 L756.0,445.4 L758.0,445.4 L760.0,445.4 L762.0,445.4 L764.0,445.4" fill="none" stroke="#ff922b" stroke-width="2.2"/>
+  <line class="thr" x1="424" y1="382.0" x2="764" y2="382.0"/>
+  <path d="M529.4,459 L529.4,464 L658.6,464 L658.6,459" fill="none" stroke="#15803d" stroke-width="1.2"/>
+  <text class="lbl-gr" x="594.0" y="478" text-anchor="middle">threshold on the image: 1 object</text>
+  <circle cx="556" cy="322.6" r="3.5" fill="#ff922b"/>
+  <circle cx="632" cy="322.6" r="3.5" fill="#ff922b"/>
+  <text class="lbl-or" x="594.0" y="310" text-anchor="middle">SpotNet: 2 peaks = 2 spots</text>
+  <text class="lbl-xs" x="764" y="377.0" text-anchor="end">0.5</text>
+  <line x1="424" y1="488" x2="444" y2="488" stroke="#51cf66" stroke-width="2.2"/>
+  <text class="lbl-xs" x="450" y="492">brightness</text>
+  <line x1="520" y1="488" x2="540" y2="488" stroke="#ff922b" stroke-width="2.2"/>
+  <text class="lbl-xs" x="546" y="492">SpotNet probability</text>
+  <line class="thr" x1="656" y1="488" x2="676" y2="488"/>
+  <text class="lbl-xs" x="682" y="492">threshold</text>
+</svg>

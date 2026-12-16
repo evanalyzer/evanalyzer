@@ -2,7 +2,7 @@
 //!
 //! Accounts listed in a users file (`users.source = "file"`), independent of
 //! the machine's system users. A TOML file with one `[[user]]` table per
-//! account - `docs/server-users.toml` is a complete example:
+//! account - `examples/server-users.toml` is a complete example:
 //!
 //! ```toml
 //! [[user]]

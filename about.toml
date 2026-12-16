@@ -8,7 +8,7 @@
 # CI checks the result against:
 #
 #   cargo about generate --locked --workspace \
-#       docs/about.hbs -o crates/gui/src/generated/third_party_licenses.json
+#       about.hbs -o crates/gui/src/generated/third_party_licenses.json
 #
 # `--workspace` covers every shipped binary (the app, the server, ...).
 # Install it with

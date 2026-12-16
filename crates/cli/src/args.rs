@@ -24,7 +24,7 @@ pub enum CliCommand {
     #[command(subcommand)]
     Jobs(JobsSubCommand),
     /// A project's exports: the tables, images and scripts written from a
-    /// run's results (docs/exports.md)
+    /// run's results (docs/dev/exports.md)
     #[command(subcommand)]
     Export(ExportSubCommand),
     /// Train a classifier or a deep-learning network from a project's
@@ -37,7 +37,7 @@ pub enum CliCommand {
     #[command(subcommand)]
     Script(ScriptSubCommand),
     /// Create or change a project's pipelines with an LLM: Claude, or a
-    /// local model (docs/llm.md)
+    /// local model (docs/manual/guide/ai-assistant.md)
     #[command(subcommand)]
     Llm(LlmSubCommand),
 }

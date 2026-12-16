@@ -30,7 +30,7 @@
   Needs Slint's unstable winit API (`with_winit_window` → `drag_window` / `drag_resize_window`); can't be tested here (no display). Decide by the users' OS mix.
 
 ## Python scripts
-How scripts run today: `docs/script_engine.md`. A script records its pipeline before an image is opened; everything below is refused with its line and the reason until it is built, so adding it changes no script that works.
+How scripts run today: `docs/dev/script_engine.md`. A script records its pipeline before an image is opened; everything below is refused with its line and the reason until it is built, so adding it changes no script that works.
 
 - [ ] Later (after recording): **stage 2 - measured values for whole-image commands**, decided and calculated per image by the engine: no extra pass over the tiles, no image kept, no Python at run time.
   ```python
@@ -55,7 +55,7 @@ How scripts run today: `docs/script_engine.md`. A script records its pipeline be
   - Loops: the script waits for the value (run the list so far, continue with the real number), recorded per image.
 
 - [ ] Later, own project: **Python bindings** - a pip package `evanalyzer` built from the Rust crates (pyo3/maturin, permissive) with the same functions and signatures, plus a `.pyi` stub generated from the command list for VS Code / PyCharm. Until then a pipeline script runs only in the app.
-  - CPython runs the loops and branches and calls the same recorder (it knows no interpreter types for this reason): same list, results and speed as in the app; what needs pixels is refused there too. Picture: `docs/images/script_engine/python_bindings.svg`.
+  - CPython runs the loops and branches and calls the same recorder (it knows no interpreter types for this reason): same list, results and speed as in the app; what needs pixels is refused there too. Picture: `docs/dev/images/script_engine/python_bindings.svg`.
   - `eva.run_script_main()` (the exported `.py` already ends with it) runs the list on the image of the command line: `python find_nuclei.py --image A01.tif [--series 0] [--out result.tif]`.
   - Not guaranteed: the same list every time - a script may use `random`, the clock or files there.
   - Stage 2 needs the script rewritten before it runs, as CPython's `if` takes one branch only (like TensorFlow's AutoGraph); until then such an `if` is an error with that reason.
@@ -948,7 +948,7 @@ Three separate measurements, not one:
 - [ ] Granularity: texture size spectrum (signal lost by repeated morphological openings of growing size) - new `MeasureImageGranularity` (+ per object). ~2 days, CPU-heavy.
 
 ### AI models: open after the move to burn (2026-11-26)
-- [ ] Decide which models we convert and ship, and where they are hosted (GitHub or Hugging Face). Candidates with licences and training-data flags: `docs/nn_model_candidates.md`. Open question there: models trained on non-commercial data (Cellpose-SAM, StarDist H&E, U-Net phase contrast).
+- [ ] Decide which models we convert and ship, and where they are hosted (GitHub or Hugging Face). Candidates with licences and training-data flags: `docs/dev/nn_model_candidates.md`. Open question there: models trained on non-commercial data (Cellpose-SAM, StarDist H&E, U-Net phase contrast).
 - [ ] U-Nets with BatchNorm or GroupNorm can't be loaded (only InstanceNorm or no norm); refused with a message.
 - [ ] Map the model file into memory (mmap) instead of reading it - Cellpose-SAM is 1.2 GB.
 - [ ] CPU speed of burn-flex: its convolution reorders input and weights on one thread before the parallel part (57 % of the time is useful work at 2048², U-Net). Upstream fix or own convolution; then bilinear resize and InstanceNorm.

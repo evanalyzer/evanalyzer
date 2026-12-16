@@ -49,8 +49,8 @@ have not accepted the CLA cannot be merged.
 | `evanalyzer_app` | Shared project state, local and remote backends |
 | `evanalyzer_gui` | Slint desktop GUI |
 | `evanalyzer_cli` | Headless command line (`evanalyzer cli ...`) |
-| `evanalyzer_server` | Multi-user server (`evanalyzer server`, see [docs/server.md](docs/server.md)) |
-| `evanalyzer_script` | The Python subset for scripts, see [docs/script_engine.md](docs/script_engine.md) |
+| `evanalyzer_server` | Multi-user server (`evanalyzer server`, see [docs/manual/remote/remote-control.md](docs/manual/remote/remote-control.md)) |
+| `evanalyzer_script` | The Python subset for scripts, see [docs/dev/script_engine.md](docs/dev/script_engine.md) |
 | `evanalyzer_nn` | AI models (U-Net, StarDist, Cellpose-SAM on [burn](https://burn.dev)), trained classifiers, GPU/CPU runtime |
 | `evanalyzer_bin` | The `evanalyzer` binary: GUI, CLI or server |
 
@@ -81,7 +81,7 @@ parallel inferences per GPU. A GPU that fails an inference hands it to the
 CPU.
 
 Models are safetensors files (`.safetensors`) with EVAnalyzer's
-architecture and settings in `__metadata__`, converted once by hand with the dev tools in `docs/`
+architecture and settings in `__metadata__`, converted once by hand with the dev tools in `tools/`
 (`convert_cellpose_sam.py`, `convert_stardist.py`,
 `export_unet_weights.py` + the `convert_unet` example).
 
@@ -112,6 +112,34 @@ first if you changed pipeline commands.
 The tests on real models (`#[ignore]`d, release build) need the model files
 in `tests/` (see `.gitignore`). Changes to speed or memory use need
 before/after numbers; how to measure them is in [BENCHMARK.md](BENCHMARK.md).
+
+### Code coverage
+
+```sh
+cargo install cargo-llvm-cov
+rustup component add llvm-tools-preview
+
+cargo llvm-cov                                  # terminal report
+cargo llvm-cov --html                           # HTML report in target/llvm-cov/
+cargo llvm-cov --lcov --output-path lcov.info   # lcov (e.g. VS Code Coverage Gutters)
+```
+
+### UI speed targets
+
+| Action | Target | Why |
+|---|---|---|
+| Pan / drag | < 10 ms | must feel attached to the cursor |
+| Zoom | < 16 ms | one frame, no lag |
+| Channel toggle | < 100 ms | perceived as instant |
+| Auto-adjust | < 200 ms | acceptable for a computation |
+
+### Before a release
+
+A set of analysis pipelines is run on reference images: object counts and
+exported CSV files must match the expected values, and segmentation must
+not get worse. The reference images and expected outputs are kept in a
+separate test repository. The release steps are in
+[docs/dev/releasing.md](docs/dev/releasing.md).
 
 ## Adding a pipeline command
 

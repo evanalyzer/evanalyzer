@@ -61,8 +61,8 @@ Without a password in the config the server makes up a new one at every
 start. For a fixed password (`evanalyzer hash-password`), more users and
 other settings mount a config of your own and pass it with `--config` -
 every setting is described in
-[docs/server.toml](https://github.com/evanalyzer/evanalyzer/blob/main/docs/server.toml)
-and [docs/server.md](https://github.com/evanalyzer/evanalyzer/blob/main/docs/server.md).
+[examples/server.toml](https://github.com/evanalyzer/evanalyzer/blob/main/examples/server.toml)
+and [docs/manual/remote/remote-control.md](https://github.com/evanalyzer/evanalyzer/blob/main/docs/manual/remote/remote-control.md).
 
 ## Compute cluster (Apptainer / Singularity)
 

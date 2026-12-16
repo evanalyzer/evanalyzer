@@ -192,7 +192,7 @@ fn read_f32(path: &Path) -> Vec<f32> {
         .collect()
 }
 
-/// cpsam_v2 converted (`docs/convert_cellpose_sam.py`) against Cellpose's
+/// cpsam_v2 converted (`tools/convert_cellpose_sam.py`) against Cellpose's
 /// own `CPSAM` (PyTorch, f32, CPU) on the converter's reference tiles: gray
 /// zero-filled, gray replicated, one channel. Release build (the network is
 /// ~0.7 TFLOP per tile): `cargo test --release --target

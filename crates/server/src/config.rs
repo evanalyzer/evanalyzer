@@ -6,10 +6,10 @@
 //! (see [`ServerConfig::with_overrides`]). Unknown keys are an error, so a
 //! misspelled setting can't silently fall back to its default.
 //!
-//! These doc comments are the reference for every key; `docs/server.toml`
-//! and `docs/server-users.toml` are complete, commented examples (parsed by
+//! These doc comments are the reference for every key; `examples/server.toml`
+//! and `examples/server-users.toml` are complete, commented examples (parsed by
 //! this module's tests, so they can't drift from the code), and
-//! `docs/server.md` explains how the pieces fit together.
+//! `docs/manual/remote/remote-control.md` explains how the pieces fit together.
 //!
 //! **Author:** Joachim Danmayr
 //! **Date:** 2026-10-10
@@ -620,14 +620,14 @@ mod tests {
 
     #[test]
     fn the_documented_example_files_are_valid() {
-        // docs/server.toml documents every key - if it stops parsing, the
+        // examples/server.toml documents every key - if it stops parsing, the
         // docs and the code disagree.
-        let config = parse(include_str!("../../../docs/server.toml")).unwrap();
+        let config = parse(include_str!("../../../examples/server.toml")).unwrap();
         assert_eq!(config.users.source, UserSource::Single);
 
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("users.toml");
-        std::fs::write(&path, include_str!("../../../docs/server-users.toml")).unwrap();
+        std::fs::write(&path, include_str!("../../../examples/server-users.toml")).unwrap();
         let users = FileUsers::load(&path, &["{home}".into()]).unwrap();
         for name in ["alice", "bob", "carol"] {
             assert!(
@@ -921,7 +921,7 @@ mod tests {
         use crate::user_management::AuthenticationStatus;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("users.toml");
-        std::fs::write(&path, include_str!("../../../docs/server-users.toml")).unwrap();
+        std::fs::write(&path, include_str!("../../../examples/server-users.toml")).unwrap();
         let mut config = ServerConfig::default();
         config.users.source = UserSource::File;
         config.users.file.path = Some(path);

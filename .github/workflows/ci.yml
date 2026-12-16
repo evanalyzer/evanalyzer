@@ -240,7 +240,7 @@ jobs:
       - name: Regenerate the license list
         run: |
           cargo about generate --locked --workspace \
-            docs/about.hbs -o crates/gui/src/generated/third_party_licenses.json
+            about.hbs -o crates/gui/src/generated/third_party_licenses.json
 
       - name: Fail if it changed
         run: |

@@ -157,7 +157,7 @@ fn read_f32(path: &Path) -> Vec<f32> {
         .collect()
 }
 
-/// The official `2D_versatile_fluo` converted (`docs/convert_stardist.py`)
+/// The official `2D_versatile_fluo` converted (`tools/convert_stardist.py`)
 /// against StarDist's own `predict` (TensorFlow, CPU) on synthetic cells:
 /// 256², 101x77 (StarDist keeps a last partial cell: 51x39 against our
 /// 50x38 - the common cells compared), 512x384, and 1100x600 whole and in

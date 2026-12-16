@@ -1,6 +1,6 @@
 //! # check
 //!
-//! What is wrong with a project's exports (`docs/exports.md` §1.4):
+//! What is wrong with a project's exports (`docs/dev/exports.md` §1.4):
 //! errors a run refuses, warnings about what probably isn't meant. Needs
 //! only the project - what a run's results hold is checked when it runs.
 //!

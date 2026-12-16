@@ -167,7 +167,7 @@ pub struct ProjectSettings {
     pub results_views: ResultsViews,
     /// The project's exports: the tables, images and scripts written from
     /// a run's results, where to and whether after analysis - see
-    /// `docs/exports.md`. Absent in projects before schema 5.
+    /// `docs/dev/exports.md`. Absent in projects before schema 5.
     #[serde(default)]
     pub exports: Vec<ExportSettings>,
 }

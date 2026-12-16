@@ -1,6 +1,6 @@
 //! # llm
 //!
-//! The AI assistant (see `docs/llm.md`): the [`PipelineGenerator`] of a
+//! The AI assistant (see `docs/dev/llm.md`): the [`PipelineGenerator`] of a
 //! provider, made from the user's LLM settings and API keys (both in
 //! [`crate::user::llm`]), and a Build answer as changes to tick off
 //! ([`proposal`]).

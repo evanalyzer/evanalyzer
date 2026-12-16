@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="440" height="230" viewBox="0 0 440 230">
+  <style>
+    .bg { fill: #f7f8fa; stroke: #d8dce1; stroke-width: 1; }
+    .lbl { font: 13px sans-serif; fill: #1f2937; }
+    .lbl-sm { font: 11px sans-serif; fill: #4b5563; }
+    .lbl-bold { font: 13px sans-serif; font-weight: 600; fill: #1f2937; }
+  </style>
+  <defs>
+    <marker id="aB" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563eb"/></marker>
+    <marker id="aO" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#ea580c"/></marker>
+    <marker id="aG" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#16a34a"/></marker>
+    <marker id="aP" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9333ea"/></marker>
+    <marker id="aK" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4b5563"/></marker>
+  </defs>
+<rect class="bg" x="0.5" y="0.5" width="439" height="229" rx="10"/>
+<rect x="30" y="25" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="50" y="25" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="70" y="25" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="90" y="25" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="110" y="25" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="130" y="25" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="150" y="25" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="170" y="25" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="190" y="25" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="210" y="25" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="30" y="45" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="50" y="45" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="70" y="45" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="90" y="45" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="110" y="45" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="130" y="45" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="150" y="45" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="170" y="45" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="190" y="45" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="210" y="45" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="30" y="65" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="50" y="65" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="70" y="65" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="90" y="65" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="30" y="85" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="50" y="85" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="70" y="85" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="30" y="105" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="50" y="105" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="70" y="105" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="90" y="105" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="30" y="125" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="50" y="125" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="70" y="125" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="90" y="125" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="110" y="125" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="130" y="125" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="150" y="125" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="170" y="125" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="190" y="125" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="210" y="125" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="30" y="145" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="50" y="145" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="70" y="145" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="90" y="145" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="110" y="145" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="130" y="145" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="150" y="145" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="170" y="145" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="190" y="145" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="210" y="145" width="20" height="20" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<polygon points="30,25 230,25 230,165 30,165" fill="none" stroke="#ea580c" stroke-width="2" stroke-dasharray="6 4"/>
+<text class="lbl-bold" style="fill:#2563eb" x="245.0" y="45.0" text-anchor="start">A = 51 px</text>
+<text class="lbl-sm" x="245.0" y="61.0" text-anchor="start">the mask (blue)</text>
+<text class="lbl-bold" style="fill:#ea580c" x="245.0" y="89.0" text-anchor="start">A_hull = 70 px</text>
+<text class="lbl-sm" x="245.0" y="105.0" text-anchor="start">hull over the pixel corners</text>
+<text class="lbl-bold" x="245.0" y="133.0" text-anchor="start">s = 51 / 70 = 0.73</text>
+<text class="lbl-bold" x="220" y="200" text-anchor="middle">Solidity = area ÷ convex hull area</text>
+<text class="lbl-sm" x="220" y="216" text-anchor="middle">the notch is inside the hull (dashed) but not in the mask</text>
+</svg>

@@ -1,6 +1,6 @@
 //! # table
 //!
-//! A `TABLE` entry in table format 1 (`docs/exports.md` §3): the rows the
+//! A `TABLE` entry in table format 1 (`docs/dev/exports.md` §3): the rows the
 //! results' queries give, with column names made for scripts (the column
 //! key, the unit in it), lengths in the export's unit, the leading columns
 //! first, in CSV or XLSX - split into a file (or sheet) per image, folder
