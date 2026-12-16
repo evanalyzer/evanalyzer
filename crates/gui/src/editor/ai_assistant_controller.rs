@@ -41,7 +41,7 @@ use crate::{
 use evanalyzer_app::llm::help::Source;
 use evanalyzer_app::llm::proposal::{ChangeKind, Proposal};
 use evanalyzer_app::llm::{
-    Message, PipelineGenerator, PipelineRequest, Requests, Role, help, prompt, references,
+    Message, PipelineGenerator, PipelineRequest, Requests, Role, excerpts, help, prompt, references,
 };
 use evanalyzer_app::user::{LlmConnectionKind, LlmSettings};
 use evanalyzer_cfg::settings::pipeline_command::{all_command_meta, default_command};
@@ -108,6 +108,9 @@ const ERROR: i32 = 3;
 const USAGE: i32 = 4;
 const SOURCES: i32 = 5;
 const COMMANDS: i32 = 6;
+/// The answer's place while the model works (state `waiting-*`): taken out
+/// when the answer, an error or Stop comes.
+const WAITING: i32 = 7;
 
 /// A command an Ask's answer names, or one a page it cites describes.
 #[derive(Debug, Clone, PartialEq)]
@@ -174,6 +177,11 @@ struct Chat {
 }
 
 impl Chat {
+    /// The waiting slot goes: the request ended.
+    fn drop_waiting(&mut self) {
+        self.shown.retain(|(kind, _)| *kind != WAITING);
+    }
+
     /// Command or library module `id`'s name.
     fn name_of(&self, id: i32) -> Option<String> {
         if id >= LIBRARY_MODULE_PICKER_ID_BASE {
@@ -530,6 +538,7 @@ impl AiAssistantController {
                 Some(Ok(_)) => {
                     chat.generation += 1;
                     chat.busy = true;
+                    chat.shown.push((WAITING, String::new()));
                 }
                 Some(Err(e)) => chat.shown.push((ERROR, e.clone())),
                 None => {}
@@ -537,6 +546,14 @@ impl AiAssistantController {
             chat.generation
         };
         state.set_draft(SharedString::new());
+        // The model short ("qwen3:8b", "Sonnet 5.5"), as the chip shows it.
+        let model = state.get_model_label();
+        state.set_waiting_model(model.split(" · ").next().unwrap_or_default().into());
+        state.set_waiting_build(mode == Mode::Build);
+        state.set_waiting_searched(false);
+        state.set_waiting_pages(SharedString::new());
+        state.set_waiting_tokens(SharedString::new());
+        state.set_waiting_seconds(0);
         // The new answer is read in the chat, not a command's details.
         state.set_detail_id(-1);
         self.push();
@@ -591,9 +608,14 @@ impl AiAssistantController {
                         let sources = chat.sources.clone();
                         let mut commands = page_commands(&sources);
                         commands.extend(matching_modules(&prompt, &library));
+                        let tokens: usize = chat
+                            .messages
+                            .iter()
+                            .map(|m| excerpts::tokens(&m.content))
+                            .sum();
                         let this = this.clone();
                         ui_thread::invoke_from_event_loop(move || {
-                            this.found(generation, sources, commands);
+                            this.found(generation, sources, commands, tokens);
                         })
                         .ok();
                     }
@@ -617,12 +639,32 @@ impl AiAssistantController {
     }
 
     /// The manual's pages for request `generation` and the commands they
-    /// describe, found before its answer: shown at once ("Thinking…" has
-    /// its own line above the prompt).
-    fn found(&self, generation: u64, sources: Vec<Source>, commands: Vec<Named>) {
+    /// describe, found before its answer: shown at once, under the
+    /// answer's place (the waiting slot, which now tells the pages found
+    /// and what the model got).
+    fn found(&self, generation: u64, sources: Vec<Source>, commands: Vec<Named>, tokens: usize) {
         {
             let mut chat = self.chat.lock().expect("Poisoned");
-            if chat.generation != generation || (sources.is_empty() && commands.is_empty()) {
+            if chat.generation != generation {
+                return;
+            }
+            // The waiting slot: searched, and what the model got.
+            if chat.busy
+                && let Some(ui) = self.ui.upgrade()
+            {
+                let state = ui.global::<AiAssistantState>();
+                state.set_waiting_searched(true);
+                state.set_waiting_pages(
+                    match sources.len() {
+                        0 => "no page".to_string(),
+                        1 => "1 page".to_string(),
+                        n => format!("{n} pages"),
+                    }
+                    .into(),
+                );
+                state.set_waiting_tokens(format!("about {} tokens", short_count(tokens)).into());
+            }
+            if sources.is_empty() && commands.is_empty() {
                 return;
             }
             let turn = chat.shown.iter().filter(|(k, _)| *k == USER).count() as i32 - 1;
@@ -646,6 +688,7 @@ impl AiAssistantController {
                 return;
             }
             chat.busy = false;
+            chat.drop_waiting();
             // The turn this answers: its prompt is shown already.
             let turn = chat.shown.iter().filter(|(k, _)| *k == USER).count() as i32 - 1;
             let preview = match answer {
@@ -841,6 +884,7 @@ impl AiAssistantController {
             }
             chat.busy = false;
             chat.generation += 1;
+            chat.drop_waiting();
             chat.shown.push((NOTE, "Stopped.".into()));
         }
         self.push();
@@ -1150,6 +1194,15 @@ fn page_commands(sources: &[Source]) -> Vec<Named> {
         }
     }
     out
+}
+
+/// A token count as the usage line writes it: `850`, `25.1k`.
+fn short_count(n: usize) -> String {
+    if n < 1000 {
+        n.to_string()
+    } else {
+        format!("{:.1}k", n as f64 / 1000.0)
+    }
 }
 
 /// The library's modules, as the step picker has them.
@@ -1831,9 +1884,12 @@ mod tests {
         let generation = {
             let mut chat = s.controller.chat.lock().unwrap();
             chat.shown.push((USER, "How do I split nuclei?".into()));
+            chat.shown.push((WAITING, String::new()));
             chat.busy = true;
             chat.generation
         };
+        let state = s.ui.global::<AiAssistantState>();
+        assert!(!state.get_waiting_searched());
         let pages = vec![
             page("AI Cellpose Segmentation", "CELLPOSE"),
             page("AI StarDist Segmentation", "STARDIST"),
@@ -1842,9 +1898,16 @@ mod tests {
         let first = page_commands(&pages);
         assert_eq!(first.len(), 3);
         assert_eq!(first[2].reference, Some(3));
-        s.controller.found(generation, pages, first);
+        s.controller.found(generation, pages, first, 25_100);
         let kinds: Vec<i32> = all_messages(&s.ui).iter().map(|m| m.kind).collect();
-        assert_eq!(kinds, [USER, COMMANDS, SOURCES], "at once, while it thinks");
+        assert_eq!(
+            kinds,
+            [USER, WAITING, COMMANDS, SOURCES],
+            "at once, under the answer's place, while it thinks"
+        );
+        assert!(state.get_waiting_searched());
+        assert_eq!(state.get_waiting_pages(), "3 pages");
+        assert_eq!(state.get_waiting_tokens(), "about 25.1k tokens");
         assert_eq!(rows(&s.ui).len(), 3);
 
         let stardist = command_id("AI Stardist Segmentation");
@@ -1858,7 +1921,11 @@ mod tests {
             }),
         );
         let kinds: Vec<i32> = all_messages(&s.ui).iter().map(|m| m.kind).collect();
-        assert_eq!(kinds, [USER, ANSWER, COMMANDS, SOURCES]);
+        assert_eq!(
+            kinds,
+            [USER, ANSWER, COMMANDS, SOURCES],
+            "the answer in the waiting slot's place"
+        );
         let mut ids: Vec<i32> = rows(&s.ui).iter().map(|r| r.def.id).collect();
         ids.sort_unstable();
         let mut wanted = vec![command_id("AI Cellpose Segmentation"), stardist];
@@ -2269,6 +2336,10 @@ mod tests {
         let s = setup(&["Too late.".into()]);
         s.ui.global::<AiAssistantState>().set_mode(1);
         s.controller.send("Hello?");
+        assert!(
+            all_messages(&s.ui).iter().any(|m| m.kind == WAITING),
+            "the answer's place under the question"
+        );
         s.controller.stop();
         drain_ui_queue();
         assert_eq!(

@@ -70,8 +70,8 @@ fn main() {
     let mut code = String::from("pub static REFERENCES: &[Reference] = &[\n");
     let mut figures = Vec::new();
     if pages.is_dir() {
-        let schema = std::fs::read_to_string(reference.join("project.schema.json"))
-            .unwrap_or_default();
+        let schema =
+            std::fs::read_to_string(reference.join("project.schema.json")).unwrap_or_default();
         let manual = manual(&pages, &schema);
         figures = manual
             .lines()
@@ -80,8 +80,7 @@ fn main() {
             .collect();
         let path = reference.join(MANUAL);
         if std::fs::read_to_string(&path).ok().as_deref() != Some(manual.as_str()) {
-            std::fs::write(&path, manual)
-                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            std::fs::write(&path, manual).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         }
         let path = path.canonicalize().expect("just written");
         writeln!(
@@ -132,13 +131,15 @@ fn manual(root: &Path, schema: &str) -> String {
     files.retain(|p| p != &root.join("README.md"));
     files.sort_by_key(|p| {
         let rel = p.strip_prefix(root).expect("below root").to_path_buf();
-        let overview = rel.file_stem().is_some_and(|s| s == "overview" || s == "index");
+        let overview = rel
+            .file_stem()
+            .is_some_and(|s| s == "overview" || s == "index");
         (rel.parent().map(Path::to_path_buf), !overview, rel)
     });
     let mut text = String::new();
     for file in files {
-        let source = std::fs::read_to_string(&file)
-            .unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+        let source =
+            std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
         let rel = file.strip_prefix(root).expect("below root");
         page(rel, &source, schema, &mut text)
             .unwrap_or_else(|e| panic!("docs/manual/{}: {e}", rel.display()));

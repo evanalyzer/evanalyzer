@@ -7586,6 +7586,10 @@ The AI assistant panel asks a large language model in two ways:
   says where it went; **Undo** takes it out again (Ctrl+Z works too:
   every add is one undo step).
 
+  While the model works, the answer's place under your question shows
+  who answers, for how long, and what is done (manual searched, how
+  much the model got); the answer then appears right there.
+
   The list comes at once with the pages, while the model still thinks:
   the commands of the pages found, and the modules of your module
   library (the templates folders) that match the question. The answer

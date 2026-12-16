@@ -230,6 +230,17 @@ export global AiAssistantState {
     in property <bool> effort-enabled;
     // A request is running (Stop ends it).
     in property <bool> busy;
+    // While a request runs: the answer's place under the question (kind 7,
+    // canvas "add a found command", board G1) says what happens - the model
+    // ("qwen3:8b"), a Build or an Ask, the manual searched ("4 pages",
+    // "" while searching), what the model got ("about 25.1k tokens"), and
+    // the seconds since sent (counted by the panel).
+    in property <string> waiting-model;
+    in property <bool> waiting-build;
+    in property <bool> waiting-searched;
+    in property <string> waiting-pages;
+    in property <string> waiting-tokens;
+    in-out property <int> waiting-seconds;
     // The earlier turns (folded or not), then the latest turn on its own:
     // a new answer scrolls its question to the top.
     in property <[AiMessage]> messages;

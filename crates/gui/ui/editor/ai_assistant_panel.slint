@@ -17,6 +17,7 @@ import { PickerStyle } from "../api/command_selection.slint";
 import { SectionHeader, CommandRow, CommandDetailBody } from "command_parts.slint";
 import { DialogType, GlobalAppState } from "../api/state.slint";
 import { PipelinesPanelState } from "../api/pipelines.slint";
+import { ViewportMemoryState } from "../api/project_settings.slint";
 
 // A table row of an answer: the command, what it is for, its settings.
 component AnswerCard inherits Rectangle {
@@ -386,6 +387,137 @@ component TurnRow inherits Rectangle {
     }
 }
 
+// One step of the waiting slot: pending ○, running ● (pulsing), done ✓.
+component WaitStep inherits HorizontalLayout {
+    // 0 pending, 1 running, 2 done.
+    in property <int> state;
+    in property <string> label;
+    in property <string> detail;
+    spacing: 8px;
+    Rectangle {
+        width: 14px;
+        if root.state == 2: Text {
+            text: "✓";
+            color: Ink.ok;
+            font-weight: 600;
+            font-size: Ink.fs-secondary;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        if root.state == 1: Rectangle {
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: Ink.info;
+            opacity: ViewportMemoryState.reduce_motion ? 1.0 : 0.35 + 0.65 * abs(cos(animation-tick() / 1.4s * 180deg));
+        }
+        if root.state == 0: Rectangle {
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            border-width: 1.5px;
+            border-color: Ink.text-mute;
+        }
+    }
+    Text {
+        horizontal-stretch: 1;
+        text: root.label;
+        font-size: Ink.fs-secondary;
+        font-weight: root.state == 1 ? 500 : 400;
+        color: root.state == 0 ? Ink.text-dim : Ink.text;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.detail != "": Text {
+        text: root.detail;
+        font-size: Ink.fs-secondary;
+        color: Ink.text-dim;
+        vertical-alignment: center;
+    }
+}
+
+// The answer's place under the question while the model works (board
+// G1): who answers, for how long, what is done; the answer replaces it
+// right here.
+component WaitingSlot inherits Rectangle {
+    property <string> doing: AiAssistantState.waiting-model
+        + (AiAssistantState.waiting-build ? " is building" : " is answering");
+    property <float> pulse: ViewportMemoryState.reduce_motion ? 1.0 : 0.55 + 0.45 * abs(cos(animation-tick() / 1.6s * 180deg));
+    background: Ink.panel.transparentize(0.35);
+    border-width: 1px;
+    border-color: Ink.info.transparentize(0.6);
+    border-radius: Ink.radius-md;
+    accessible-role: text;
+    accessible-label: root.doing + ", " + AiAssistantState.waiting-seconds + " seconds";
+    VerticalLayout {
+        padding: 10px;
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 7px;
+        HorizontalLayout {
+            spacing: 8px;
+            InkBusy {
+                y: (parent.height - self.height) / 2;
+                tint: Ink.info;
+                still: ViewportMemoryState.reduce_motion;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.doing;
+                font-weight: 600;
+                color: Ink.text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                text: AiAssistantState.waiting-seconds + " s";
+                font-size: Ink.fs-secondary;
+                color: Ink.text-dim;
+                vertical-alignment: center;
+            }
+        }
+        if !AiAssistantState.waiting-build: WaitStep {
+            state: AiAssistantState.waiting-searched ? 2 : 1;
+            label: AiAssistantState.waiting-searched ? "Searched the manual" : "Searching the manual";
+            detail: AiAssistantState.waiting-pages;
+        }
+        WaitStep {
+            state: AiAssistantState.waiting-build || AiAssistantState.waiting-searched ? 1 : 0;
+            label: AiAssistantState.waiting-build ? "Reading the pipelines and the commands" : "Reading and answering";
+            detail: AiAssistantState.waiting-tokens;
+        }
+        VerticalLayout {
+            spacing: 6px;
+            padding-top: 2px;
+            // Lines where the text will come, as wide as 92 % and 70 %.
+            HorizontalLayout {
+                Rectangle {
+                    horizontal-stretch: 92;
+                    height: 9px;
+                    border-radius: 5px;
+                    background: Ink.text.transparentize(0.9);
+                    opacity: root.pulse;
+                }
+                Rectangle {
+                    horizontal-stretch: 8;
+                }
+            }
+            HorizontalLayout {
+                Rectangle {
+                    horizontal-stretch: 70;
+                    height: 9px;
+                    border-radius: 5px;
+                    background: Ink.text.transparentize(0.9);
+                    opacity: root.pulse;
+                }
+                Rectangle {
+                    horizontal-stretch: 30;
+                }
+            }
+        }
+    }
+}
+
 component ChatBubble inherits Rectangle {
     in property <int> kind;
     in property <string> text;
@@ -466,6 +598,8 @@ component ChatBubble inherits Rectangle {
                 source: source;
             }
         }
+        // The answer's place while the model works.
+        if root.kind == 7: WaitingSlot { }
         // The commands it names, by category as in Add step.
         if root.kind == 6: VerticalLayout {
             spacing: 2px;
@@ -493,7 +627,7 @@ component ChatBubble inherits Rectangle {
                 }
             }
         }
-        if !root.is-row && root.kind != 4 && root.kind != 5 && root.kind != 6: VerticalLayout {
+        if !root.is-row && root.kind != 4 && root.kind != 5 && root.kind != 6 && root.kind != 7: VerticalLayout {
             padding: root.mine ? 11px : root.kind == 3 ? 8px : 0px;
             padding-top: root.mine ? 9px : root.kind == 3 ? 6px : 2px;
             padding-bottom: root.mine ? 9px : root.kind == 3 ? 6px : 2px;
@@ -653,9 +787,10 @@ export component AiAssistantPanel inherits VerticalLayout {
 
     InkDivider { }
 
-    // A new message: an answer scrolls up to its question - it is read
-    // from the start, the question stays pinned while it scrolls; anything
-    // else (a prompt with "Thinking…", a note, an error) to the bottom.
+    // A new message: an answer, and a request still running (its place
+    // under the question, the pages found meanwhile), scroll up to the
+    // question - it is read from the start, the question stays pinned
+    // while it scrolls; anything else (a note, an error) to the bottom.
     // Folding a turn changes no count: the chat stays where it is.
     property <int> message-count: AiAssistantState.message-count;
     changed message-count => {
@@ -665,10 +800,21 @@ export component AiAssistantPanel inherits VerticalLayout {
         root.scroll-to-new();
     }
     property <bool> busy: AiAssistantState.busy;
+    // The waiting slot's seconds.
+    Timer {
+        interval: 1s;
+        running: AiAssistantState.busy;
+        triggered => {
+            AiAssistantState.waiting-seconds += 1;
+        }
+    }
 
     function scroll-to-new() {
-        if !AiAssistantState.busy && AiAssistantState.latest.length > 1
-            && (AiAssistantState.latest[AiAssistantState.latest.length - 1].kind == 1
+        // An answer, or the pages found while it is written (the slot
+        // under the question says it's coming): from the question.
+        if AiAssistantState.latest.length > 1
+            && (AiAssistantState.busy
+                || AiAssistantState.latest[AiAssistantState.latest.length - 1].kind == 1
                 || AiAssistantState.latest[AiAssistantState.latest.length - 1].kind == 4) {
             chat.content-y = -max(0px, min(latest.y - 4px, chat.content-height - chat.visible-height));
         } else {
@@ -903,19 +1049,6 @@ export component AiAssistantPanel inherits VerticalLayout {
         padding: 10px;
         padding-top: 6px;
         spacing: 6px;
-        // Working: its own line above the prompt, so the pages and
-        // commands shown meanwhile never push it out of view.
-        if AiAssistantState.busy: HorizontalLayout {
-            spacing: 8px;
-            alignment: start;
-            InkBusy { }
-            Text {
-                text: root.mode == 0 ? "Building…" : "Thinking…";
-                font-size: Ink.fs-secondary;
-                color: Ink.text-dim;
-                vertical-alignment: center;
-            }
-        }
         // The command last added, with Undo - in the answer and in a
         // command's details.
         if AiAssistantState.added-name != "": Rectangle {
