@@ -45,10 +45,14 @@ mod errors;
 pub mod excerpts;
 pub mod prompt;
 pub mod reply;
+pub mod usage;
 
 pub use errors::LlmError;
 
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
+use std::time::Instant;
+
+pub use usage::{Request, Requests, Tokens};
 
 /// A file of `docs/reference`, embedded at build time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,42 +147,25 @@ pub struct Built {
     /// What the model says it did, e.g. "Added a Median before the
     /// threshold." Empty if it said nothing.
     pub note: String,
-    /// The tokens of each request it took.
-    pub sent: Sent,
+    /// The requests it took: tokens and time of each.
+    pub requests: Requests,
 }
 
-/// What one request returned: the answer, and how many tokens the model
-/// read for it (the prompt; `None` if the provider didn't say).
+/// What one request returned: the answer, and its tokens as far as the
+/// provider tells them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Completion {
     pub text: String,
-    pub sent_tokens: Option<u32>,
+    pub tokens: Tokens,
 }
 
 impl Completion {
-    /// An answer whose token count isn't known.
+    /// An answer whose tokens aren't known.
     pub fn text(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
-            sent_tokens: None,
+            tokens: Tokens::default(),
         }
-    }
-}
-
-/// The tokens sent to the model, one entry per request (a Build sends more
-/// than one: the commands first, a correction after an invalid answer).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Sent(pub Vec<Option<u32>>);
-
-impl Sent {
-    /// The tokens of the requests that told them; `None` if none did.
-    pub fn total(&self) -> Option<u64> {
-        let known: Vec<u64> = self.0.iter().flatten().map(|&t| u64::from(t)).collect();
-        (!known.is_empty()).then(|| known.iter().sum())
-    }
-
-    pub fn requests(&self) -> usize {
-        self.0.len()
     }
 }
 
@@ -187,7 +174,7 @@ impl Sent {
 pub struct Asked {
     /// The answer (Markdown).
     pub text: String,
-    pub sent: Sent,
+    pub requests: Requests,
 }
 
 /// Who wrote a [`Message`] of the chat.
@@ -240,25 +227,24 @@ pub trait PipelineGenerator: Send + Sync {
     /// [`Task::Build`]: the project made or changed as the prompt asks -
     /// first the commands it needs, if not all fit the budget.
     fn build(&self, request: &PipelineRequest) -> Result<Built, LlmError> {
-        let mut sent = Sent::default();
+        let mut requests = Requests::default();
         let chosen = match prompt::choose(request)? {
             Some(chat) => {
-                let reply = self.complete(&chat, Task::Build)?;
-                sent.0.push(reply.sent_tokens);
-                prompt::read_chosen(&reply.text, request.references)
+                let reply = timed(self, &chat, Task::Build, "Choose commands", &mut requests)?;
+                prompt::read_chosen(&reply, request.references)
             }
             None => Vec::new(),
         };
         let mut messages = prompt::build_with(Task::Build, request, &chosen)?;
         let mut problem = String::new();
-        for _ in 0..MAX_ATTEMPTS {
-            let reply = self.complete(&messages, Task::Build)?;
-            sent.0.push(reply.sent_tokens);
-            match reply::read(&reply.text) {
-                Ok(built) => return Ok(Built { sent, ..built }),
+        for attempt in 0..MAX_ATTEMPTS {
+            let label = if attempt == 0 { "Build" } else { "Correction" };
+            let answer = timed(self, &messages, Task::Build, label, &mut requests)?;
+            match reply::read(&answer) {
+                Ok(built) => return Ok(Built { requests, ..built }),
                 Err(e) => {
                     problem = e;
-                    messages.push(Message::new(Role::Assistant, reply.text));
+                    messages.push(Message::new(Role::Assistant, answer));
                     messages.push(Message::new(Role::User, prompt::correction(&problem)));
                 }
             }
@@ -268,12 +254,33 @@ pub trait PipelineGenerator: Send + Sync {
 
     /// [`Task::Ask`]: the model's answer (Markdown).
     fn ask(&self, request: &PipelineRequest) -> Result<Asked, LlmError> {
-        let reply = self.complete(&prompt::build(Task::Ask, request)?, Task::Ask)?;
+        let mut requests = Requests::default();
+        let messages = prompt::build(Task::Ask, request)?;
+        let answer = timed(self, &messages, Task::Ask, "Ask", &mut requests)?;
         Ok(Asked {
-            text: reply.text.trim().to_string(),
-            sent: Sent(vec![reply.sent_tokens]),
+            text: answer.trim().to_string(),
+            requests,
         })
     }
+}
+
+/// Sends one request, adds its tokens and time to `requests`, and returns
+/// the answer text.
+fn timed<G: PipelineGenerator + ?Sized>(
+    generator: &G,
+    messages: &[Message],
+    task: Task,
+    label: &'static str,
+    requests: &mut Requests,
+) -> Result<String, LlmError> {
+    let start = Instant::now();
+    let reply = generator.complete(messages, task)?;
+    requests.0.push(Request {
+        label,
+        tokens: reply.tokens,
+        duration: start.elapsed(),
+    });
+    Ok(reply.text)
 }
 
 #[cfg(test)]
@@ -308,7 +315,11 @@ mod tests {
                 .unwrap()
                 .pop()
                 .map(|text| Completion {
-                    sent_tokens: Some(messages.iter().map(|m| m.content.len() as u32).sum()),
+                    tokens: Tokens {
+                        sent: Some(messages.iter().map(|m| m.content.len() as u32).sum()),
+                        cached: None,
+                        received: Some(text.len() as u32),
+                    },
                     text,
                 })
                 .ok_or_else(|| LlmError::Backend("no more answers".into()))
@@ -377,12 +388,13 @@ mod tests {
         let chats = llm.chats.lock().unwrap();
         assert_eq!(chats.len(), 2);
         // Both requests count, the invalid one too.
-        assert_eq!(built.sent.requests(), 2);
+        let labels: Vec<_> = built.requests.0.iter().map(|r| r.label).collect();
+        assert_eq!(labels, ["Build", "Correction"]);
         let sizes: u64 = chats
             .iter()
             .map(|c| c.iter().map(|m| m.content.len() as u64).sum::<u64>())
             .sum();
-        assert_eq!(built.sent.total(), Some(sizes));
+        assert_eq!(built.requests.sent(), Some(sizes));
         let retry = &chats[1];
         assert_eq!(retry[retry.len() - 2].content, "no json here");
         assert!(
@@ -392,15 +404,6 @@ mod tests {
                 .content
                 .contains("contains no JSON object")
         );
-    }
-
-    /// Requests whose provider didn't tell their tokens add nothing; none
-    /// told: no total.
-    #[test]
-    fn sent_adds_the_known_requests() {
-        assert_eq!(Sent(vec![Some(10), None, Some(5)]).total(), Some(15));
-        assert_eq!(Sent(vec![None]).total(), None);
-        assert_eq!(Sent::default().total(), None);
     }
 
     #[test]
@@ -423,8 +426,9 @@ mod tests {
         let llm = Replay::new(&["  Use **Median** first.\n"]);
         let answer = llm.ask(&request(Some(&current), &history)).unwrap();
         assert_eq!(answer.text, "Use **Median** first.");
-        assert_eq!(answer.sent.requests(), 1);
-        assert!(answer.sent.total().is_some());
+        assert_eq!(answer.requests.len(), 1);
+        assert_eq!(answer.requests.0[0].label, "Ask");
+        assert!(answer.requests.sent().is_some());
 
         let chats = llm.chats.lock().unwrap();
         assert_eq!(chats.len(), 1);

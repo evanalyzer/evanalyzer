@@ -89,8 +89,9 @@ export struct AiBlock {
 // back for it; only the latest is open, an earlier one folds to its prompt.
 export struct AiMessage {
     // 0 the user's prompt, 1 the model's answer (Markdown), 2 a note of the
-    // app (what a proposal changes, applied, discarded), 3 an error, 4 the
-    // tokens an answer took ("15.1k tokens sent").
+    // app (what a proposal changes, applied, discarded), 3 an error, 4 what
+    // the requests of an answer took ("2 requests · 38.2k in · 4.1k out ·
+    // 12.4 s").
     kind: int,
     text: string,
     // An answer in parts (empty for the others).
@@ -103,6 +104,9 @@ export struct AiMessage {
     // The prompt of its turn, for what came back ("" for a prompt): pinned
     // on top while the start of an answer is scrolled out of view.
     prompt: string,
+    // 4: one line per request (its tip); a folded prompt: the turn's
+    // tokens ("38.2k in · 4.1k out", "" unknown).
+    detail: string,
 }
 
 // One change of a Build proposal, ticked on to take it.

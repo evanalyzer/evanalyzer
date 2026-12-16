@@ -11,7 +11,7 @@
 // (B); an answer's prompt stays pinned on top while the answer scrolls (A);
 // ⤢ widens the panel for reading, its edge is dragged in the workspace (C).
 import { ScrollView } from "std-widgets.slint";
-import { Ink, InkIcons, InkPanelHead, InkSegmented, InkButton, InkButtonKind, InkCheckbox, InkHint, InkMarkdownText, InkBusy, InkDivider, InkIconButton, InkChip, InkMenuFrame, InkMenuItem, InkMenuCaption, InkMenuSeparator } from "../ink/ink.slint";
+import { Ink, InkIcons, InkTipZone, InkTipSide, InkPanelHead, InkSegmented, InkButton, InkButtonKind, InkCheckbox, InkHint, InkMarkdownText, InkBusy, InkDivider, InkIconButton, InkChip, InkMenuFrame, InkMenuItem, InkMenuCaption, InkMenuSeparator } from "../ink/ink.slint";
 import { AiAssistantState, AiBlock, AiCard, AiChange, AiSettingsState } from "../api/ai_assistant.slint";
 import { DialogType, GlobalAppState } from "../api/state.slint";
 import { PipelinesPanelState } from "../api/pipelines.slint";
@@ -112,6 +112,8 @@ component AnswerBlocks inherits VerticalLayout {
 component TurnRow inherits Rectangle {
     in property <string> text;
     in property <bool> open;
+    // The turn's tokens ("38.2k in · 4.1k out"), else "answer".
+    in property <string> detail;
     callback clicked;
 
     vertical-stretch: 0;
@@ -152,7 +154,7 @@ component TurnRow inherits Rectangle {
             color: Ink.text;
         }
         if !root.open: Text {
-            text: "answer";
+            text: root.detail != "" ? root.detail : "answer";
             font-size: Ink.fs-caption;
             color: Ink.text-mute;
             vertical-alignment: center;
@@ -166,6 +168,7 @@ component ChatBubble inherits Rectangle {
     in property <[AiBlock]> blocks;
     in property <int> fold;
     in property <string> prompt;
+    in property <string> detail;
     // The chat's scroll position: the top of what is in view, in the
     // chat's content (from its top).
     in property <length> view-top;
@@ -191,12 +194,40 @@ component ChatBubble inherits Rectangle {
     VerticalLayout {
         if root.is-row: TurnRow {
             text: root.text;
+            detail: root.detail;
             open: root.fold == 2;
             clicked => {
                 root.toggle-fold();
             }
         }
-        if !root.is-row: VerticalLayout {
+        // What the requests took: the tip shows each request.
+        if root.kind == 4: HorizontalLayout {
+            spacing: 6px;
+            Image {
+                y: (parent.height - self.height) / 2;
+                width: 13px;
+                height: 13px;
+                source: InkIcons.info;
+                colorize: Ink.text-mute;
+            }
+            usage-text := Text {
+                horizontal-stretch: 1;
+                text: root.text;
+                font-size: Ink.fs-caption;
+                color: Ink.text-mute;
+                wrap: word-wrap;
+                usage-touch := TouchArea { }
+                InkTipZone {
+                    width: 100%;
+                    height: 100%;
+                    wanted: usage-touch.has-hover;
+                    text: "Per request";
+                    sub: root.detail;
+                    side: InkTipSide.above;
+                }
+            }
+        }
+        if !root.is-row && root.kind != 4: VerticalLayout {
             padding: root.mine ? 11px : root.kind == 3 ? 8px : 0px;
             padding-top: root.mine ? 9px : root.kind == 3 ? 6px : 2px;
             padding-bottom: root.mine ? 9px : root.kind == 3 ? 6px : 2px;
@@ -206,10 +237,9 @@ component ChatBubble inherits Rectangle {
             if root.kind != 1: Text {
                 text: root.text;
                 wrap: word-wrap;
-                // 4: the tokens the answer took, small under it.
-                font-size: root.kind == 4 ? Ink.fs-caption : root.kind == 2 ? Ink.fs-secondary : Ink.fs-body;
+                font-size: root.kind == 2 ? Ink.fs-secondary : Ink.fs-body;
                 font-italic: root.kind == 2;
-                color: root.kind == 3 ? Ink.err : root.kind == 4 ? Ink.text-mute : root.kind == 2 ? Ink.text-dim : Ink.text;
+                color: root.kind == 3 ? Ink.err : root.kind == 2 ? Ink.text-dim : Ink.text;
             }
         }
     }
@@ -396,6 +426,7 @@ export component AiAssistantPanel inherits VerticalLayout {
                 blocks: m.blocks;
                 fold: m.fold;
                 prompt: m.prompt;
+                detail: m.detail;
                 view-top: -chat.content-y;
                 toggle-fold => {
                     AiAssistantState.toggle-turn(m.turn);
@@ -414,6 +445,7 @@ export component AiAssistantPanel inherits VerticalLayout {
                     blocks: m.blocks;
                     fold: m.fold;
                     prompt: m.prompt;
+                    detail: m.detail;
                     view-top: -chat.content-y - latest.y;
                     scroll-to(y) => {
                         chat.content-y = -min(latest.y + y, max(0px, chat.content-height - chat.visible-height));

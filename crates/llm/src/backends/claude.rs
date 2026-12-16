@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use ureq::Agent;
 
 use super::http;
-use crate::{Completion, LlmError, Message, PipelineGenerator, Role, Task};
+use crate::{Completion, LlmError, Message, PipelineGenerator, Role, Task, Tokens};
 
 const API_VERSION: &str = "2026-10-21";
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
@@ -146,12 +146,12 @@ fn request_body(config: &ClaudeConfig, messages: &[Message]) -> Value {
     body
 }
 
-/// Collects the answer text of a Messages API event stream, and the input
-/// tokens the model read. Thinking and other blocks are skipped.
+/// Collects the answer text of a Messages API event stream, and its tokens.
+/// Thinking and other blocks are skipped.
 fn read_stream(reader: impl BufRead) -> Result<Completion, LlmError> {
     let mut text = String::new();
     let mut stop_reason = String::new();
-    let mut sent_tokens = None;
+    let mut tokens = Tokens::default();
     for line in reader.lines() {
         let line = line.map_err(|e| LlmError::Backend(format!("stream broke off: {e}")))?;
         let Some(data) = line.strip_prefix("data:") else {
@@ -164,15 +164,14 @@ fn read_stream(reader: impl BufRead) -> Result<Completion, LlmError> {
             Some("content_block_delta") if event["delta"]["type"] == "text_delta" => {
                 text.push_str(event["delta"]["text"].as_str().unwrap_or_default());
             }
-            // The input at the start; the end may repeat it, final.
-            Some("message_start") => {
-                sent_tokens = input_tokens(&event["message"]["usage"]).or(sent_tokens);
-            }
+            // The input at the start, the output (so far) at the end; the
+            // end may repeat the input, final.
+            Some("message_start") => read_usage(&event["message"]["usage"], &mut tokens),
             Some("message_delta") => {
                 if let Some(reason) = event["delta"]["stop_reason"].as_str() {
                     stop_reason = reason.to_owned();
                 }
-                sent_tokens = input_tokens(&event["usage"]).or(sent_tokens);
+                read_usage(&event["usage"], &mut tokens);
             }
             Some("error") => {
                 return Err(LlmError::Backend(
@@ -188,8 +187,16 @@ fn read_stream(reader: impl BufRead) -> Result<Completion, LlmError> {
     match stop_reason.as_str() {
         "max_tokens" => Err(LlmError::Truncated),
         "refusal" => Err(LlmError::Refused),
-        _ => Ok(Completion { text, sent_tokens }),
+        _ => Ok(Completion { text, tokens }),
     }
+}
+
+/// Takes what a stream event's `usage` tells into `tokens`.
+fn read_usage(usage: &Value, tokens: &mut Tokens) {
+    let count = |field: &str| usage[field].as_u64().and_then(|t| u32::try_from(t).ok());
+    tokens.sent = input_tokens(usage).or(tokens.sent);
+    tokens.cached = count("cache_read_input_tokens").or(tokens.cached);
+    tokens.received = count("output_tokens").or(tokens.received);
 }
 
 /// All the input of a request: read uncached, written to the cache and
@@ -254,8 +261,16 @@ data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usa
 ";
         let reply = read_stream(stream.as_bytes()).unwrap();
         assert_eq!(reply.text, "{\"a\":1}");
-        // Uncached, written to and read from the cache: all sent.
-        assert_eq!(reply.sent_tokens, Some(9150));
+        // Uncached, written to and read from the cache: all sent; the
+        // output as the end tells it.
+        assert_eq!(
+            reply.tokens,
+            Tokens {
+                sent: Some(9150),
+                cached: Some(9000),
+                received: Some(8)
+            }
+        );
     }
 
     #[test]

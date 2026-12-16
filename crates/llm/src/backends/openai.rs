@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use ureq::Agent;
 
 use super::http;
-use crate::{Completion, LlmError, Message, PipelineGenerator, Role, Task};
+use crate::{Completion, LlmError, Message, PipelineGenerator, Role, Task, Tokens};
 
 /// Settings of [`OpenAiCompatible`].
 #[derive(Clone)]
@@ -159,12 +159,17 @@ fn read_answer(answer: &Value) -> Result<Completion, LlmError> {
         .as_str()
         .map(str::to_owned)
         .ok_or_else(|| LlmError::Backend(format!("answer without text: {answer}")))?;
-    // Every server we know reports it (Ollama, llama.cpp, LM Studio,
-    // vLLM, OpenRouter, OpenAI); one that doesn't shows none.
-    let sent_tokens = answer["usage"]["prompt_tokens"]
-        .as_u64()
-        .and_then(|t| u32::try_from(t).ok());
-    Ok(Completion { text, sent_tokens })
+    // Every server we know reports the prompt and the answer (Ollama,
+    // llama.cpp, LM Studio, vLLM, OpenRouter, OpenAI), the cached part
+    // only some (OpenAI, OpenRouter); what one doesn't tell shows none.
+    let usage = &answer["usage"];
+    let count = |v: &Value| v.as_u64().and_then(|t| u32::try_from(t).ok());
+    let tokens = Tokens {
+        sent: count(&usage["prompt_tokens"]),
+        cached: count(&usage["prompt_tokens_details"]["cached_tokens"]),
+        received: count(&usage["completion_tokens"]),
+    };
+    Ok(Completion { text, tokens })
 }
 
 #[cfg(test)]
@@ -258,7 +263,7 @@ mod tests {
     fn completes_against_a_server() {
         let (url, server) = serve_once(
             "200 OK",
-            r#"{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"{}"}}],"usage":{"prompt_tokens":812,"completion_tokens":2}}"#,
+            r#"{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"{}"}}],"usage":{"prompt_tokens":812,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":512}}}"#,
         );
         let mut config = OpenAiConfig::local(url, "qwen3:8b");
         config.api_key = Some("secret".into());
@@ -267,7 +272,14 @@ mod tests {
             .complete(&[Message::new(Role::User, "hi")], Task::Ask)
             .unwrap();
         assert_eq!(answer.text, "{}");
-        assert_eq!(answer.sent_tokens, Some(812));
+        assert_eq!(
+            answer.tokens,
+            Tokens {
+                sent: Some(812),
+                cached: Some(512),
+                received: Some(2)
+            }
+        );
         let request = server.join().unwrap();
         assert!(
             request.starts_with("POST /v1/chat/completions"),

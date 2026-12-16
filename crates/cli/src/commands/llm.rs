@@ -147,11 +147,11 @@ fn run_task(
     if task == Task::Ask {
         let asked = generator.ask(&request).map_err(llm_error)?;
         println!("{}", asked.text);
-        print_sent(&asked.sent);
+        print_requests(&asked.requests);
         return Ok(());
     }
     let built = generator.build(&request).map_err(llm_error)?;
-    print_sent(&built.sent);
+    print_requests(&built.requests);
     if !built.note.is_empty() {
         println!("{}", built.note);
     }
@@ -165,10 +165,14 @@ fn run_task(
     Ok(())
 }
 
-/// The tokens sent to the model, to stderr (the answer stays on stdout).
-fn print_sent(sent: &evanalyzer_llm::Sent) {
-    if let Some(total) = sent.total() {
-        eprintln!("Tokens sent: {total} in {} request(s)", sent.requests());
+/// What the requests took, to stderr (the answer stays on stdout):
+/// together, then one line each if there were several.
+fn print_requests(requests: &evanalyzer_llm::Requests) {
+    eprintln!("{}", requests.summary());
+    if requests.len() > 1 {
+        for line in requests.details().lines() {
+            eprintln!("  {line}");
+        }
     }
 }
 

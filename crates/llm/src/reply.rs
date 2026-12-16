@@ -14,7 +14,7 @@
 use evanalyzer_cfg::{CURRENT_PROJECT_SCHEMA_VERSION, load_project_settings_from_str};
 use serde_json::Value;
 
-use crate::{Built, Sent};
+use crate::{Built, Requests};
 
 /// The note and the project in `answer`, the project loaded like a saved
 /// project file.
@@ -35,7 +35,7 @@ pub fn read(answer: &str) -> Result<Built, String> {
     Ok(Built {
         project,
         note: note(answer),
-        sent: Sent::default(),
+        requests: Requests::default(),
     })
 }
 

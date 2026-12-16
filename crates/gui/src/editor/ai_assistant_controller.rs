@@ -30,7 +30,9 @@ use crate::{
     AiAssistantState, AiBlock, AiCard, AiChange, AiListItem, AiMessage, AppWindow, UiState,
 };
 use evanalyzer_app::llm::proposal::{ChangeKind, Proposal};
-use evanalyzer_app::llm::{Message, PipelineGenerator, PipelineRequest, Role, Sent, references};
+use evanalyzer_app::llm::{
+    Message, PipelineGenerator, PipelineRequest, Requests, Role, references,
+};
 use evanalyzer_app::user::{LlmProvider, LlmSettings};
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
@@ -81,27 +83,12 @@ fn shown_messages<'a>(shown: &'a [(i32, String)], open: &BTreeSet<i32>) -> Vec<S
     out
 }
 
-/// "15.1k tokens sent", "850 tokens sent", "37.9k tokens sent in 2
-/// requests"; `None` if the provider told none.
-fn tokens_sent(sent: &Sent) -> Option<String> {
-    let total = sent.total()?;
-    let amount = if total < 1000 {
-        total.to_string()
-    } else {
-        format!("{:.1}k", total as f64 / 1000.0)
-    };
-    Some(match sent.requests() {
-        0 | 1 => format!("{amount} tokens sent"),
-        n => format!("{amount} tokens sent in {n} requests"),
-    })
-}
-
 /// Makes the generator a request is sent to (the settings' provider; a
 /// fake one in tests).
 type MakeGenerator = dyn Fn(&UiState) -> Result<Box<dyn PipelineGenerator>, String> + Send + Sync;
 
 /// A chat message shown: 0 the user's, 1 an answer, 2 a note, 3 an error,
-/// 4 the tokens an answer took ("15.1k tokens sent").
+/// 4 what the requests of an answer took (tokens, time).
 const USER: i32 = 0;
 const ANSWER: i32 = 1;
 const NOTE: i32 = 2;
@@ -126,7 +113,20 @@ struct Chat {
     shown: Vec<(i32, String)>,
     /// Earlier turns unfolded by the user; the latest is always open.
     open_turns: BTreeSet<i32>,
+    /// What each turn's requests took, by turn.
+    usage: HashMap<i32, Requests>,
     pending: Option<Pending>,
+}
+
+impl Chat {
+    /// Shows under turn `turn`'s answer what its requests took.
+    fn note_usage(&mut self, turn: i32, requests: Requests) {
+        if requests.is_empty() {
+            return;
+        }
+        self.shown.push((USAGE, requests.summary()));
+        self.usage.insert(turn, requests);
+    }
 }
 
 /// A Build answer shown as a preview in the project.
@@ -150,11 +150,11 @@ enum Answer {
     Built {
         project: ProjectSettings,
         note: String,
-        sent: Sent,
+        requests: Requests,
     },
     Text {
         text: String,
-        sent: Sent,
+        requests: Requests,
     },
 }
 
@@ -319,11 +319,11 @@ impl AiAssistantController {
                 Mode::Build => generator.build(&request).map(|built| Answer::Built {
                     project: built.project,
                     note: built.note,
-                    sent: built.sent,
+                    requests: built.requests,
                 }),
                 Mode::Ask => generator.ask(&request).map(|asked| Answer::Text {
                     text: asked.text,
-                    sent: asked.sent,
+                    requests: asked.requests,
                 }),
             }
             .map_err(|e| e.to_string());
@@ -342,23 +342,25 @@ impl AiAssistantController {
                 return;
             }
             chat.busy = false;
+            // The turn this answers: its prompt is shown already.
+            let turn = chat.shown.iter().filter(|(k, _)| *k == USER).count() as i32 - 1;
             match answer {
                 Err(e) => {
                     chat.shown.push((ERROR, e));
                     None
                 }
-                Ok(Answer::Text { text, sent }) => {
+                Ok(Answer::Text { text, requests }) => {
                     chat.history.push(Message::new(Role::User, prompt));
                     chat.history
                         .push(Message::new(Role::Assistant, text.clone()));
                     chat.shown.push((ANSWER, text));
-                    chat.shown.extend(tokens_sent(&sent).map(|t| (USAGE, t)));
+                    chat.note_usage(turn, requests);
                     None
                 }
                 Ok(Answer::Built {
                     project,
                     note,
-                    sent,
+                    requests,
                 }) => {
                     // The model sees its note again, not the whole project:
                     // the next request carries the project as it is then.
@@ -372,7 +374,7 @@ impl AiAssistantController {
                     if !note.is_empty() {
                         chat.shown.push((ANSWER, note));
                     }
-                    chat.shown.extend(tokens_sent(&sent).map(|t| (USAGE, t)));
+                    chat.note_usage(turn, requests);
                     let current = self.app_state.get_project().settings.clone();
                     let proposal = Proposal::new(current, project);
                     if proposal.is_empty() {
@@ -510,6 +512,7 @@ impl AiAssistantController {
             chat.history.clear();
             chat.shown.clear();
             chat.open_turns.clear();
+            chat.usage.clear();
         }
         self.push();
     }
@@ -546,6 +549,13 @@ impl AiAssistantController {
                     turn: m.turn,
                     fold: m.fold,
                     prompt: m.prompt.into(),
+                    // Under the answer: each request; a folded prompt: the
+                    // turn's tokens.
+                    detail: match (m.kind, chat.usage.get(&m.turn)) {
+                        (USAGE, Some(r)) => r.details().into(),
+                        (USER, Some(r)) => r.short().into(),
+                        _ => SharedString::new(),
+                    },
                 })
                 .collect()
         };
@@ -740,8 +750,8 @@ mod tests {
     };
     use crate::editor::undo_redo_controller::tests::controller_for;
     use crate::helper::ui_thread::drain_ui_queue;
-    use evanalyzer_app::llm::{Completion, LlmError};
     use evanalyzer_app::llm::Message;
+    use evanalyzer_app::llm::{Completion, LlmError, Tokens};
     use evanalyzer_app::project::utils::assign_step_ids;
     use evanalyzer_cfg::load_project_settings_from_str;
     use slint::Model;
@@ -788,8 +798,13 @@ mod tests {
             messages: &[Message],
             _task: evanalyzer_app::llm::Task,
         ) -> Result<Completion, LlmError> {
-            let sent_tokens = *self.sent.lock().unwrap();
-            let reply = |text: String| Completion { text, sent_tokens };
+            let sent = *self.sent.lock().unwrap();
+            let tokens = Tokens {
+                sent,
+                cached: None,
+                received: sent.map(|_| 500),
+            };
+            let reply = |text: String| Completion { text, tokens };
             // A Build's first request, choosing its commands: none chosen,
             // not counted - the tests are about the Build answer.
             if messages
@@ -871,10 +886,12 @@ mod tests {
         drain_ui_queue();
     }
 
-    /// The messages shown: the earlier turns, then the latest.
+    /// The messages shown: the earlier turns, then the latest - without
+    /// the usage lines (their time differs each run; tested on their own).
     fn messages(ui: &AppWindow) -> Vec<(i32, String)> {
         all_messages(ui)
             .into_iter()
+            .filter(|m| m.kind != USAGE)
             .map(|m| (m.kind, m.text.to_string()))
             .collect()
     }
@@ -981,41 +998,62 @@ mod tests {
         assert_eq!(messages(&s.ui).last().unwrap().0, NOTE);
     }
 
-    /// The tokens a request took show under its answer, a Build's added
-    /// up over its requests; a provider that tells none shows no line.
+    /// What the requests took shows under the answer, each request in its
+    /// tip; a folded turn shows its tokens.
     #[test]
-    fn answers_show_the_tokens_sent() {
-        let s = setup(&["Use a **Median**.".into()]);
+    fn answers_show_what_their_requests_took() {
+        let s = setup(&["Use a **Median**.".into(), "Radius 2.".into()]);
         *s.fake.sent.lock().unwrap() = Some(14_200);
-        s.ui.global::<AiAssistantState>().set_mode(1);
+        let state = s.ui.global::<AiAssistantState>();
+        state.set_mode(1);
         s.controller.send("How do I remove noise?");
         drain_ui_queue();
-        assert_eq!(
-            messages(&s.ui)[1..],
-            [
-                (ANSWER, "Use a **Median**.".into()),
-                (USAGE, "14.2k tokens sent".into()),
-            ]
+        let shown = all_messages(&s.ui);
+        let usage = &shown[2];
+        assert_eq!(usage.kind, USAGE);
+        assert!(
+            usage.text.starts_with("1 request · 14.2k in · 500 out · "),
+            "{}",
+            usage.text
+        );
+        assert!(
+            usage.detail.starts_with("Ask: 14.2k in"),
+            "{}",
+            usage.detail
         );
 
-        assert_eq!(tokens_sent(&Sent(vec![Some(850)])).unwrap(), "850 tokens sent");
-        assert_eq!(
-            tokens_sent(&Sent(vec![Some(15_100), Some(22_800)])).unwrap(),
-            "37.9k tokens sent in 2 requests"
-        );
-        assert_eq!(tokens_sent(&Sent(vec![None])), None);
+        s.controller.send("Which radius?");
+        drain_ui_queue();
+        let folded = &all_messages(&s.ui)[0];
+        assert_eq!((folded.kind, folded.fold), (USER, 1));
+        assert_eq!(folded.detail, "14.2k in · 500 out");
     }
 
     #[test]
-    fn build_answer_shows_its_tokens_sent() {
+    fn build_answer_shows_its_requests() {
         let s = setup(&[]);
         *s.fake.answers.lock().unwrap() = vec![build_answer(&s.app_state)];
         *s.fake.sent.lock().unwrap() = Some(9_000);
         build(&s);
-        let shown = messages(&s.ui);
-        let usage = shown.iter().find(|(k, _)| *k == USAGE).expect("a usage line");
+        let shown = all_messages(&s.ui);
+        let usage = shown
+            .iter()
+            .find(|m| m.kind == USAGE)
+            .expect("a usage line");
         // Choosing the commands and building: two requests.
-        assert_eq!(usage.1, "18.0k tokens sent in 2 requests");
+        assert!(
+            usage
+                .text
+                .starts_with("2 requests · 18.0k in · 1.0k out · "),
+            "{}",
+            usage.text
+        );
+        let labels: Vec<&str> = usage
+            .detail
+            .lines()
+            .map(|l| l.split(':').next().unwrap())
+            .collect();
+        assert_eq!(labels, ["Choose commands", "Build"]);
     }
 
     #[test]
@@ -1038,7 +1076,8 @@ mod tests {
             ]
         );
         assert_eq!(all_messages(&s.ui)[0].fold, 1);
-        assert_eq!(state.get_latest().row_count(), 2, "the latest turn apart");
+        // Prompt, answer and what its request took.
+        assert_eq!(state.get_latest().row_count(), 3, "the latest turn apart");
         state.invoke_toggle_turn(0);
         assert_eq!(
             messages(&s.ui),
