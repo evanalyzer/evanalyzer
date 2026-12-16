@@ -44,8 +44,15 @@ excerpts (`crates/llm/src/excerpts.rs`):
   definitions it uses.
 - The chunks are ranked by the words of the request and the user's two
   prompts before it (BM25), and the best are taken until the budget is
-  full. For Ask, the commands of the current project count as words of
-  the request.
+  full.
+- An Ask takes two requests. First the model chooses up to 5 commands
+  its answer needs from the list of all, without excerpts (about 3,300
+  tokens): it knows by what they do which fit, while a question rarely
+  names them ("noise" never finds Rolling Ball by its words). Then the
+  answer gets each chosen command's settings and the start of its guide
+  sections, found by their heading (up to 2,000 tokens a command), the
+  best first. Other chunks only if they score at least half of the best
+  one, however large the budget: "Hello" gets no excerpts at all.
 - A Build always gets the file layout and the commands the project uses.
   If the budget holds every command's settings (about 75,000 tokens: Claude
   with `contextSize` 200,000), it gets all of them in one request. Else it
@@ -107,9 +114,9 @@ field left out has the default shown:
   it (e.g. Haiku).
 - `baseUrl` of a local server, up to and with `/v1`: Ollama
   `http://localhost:11434/v1`, llama.cpp `http://localhost:8080/v1`.
-- `jsonMode` - asks the server for JSON only when building a project, which
-  keeps small models from writing text around it (never for Ask, whose
-  answer is text). Turn it off for a server that rejects it.
+- `jsonMode` - asks the server for JSON only when building a project or
+  choosing the commands of an Ask, which keeps small models from writing
+  text around it (never for an Ask's answer, which is text). Turn it off for a server that rejects it.
 - `contextSize` - the tokens of one request, prompt and answer (see "What
   the model gets"). For Claude a cost limit; for a local server its context
   window: start the server with at least this much, else it cuts the
@@ -156,8 +163,9 @@ Options of `build` and `ask`:
   description is the example's prompt. Can be given several times.
 - `--context "<text>"` - more to know, e.g. the pixel size.
 - `--print-prompt` - prints what would be sent instead of sending it, with
-  its size; nothing is asked and no key is needed. A Build in two requests
-  shows both; the second without the commands the model would choose.
+  its size; nothing is asked and no key is needed. A Build or Ask in two
+  requests shows both; the second without the commands the model would
+  choose.
 
 The input project is never changed and `--out` is never overwritten.
 Check the result with `evanalyzer cli project validate <out>`.

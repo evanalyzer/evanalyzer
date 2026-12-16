@@ -36,6 +36,9 @@
 //! requests: the model first chooses the commands it needs from the list
 //! of all ([`prompt::choose`]), then gets their settings to write the
 //! project. With a large budget (Claude) one request gets every command.
+//! An Ask always takes two: the model chooses the commands its answer
+//! needs, then gets their settings and guide sections - a question names
+//! what it wants done, rarely the command that does it.
 //!
 //! A Build answer that doesn't load is sent back to the model with its
 //! problems, up to [`MAX_ATTEMPTS`] times in all.
@@ -228,10 +231,10 @@ pub trait PipelineGenerator: Send + Sync {
     /// first the commands it needs, if not all fit the budget.
     fn build(&self, request: &PipelineRequest) -> Result<Built, LlmError> {
         let mut requests = Requests::default();
-        let chosen = match prompt::choose(request)? {
+        let chosen = match prompt::choose(Task::Build, request)? {
             Some(chat) => {
                 let reply = timed(self, &chat, Task::Build, "Choose commands", &mut requests)?;
-                prompt::read_chosen(&reply, request.references)
+                prompt::read_chosen(&reply, request.references, prompt::MAX_CHOSEN)
             }
             None => Vec::new(),
         };
@@ -252,10 +255,19 @@ pub trait PipelineGenerator: Send + Sync {
         Err(LlmError::InvalidReply(problem))
     }
 
-    /// [`Task::Ask`]: the model's answer (Markdown).
+    /// [`Task::Ask`]: the model's answer (Markdown) - first the commands
+    /// it needs.
     fn ask(&self, request: &PipelineRequest) -> Result<Asked, LlmError> {
         let mut requests = Requests::default();
-        let messages = prompt::build(Task::Ask, request)?;
+        // Asked as a Build: the choice is JSON, which a provider can ask for.
+        let chosen = match prompt::choose(Task::Ask, request)? {
+            Some(chat) => {
+                let reply = timed(self, &chat, Task::Build, "Choose commands", &mut requests)?;
+                prompt::read_chosen(&reply, request.references, prompt::MAX_ASK_CHOSEN)
+            }
+            None => Vec::new(),
+        };
+        let messages = prompt::build_with(Task::Ask, request, &chosen)?;
         let answer = timed(self, &messages, Task::Ask, "Ask", &mut requests)?;
         Ok(Asked {
             text: answer.trim().to_string(),
@@ -490,10 +502,49 @@ mod tests {
 
         // Room for all: one request with every command.
         request.budget = Budget::UNLIMITED;
-        assert!(prompt::choose(&request).unwrap().is_none());
+        assert!(prompt::choose(Task::Build, &request).unwrap().is_none());
         let all = prompt::build(Task::Build, &request).unwrap();
         let last = &all.last().unwrap().content;
         assert!(last.contains("watershed_only") && last.contains("blur_only"));
+    }
+
+    /// An Ask: the model chooses the commands from the list first, without
+    /// excerpts, then gets the settings of the chosen command only.
+    #[test]
+    fn ask_chooses_the_commands_first() {
+        let schema = r##"{"properties": {"pipelines": {"items": {"$ref": "#/$defs/PipelineCommand"}}},
+          "$defs": {
+            "PipelineCommand": {"oneOf": [
+              {"properties": {"type": {"const": "BLUR"}}, "$ref": "#/$defs/BlurSettings"},
+              {"properties": {"type": {"const": "ROLLING_BALL"}}, "$ref": "#/$defs/RollingBallSettings"}
+            ]},
+            "BlurSettings": {"description": "Smooths noise. blur_only"},
+            "RollingBallSettings": {"description": "Removes uneven background. ball_only"}
+          }}"##;
+        let refs = [Reference {
+            name: "project.schema.json",
+            text: schema,
+        }];
+        let mut request = request(None, &[]);
+        request.user_prompt = "how do I get rid of noise?";
+        request.references = &refs;
+        let llm = Replay::new(&[
+            "{\"commands\": [\"ROLLING_BALL\"]}",
+            "Use **Rolling Ball**.",
+        ]);
+        let answer = llm.ask(&request).unwrap();
+        assert_eq!(answer.text, "Use **Rolling Ball**.");
+        let labels: Vec<_> = answer.requests.0.iter().map(|r| r.label).collect();
+        assert_eq!(labels, ["Choose commands", "Ask"]);
+        let chats = llm.chats.lock().unwrap();
+        let first = &chats[0].last().unwrap().content;
+        assert!(first.contains("Task: Choose commands"));
+        assert!(!first.contains("Reference excerpts"), "{first}");
+        // The question matches Blur by its words, but only the chosen
+        // command's settings are sure to come; Blur's only if it scores well.
+        let second = &chats[1].last().unwrap().content;
+        assert!(second.contains("Task: Ask"));
+        assert!(second.contains("ball_only"), "{second}");
     }
 
     #[test]

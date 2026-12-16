@@ -122,14 +122,11 @@ fn run_task(
     };
 
     if args.print_prompt {
-        let first = match task {
-            Task::Build => evanalyzer_llm::prompt::choose(&request).map_err(llm_error)?,
-            Task::Ask => None,
-        };
+        let first = evanalyzer_llm::prompt::choose(task, &request).map_err(llm_error)?;
         if let Some(first) = &first {
             println!("##### request 1 of 2: the model chooses the commands #####\n");
             print_chat(first, &request);
-            println!("##### request 2 of 2: the build, here without chosen commands #####\n");
+            println!("##### request 2 of 2: here without chosen commands #####\n");
         }
         let messages = evanalyzer_llm::prompt::build(task, &request).map_err(llm_error)?;
         print_chat(&messages, &request);
@@ -433,7 +430,11 @@ mod tests {
     #[test]
     fn ask_needs_no_out() {
         let dir = tempfile::tempdir().unwrap();
-        let (url, server) = serve_answers(vec!["Use a Median first.".into()]);
+        // Two requests: the commands chosen, then the answer.
+        let (url, server) = serve_answers(vec![
+            "{\"commands\": [\"RANK_FILTER\"]}".into(),
+            "Use a Median first.".into(),
+        ]);
         user_with_local_backend(dir.path(), &url);
         run(
             LlmSubCommand::Ask(run_args("how do I remove noise?")),

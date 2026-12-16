@@ -805,8 +805,9 @@ mod tests {
                 received: sent.map(|_| 500),
             };
             let reply = |text: String| Completion { text, tokens };
-            // A Build's first request, choosing its commands: none chosen,
-            // not counted - the tests are about the Build answer.
+            // The first request of a Build or an Ask, choosing its
+            // commands: none chosen, not kept - the tests are about the
+            // answer.
             if messages
                 .last()
                 .is_some_and(|m| m.content.starts_with("Task: Choose commands"))
@@ -1011,22 +1012,28 @@ mod tests {
         let shown = all_messages(&s.ui);
         let usage = &shown[2];
         assert_eq!(usage.kind, USAGE);
+        // An Ask takes two: choosing the commands, then the answer.
         assert!(
-            usage.text.starts_with("1 request · 14.2k in · 500 out · "),
+            usage
+                .text
+                .starts_with("2 requests · 28.4k in · 1.0k out · "),
             "{}",
             usage.text
         );
+        let lines: Vec<&str> = usage.detail.lines().collect();
+        assert_eq!(lines.len(), 2, "{}", usage.detail);
         assert!(
-            usage.detail.starts_with("Ask: 14.2k in"),
+            lines[0].starts_with("Choose commands: 14.2k in"),
             "{}",
             usage.detail
         );
+        assert!(lines[1].starts_with("Ask: 14.2k in"), "{}", usage.detail);
 
         s.controller.send("Which radius?");
         drain_ui_queue();
         let folded = &all_messages(&s.ui)[0];
         assert_eq!((folded.kind, folded.fold), (USER, 1));
-        assert_eq!(folded.detail, "14.2k in · 500 out");
+        assert_eq!(folded.detail, "28.4k in · 1.0k out");
     }
 
     #[test]

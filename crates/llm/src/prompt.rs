@@ -15,6 +15,11 @@
 //! match it ([`excerpts`]), the current project and the user's prompt.
 //! The excerpts get what the [`Budget`](crate::Budget) leaves after the
 //! rest of the chat and the answer.
+//!
+//! An Ask takes two requests: the model first chooses the commands its
+//! answer needs from the list of all ([`choose`]) - by what they do, which
+//! a question needn't name ("noise" finds no Rolling Ball by its words) -
+//! then gets their settings and the guide's sections about them.
 
 use crate::excerpts::{self, tokens};
 use crate::{LlmError, Message, PipelineRequest, Role, Task};
@@ -77,8 +82,19 @@ choose the commands the requested change needs. Choose only commands of \
 the list, at most 15.
 Answer only with JSON: {\"commands\": [\"TYPE\", ...]}";
 
-/// The most commands taken from a [`choose`] answer.
+const ASK_CHOOSE: &str = "\
+Task: Choose commands. The question below is answered in a second step, \
+which gets the documentation of the commands you choose here - only of \
+those. Choose from the list of all commands those the answer needs, the \
+best fitting first, at most 5. Choose none if the question needs no \
+command, e.g. a greeting or a general question.
+Answer only with JSON: {\"commands\": [\"TYPE\", ...]}";
+
+/// The most commands taken from a Build's [`choose`] answer.
 pub const MAX_CHOSEN: usize = 15;
+
+/// The most commands taken from an Ask's [`choose`] answer.
+pub const MAX_ASK_CHOSEN: usize = 5;
 
 /// The most tokens of guide excerpts in a [`choose`] request: enough for
 /// the workflows that name the commands, so a large budget (Claude) doesn't
@@ -90,8 +106,10 @@ pub fn build(task: Task, request: &PipelineRequest) -> Result<Vec<Message>, LlmE
     build_with(task, request, &[])
 }
 
-/// [`build`], for a Build with the commands `chosen` in a first request
-/// ([`choose`]): their settings come first, after the file layout.
+/// [`build`], with the commands `chosen` in a first request ([`choose`]):
+/// their settings come first (for a Build after the file layout). An Ask
+/// gets besides only the sections that match its question and the chosen
+/// commands well ([`excerpts::ASK_MIN_SCORE`]), however large its budget.
 pub fn build_with(
     task: Task,
     request: &PipelineRequest,
@@ -103,28 +121,44 @@ pub fn build_with(
     };
     let mut parts = Parts::new(request, task_text)?;
     let mut commands: Vec<String> = chosen.to_vec();
-    commands.extend(parts.in_use.iter().cloned());
+    if task == Task::Build {
+        commands.extend(parts.in_use.iter().cloned());
+    }
     // Every command fits (a large budget): all go, none left to chance.
     if task == Task::Build && chosen.is_empty() && all_commands_fit(&parts) {
         commands.extend(parts.chunks.iter().filter_map(|c| c.command.clone()));
     }
     let must = excerpts::must(&parts.chunks, task, &commands);
-    let share = match task {
-        Task::Build => excerpts::BUILD_COMMAND_SHARE,
-        Task::Ask => 0.0,
+    let (share, min_score) = match task {
+        Task::Build => (excerpts::BUILD_COMMAND_SHARE, 0.0),
+        Task::Ask => (0.0, excerpts::ASK_MIN_SCORE),
     };
-    let query = query(task, request, &parts.in_use);
-    let picked = excerpts::pick(&parts.chunks, &query, &must, share, parts.left);
+    let query = query(request);
+    let picked = excerpts::pick(&parts.chunks, &query, &must, share, min_score, parts.left);
     let text = parts.request(task_text, &picked);
     parts.messages.push(Message::new(Role::User, text));
     Ok(parts.messages)
 }
 
-/// The first request of a Build whose budget can't hold the settings of
-/// every command: the model chooses the commands it needs from the list
-/// of all, helped by the guide's sections that match the request. `None`
-/// if all fit - then one request does, with every command.
-pub fn choose(request: &PipelineRequest) -> Result<Option<Vec<Message>>, LlmError> {
+/// The first request of a `task`: the model chooses the commands it needs
+/// from the list of all. `None` if there is nothing to choose - then one
+/// request does:
+/// - A Build whose budget can't hold the settings of every command (else
+///   it gets them all), helped by the guide's sections that match the
+///   request.
+/// - An Ask with the list of commands and the question only, no excerpts:
+///   the model knows from what the commands do which fit (`None` if the
+///   references have no commands).
+pub fn choose(task: Task, request: &PipelineRequest) -> Result<Option<Vec<Message>>, LlmError> {
+    if task == Task::Ask {
+        if excerpts::catalog(request.references).is_empty() {
+            return Ok(None);
+        }
+        let mut parts = Parts::new(request, ASK_CHOOSE)?;
+        let text = parts.request(ASK_CHOOSE, &[]);
+        parts.messages.push(Message::new(Role::User, text));
+        return Ok(Some(parts.messages));
+    }
     let parts = Parts::new(request, BUILD)?;
     if all_commands_fit(&parts) {
         return Ok(None);
@@ -135,24 +169,32 @@ pub fn choose(request: &PipelineRequest) -> Result<Option<Vec<Message>>, LlmErro
         .into_iter()
         .filter(|c| !c.source.ends_with(".json"))
         .collect();
-    let query = query(Task::Build, request, &parts.in_use);
-    let picked = excerpts::pick(&texts, &query, &[], 0.0, parts.left.min(CHOOSE_EXCERPTS));
+    let query = query(request);
+    let picked = excerpts::pick(
+        &texts,
+        &query,
+        &[],
+        0.0,
+        0.0,
+        parts.left.min(CHOOSE_EXCERPTS),
+    );
     let text = parts.request(CHOOSE, &picked);
     parts.messages.push(Message::new(Role::User, text));
     Ok(Some(parts.messages))
 }
 
 /// The commands a [`choose`] answer names, in its order: every word that
-/// is a command type of `references`, at most [`MAX_CHOSEN`]. Whatever
-/// else the answer holds (thinking, a sentence, broken JSON) is ignored.
-pub fn read_chosen(answer: &str, references: &[crate::Reference]) -> Vec<String> {
+/// is a command type of `references`, at most `at_most` ([`MAX_CHOSEN`],
+/// [`MAX_ASK_CHOSEN`]). Whatever else the answer holds (thinking, a
+/// sentence, broken JSON) is ignored.
+pub fn read_chosen(answer: &str, references: &[crate::Reference], at_most: usize) -> Vec<String> {
     let chunks = excerpts::chunks(references);
     let known: BTreeSet<&str> = chunks.iter().filter_map(|c| c.command.as_deref()).collect();
     let mut chosen: Vec<String> = Vec::new();
     for word in answer.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
         if known.contains(word) && !chosen.iter().any(|c| c == word) {
             chosen.push(word.to_owned());
-            if chosen.len() == MAX_CHOSEN {
+            if chosen.len() == at_most {
                 break;
             }
         }
@@ -248,9 +290,10 @@ const EXCERPTS: &str = "\n\nReference excerpts (the parts of EVAnalyzer's docume
 that match this request):\n";
 
 /// What the excerpts are ranked by: the prompt, the user's two prompts
-/// before it (a follow-up such as "and its settings?" names little), the
-/// context, and for Ask the commands the project uses.
-fn query(task: Task, request: &PipelineRequest, in_use: &BTreeSet<String>) -> String {
+/// before it (a follow-up such as "and its settings?" names little) and
+/// the context. Not the commands of the project: they'd match half the
+/// guide for a question about none of them.
+fn query(request: &PipelineRequest) -> String {
     let mut query = String::from(request.user_prompt);
     let earlier = request
         .history
@@ -264,12 +307,6 @@ fn query(task: Task, request: &PipelineRequest, in_use: &BTreeSet<String>) -> St
     }
     query.push('\n');
     query.push_str(request.context);
-    if task == Task::Ask {
-        for kind in in_use {
-            query.push(' ');
-            query.push_str(kind);
-        }
-    }
     query
 }
 
