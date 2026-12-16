@@ -288,7 +288,9 @@ export component Workspace inherits Rectangle {
         }
     }
     // Its right edge: wider or narrower (280 - 640 px), remembered; a drag
-    // ends the widening for reading.
+    // ends the widening for reading. The mouse is taken in the workspace's
+    // coordinates (`self.x +`): the edge moves with the width, so its own
+    // would jump back by each step and the width flicker between two.
     if root.ai-shown: TouchArea {
         x: root.ai-x + root.ai-w - 3px;
         y: Float.gap;
@@ -299,7 +301,7 @@ export component Workspace inherits Rectangle {
         property <length> start-w;
         pointer-event(e) => {
             if e.kind == PointerEventKind.down {
-                self.start-x = self.mouse-x;
+                self.start-x = self.x + self.mouse-x;
                 self.start-w = root.ai-w;
                 AiAssistantState.wide = false;
             }
@@ -309,7 +311,7 @@ export component Workspace inherits Rectangle {
         }
         moved => {
             if self.pressed {
-                AiAssistantState.width-px = Math.round(Math.max(280, Math.min(640, (self.start-w + self.mouse-x - self.start-x) / 1px)));
+                AiAssistantState.width-px = Math.round(Math.max(280, Math.min(640, (self.start-w + self.x + self.mouse-x - self.start-x) / 1px)));
             }
         }
     }
