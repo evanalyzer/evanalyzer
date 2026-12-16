@@ -433,6 +433,11 @@ impl UiState {
 
     /// Puts `server` first in this computer's list of recent servers.
     pub fn remember_server(&self, server: evanalyzer_app::user::RecentServer) {
+        // As `save_viewport_memory_settings`: the cached preferences too.
+        self.app_settings
+            .lock()
+            .unwrap()
+            .remember_server(server.clone());
         let result = self
             .local_backend
             .load_app_settings()
@@ -541,6 +546,10 @@ impl UiState {
 
     /// Saves the AI assistant's settings on this computer.
     pub fn save_llm_settings(&self, llm: evanalyzer_app::user::LlmSettings) {
+        // As `save_viewport_memory_settings`: the cached preferences too -
+        // else the next other preference saved writes the old AI settings
+        // back (the provider and server were lost after a Build).
+        self.app_settings.lock().unwrap().llm = llm.clone();
         let result = self
             .local_backend
             .load_app_settings()
@@ -2042,6 +2051,28 @@ mod ui_state_tests {
 
         assert_eq!(ui_state.viewport_memory_settings(), viewport);
         assert_eq!(ui_state.load_app_settings().viewport, viewport);
+    }
+
+    /// The AI settings and the recent servers are saved past the cached
+    /// preferences: another preference saved later keeps them.
+    #[test]
+    fn saving_another_preference_keeps_ai_settings_and_servers() {
+        let ui_state = test_ui_state();
+        let mut llm = ui_state.llm_settings();
+        llm.active = evanalyzer_app::user::LlmProvider::OpenAiCompatible;
+        llm.open_ai_compatible.base_url = "https://openrouter.ai/api/v1".into();
+        ui_state.save_llm_settings(llm.clone());
+        let server = evanalyzer_app::user::RecentServer {
+            url: "ws://lab:7400".into(),
+            user: "alice".into(),
+            fingerprint: None,
+        };
+        ui_state.remember_server(server.clone());
+
+        ui_state.update_app_settings(|settings| settings.color_scheme = ColorScheme::Dim);
+
+        assert_eq!(ui_state.llm_settings(), llm);
+        assert_eq!(ui_state.recent_servers(), vec![server]);
     }
 
     #[test]
