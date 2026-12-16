@@ -51,26 +51,14 @@ pub enum LlmSubCommand {
     /// An answer to a question about EVAnalyzer or image processing,
     /// printed; with --project the model sees it too. Nothing is changed
     Ask(LlmRunArgs),
-    /// The providers, their settings and which have an API key
+    /// The AI connections, their settings and which have an API key
     List,
-    /// The models the OpenAI-compatible server offers (the saved one is
-    /// marked with *), one per line
+    /// The models an OpenAI-compatible connection's server offers (the
+    /// saved one is marked with *), one per line
     Models(LlmModelsArgs),
-    /// Store the API key of a provider, read from the input (not an
+    /// Store the API key of a connection, read from the input (not an
     /// argument: it would stay in the shell history)
     SetKey(LlmKeyArgs),
-}
-
-/// The LLM providers, spelled as in the settings.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, ValueEnum)]
-pub enum LlmProviderArg {
-    /// Anthropic's Claude API
-    #[value(name = "claude")]
-    Claude,
-    /// A server with OpenAI's chat completions API (llama.cpp, Ollama,
-    /// vLLM, LM Studio, OpenAI)
-    #[value(name = "openAiCompatible")]
-    OpenAiCompatible,
 }
 
 #[derive(Args)]
@@ -86,11 +74,11 @@ pub struct LlmRunArgs {
     /// not overwritten
     #[arg(long)]
     pub out: Option<PathBuf>,
-    /// The provider (default: the active one in the settings, see
+    /// The AI connection by its name or id (default: the one in use, see
     /// `llm list`)
-    #[arg(long, value_enum)]
-    pub backend: Option<LlmProviderArg>,
-    /// The model instead of the backend's saved one
+    #[arg(long)]
+    pub connection: Option<String>,
+    /// The model instead of the connection's saved one
     #[arg(long)]
     pub model: Option<String>,
     /// An example project shown to the model; its description is the
@@ -108,17 +96,19 @@ pub struct LlmRunArgs {
 
 #[derive(Args)]
 pub struct LlmModelsArgs {
-    /// Ask this server instead of the saved one, up to its version, e.g.
-    /// https://openrouter.ai/api/v1
+    /// The AI connection by its name or id (default: the one in use)
+    #[arg(long)]
+    pub connection: Option<String>,
+    /// Ask this address instead of the connection's, up to its version,
+    /// e.g. https://openrouter.ai/api/v1
     #[arg(long)]
     pub url: Option<String>,
 }
 
 #[derive(Args)]
 pub struct LlmKeyArgs {
-    /// The provider the key is for
-    #[arg(value_enum)]
-    pub provider: LlmProviderArg,
+    /// The AI connection the key is for, by its name or id (see `llm list`)
+    pub connection: String,
     /// Delete the stored key instead
     #[arg(long)]
     pub remove: bool,

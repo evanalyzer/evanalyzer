@@ -2059,8 +2059,8 @@ mod ui_state_tests {
     fn saving_another_preference_keeps_ai_settings_and_servers() {
         let ui_state = test_ui_state();
         let mut llm = ui_state.llm_settings();
-        llm.active = evanalyzer_app::user::LlmProvider::OpenAiCompatible;
-        llm.open_ai_compatible.base_url = "https://openrouter.ai/api/v1".into();
+        llm.active = "ollama".into();
+        llm.connections[1].name = "Lab GPU".into();
         ui_state.save_llm_settings(llm.clone());
         let server = evanalyzer_app::user::RecentServer {
             url: "ws://lab:7400".into(),

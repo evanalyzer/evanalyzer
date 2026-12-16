@@ -23,7 +23,9 @@ version of EVAnalyzer documents that match the request, from
 
 The list is in `crates/llm/build.rs`.
 
-Two kinds of provider can be used:
+Several connections can be set up side by side - e.g. Claude, a local
+Ollama and ChatGPT - and the one in use switched in the AI assistant's
+model chip. Each connection talks to one of two kinds of provider:
 
 | Provider | What | Key |
 |---|---|---|
@@ -87,27 +89,43 @@ field left out has the default shown:
 ```json
 "llm": {
   "active": "claude",
-  "claude": {
-    "model": "claude-opus-5-5",
-    "effort": "high",
-    "maxTokens": 64000,
-    "baseUrl": "https://api.anthropic.com",
-    "refusalFallback": true,
-    "timeoutSecs": 1200,
-    "contextSize": 128000
-  },
-  "openAiCompatible": {
-    "baseUrl": "http://localhost:11434/v1",
-    "model": "qwen3:8b",
-    "jsonMode": true,
-    "timeoutSecs": 3600,
-    "contextSize": 16384
-  }
+  "connections": [
+    {
+      "id": "claude",
+      "name": "Claude",
+      "provider": "claude",
+      "model": "claude-opus-5-5",
+      "effort": "high",
+      "maxTokens": 64000,
+      "baseUrl": "https://api.anthropic.com",
+      "refusalFallback": true,
+      "timeoutSecs": 1200,
+      "contextSize": 128000
+    },
+    {
+      "id": "ollama",
+      "name": "Ollama",
+      "provider": "openAiCompatible",
+      "baseUrl": "http://localhost:11434/v1",
+      "model": "qwen3:8b",
+      "jsonMode": true,
+      "timeoutSecs": 3600,
+      "contextSize": 16384
+    }
+  ]
 }
 ```
 
-- `active` - the provider used when none is named: `claude` or
-  `openAiCompatible`.
+Settings › AI assistant › Connections lists them: a row opens its fields
+in place, "Add connection" offers Claude, Ollama, llama.cpp, LM Studio,
+vLLM, OpenAI, OpenRouter or any other server.
+
+- `active` - the `id` of the connection used when none is named; one that
+  isn't there means the first.
+- `id` - fixed once made; the key and `active` follow it. `name` - shown in
+  the chip and the settings, may be changed; unique.
+- `provider` - `claude` or `openAiCompatible`; the other fields are that
+  provider's.
 - `effort` - how hard Claude thinks: `low`, `medium`, `high`, `xhigh`, `max`.
 - `refusalFallback` - when Claude's safety check declines a request, the API
   runs it again on another model. Turn it off for models that don't support
@@ -128,7 +146,7 @@ field left out has the default shown:
 
 Keys are not in `settings.json` - that file gets copied to other computers
 and attached to bug reports. They are in a file of their own in the user
-folder, `llm_keys.json`, which only your account can read (on Linux and
+folder, `llm_keys.json` (by connection id), which only your account can read (on Linux and
 macOS its permissions are set to 0600). It is read only when a request is
 sent. Don't copy it to another computer; set the key there again.
 
@@ -136,16 +154,17 @@ Set a key from the command line. It is read from the input, not given as an
 argument, so it doesn't stay in the shell history:
 
 ```sh
-evanalyzer cli llm set-key claude          # paste the key, press Enter
+evanalyzer cli llm set-key claude          # a connection's id or name; paste the key, press Enter
+evanalyzer cli llm set-key ChatGPT
 evanalyzer cli llm set-key claude --remove
 ```
 
 ## Command line
 
 ```sh
-evanalyzer cli llm list                    # providers, models, which have a key
-evanalyzer cli llm models                  # the models the OpenAI-compatible server offers
-evanalyzer cli llm models --url https://openrouter.ai/api/v1
+evanalyzer cli llm list                    # connections, their models, which have a key
+evanalyzer cli llm models --connection ollama   # the models a server offers (default: the one in use)
+evanalyzer cli llm models --connection ollama --url https://openrouter.ai/api/v1
 
 # a new project
 evanalyzer cli llm build --prompt "count DAPI nuclei" --out nuclei.evaproj
@@ -159,7 +178,7 @@ evanalyzer cli llm ask --project in.evaproj --prompt "why are touching nuclei co
 
 Options of `build` and `ask`:
 
-- `--backend claude|openAiCompatible` - another provider than the active one.
+- `--connection <id or name>` - another connection than the one in use.
 - `--model <id>` - another model than the saved one.
 - `--example <project>` - an example project shown to the model; its
   description is the example's prompt. Can be given several times.

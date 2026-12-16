@@ -1,10 +1,10 @@
 //! # llm
 //!
 //! `evanalyzer cli llm ...`: build or change a project's pipelines with an
-//! LLM, ask it about EVAnalyzer or image processing, list the providers
-//! and the models of the OpenAI-compatible server, store their API keys.
+//! LLM, ask it about EVAnalyzer or image processing, list the AI
+//! connections and a server's models, store their API keys.
 //!
-//! The providers come from the settings (`llm` in `settings.json`), their
+//! The connections come from the settings (`llm` in `settings.json`), their
 //! keys from `llm_keys.json` - both in this computer's user folder: the
 //! model is asked from here, also with `--remote`, whose files the projects
 //! are read from and written to.
@@ -16,15 +16,14 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
-use crate::args::{LlmKeyArgs, LlmModelsArgs, LlmProviderArg, LlmRunArgs, LlmSubCommand};
-use clap::ValueEnum;
+use crate::args::{LlmKeyArgs, LlmModelsArgs, LlmRunArgs, LlmSubCommand};
 use evanalyzer_app::backend::Backend;
-use evanalyzer_app::llm::{budget, generator, server_models};
+use evanalyzer_app::llm::{budget, connection, generator, server_models};
 use evanalyzer_app::project::{ProjectWithRuntime, load_project};
 use evanalyzer_app::user::folder::{llm_keys_file_in, settings_file_in};
 use evanalyzer_app::user::llm::{load_llm_keys_from, save_llm_keys_to, stored_key};
 use evanalyzer_app::user::settings::load_app_settings_from;
-use evanalyzer_app::user::{LlmProvider, LlmSettings};
+use evanalyzer_app::user::{LlmConnectionKind, LlmSettings};
 use evanalyzer_cfg::core_types::InternalErrors;
 use evanalyzer_cfg::load_project_settings_from_str;
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
@@ -51,28 +50,11 @@ pub fn run(
         LlmSubCommand::SetKey(args) => {
             let stdin = std::io::stdin();
             if !args.remove && stdin.is_terminal() {
-                eprintln!(
-                    "Paste the API key for {} and press Enter:",
-                    name(args.provider)
-                );
+                eprintln!("Paste the API key for {} and press Enter:", args.connection);
             }
             set_key(&args, stdin.lock(), user_folder)
         }
     }
-}
-
-fn provider(arg: LlmProviderArg) -> LlmProvider {
-    match arg {
-        LlmProviderArg::Claude => LlmProvider::Claude,
-        LlmProviderArg::OpenAiCompatible => LlmProvider::OpenAiCompatible,
-    }
-}
-
-/// The provider's name as on the command line and in the settings.
-fn name(arg: LlmProviderArg) -> String {
-    arg.to_possible_value()
-        .map(|v| v.get_name().to_owned())
-        .unwrap_or_default()
 }
 
 fn llm_settings(user_folder: &Path) -> LlmSettings {
@@ -122,7 +104,7 @@ fn run_task(
         examples: &examples,
         history: &[],
         context: &args.context,
-        budget: budget(&settings, args.backend.map(provider)),
+        budget: budget(connection(&settings, args.connection.as_deref())?),
     };
 
     if args.print_prompt {
@@ -140,7 +122,7 @@ fn run_task(
     let keys = load_llm_keys_from(&llm_keys_file_in(user_folder))?;
     let generator = generator(
         &settings,
-        args.backend.map(provider),
+        args.connection.as_deref(),
         args.model.as_deref(),
         &keys,
     )?;
@@ -174,6 +156,9 @@ fn print_requests(requests: &evanalyzer_llm::Requests) {
         for line in requests.details().lines() {
             eprintln!("  {line}");
         }
+    }
+    if let Some(warning) = requests.cut_warning() {
+        eprintln!("Warning: {warning}");
     }
 }
 
@@ -244,17 +229,21 @@ fn save_result(
     Ok(written)
 }
 
-/// Every provider: model, address, key - the active one marked.
 /// The server's models, one per line: the saved one marked with `*`, the
 /// context window where the server tells it.
 fn models_text(args: &LlmModelsArgs, user_folder: &Path) -> Result<String, InternalErrors> {
     let settings = llm_settings(user_folder);
     let keys = load_llm_keys_from(&llm_keys_file_in(user_folder))?;
-    let models = server_models(&settings, args.url.as_deref(), &keys).map_err(llm_error)?;
-    let saved = &settings.open_ai_compatible.model;
+    let saved = connection(&settings, args.connection.as_deref())?.model();
+    let models = server_models(
+        &settings,
+        args.connection.as_deref(),
+        args.url.as_deref(),
+        &keys,
+    )?;
     let mut text = String::new();
     for model in models {
-        text.push_str(if model.id == *saved { "* " } else { "  " });
+        text.push_str(if model.id == saved { "* " } else { "  " });
         text.push_str(&model.id);
         if let Some(context) = model.context {
             text.push_str(&format!("  ({}k context)", context / 1000));
@@ -264,52 +253,55 @@ fn models_text(args: &LlmModelsArgs, user_folder: &Path) -> Result<String, Inter
     Ok(text)
 }
 
+/// Every connection: name, id, model, address, key - the one in use
+/// marked.
 fn list_text(user_folder: &Path) -> Result<String, InternalErrors> {
     let settings = llm_settings(user_folder);
     let keys = load_llm_keys_from(&llm_keys_file_in(user_folder))?;
+    let active = settings.active_connection().map(|c| c.id.clone());
     let mut text = String::new();
-    for &arg in LlmProviderArg::value_variants() {
-        let p = provider(arg);
-        let has_key = stored_key(&keys, p).is_some();
-        let (model, url, key) = match p {
-            LlmProvider::Claude => (
-                &settings.claude.model,
-                &settings.claude.base_url,
-                if has_key { "key set" } else { "NO KEY" },
-            ),
-            LlmProvider::OpenAiCompatible => (
-                &settings.open_ai_compatible.model,
-                &settings.open_ai_compatible.base_url,
-                if has_key { "key set" } else { "no key" },
-            ),
+    for c in &settings.connections {
+        let has_key = stored_key(&keys, &c.id).is_some();
+        let key = match (&c.kind, has_key) {
+            (_, true) => "key set",
+            (LlmConnectionKind::Claude(_), false) => "NO KEY",
+            (LlmConnectionKind::OpenAiCompatible(_), false) => "no key",
         };
-        let mark = if p == settings.active { "*" } else { " " };
+        let mark = if active.as_deref() == Some(c.id.as_str()) {
+            "*"
+        } else {
+            " "
+        };
         text.push_str(&format!(
-            "{mark} {:<17} {model:<20} {url}  ({key})\n",
-            name(arg)
+            "{mark} {:<14} {:<14} {:<24} {}  ({key})\n",
+            c.name,
+            format!("({})", c.id),
+            c.model(),
+            c.base_url()
         ));
     }
     Ok(text)
 }
 
-/// Stores the key read from `input` (its first line) for the provider,
+/// Stores the key read from `input` (its first line) for the connection,
 /// or deletes it with `--remove`.
 fn set_key(
     args: &LlmKeyArgs,
     mut input: impl BufRead,
     user_folder: &Path,
 ) -> Result<(), InternalErrors> {
-    let p = provider(args.provider);
+    let settings = llm_settings(user_folder);
+    let c = connection(&settings, Some(&args.connection))?;
     let path = llm_keys_file_in(user_folder);
     let mut keys = load_llm_keys_from(&path)?;
     if args.remove {
-        if keys.keys.remove(&p).is_none() {
+        if keys.keys.remove(&c.id).is_none() {
             return Err(InternalErrors::InvalidArgument(format!(
                 "no key stored for {}",
-                name(args.provider)
+                c.name
             )));
         }
-        println!("Removed the key of {}", name(args.provider));
+        println!("Removed the key of {}", c.name);
     } else {
         let mut line = String::new();
         input
@@ -319,12 +311,8 @@ fn set_key(
         if key.is_empty() {
             return Err(InternalErrors::InvalidArgument("no key given".into()));
         }
-        keys.keys.insert(p, key.to_owned());
-        println!(
-            "Stored the key of {} in {}",
-            name(args.provider),
-            path.display()
-        );
+        keys.keys.insert(c.id.clone(), key.to_owned());
+        println!("Stored the key of {} in {}", c.name, path.display());
     }
     save_llm_keys_to(&path, &keys)
         .map_err(|e| InternalErrors::Io(format!("Could not save {}: {e}", path.display())))
@@ -345,7 +333,7 @@ mod tests {
             prompt: prompt.into(),
             project: None,
             out: None,
-            backend: None,
+            connection: None,
             model: None,
             examples: Vec::new(),
             context: String::new(),
@@ -353,15 +341,16 @@ mod tests {
         }
     }
 
-    /// A user folder with a local server at `url` as the active provider.
+    /// A user folder with a local server at `url` as the connection in use.
     fn user_with_local_backend(folder: &Path, url: &str) {
         let mut settings = AppSettings::default();
-        settings.llm.active = LlmProvider::OpenAiCompatible;
-        settings.llm.open_ai_compatible = OpenAiSettings {
-            base_url: url.into(),
-            model: "test-model".into(),
-            ..Default::default()
-        };
+        settings.llm.active = "ollama".into();
+        settings.llm.connection_mut("ollama").unwrap().kind =
+            LlmConnectionKind::OpenAiCompatible(OpenAiSettings {
+                base_url: url.into(),
+                model: "test-model".into(),
+                ..Default::default()
+            });
         save_app_settings_to(&settings_file_in(folder), &settings).unwrap();
     }
 
@@ -471,6 +460,7 @@ mod tests {
             String::from_utf8_lossy(&buf[..n]).into_owned()
         });
         let args = LlmModelsArgs {
+            connection: Some("ollama".into()),
             url: Some(url.clone()),
         };
         let text = models_text(&args, dir.path()).unwrap();
@@ -503,20 +493,21 @@ mod tests {
     fn set_key_stores_lists_and_removes() {
         let dir = tempfile::tempdir().unwrap();
         let args = LlmKeyArgs {
-            provider: LlmProviderArg::Claude,
+            connection: "Claude".into(),
             remove: false,
         };
         set_key(&args, "sk-abc\n".as_bytes(), dir.path()).unwrap();
         let keys = load_llm_keys_from(&llm_keys_file_in(dir.path())).unwrap();
-        assert_eq!(stored_key(&keys, LlmProvider::Claude), Some("sk-abc"));
+        assert_eq!(stored_key(&keys, "claude"), Some("sk-abc"));
 
         let list = list_text(dir.path()).unwrap();
-        assert!(list.contains("* claude"), "{list}");
+        assert!(list.contains("* Claude"), "{list}");
+        assert!(list.contains("  Ollama         (ollama)"), "{list}");
         assert!(list.contains("key set"), "{list}");
         assert!(!list.contains("sk-abc"), "{list}");
 
         let remove = LlmKeyArgs {
-            provider: LlmProviderArg::Claude,
+            connection: "claude".into(),
             remove: true,
         };
         set_key(&remove, "".as_bytes(), dir.path()).unwrap();
@@ -528,6 +519,12 @@ mod tests {
             }
         );
         assert!(set_key(&args, "\n".as_bytes(), dir.path()).is_err());
+        let unknown = LlmKeyArgs {
+            connection: "ChatGPT".into(),
+            remove: false,
+        };
+        let err = set_key(&unknown, "sk\n".as_bytes(), dir.path()).unwrap_err();
+        assert!(err.to_string().contains("no AI connection"), "{err}");
     }
 
     #[test]

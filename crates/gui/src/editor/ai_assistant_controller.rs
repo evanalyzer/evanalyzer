@@ -33,7 +33,7 @@ use evanalyzer_app::llm::proposal::{ChangeKind, Proposal};
 use evanalyzer_app::llm::{
     Message, PipelineGenerator, PipelineRequest, Requests, Role, references,
 };
-use evanalyzer_app::user::{LlmProvider, LlmSettings};
+use evanalyzer_app::user::{LlmConnectionKind, LlmSettings};
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::collections::{BTreeSet, HashMap};
@@ -125,6 +125,9 @@ impl Chat {
             return;
         }
         self.shown.push((USAGE, requests.summary()));
+        if let Some(warning) = requests.cut_warning() {
+            self.shown.push((ERROR, warning));
+        }
         self.usage.insert(turn, requests);
     }
 }
@@ -208,36 +211,53 @@ impl AiAssistantController {
         state.on_toggle_turn(move |turn| this.toggle_turn(turn));
     }
 
-    /// The model chip's menu: Claude model `index`, or past them the
-    /// OpenAI-compatible server (once it's set up). Saved at once.
+    /// The model chip's menu: entry `index` - a Claude connection's model
+    /// or a server's (once it has a model). Saved at once.
     fn pick_model(&self, index: i32) {
         let mut settings = self.app_state.llm_settings();
-        match usize::try_from(index)
+        let Some((id, model)) = usize::try_from(index)
             .ok()
-            .and_then(|i| CLAUDE_MODELS.get(i))
-        {
-            Some(&(id, _, refusal_fallback)) => {
-                settings.active = LlmProvider::Claude;
-                if settings.claude.model != id {
-                    settings.claude.model = id.to_string();
-                    settings.claude.refusal_fallback = refusal_fallback;
+            .and_then(|i| chip_entries(&settings).into_iter().nth(i))
+        else {
+            return;
+        };
+        let Some(connection) = settings.connection_mut(&id) else {
+            return;
+        };
+        match (&mut connection.kind, model) {
+            (LlmConnectionKind::Claude(claude), Some(model)) => {
+                if claude.model != model {
+                    if let Some(offered) = CLAUDE_MODELS.iter().find(|m| m.0 == model) {
+                        claude.refusal_fallback = offered.2;
+                    }
+                    claude.model = model;
                 }
             }
-            None if !settings.open_ai_compatible.model.trim().is_empty() => {
-                settings.active = LlmProvider::OpenAiCompatible;
+            (LlmConnectionKind::OpenAiCompatible(server), _) if !server.model.trim().is_empty() => {
             }
-            None => return,
+            _ => return,
         }
+        settings.active = id;
         self.save_model(settings);
     }
 
-    /// The model chip's thinking level (0 Low … 3 Max), Claude's only.
+    /// The model chip's thinking level (0 Low … 3 Max), a Claude
+    /// connection's only.
     fn pick_effort(&self, index: i32) {
         let Some(level) = usize::try_from(index).ok().and_then(|i| EFFORTS.get(i)) else {
             return;
         };
         let mut settings = self.app_state.llm_settings();
-        settings.claude.effort = level.to_string();
+        let Some(id) = settings.active_connection().map(|c| c.id.clone()) else {
+            return;
+        };
+        let Some(connection) = settings.connection_mut(&id) else {
+            return;
+        };
+        let LlmConnectionKind::Claude(claude) = &mut connection.kind else {
+            return;
+        };
+        claude.effort = level.to_string();
         self.save_model(settings);
     }
 
@@ -303,7 +323,10 @@ impl AiAssistantController {
 
         let project = self.app_state.get_project().settings.clone();
         let history = self.chat.lock().expect("Poisoned").history.clone();
-        let budget = evanalyzer_app::llm::budget(&self.app_state.llm_settings(), None);
+        let budget = self.app_state.llm_settings().active_connection().map_or(
+            evanalyzer_app::llm::Budget::UNLIMITED,
+            evanalyzer_app::llm::budget,
+        );
         let this = self.clone();
         ui_thread::spawn(move || {
             let request = PipelineRequest {
@@ -642,91 +665,132 @@ fn answer_blocks(text: &str) -> ModelRc<AiBlock> {
     ModelRc::new(VecModel::from(blocks))
 }
 
-/// The generator of the provider in the settings, with this computer's key.
+/// The generator of the connection in use, with this computer's key.
 fn settings_generator(app_state: &UiState) -> Result<Box<dyn PipelineGenerator>, String> {
     let keys = app_state
         .local_backend()
         .load_llm_keys()
         .map_err(|e| format!("The API keys couldn't be read: {e}"))?;
-    evanalyzer_app::llm::generator(&app_state.llm_settings(), None, None, &keys).map_err(|e| {
+    let settings = app_state.llm_settings();
+    evanalyzer_app::llm::generator(&settings, None, None, &keys).map_err(|e| {
         let text = e.to_string();
         if text.contains("no API key") {
-            "No API key for Claude - add it in Settings › AI assistant.".to_string()
+            let name = settings
+                .active_connection()
+                .map_or("Claude", |c| c.name.as_str());
+            format!("No API key for {name} - add it in Settings › AI assistant.")
         } else {
             text
         }
     })
 }
 
-/// Shows the model asked on the composer's chip and in its menu.
+/// The model chip's menu entries in order: per connection, a Claude
+/// connection's models (`Some`) or a server's one model (`None`).
+fn chip_entries(settings: &LlmSettings) -> Vec<(String, Option<String>)> {
+    settings
+        .connections
+        .iter()
+        .flat_map(|c| match &c.kind {
+            LlmConnectionKind::Claude(_) => CLAUDE_MODELS
+                .iter()
+                .map(|m| (c.id.clone(), Some(m.0.to_string())))
+                .collect::<Vec<_>>(),
+            LlmConnectionKind::OpenAiCompatible(_) => vec![(c.id.clone(), None)],
+        })
+        .collect()
+}
+
+/// Shows the model asked on the composer's chip and in its menu: a
+/// section per connection, its name as caption.
 pub fn show_model(state: &AiAssistantState, settings: &LlmSettings) {
-    let claude = settings.active == LlmProvider::Claude;
     let short = |name: &str| name.strip_prefix("Claude ").unwrap_or(name).to_string();
-    let mut names: Vec<SharedString> = CLAUDE_MODELS.iter().map(|m| short(m.1).into()).collect();
-    let local = &settings.open_ai_compatible;
-    names.push(local.model.trim().into());
-    let selected = if claude {
-        CLAUDE_MODELS
-            .iter()
-            .position(|m| m.0 == settings.claude.model)
-            .map_or(-1, |i| i as i32)
-    } else {
-        CLAUDE_MODELS.len() as i32
+    let active = settings.active_connection();
+    let mut names: Vec<SharedString> = Vec::new();
+    let mut details: Vec<SharedString> = Vec::new();
+    let mut captions: Vec<SharedString> = Vec::new();
+    let mut selected = -1;
+    for c in &settings.connections {
+        let in_use = active.is_some_and(|a| a.id == c.id);
+        match &c.kind {
+            LlmConnectionKind::Claude(claude) => {
+                for (i, m) in CLAUDE_MODELS.iter().enumerate() {
+                    if in_use && m.0 == claude.model {
+                        selected = names.len() as i32;
+                    }
+                    captions.push(if i == 0 {
+                        c.name.to_uppercase().into()
+                    } else {
+                        "".into()
+                    });
+                    names.push(short(m.1).into());
+                    details.push(["strongest", "faster", "cheapest"][i].into());
+                }
+            }
+            LlmConnectionKind::OpenAiCompatible(server) => {
+                if in_use {
+                    selected = names.len() as i32;
+                }
+                captions.push(c.name.to_uppercase().into());
+                let model = server.model.trim();
+                names.push(model.into());
+                details.push(if model.is_empty() {
+                    "".into()
+                } else {
+                    // 16_384 → "16k", 128_000 → "128k".
+                    let size = server.context_size;
+                    // A whole thousand first: 128_000 is 125 × 1024 too.
+                    let k = if size % 1000 == 0 {
+                        size / 1000
+                    } else {
+                        size / 1024
+                    };
+                    format!("{} · {k}k", server_name(&server.base_url)).into()
+                });
+            }
+        }
+    }
+    let (label, effort, claude) = match active.map(|a| &a.kind) {
+        Some(LlmConnectionKind::Claude(claude)) => {
+            let effort = effort_index(&claude.effort);
+            let level = ["Low", "Medium", "High", "Max"][effort as usize];
+            (
+                format!("{} · {level}", short(&claude_model_name(&claude.model))),
+                effort,
+                true,
+            )
+        }
+        _ => (provider_name(settings), 2, false),
     };
-    let effort = effort_index(&settings.claude.effort);
-    let label = if claude {
-        let level = ["Low", "Medium", "High", "Max"][effort as usize];
-        format!(
-            "{} · {level}",
-            short(&claude_model_name(&settings.claude.model))
-        )
-    } else {
-        provider_name(settings)
-    };
+    let sections = captions.iter().filter(|c| !c.is_empty()).count() as i32;
     state.set_provider_name(provider_name(settings).into());
     state.set_model_label(label.into());
     state.set_model_names(ModelRc::new(VecModel::from(names)));
-    let server = if local.model.trim().is_empty() {
-        String::new()
-    } else {
-        {
-            // 16_384 → "16k", 128_000 → "128k".
-            let size = local.context_size;
-            let k = if size % 1024 == 0 {
-                size / 1024
-            } else {
-                size / 1000
-            };
-            format!("{} · {k}k", server_name(&local.base_url))
-        }
-    };
-    let details: Vec<SharedString> = ["strongest", "faster", "cheapest"]
-        .into_iter()
-        .map(SharedString::from)
-        .chain([server.into()])
-        .collect();
     state.set_model_details(ModelRc::new(VecModel::from(details)));
+    state.set_model_captions(ModelRc::new(VecModel::from(captions)));
+    state.set_model_sections(sections);
     state.set_model_selected(selected);
     state.set_effort(effort);
     state.set_effort_enabled(claude);
 }
 
 /// The model asked, as the panel's head shows it ("Claude Sonnet 5.5",
-/// "qwen3:8b · local", "anthropic/claude-sonnet-4.5 · openrouter.ai").
+/// "qwen3:8b · local", "anthropic/claude-sonnet-4.5 · openrouter.ai"; ""
+/// with no connection).
 pub fn provider_name(settings: &LlmSettings) -> String {
-    match settings.active {
-        LlmProvider::Claude => claude_model_name(&settings.claude.model),
-        LlmProvider::OpenAiCompatible => {
-            let s = &settings.open_ai_compatible;
+    match settings.active_connection().map(|c| &c.kind) {
+        Some(LlmConnectionKind::Claude(claude)) => claude_model_name(&claude.model),
+        Some(LlmConnectionKind::OpenAiCompatible(s)) => {
             format!("{} · {}", s.model, server_name(&s.base_url))
         }
+        None => String::new(),
     }
 }
 
 /// Where an OpenAI-compatible server runs: "local" on this computer, else
 /// its host without port and a leading `api.` ("openrouter.ai",
 /// "openai.com", "192.168.1.5").
-fn server_name(base_url: &str) -> String {
+pub(crate) fn server_name(base_url: &str) -> String {
     let rest = base_url.split_once("://").map_or(base_url, |(_, r)| r);
     let authority = rest.split('/').next().unwrap_or_default();
     let authority = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
@@ -759,12 +823,15 @@ mod tests {
     #[test]
     fn provider_name_names_model_and_server() {
         let mut settings = LlmSettings {
-            active: LlmProvider::OpenAiCompatible,
+            active: "ollama".into(),
             ..Default::default()
         };
         assert_eq!(provider_name(&settings), "qwen3:8b · local");
-        settings.open_ai_compatible.base_url = "https://openrouter.ai/api/v1".into();
-        settings.open_ai_compatible.model = "anthropic/claude-sonnet-4.5".into();
+        let LlmConnectionKind::OpenAiCompatible(server) = &mut settings.connections[1].kind else {
+            panic!("not a server");
+        };
+        server.base_url = "https://openrouter.ai/api/v1".into();
+        server.model = "anthropic/claude-sonnet-4.5".into();
         assert_eq!(
             provider_name(&settings),
             "anthropic/claude-sonnet-4.5 · openrouter.ai"
@@ -1142,13 +1209,18 @@ mod tests {
 
     /// Earlier turns fold to their prompt unless opened; the latest stays
     /// The model chip's menu saves a model and a thinking level at once;
-    /// the server is offered once it's set up, and has no level of its own.
+    /// a section per connection; a server is offered once it has a model,
+    /// and has no level of its own.
     #[test]
     fn model_chip_switches_model_and_thinking() {
+        use evanalyzer_app::user::{LlmConnection, OpenAiSettings};
         let s = setup(&[]);
         let state = s.ui.global::<AiAssistantState>();
         let mut settings = LlmSettings::default();
-        settings.open_ai_compatible.model = String::new();
+        let LlmConnectionKind::OpenAiCompatible(server) = &mut settings.connections[1].kind else {
+            panic!("not a server");
+        };
+        server.model = String::new();
         s.app_state.save_llm_settings(settings);
         s.controller.pick_model(1);
         assert_eq!(state.get_model_label(), "Sonnet 5.5 · High");
@@ -1157,31 +1229,61 @@ mod tests {
 
         s.controller.pick_effort(3);
         s.controller.pick_model(2);
-        let claude = s.app_state.llm_settings().claude;
+        let claude = s.app_state.llm_settings().connections[0].kind.clone();
+        let LlmConnectionKind::Claude(claude) = claude else {
+            panic!("not Claude");
+        };
         assert_eq!(claude.effort, "max");
         assert_eq!(claude.model, "claude-haiku-5-5");
         assert!(!claude.refusal_fallback);
         assert_eq!(state.get_model_label(), "Haiku 5.5 · Max");
 
-        // No server set up: offered as "", picking it changes nothing.
+        // No model on the server: offered as "", picking it changes nothing.
         let names = state.get_model_names();
         assert_eq!(names.row_count(), 4);
         assert_eq!(names.row_data(3).unwrap(), "");
         s.controller.pick_model(3);
-        assert_eq!(s.app_state.llm_settings().active, LlmProvider::Claude);
+        assert_eq!(s.app_state.llm_settings().active, "claude");
 
         let mut settings = s.app_state.llm_settings();
-        settings.open_ai_compatible.base_url = "http://localhost:11434/v1".into();
-        settings.open_ai_compatible.model = "qwen3:8b".into();
+        let LlmConnectionKind::OpenAiCompatible(server) = &mut settings.connections[1].kind else {
+            panic!("not a server");
+        };
+        server.model = "qwen3:8b".into();
+        settings.connections.push(LlmConnection::new(
+            "openai",
+            "ChatGPT",
+            LlmConnectionKind::OpenAiCompatible(OpenAiSettings {
+                base_url: "https://api.openai.com/v1".into(),
+                model: "gpt-5.2".into(),
+                context_size: 128_000,
+                ..Default::default()
+            }),
+        ));
         s.app_state.save_llm_settings(settings);
         s.controller.pick_model(3);
-        assert_eq!(
-            s.app_state.llm_settings().active,
-            LlmProvider::OpenAiCompatible
-        );
+        assert_eq!(s.app_state.llm_settings().active, "ollama");
         assert_eq!(state.get_model_label(), "qwen3:8b · local");
         assert_eq!(state.get_model_selected(), 3);
         assert!(!state.get_effort_enabled());
+        let captions: Vec<String> = state
+            .get_model_captions()
+            .iter()
+            .map(|c| c.to_string())
+            .collect();
+        assert_eq!(captions, ["CLAUDE", "", "", "OLLAMA", "CHATGPT"]);
+        assert_eq!(state.get_model_sections(), 3);
+
+        s.controller.pick_model(4);
+        assert_eq!(s.app_state.llm_settings().active, "openai");
+        assert_eq!(state.get_model_label(), "gpt-5.2 · openai.com");
+        assert_eq!(
+            state.get_model_details().row_data(4).unwrap(),
+            "openai.com · 128k"
+        );
+        // Thinking is Claude's only.
+        s.controller.pick_effort(0);
+        assert_eq!(state.get_model_label(), "gpt-5.2 · openai.com");
     }
 
     /// open; what came back carries its prompt for the pinned bar.

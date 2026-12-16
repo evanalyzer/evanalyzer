@@ -642,9 +642,10 @@ export component AiAssistantPanel inherits VerticalLayout {
         }
     }
 
-    // Above the chip: padding 8, captions 2 × 24, models × 28,
-    // separators 3 × 9, the thinking block 62, AI settings… 28.
-    property <length> model-menu-h: 8px + 2 * 24px + AiAssistantState.model-names.length * 28px + 3 * 9px + 62px + 28px;
+    // Above the chip: padding 8, a caption (24) per connection, models × 28,
+    // separators (9) between sections and before thinking and AI
+    // settings…, the thinking block 62, AI settings… 28.
+    property <length> model-menu-h: 8px + AiAssistantState.model-sections * 24px + AiAssistantState.model-names.length * 28px + (AiAssistantState.model-sections + 1) * 9px + 62px + 28px;
     model-menu := PopupWindow {
         x: model-chip.absolute-position.x - root.absolute-position.x;
         y: model-chip.absolute-position.y - root.absolute-position.y - root.model-menu-h - 8px;
@@ -652,18 +653,13 @@ export component AiAssistantPanel inherits VerticalLayout {
         InkMenuFrame {
             menu-width: 264px;
             open-y: model-chip.absolute-position.y - root.model-menu-h - 8px;
-            HorizontalLayout {
-                padding-left: 4px;
-                InkMenuCaption {
-                    text: "CLAUDE";
-                }
-            }
             for name[i] in AiAssistantState.model-names: VerticalLayout {
-                if i == AiAssistantState.model-names.length - 1: InkMenuSeparator { }
-                if i == AiAssistantState.model-names.length - 1: HorizontalLayout {
+                // A section per connection: a line between, its name.
+                if i > 0 && AiAssistantState.model-captions[i] != "": InkMenuSeparator { }
+                if AiAssistantState.model-captions[i] != "": HorizontalLayout {
                     padding-left: 4px;
                     InkMenuCaption {
-                        text: "SERVER";
+                        text: AiAssistantState.model-captions[i];
                     }
                 }
                 InkMenuItem {

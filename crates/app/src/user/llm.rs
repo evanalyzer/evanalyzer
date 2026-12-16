@@ -1,7 +1,8 @@
 //! # llm
 //!
-//! The LLM settings of this user (`llm` in the app settings: the provider
-//! used and the settings of each) and their API keys (`llm_keys.json`).
+//! The LLM settings of this user (`llm` in the app settings: the
+//! connections - Claude, a local Ollama, ChatGPT, ... - and the one asked)
+//! and their API keys (`llm_keys.json`, by connection).
 //! The keys are kept in a file of their own, never in the settings, which
 //! get copied to other computers and attached to bug reports; on Linux and
 //! macOS only this account may read it (0600). Plain data and its file;
@@ -21,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-/// Which provider creates and changes pipelines.
+/// What a connection talks to.
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
 )]
@@ -36,16 +37,171 @@ pub enum LlmProvider {
     OpenAiCompatible,
 }
 
-/// The LLM settings of this user: the provider used, and the settings of
-/// each provider (kept when another one is active).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+/// The LLM settings of this user: the connections set up (Claude, a local
+/// Ollama, ChatGPT, ...) and the one asked.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct LlmSettings {
-    pub active: LlmProvider,
-    pub claude: ClaudeSettings,
-    /// Ollama's address by default: ready once its model is pulled
+    /// The id of the connection asked; one that isn't there (removed)
+    /// means the first.
+    pub active: String,
+    pub connections: Vec<LlmConnection>,
+}
+
+impl Default for LlmSettings {
+    /// Claude, and a local Ollama: ready once its model is pulled
     /// (`ollama pull qwen3:8b`).
-    pub open_ai_compatible: OpenAiSettings,
+    fn default() -> Self {
+        let claude = LlmConnection::new(
+            "claude",
+            "Claude",
+            LlmConnectionKind::Claude(Default::default()),
+        );
+        let ollama = LlmConnection::new(
+            "ollama",
+            "Ollama",
+            LlmConnectionKind::OpenAiCompatible(Default::default()),
+        );
+        Self {
+            active: claude.id.clone(),
+            connections: vec![claude, ollama],
+        }
+    }
+}
+
+impl LlmSettings {
+    /// The connection asked: the active one, else the first.
+    pub fn active_connection(&self) -> Option<&LlmConnection> {
+        self.connections
+            .iter()
+            .find(|c| c.id == self.active)
+            .or_else(|| self.connections.first())
+    }
+
+    /// The connection `name_or_id` names (its id, or its name in any case),
+    /// else `None`.
+    pub fn connection(&self, name_or_id: &str) -> Option<&LlmConnection> {
+        let wanted = name_or_id.trim();
+        self.connections
+            .iter()
+            .find(|c| c.id == wanted)
+            .or_else(|| {
+                self.connections
+                    .iter()
+                    .find(|c| c.name.trim().eq_ignore_ascii_case(wanted))
+            })
+    }
+
+    pub fn connection_mut(&mut self, id: &str) -> Option<&mut LlmConnection> {
+        self.connections.iter_mut().find(|c| c.id == id)
+    }
+
+    /// An id no connection has: `base` made lower case, other characters
+    /// `-`, and `-2`, `-3`, ... if taken.
+    pub fn new_id(&self, base: &str) -> String {
+        let mut stem: String = base
+            .trim()
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() {
+                    c.to_ascii_lowercase()
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        stem = stem.trim_matches('-').to_string();
+        if stem.is_empty() {
+            stem = "connection".into();
+        }
+        unique(&stem, |id| self.connections.iter().any(|c| c.id == id), "-")
+    }
+
+    /// A name no other connection than `id` has: `base`, else `base 2`, ...
+    pub fn unique_name(&self, base: &str, id: &str) -> String {
+        let base = base.trim();
+        let base = if base.is_empty() { "Connection" } else { base };
+        unique(
+            base,
+            |name| {
+                self.connections
+                    .iter()
+                    .any(|c| c.id != id && c.name.trim().eq_ignore_ascii_case(name))
+            },
+            " ",
+        )
+    }
+}
+
+/// `base`, or `base{sep}2`, `base{sep}3`, ... - the first not `taken`.
+fn unique(base: &str, taken: impl Fn(&str) -> bool, sep: &str) -> String {
+    if !taken(base) {
+        return base.to_string();
+    }
+    (2..)
+        .map(|n| format!("{base}{sep}{n}"))
+        .find(|c| !taken(c))
+        .expect("an unused number")
+}
+
+/// One connection: Claude, or a server with OpenAI's API.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LlmConnection {
+    /// Fixed once made: its key and the active choice follow a rename.
+    pub id: String,
+    /// Shown in the chip and the settings ("Ollama", "ChatGPT"); unique.
+    pub name: String,
+    #[serde(flatten)]
+    pub kind: LlmConnectionKind,
+}
+
+impl LlmConnection {
+    pub fn new(id: impl Into<String>, name: impl Into<String>, kind: LlmConnectionKind) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            kind,
+        }
+    }
+
+    pub fn provider(&self) -> LlmProvider {
+        match self.kind {
+            LlmConnectionKind::Claude(_) => LlmProvider::Claude,
+            LlmConnectionKind::OpenAiCompatible(_) => LlmProvider::OpenAiCompatible,
+        }
+    }
+
+    /// The model asked (its id, e.g. `claude-opus-5-5` or `qwen3:8b`).
+    pub fn model(&self) -> &str {
+        match &self.kind {
+            LlmConnectionKind::Claude(c) => &c.model,
+            LlmConnectionKind::OpenAiCompatible(s) => &s.model,
+        }
+    }
+
+    pub fn base_url(&self) -> &str {
+        match &self.kind {
+            LlmConnectionKind::Claude(c) => &c.base_url,
+            LlmConnectionKind::OpenAiCompatible(s) => &s.base_url,
+        }
+    }
+
+    /// The most tokens of one request, prompt and answer.
+    pub fn context_size(&self) -> u32 {
+        match &self.kind {
+            LlmConnectionKind::Claude(c) => c.context_size,
+            LlmConnectionKind::OpenAiCompatible(s) => s.context_size,
+        }
+    }
+}
+
+/// The settings of a connection, by what it talks to.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "provider", rename_all = "camelCase")]
+pub enum LlmConnectionKind {
+    Claude(ClaudeSettings),
+    OpenAiCompatible(OpenAiSettings),
 }
 
 /// See [`ClaudeConfig`]; a field left out has its default there.
@@ -116,33 +272,34 @@ impl Default for OpenAiSettings {
     }
 }
 
-/// The API keys, by provider (`llm_keys.json`).
+/// The API keys, by connection id (`llm_keys.json`).
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LlmKeys {
     #[serde(default)]
     pub version: u32,
     #[serde(default)]
-    pub keys: BTreeMap<LlmProvider, String>,
+    pub keys: BTreeMap<String, String>,
 }
 
 impl std::fmt::Debug for LlmKeys {
-    /// The providers only, never a key.
+    /// The connections only, never a key.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LlmKeys")
-            .field("providers", &self.keys.keys().collect::<Vec<_>>())
+            .field("connections", &self.keys.keys().collect::<Vec<_>>())
             .finish()
     }
 }
 
 /// The format of `llm_keys.json`; a change that older versions would
-/// misread raises it.
-pub const LLM_KEYS_VERSION: u32 = 1;
+/// misread raises it. 2: by connection id, no longer by provider.
+pub const LLM_KEYS_VERSION: u32 = 2;
 
-/// The key of `provider`, if one is stored (an empty one counts as none).
-pub fn stored_key(keys: &LlmKeys, provider: LlmProvider) -> Option<&str> {
+/// The key of the connection `id`, if one is stored (an empty one counts
+/// as none).
+pub fn stored_key<'k>(keys: &'k LlmKeys, id: &str) -> Option<&'k str> {
     keys.keys
-        .get(&provider)
+        .get(id)
         .map(String::as_str)
         .filter(|k| !k.is_empty())
 }
@@ -195,23 +352,54 @@ mod tests {
 
     #[test]
     fn settings_fill_left_out_fields_with_defaults() {
-        let json = r#"{"active":"openAiCompatible","openAiCompatible":{"model":"llama3"}}"#;
+        let json = r#"{"active":"lab","connections":[
+            {"id":"lab","name":"Lab GPU","provider":"openAiCompatible","model":"llama3"},
+            {"id":"claude","name":"Claude","provider":"claude"}]}"#;
         let settings: LlmSettings = serde_json::from_str(json).unwrap();
-        assert_eq!(settings.active, LlmProvider::OpenAiCompatible);
-        let s = &settings.open_ai_compatible;
+        let lab = settings.active_connection().unwrap();
+        assert_eq!(lab.name, "Lab GPU");
+        let LlmConnectionKind::OpenAiCompatible(s) = &lab.kind else {
+            panic!("{lab:?}");
+        };
         assert_eq!(s.model, "llama3");
         assert_eq!(s.base_url, "http://localhost:11434/v1");
         assert!(s.json_mode);
-        assert_eq!(settings.claude, ClaudeSettings::default());
+        assert_eq!(
+            settings.connection("claude").unwrap().kind,
+            LlmConnectionKind::Claude(ClaudeSettings::default())
+        );
+        // Written back the same way.
+        let again: LlmSettings =
+            serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
+        assert_eq!(again, settings);
+    }
+
+    #[test]
+    fn connections_are_found_by_id_or_name_and_get_unique_ones() {
+        let mut settings = LlmSettings::default();
+        assert_eq!(settings.active_connection().unwrap().id, "claude");
+        assert_eq!(settings.connection("OLLAMA").unwrap().id, "ollama");
+        assert!(settings.connection("nope").is_none());
+        // A removed active one: the first is asked.
+        settings.active = "gone".into();
+        assert_eq!(settings.active_connection().unwrap().id, "claude");
+
+        assert_eq!(settings.new_id("Ollama"), "ollama-2");
+        assert_eq!(settings.new_id("LM Studio"), "lm-studio");
+        assert_eq!(settings.new_id(" !! "), "connection");
+        assert_eq!(settings.unique_name("ollama", "x"), "ollama 2");
+        // Its own name is no clash.
+        assert_eq!(settings.unique_name("Ollama", "ollama"), "Ollama");
+        assert_eq!(settings.unique_name("", "x"), "Connection");
     }
 
     #[test]
     fn keys_never_show_in_debug_output() {
         let mut keys = LlmKeys::default();
-        keys.keys.insert(LlmProvider::Claude, "sk-secret".into());
+        keys.keys.insert("claude".into(), "sk-secret".into());
         let shown = format!("{keys:?}");
         assert!(
-            shown.contains("Claude") && !shown.contains("sk-secret"),
+            shown.contains("claude") && !shown.contains("sk-secret"),
             "{shown}"
         );
     }
@@ -222,13 +410,12 @@ mod tests {
         let path = dir.path().join("sub").join("llm_keys.json");
         assert_eq!(load_llm_keys_from(&path).unwrap(), LlmKeys::default());
         let mut keys = LlmKeys::default();
-        keys.keys.insert(LlmProvider::Claude, "sk-secret".into());
-        keys.keys
-            .insert(LlmProvider::OpenAiCompatible, String::new());
+        keys.keys.insert("claude".into(), "sk-secret".into());
+        keys.keys.insert("ollama".into(), String::new());
         save_llm_keys_to(&path, &keys).unwrap();
         let loaded = load_llm_keys_from(&path).unwrap();
-        assert_eq!(stored_key(&loaded, LlmProvider::Claude), Some("sk-secret"));
-        assert_eq!(stored_key(&loaded, LlmProvider::OpenAiCompatible), None);
+        assert_eq!(stored_key(&loaded, "claude"), Some("sk-secret"));
+        assert_eq!(stored_key(&loaded, "ollama"), None);
         assert_eq!(loaded.version, LLM_KEYS_VERSION);
         #[cfg(unix)]
         {

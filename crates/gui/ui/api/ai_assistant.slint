@@ -8,9 +8,27 @@
 // The key is never shown, only its first and last characters; a new one
 // is typed in and saved on Apply (Cancel forgets it).
 
+// A connection in Settings › AI assistant (design canvas "AI assistant:
+// several server connections", A): its name and a line about it.
+export struct AiConnectionRow {
+    name: string,
+    // "Anthropic · Opus 5.5 · key set", "local · qwen3:8b".
+    line: string,
+    claude: bool,
+    in-use: bool,
+}
+
 export global AiSettingsState {
-    // 0 Claude, 1 an OpenAI-compatible server (local, OpenRouter, OpenAI).
-    in-out property <int> provider;
+    // The connections (Claude, a local Ollama, ChatGPT, ...), the one in
+    // use marked; the open one (-1 none) is edited in the fields below -
+    // Claude's or a server's.
+    in property <[AiConnectionRow]> connections;
+    in property <int> open: -1;
+    in-out property <string> edit-name;
+    // What "Add connection" offers: Claude, Ollama, ..., with a line
+    // each (where it runs).
+    in property <[string]> presets;
+    in property <[string]> preset-details;
 
     // Claude: the models offered ("Claude Opus 5.5", ...) and the one
     // picked; how hard it thinks (0 Low, 1 Medium, 2 High, 3 Max).
@@ -41,7 +59,8 @@ export global AiSettingsState {
     // "Not reachable: …" ("": no address).
     in property <string> local-models-note;
 
-    // A new key typed in (""), or the stored one removed - per provider,
+    // A new key typed in (""), or the stored one removed - for the open
+    // connection (Claude's or a server's fields),
     // saved on Apply.
     in-out property <string> claude-new-key;
     in-out property <bool> claude-key-removed;
@@ -53,6 +72,15 @@ export global AiSettingsState {
 
     // Reads the settings and keys anew (the dialog opened).
     callback load();
+    // A connection's row clicked: it opens (the open one closes).
+    callback open-connection(int);
+    // Asked from now on (Apply saves it).
+    callback use-connection(int);
+    callback remove-connection(int);
+    // A preset of "Add connection" picked: a new connection, open.
+    callback add-connection(int);
+    // The open connection's name was typed: its row follows.
+    callback name-edited();
     // The settings dialog opens with only the AI section open (the model
     // chip's "AI settings…"); the dialog clears it.
     in-out property <bool> focus-ai;
@@ -147,9 +175,13 @@ export global AiAssistantState {
     // The composer's model chip (design canvas "AI panel reading", board
     // F): "Sonnet 5.5 · High", "qwen3:8b · local".
     in property <string> model-label;
-    // Its menu: the Claude models, then the OpenAI-compatible server's
-    // model (last; "" not set up); the one asked is ticked.
+    // Its menu: a section per connection (canvas "several server
+    // connections", chip A) - a Claude one with its models, a server with
+    // its model ("" not set up); the one asked is ticked. A section's
+    // caption stands before its first item ("" none).
     in property <[string]> model-names;
+    in property <[string]> model-captions;
+    in property <int> model-sections;
     // Beside each: "strongest", "local · 16k".
     in property <[string]> model-details;
     in property <int> model-selected;

@@ -221,6 +221,103 @@ component ApiKeyField inherits HorizontalLayout {
     }
 }
 
+// A connection's row in Settings › AI assistant (canvas "several server
+// connections", A): name, a line about it, "In use"; a click opens its
+// fields under it.
+component ConnectionRow inherits Rectangle {
+    in property <string> name;
+    in property <string> line;
+    in property <bool> in-use;
+    in property <bool> open;
+    callback clicked;
+
+    accessible-role: button;
+    accessible-label: root.name;
+    accessible-description: root.line;
+    accessible-action-default => {
+        root.clicked();
+    }
+    background: ta.has-hover ? Ink.hover : transparent;
+    VerticalLayout {
+        Rectangle {
+            height: 1px;
+            background: Ink.border-soft;
+        }
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 12px;
+            padding-top: 9px;
+            padding-bottom: 9px;
+            spacing: 10px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 1px;
+                Text {
+                    text: root.name;
+                    font-size: Ink.fs-body;
+                    font-weight: 600;
+                    color: Ink.text;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.line;
+                    font-size: Ink.fs-caption;
+                    color: Ink.text-mute;
+                    overflow: elide;
+                }
+            }
+            if root.in-use: VerticalLayout {
+                alignment: center;
+                InkBadge {
+                    text: "In use";
+                    tone: InkTone.ok;
+                }
+            }
+            Image {
+                source: root.open ? InkIcons.caret-up : InkIcons.caret-down;
+                width: 12px;
+                colorize: Ink.text-mute;
+            }
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// "Add connection": Claude or a server, from a preset that fills in its
+// address and name.
+component AddConnectionButton inherits HorizontalLayout {
+    add := InkButton {
+        small: true;
+        icon: InkIcons.add;
+        text: "Add connection";
+        clicked => {
+            menu.show();
+        }
+    }
+    menu := PopupWindow {
+        x: 0px;
+        y: add.height + 4px;
+        close-policy: close-on-click-outside;
+        InkMenuFrame {
+            menu-width: 300px;
+            open-y: add.absolute-position.y + add.height + 4px;
+            for name[i] in AiSettingsState.presets: InkMenuItem {
+                text: name;
+                detail: AiSettingsState.preset-details[i];
+                clicked => {
+                    AiSettingsState.add-connection(i);
+                    menu.close();
+                }
+            }
+        }
+    }
+}
+
 // An OpenAI-compatible server's model: typed in, or picked from the list
 // the server sends (its address as given), searchable - OpenRouter has
 // hundreds.
@@ -348,7 +445,7 @@ export component ProjectSettingsDialog inherits InkDialog {
     property <string> kw-reduce-motion: "Reduce motion animation fly move accessibility";
     property <string> kw-auto-scale: "Auto-scale new images histogram open first time brightness contrast";
     property <string> kw-channel-colors: "Color channels without wavelength emission colour white open image";
-    property <string> kw-ai: "AI assistant LLM Claude Anthropic model API key local server Ollama llama.cpp OpenRouter OpenAI compatible provider prompt pipeline generate";
+    property <string> kw-ai: "AI assistant LLM connection connections Claude Anthropic model API key local server Ollama llama.cpp LM Studio vLLM OpenRouter OpenAI ChatGPT compatible provider prompt pipeline generate";
     property <string> kw-trust: "Trusted scripts trust allow allowed revoke folders R Python export security permission run";
 
     // Whether `words` contain the search text (ignoring case).
@@ -1142,7 +1239,7 @@ export component ProjectSettingsDialog inherits InkDialog {
                                 spacing: 14px;
                                 SectionToggle {
                                     title: "AI assistant";
-                                    summary: "Who answers “Ask AI”: Claude, OpenRouter or another OpenAI-compatible server.";
+                                    summary: "Who answers the AI assistant: Claude, a local Ollama, ChatGPT or another OpenAI-compatible server - set up several, switch in the panel.";
                                     open: root.is-open(5);
                                     toggled => {
                                         root.toggle(5);
@@ -1150,130 +1247,170 @@ export component ProjectSettingsDialog inherits InkDialog {
                                 }
 
                                 if root.is-open(5): InkSettingsCard {
-                                    InkSettingRow {
-                                        control-width: 260px;
-                                        label: "Provider";
-                                        description: "Each keeps its own settings.";
-                                        InkSegmented {
-                                            label: "Provider";
-                                            equal: true;
-                                            model: ["Claude", "OpenAI-compatible"];
-                                            selected: AiSettingsState.provider;
-                                            picked(index) => {
-                                                AiSettingsState.provider = index;
-                                                if index == 1 {
+                                    for c[i] in AiSettingsState.connections: VerticalLayout {
+                                        ConnectionRow {
+                                            name: c.name;
+                                            line: c.line;
+                                            in-use: c.in-use;
+                                            open: AiSettingsState.open == i;
+                                            clicked => {
+                                                AiSettingsState.open-connection(i);
+                                            }
+                                        }
+                                        if AiSettingsState.open == i: InkSettingRow {
+                                            control-width: 260px;
+                                            label: "Name";
+                                            description: "Shown in the AI panel's chip; unique.";
+                                            LineEdit {
+                                                text <=> AiSettingsState.edit-name;
+                                                edited => {
+                                                    AiSettingsState.name-edited();
+                                                }
+                                            }
+                                        }
+                                        if AiSettingsState.open == i && c.claude: InkSettingRow {
+                                            control-width: 200px;
+                                            label: "Model";
+                                            description: "Opus is the strongest, Sonnet faster and cheaper.";
+                                            ComboBox {
+                                                model: AiSettingsState.claude-models;
+                                                current-index <=> AiSettingsState.claude-model;
+                                            }
+                                        }
+                                        if AiSettingsState.open == i && c.claude: InkSettingBlock {
+                                            label: "API key";
+                                            description: "From console.anthropic.com - a claude.ai subscription can't be used. Kept only on this computer, never in the project or the settings.";
+                                            ApiKeyField {
+                                                hint: AiSettingsState.claude-key-hint;
+                                                placeholder: "sk-ant-…";
+                                                new-key <=> AiSettingsState.claude-new-key;
+                                                removed <=> AiSettingsState.claude-key-removed;
+                                            }
+                                        }
+                                        if AiSettingsState.open == i && c.claude: InkSettingRow {
+                                            control-width: 200px;
+                                            label: "Thinking";
+                                            description: "More thinking: better pipelines, slower and costlier answers.";
+                                            InkSegmented {
+                                                label: "Thinking";
+                                                equal: true;
+                                                model: ["Low", "Medium", "High", "Max"];
+                                                selected: AiSettingsState.claude-effort;
+                                                picked(index) => {
+                                                    AiSettingsState.claude-effort = index;
+                                                }
+                                            }
+                                        }
+                                        if AiSettingsState.open == i && c.claude: InkSettingRow {
+                                            control-width: 200px;
+                                            label: "Request size";
+                                            description: "Tokens per request, the answer included. More: more of the documentation goes along, better answers, higher cost.";
+                                            InkSegmented {
+                                                label: "Request size";
+                                                equal: true;
+                                                model: ["32k", "64k", "128k", "200k"];
+                                                selected: AiSettingsState.claude-context;
+                                                picked(index) => {
+                                                    AiSettingsState.claude-context = index;
+                                                }
+                                            }
+                                        }
+
+                                        if AiSettingsState.open == i && !c.claude: InkSettingBlock {
+                                            label: "Server address";
+                                            description: "Up to its version: OpenRouter (https://openrouter.ai/api/v1), OpenAI, or a local server like Ollama, llama.cpp, vLLM or LM Studio.";
+                                            LineEdit {
+                                                placeholder-text: "http://localhost:11434/v1";
+                                                text <=> AiSettingsState.local-url;
+                                                edited => {
+                                                    url-pause.restart();
+                                                }
+                                            }
+                                            // The server is asked for its models once typing paused.
+                                            url-pause := Timer {
+                                                interval: 700ms;
+                                                running: false;
+                                                triggered => {
+                                                    self.stop();
                                                     AiSettingsState.fetch-models();
                                                 }
                                             }
                                         }
-                                    }
-
-                                    if AiSettingsState.provider == 0: InkSettingRow {
-                                        control-width: 200px;
-                                        label: "Model";
-                                        description: "Opus is the strongest, Sonnet faster and cheaper.";
-                                        ComboBox {
-                                            model: AiSettingsState.claude-models;
-                                            current-index <=> AiSettingsState.claude-model;
+                                        if AiSettingsState.open == i && !c.claude: InkSettingBlock {
+                                            label: "Model";
+                                            description: "Its name on the server, e.g. qwen3:8b, or anthropic/claude-sonnet-4.5 on OpenRouter. Models lists those the server offers.";
+                                            ServerModelField { }
                                         }
-                                    }
-                                    if AiSettingsState.provider == 0: InkSettingBlock {
-                                        label: "API key";
-                                        description: "From console.anthropic.com - a claude.ai subscription can't be used. Kept only on this computer, never in the project or the settings.";
-                                        ApiKeyField {
-                                            hint: AiSettingsState.claude-key-hint;
-                                            placeholder: "sk-ant-…";
-                                            new-key <=> AiSettingsState.claude-new-key;
-                                            removed <=> AiSettingsState.claude-key-removed;
+                                        if AiSettingsState.open == i && !c.claude: InkSettingRow {
+                                            control-width: 200px;
+                                            label: "Context size";
+                                            description: "Tokens the model reads and writes per request, at most its context window. 16k for questions, 32k or more for building pipelines. A cloud model takes more: better answers, higher cost.";
+                                            ComboBox {
+                                                model: ["4k", "8k", "16k", "32k", "64k", "128k", "200k"];
+                                                current-index <=> AiSettingsState.local-context;
+                                            }
                                         }
-                                    }
-                                    if AiSettingsState.provider == 0: InkSettingRow {
-                                        control-width: 200px;
-                                        label: "Thinking";
-                                        description: "More thinking: better pipelines, slower and costlier answers.";
-                                        InkSegmented {
-                                            label: "Thinking";
-                                            equal: true;
-                                            model: ["Low", "Medium", "High", "Max"];
-                                            selected: AiSettingsState.claude-effort;
-                                            picked(index) => {
-                                                AiSettingsState.claude-effort = index;
+                                        if AiSettingsState.open == i && !c.claude: InkSettingRow {
+                                            control-width: 200px;
+                                            label: "JSON only";
+                                            description: "Asks the model for JSON only. Off for a server that rejects it.";
+                                            HorizontalLayout {
+                                                alignment: end;
+                                                Switch {
+                                                    checked <=> AiSettingsState.local-json;
+                                                }
+                                            }
+                                        }
+                                        if AiSettingsState.open == i && !c.claude: InkSettingBlock {
+                                            label: "API key";
+                                            description: "Only if the server asks for one (OpenRouter, OpenAI). Kept only on this computer.";
+                                            ApiKeyField {
+                                                hint: AiSettingsState.local-key-hint;
+                                                placeholder: "None";
+                                                new-key <=> AiSettingsState.local-new-key;
+                                                removed <=> AiSettingsState.local-key-removed;
+                                            }
+                                        }
+                                        if AiSettingsState.open == i: InkSettingRow {
+                                            control-width: 300px;
+                                            label: c.in-use ? "In use" : "Not in use";
+                                            description: c.in-use ? "The AI assistant asks this connection." : "Switch here or in the AI panel's chip.";
+                                            HorizontalLayout {
+                                                alignment: end;
+                                                spacing: 6px;
+                                                if !c.in-use: InkButton {
+                                                    small: true;
+                                                    text: "Use this connection";
+                                                    clicked => {
+                                                        AiSettingsState.use-connection(i);
+                                                    }
+                                                }
+                                                InkButton {
+                                                    small: true;
+                                                    kind: InkButtonKind.danger;
+                                                    text: "Remove";
+                                                    clicked => {
+                                                        AiSettingsState.remove-connection(i);
+                                                    }
+                                                }
                                             }
                                         }
                                     }
-                                    if AiSettingsState.provider == 0: InkSettingRow {
-                                        control-width: 200px;
-                                        label: "Request size";
-                                        description: "Tokens per request, the answer included. More: more of the documentation goes along, better answers, higher cost.";
-                                        InkSegmented {
-                                            label: "Request size";
-                                            equal: true;
-                                            model: ["32k", "64k", "128k", "200k"];
-                                            selected: AiSettingsState.claude-context;
-                                            picked(index) => {
-                                                AiSettingsState.claude-context = index;
-                                            }
-                                        }
-                                    }
-
-                                    if AiSettingsState.provider == 1: InkSettingBlock {
-                                        label: "Server address";
-                                        description: "Up to its version: OpenRouter (https://openrouter.ai/api/v1), OpenAI, or a local server like Ollama, llama.cpp, vLLM or LM Studio.";
-                                        LineEdit {
-                                            placeholder-text: "http://localhost:11434/v1";
-                                            text <=> AiSettingsState.local-url;
-                                            edited => {
-                                                url-pause.restart();
-                                            }
-                                        }
-                                        // The server is asked for its models once typing paused.
-                                        url-pause := Timer {
-                                            interval: 700ms;
-                                            running: false;
-                                            triggered => {
-                                                self.stop();
-                                                AiSettingsState.fetch-models();
-                                            }
-                                        }
-                                    }
-                                    if AiSettingsState.provider == 1: InkSettingBlock {
-                                        label: "Model";
-                                        description: "Its name on the server, e.g. qwen3:8b, or anthropic/claude-sonnet-4.5 on OpenRouter. Models lists those the server offers.";
-                                        ServerModelField { }
-                                    }
-                                    if AiSettingsState.provider == 1: InkSettingRow {
-                                        control-width: 200px;
-                                        label: "Context size";
-                                        description: "Tokens the model reads and writes per request, at most its context window. 16k for questions, 32k or more for building pipelines. A cloud model takes more: better answers, higher cost.";
-                                        ComboBox {
-                                            model: ["4k", "8k", "16k", "32k", "64k", "128k", "200k"];
-                                            current-index <=> AiSettingsState.local-context;
-                                        }
-                                    }
-                                    if AiSettingsState.provider == 1: InkSettingRow {
-                                        control-width: 200px;
-                                        label: "JSON only";
-                                        description: "Asks the model for JSON only. Off for a server that rejects it.";
-                                        HorizontalLayout {
-                                            alignment: end;
-                                            Switch {
-                                                checked <=> AiSettingsState.local-json;
-                                            }
-                                        }
-                                    }
-                                    if AiSettingsState.provider == 1: InkSettingBlock {
-                                        label: "API key";
-                                        description: "Only if the server asks for one (OpenRouter, OpenAI). Kept only on this computer.";
-                                        ApiKeyField {
-                                            hint: AiSettingsState.local-key-hint;
-                                            placeholder: "None";
-                                            new-key <=> AiSettingsState.local-new-key;
-                                            removed <=> AiSettingsState.local-key-removed;
-                                        }
+                                    if AiSettingsState.connections.length == 0: Text {
+                                        text: "No connection - add Claude or a server.";
+                                        font-size: Ink.fs-secondary;
+                                        color: Ink.text-mute;
+                                        horizontal-alignment: center;
+                                        height: 44px;
+                                        vertical-alignment: center;
                                     }
                                 }
+                                if root.is-open(5): HorizontalLayout {
+                                    alignment: start;
+                                    AddConnectionButton { }
+                                }
 
-                                if root.is-open(5) && AiSettingsState.provider == 1: InkHint {
+                                if root.is-open(5): InkHint {
                                     text: "Only the parts of EVAnalyzer's documentation that match a request go along, as many as the context size holds. A local server must be started with at least this context length (Ollama: OLLAMA_CONTEXT_LENGTH), else it cuts the request off without saying so.";
                                 }
                                 if root.is-open(5) && AiSettingsState.key-problem != "": InkHint {

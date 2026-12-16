@@ -18,7 +18,10 @@ pub mod settings;
 pub mod trust;
 
 pub use folder::USER_FOLDER_NAME;
-pub use llm::{ClaudeSettings, LlmKeys, LlmProvider, LlmSettings, OpenAiSettings};
+pub use llm::{
+    ClaudeSettings, LlmConnection, LlmConnectionKind, LlmKeys, LlmProvider, LlmSettings,
+    OpenAiSettings,
+};
 pub use recent::{RecentProject, RecentServer};
 pub use settings::{
     AppSettings, ColorScheme, EditorSettings, InterfaceSize, Interpreters, NavigatorMode,
