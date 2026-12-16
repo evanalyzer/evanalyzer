@@ -19,9 +19,11 @@
 //! - The best sections, scoring at least half of the best one, are taken
 //!   as long as they fit the budget, from at most [`MAX_SOURCES`] pages.
 //! - Each page is a [`Source`]: numbered, with its title, the section
-//!   found, its description, its address on the website and its command
-//!   figure. The model cites them as `[1]`; the app shows them as cards
-//!   before the answer comes, also without a model.
+//!   found, its description, its address on the website and the commands
+//!   it is about. The model cites them as `[1]`; the app shows them as
+//!   links before the answer comes, also without a model.
+//! - [`matching`] ranks other things the same way, e.g. the user's
+//!   library modules for the assistant's first list.
 //!
 //! Nothing is kept: cutting and ranking take milliseconds.
 
@@ -72,6 +74,9 @@ pub struct Source {
     pub url: String,
     /// Its command figure (`cmd-cellpose.svg`, see [`crate::figure`]).
     pub image: Option<&'static str>,
+    /// The commands it describes, by their type in the project file
+    /// (`CELLPOSE`); most pages none, a few two.
+    pub commands: Vec<String>,
 }
 
 /// What an Ask is answered from.
@@ -90,6 +95,7 @@ struct Page {
     path: String,
     description: String,
     image: Option<&'static str>,
+    commands: Vec<String>,
 }
 
 /// The pages of the manual (and of the script reference, if asked about
@@ -147,6 +153,7 @@ pub fn find(request: &PipelineRequest, budget: usize) -> Found {
             description: page.description.clone(),
             url: format!("{DOCS_URL}{}{anchor}", page.path),
             image: page.image,
+            commands: page.commands.clone(),
         });
         // In the page's order, so a section stays next to its neighbours.
         taken.sort_unstable();
@@ -222,6 +229,7 @@ fn page_list(all: &[Chunk], scripts: bool) -> Vec<Page> {
                 path: SCRIPT_PAGE.to_owned(),
                 description: String::new(),
                 image: None,
+                commands: Vec::new(),
             });
             // The section is the title's last part: its anchor.
             if let Some(page) = out.last_mut()
@@ -245,7 +253,9 @@ fn page_start(chunk: &Chunk) -> Option<Page> {
         ..Page::default()
     };
     for line in lines {
-        if let Some(image) = line.strip_prefix("Image: ") {
+        if let Some(list) = line.strip_prefix("Commands: ") {
+            page.commands = list.split(',').map(|c| c.trim().to_owned()).collect();
+        } else if let Some(image) = line.strip_prefix("Image: ") {
             page.image = crate::FIGURES
                 .iter()
                 .find(|(name, _)| *name == image.trim())
@@ -258,6 +268,48 @@ fn page_start(chunk: &Chunk) -> Option<Page> {
         }
     }
     Some(page)
+}
+
+/// The address on the website of the manual's page about the command of
+/// type `command` (`CELLPOSE`), if it has one.
+pub fn command_page(command: &str) -> Option<String> {
+    let manual = crate::references().iter().find(|r| r.name == MANUAL)?;
+    let mut source = None;
+    for line in manual.text.lines() {
+        if let Some(path) = line.strip_prefix("Source: ") {
+            source = Some(path.trim());
+        } else if let Some(list) = line.strip_prefix("Commands: ")
+            && list.split(',').any(|c| c.trim() == command)
+        {
+            return source.map(|path| format!("{DOCS_URL}{path}"));
+        }
+    }
+    None
+}
+
+/// Which of `items` (a name and what it does, e.g. the user's library
+/// modules) `question` asks about, best first: ranked like the manual's
+/// sections, those scoring at least half of the best one.
+pub fn matching(question: &str, items: &[(&str, &str)]) -> Vec<usize> {
+    let chunks: Vec<Chunk> = items
+        .iter()
+        .map(|(name, text)| Chunk {
+            source: "library",
+            title: (*name).to_owned(),
+            text: std::borrow::Cow::Owned((*text).to_owned()),
+            command: None,
+            layout: false,
+        })
+        .collect();
+    let scores = excerpts::rank(&chunks, &expanded(question));
+    let best = scores.iter().copied().fold(0.0f32, f32::max);
+    if best <= 0.0 {
+        return Vec::new();
+    }
+    let least = best * excerpts::ASK_MIN_SCORE;
+    let mut order: Vec<usize> = (0..items.len()).filter(|&i| scores[i] >= least).collect();
+    order.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]));
+    order
 }
 
 /// A chunk's title without " (part 2)".
@@ -324,6 +376,7 @@ Press Ctrl+S to save the project file.
             examples: &[],
             history: &[],
             context: "",
+            modules: "",
             budget: Budget::UNLIMITED,
         }
     }
@@ -338,7 +391,10 @@ Press Ctrl+S to save the project file.
     #[test]
     fn a_question_finds_its_page_with_address_and_figure() {
         let refs = refs();
-        let found = find(&request("is there a command that runs cellpose?", &refs), 10_000);
+        let found = find(
+            &request("is there a command that runs cellpose?", &refs),
+            10_000,
+        );
         let first = &found.sources[0];
         assert_eq!(first.title, "AI Cellpose Segmentation");
         assert_eq!(
@@ -353,6 +409,7 @@ Press Ctrl+S to save the project file.
             first.url
         );
         assert_eq!(first.image, Some("cmd-cellpose.svg"));
+        assert_eq!(first.commands, ["CELLPOSE"]);
         assert!(found.text.contains("=== [1] AI Cellpose Segmentation"));
         assert!(!found.sources.iter().any(|s| s.title == "Save a Project"));
     }
@@ -363,7 +420,11 @@ Press Ctrl+S to save the project file.
         let found = find(&request("how do I get the model file?", &refs), 10_000);
         let source = &found.sources[0];
         assert_eq!(source.section, "Getting a model");
-        assert!(source.url.ends_with("/cellpose/#getting-a-model"), "{}", source.url);
+        assert!(
+            source.url.ends_with("/cellpose/#getting-a-model"),
+            "{}",
+            source.url
+        );
     }
 
     #[test]
@@ -375,10 +436,42 @@ Press Ctrl+S to save the project file.
     }
 
     #[test]
+    fn a_command_s_page_is_found_by_its_type() {
+        assert_eq!(
+            command_page("CELLPOSE").as_deref(),
+            Some("https://evanalyzer.org/commands/ai-segmentation/cellpose/")
+        );
+        assert_eq!(command_page("NO_SUCH_COMMAND"), None);
+    }
+
+    /// The library modules a question is about, best first; none for a
+    /// question about something else.
+    #[test]
+    fn a_question_matches_the_modules_it_is_about() {
+        let modules = [
+            (
+                "Nuclei Count",
+                "Segments nuclei with StarDist and counts them.",
+            ),
+            ("Vessel Area", "Measures the area of blood vessels."),
+            (
+                "Spot Colocalization",
+                "Finds spots in two channels and relates them.",
+            ),
+        ];
+        assert_eq!(matching("how do I count nuclei?", &modules), vec![0]);
+        assert_eq!(matching("colocalization of spots", &modules), vec![2]);
+        assert!(matching("save the project", &modules).is_empty());
+    }
+
+    #[test]
     fn headings_become_starlight_anchors() {
         assert_eq!(slug("Getting a model"), "getting-a-model");
         assert_eq!(slug("`maxResize` (advanced)"), "maxresize-advanced");
-        assert_eq!(slug("Where EVAnalyzer stores its data"), "where-evanalyzer-stores-its-data");
+        assert_eq!(
+            slug("Where EVAnalyzer stores its data"),
+            "where-evanalyzer-stores-its-data"
+        );
     }
 
     #[test]
@@ -392,12 +485,18 @@ Press Ctrl+S to save the project file.
     #[test]
     fn the_real_manual_finds_cellpose_in_a_small_budget() {
         let found = find(
-            &request("is there a command which can run cellpose", crate::references()),
+            &request(
+                "is there a command which can run cellpose",
+                crate::references(),
+            ),
             1_500,
         );
         assert!(!found.sources.is_empty());
         assert!(
-            found.sources.iter().any(|s| s.title == "AI Cellpose Segmentation"),
+            found
+                .sources
+                .iter()
+                .any(|s| s.title == "AI Cellpose Segmentation"),
             "{:?}",
             found.sources.iter().map(|s| &s.title).collect::<Vec<_>>()
         );
@@ -408,7 +507,8 @@ Press Ctrl+S to save the project file.
             .unwrap();
         assert_eq!(cellpose.image, Some("cmd-cellpose.svg"));
         assert!(
-            crate::figure("cmd-cellpose.svg").is_some_and(|svg| svg.windows(4).any(|w| w == b"<svg"))
+            crate::figure("cmd-cellpose.svg")
+                .is_some_and(|svg| svg.windows(4).any(|w| w == b"<svg"))
         );
     }
 }

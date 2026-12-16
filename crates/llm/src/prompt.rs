@@ -172,6 +172,9 @@ pub fn ask(request: &PipelineRequest) -> Result<AskChat, LlmError> {
             request_text(request, None)
         );
     }
+    if !request.modules.is_empty() {
+        rest.insert_str(0, &format!("{ASK_MODULES}{}", request.modules));
+    }
     let used = messages.iter().map(|m| tokens(&m.content)).sum::<usize>()
         + tokens(ASK)
         + tokens(ASK_HEADING)
@@ -196,6 +199,10 @@ pub fn ask(request: &PipelineRequest) -> Result<AskChat, LlmError> {
         sources: found.sources,
     })
 }
+
+/// The heading of the user's library modules in an Ask.
+const ASK_MODULES: &str = "\n\nModules in the user's library (each is added as one step; \
+recommend one by its exact name where it fits):\n";
 
 /// The heading of an Ask's excerpts.
 const ASK_HEADING: &str = "\n\nManual excerpts (numbered; cite them as [n]):\n";
@@ -455,6 +462,7 @@ mod tests {
             examples: &[],
             history: &[],
             context: "",
+            modules: "",
             budget: crate::Budget::UNLIMITED,
         };
         let shown = serde_json::to_value(shortened(&project)).unwrap();

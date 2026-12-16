@@ -15,9 +15,9 @@ use crate::editor::pipeline_task::PipelineTask;
 use crate::editor::template_controller::TemplateController;
 use crate::editor::viewport_controller::ViewportController;
 use crate::{
-    CardTable, CardTableRow, ClassItemData, CommandDef, CommandParameter, CommandPickerState,
-    CreateModuleState, DefaultParamPreview, ExposeChoiceState, GlobalAppState, GroupItem,
-    InPlaceCopyState, LeafParam, ModelFileCard, ModuleBindingRow, ModuleClassRow,
+    AddedStep, CardTable, CardTableRow, ClassItemData, CommandDef, CommandParameter,
+    CommandPickerState, CreateModuleState, DefaultParamPreview, ExposeChoiceState, GlobalAppState,
+    GroupItem, InPlaceCopyState, LeafParam, ModelFileCard, ModuleBindingRow, ModuleClassRow,
     ModuleClassesState, ModuleParamRow, ModuleSettingsState, ModuleUpdateState, ParamType,
     Pipeline, PipelineCommand as SlintPipelineCommand, PipelineStatus, PipelinesPanelState,
     ProblemItem, RunAnalysisState, SectionEditState, SectionView, StepCategory, TunedSetting,
@@ -1053,42 +1053,7 @@ impl PipelinesController {
                         );
                         return;
                     }
-                    let mut removed_step = None;
-                    if let Some(key) = manager.open_module_key(pipeline_id) {
-                        // A step of the opened module: its bindings go with it.
-                        let mut project = manager.app_state.get_project_write();
-                        if let Some(definition) = project.modules.iter_mut().find(|d| d.key == key)
-                        {
-                            evanalyzer_app::modules::remove_module_step(
-                                definition,
-                                step_idx as usize,
-                            );
-                        }
-                    } else {
-                        let mut project = manager.app_state.get_project_write();
-                        if let Some(pipeline) =
-                            project.pipelines.iter_mut().find(|p| p.id.0 == pipeline_id)
-                        {
-                            let idx = step_idx as usize;
-                            if idx < pipeline.steps.len() {
-                                let removed = pipeline.steps.remove(idx);
-                                // Out of its section (the last step takes the
-                                // section along).
-                                evanalyzer_app::project::sections::tidy(pipeline);
-                                // Its number may be given to the next new step
-                                // (the highest + 1) - its breakpoints must not
-                                // move there.
-                                removed_step = Some(removed.id);
-                            }
-                        }
-                    }
-                    if let Some(id) = removed_step {
-                        manager.drop_breakpoints_of(pipeline_id, id);
-                    }
-                    manager.pipeline_settings_changed();
-                    // The other cards keep their state: it's keyed by step id.
-                    manager
-                        .sync_steps_of_selected_pipeline_to_slint(PipelineId(pipeline_id), false);
+                    manager.remove_step_at(pipeline_id, step_idx);
                 });
 
             // Duplicate step
@@ -1271,28 +1236,41 @@ impl PipelinesController {
                         }
                         return;
                     }
-                    let metas = all_command_meta();
-                    if let Some(m) = metas.iter().find(|m| m.id == command_id) {
-                        let mut detail = to_command_def(m);
-                        // Only for the selected command: building it can cost.
-                        if let Some(command) = default_command(command_id) {
-                            let image = *manager
-                                .viewport_controller
-                                .full_image_size
-                                .lock()
-                                .expect("Poisoned");
-                            detail.ram = command_ram_text(&command, image).into();
-                            detail.citations = ModelRc::new(VecModel::from(
-                                evanalyzer_app::project::command_citations(&command)
-                                    .into_iter()
-                                    .map(SharedString::from)
-                                    .collect::<Vec<_>>(),
-                            ));
-                        }
+                    if let Some(detail) = manager.command_detail(command_id) {
                         let picker = ui.global::<CommandPickerState>();
                         picker.set_detail(detail);
                         picker.set_has_detail(true);
                     }
+                });
+
+            // A command's details for the AI assistant, as the picker
+            // shows them.
+            let manager = self.clone();
+            ui.global::<CommandPickerState>()
+                .on_describe(move |command_id| {
+                    manager.command_detail(command_id).unwrap_or_default()
+                });
+            let manager = self.clone();
+            ui.global::<CommandPickerState>()
+                .on_library_modules(move || {
+                    ModelRc::new(VecModel::from(manager.library_modules()))
+                });
+
+            // The AI assistant's "+" and its Undo.
+            let manager = self.clone();
+            ui.global::<PipelinesPanelState>()
+                .on_add_command(move |command_id| manager.add_command(command_id));
+            let manager = self.clone();
+            ui.global::<PipelinesPanelState>().on_add_place(move || {
+                let Some(ui) = manager.ui.upgrade() else {
+                    return SharedString::new();
+                };
+                manager.add_place(&ui).1.into()
+            });
+            let manager = self.clone();
+            ui.global::<PipelinesPanelState>()
+                .on_remove_added_step(move |pipeline_id, step_id| {
+                    manager.remove_added_step(pipeline_id, step_id)
                 });
 
             // Picker: confirm - insert the command. The picker stays open for
@@ -5573,7 +5551,55 @@ impl PipelinesController {
         if manager.viewing(pipeline_id) {
             return;
         }
+        let Some(placed) = manager.insert_picked(&ui, pipeline_id, after_idx, command_id, as_steps)
+        else {
+            return;
+        };
+        if let Some(Inserted {
+            at: insert_at,
+            count,
+            total,
+            label: added,
+        }) = placed
+        {
+            let last = insert_at + count - 1;
+            picker.set_insert_after_idx(last as i32);
+            picker.set_total_steps(total as i32);
+            picker.set_last_added(format!("{added} as step {}", last + 1).into());
+            // The dialog stays open: what may follow the step
+            // just added, as when it opens there.
+            let (ctx_cat, suggested) = {
+                let project = manager.app_state.get_project();
+                manager
+                    .shown_steps(&project, pipeline_id)
+                    .map(|steps| picker_suggestion(steps, &project.modules, last as i32))
+                    .unwrap_or((-1, [false; 7]))
+            };
+            picker.set_query("".into());
+            picker.set_selected_id(-1);
+            set_picker_suggestion(&picker, ctx_cat, suggested);
+            manager.apply_picker_filter(&ui, "");
+            ui.global::<PipelinesPanelState>()
+                .set_selected_step_id(last as i32);
+        }
+        manager.pipeline_settings_changed();
+        manager.sync_steps_of_selected_pipeline_to_slint(PipelineId(pipeline_id), false);
+    }
 
+    /// Puts the command or module at picker id `command_id` into pipeline
+    /// `pipeline_id`'s shown steps after `after_idx` (-1: first) - a
+    /// module `as_steps`: its steps in its place - as an undo step of its
+    /// own. None: nothing done (an unknown id; a module into itself, which
+    /// a warning says); `Some(None)`: no such steps shown.
+    fn insert_picked(
+        self: &Arc<Self>,
+        ui: &AppWindow,
+        pipeline_id: u32,
+        after_idx: i32,
+        command_id: i32,
+        as_steps: bool,
+    ) -> Option<Option<Inserted>> {
+        let manager = self;
         let new_steps: Vec<PipelineStepSettings> = if command_id >= LIBRARY_MODULE_PICKER_ID_BASE {
             // A library module: copied into the project, then used.
             let idx = (command_id - LIBRARY_MODULE_PICKER_ID_BASE) as usize;
@@ -5585,7 +5611,7 @@ impl PipelinesController {
                 .cloned()
             else {
                 warn!("picker confirm: unknown library module id {}", command_id);
-                return;
+                return None;
             };
             let inserted = {
                 let mut project = manager.app_state.get_project_write();
@@ -5599,7 +5625,7 @@ impl PipelinesController {
                 Ok(key) => key,
                 Err(e) => {
                     warn!("Could not insert the library module: {e}");
-                    return;
+                    return None;
                 }
             };
             vec![PipelineStepSettings {
@@ -5617,7 +5643,7 @@ impl PipelinesController {
             let idx = (command_id - MODULE_PICKER_ID_BASE) as usize;
             let Some(definition) = project.modules.get(idx) else {
                 warn!("picker confirm: unknown module id {}", command_id);
-                return;
+                return None;
             };
             vec![PipelineStepSettings {
                 id: evanalyzer_cfg::core_types::StepId::UNASSIGNED,
@@ -5631,7 +5657,7 @@ impl PipelinesController {
         } else {
             let Some(cmd) = default_command(command_id) else {
                 warn!("picker confirm: unknown command id {}", command_id);
-                return;
+                return None;
             };
             vec![PipelineStepSettings {
                 id: evanalyzer_cfg::core_types::StepId::UNASSIGNED,
@@ -5671,7 +5697,7 @@ impl PipelinesController {
                 );
                 ui.global::<GlobalAppState>()
                     .set_active_dialog(DialogType::Warning);
-                return;
+                return None;
             }
         }
         let added = {
@@ -5730,29 +5756,195 @@ impl PipelinesController {
             }
             other => (other, count),
         };
-        if let Some((insert_at, total)) = placed {
-            let last = insert_at + count - 1;
-            picker.set_insert_after_idx(last as i32);
-            picker.set_total_steps(total as i32);
-            picker.set_last_added(format!("{added} as step {}", last + 1).into());
-            // The dialog stays open: what may follow the step
-            // just added, as when it opens there.
-            let (ctx_cat, suggested) = {
-                let project = manager.app_state.get_project();
-                manager
-                    .shown_steps(&project, pipeline_id)
-                    .map(|steps| picker_suggestion(steps, &project.modules, last as i32))
-                    .unwrap_or((-1, [false; 7]))
-            };
-            picker.set_query("".into());
-            picker.set_selected_id(-1);
-            set_picker_suggestion(&picker, ctx_cat, suggested);
-            manager.apply_picker_filter(&ui, "");
-            ui.global::<PipelinesPanelState>()
-                .set_selected_step_id(last as i32);
+        Some(placed.map(|(at, total)| Inserted {
+            at,
+            count,
+            total,
+            label: added,
+        }))
+    }
+
+    /// Where the AI assistant's "+" puts a command: after the selected
+    /// step of the shown ones, else after the last (-1: the first of none),
+    /// and that in words - "after step 3 · Nuclei", "as the first step of
+    /// Nuclei" ("" and -1: no pipeline shown, or one only viewed).
+    fn add_place(&self, ui: &AppWindow) -> (i32, String) {
+        let panel = ui.global::<PipelinesPanelState>();
+        let pipeline_id = panel.get_active_pipeline_id();
+        if pipeline_id <= 0 || self.viewing(pipeline_id as u32) {
+            return (-1, String::new());
+        }
+        let project = self.app_state.get_project();
+        let Some(steps) = self.shown_steps(&project, pipeline_id as u32) else {
+            return (-1, String::new());
+        };
+        let selected = panel.get_selected_step_id();
+        let after = match usize::try_from(selected) {
+            Ok(i) if i < steps.len() => Some(i),
+            _ => steps.len().checked_sub(1),
+        };
+        match after {
+            Some(i) => (
+                i as i32,
+                format!(
+                    "after step {} · {}",
+                    steps[i].id.0,
+                    step_label(&project, &steps[i])
+                ),
+            ),
+            None => (
+                -1,
+                format!("as the first step of {}", panel.get_active_pipeline_name()),
+            ),
+        }
+    }
+
+    /// The AI assistant's "+": command `command_id` at its defaults where
+    /// [`Self::add_place`] says, as one undo step. The new step is
+    /// selected (the next "+" goes after it) and ringed for a moment.
+    fn add_command(self: &Arc<Self>, command_id: i32) -> AddedStep {
+        let nothing = AddedStep {
+            step_id: -1,
+            pipeline_id: -1,
+            place: SharedString::new(),
+        };
+        let Some(ui) = self.ui.upgrade() else {
+            return nothing;
+        };
+        if default_command(command_id).is_none() && self.library_module(command_id).is_none() {
+            return nothing;
+        }
+        let (after, place) = self.add_place(&ui);
+        if place.is_empty() {
+            return nothing;
+        }
+        let panel = ui.global::<PipelinesPanelState>();
+        let pipeline_id = panel.get_active_pipeline_id() as u32;
+        let Some(Some(inserted)) = self.insert_picked(&ui, pipeline_id, after, command_id, false)
+        else {
+            return nothing;
+        };
+        let last = inserted.at + inserted.count - 1;
+        let step_id = {
+            let project = self.app_state.get_project();
+            self.shown_steps(&project, pipeline_id)
+                .and_then(|steps| steps.get(last))
+                .map_or(-1, |step| step.id.0 as i32)
+        };
+        panel.set_selected_step_id(last as i32);
+        panel.set_flash_step(last as i32);
+        self.pipeline_settings_changed();
+        self.sync_steps_of_selected_pipeline_to_slint(PipelineId(pipeline_id), false);
+        AddedStep {
+            step_id,
+            pipeline_id: pipeline_id as i32,
+            place: place.into(),
+        }
+    }
+
+    /// The AI assistant's Undo: step `step_id` of pipeline `pipeline_id`
+    /// (or of its opened module) removed, as an undo step of its own.
+    /// False: it is gone already.
+    fn remove_added_step(self: &Arc<Self>, pipeline_id: i32, step_id: i32) -> bool {
+        let Ok(pipeline_id) = u32::try_from(pipeline_id) else {
+            return false;
+        };
+        if self.viewing(pipeline_id) {
+            return false;
+        }
+        let at = {
+            let project = self.app_state.get_project();
+            self.shown_steps(&project, pipeline_id)
+                .and_then(|steps| steps.iter().position(|s| s.id.0 as i32 == step_id))
+        };
+        let Some(at) = at else {
+            return false;
+        };
+        self.app_state.begin_undo_step();
+        self.remove_step_at(pipeline_id, at as i32);
+        true
+    }
+
+    /// Removes step `step_idx` of pipeline `pipeline_id`'s shown steps (of
+    /// its opened module, if one is).
+    fn remove_step_at(self: &Arc<Self>, pipeline_id: u32, step_idx: i32) {
+        let manager = self;
+        let mut removed_step = None;
+
+        if let Some(key) = manager.open_module_key(pipeline_id) {
+            // A step of the opened module: its bindings go with it.
+            let mut project = manager.app_state.get_project_write();
+            if let Some(definition) = project.modules.iter_mut().find(|d| d.key == key) {
+                evanalyzer_app::modules::remove_module_step(definition, step_idx as usize);
+            }
+        } else {
+            let mut project = manager.app_state.get_project_write();
+            if let Some(pipeline) = project.pipelines.iter_mut().find(|p| p.id.0 == pipeline_id) {
+                let idx = step_idx as usize;
+                if idx < pipeline.steps.len() {
+                    let removed = pipeline.steps.remove(idx);
+                    // Out of its section (the last step takes the
+                    // section along).
+                    evanalyzer_app::project::sections::tidy(pipeline);
+                    // Its number may be given to the next new step
+                    // (the highest + 1) - its breakpoints must not
+                    // move there.
+                    removed_step = Some(removed.id);
+                }
+            }
+        }
+        if let Some(id) = removed_step {
+            manager.drop_breakpoints_of(pipeline_id, id);
         }
         manager.pipeline_settings_changed();
+        // The other cards keep their state: it's keyed by step id.
         manager.sync_steps_of_selected_pipeline_to_slint(PipelineId(pipeline_id), false);
+    }
+
+    /// A command's details as the step picker shows them, with what it
+    /// takes in RAM on the shown image and what to cite (None: no such
+    /// command).
+    fn command_detail(&self, command_id: i32) -> Option<CommandDef> {
+        if command_id >= LIBRARY_MODULE_PICKER_ID_BASE {
+            return self.library_module(command_id);
+        }
+        let metas = all_command_meta();
+        let m = metas.iter().find(|m| m.id == command_id)?;
+        let mut detail = to_command_def(m);
+        // Only for the command shown: building it can cost.
+        if let Some(command) = default_command(command_id) {
+            let image = *self
+                .viewport_controller
+                .full_image_size
+                .lock()
+                .expect("Poisoned");
+            detail.ram = command_ram_text(&command, image).into();
+            detail.citations = ModelRc::new(VecModel::from(
+                evanalyzer_app::project::command_citations(&command)
+                    .into_iter()
+                    .map(SharedString::from)
+                    .collect::<Vec<_>>(),
+            ));
+        }
+        Some(detail)
+    }
+
+    /// The module library's modules as the picker lists them.
+    fn library_modules(&self) -> Vec<CommandDef> {
+        let library = self.module_library.lock().expect("Poisoned");
+        library
+            .iter()
+            .enumerate()
+            .map(|(idx, (path, template))| library_module_to_command_def(idx, path, template))
+            .collect()
+    }
+
+    /// Library module `command_id` (a picker id), if the library has it.
+    fn library_module(&self, command_id: i32) -> Option<CommandDef> {
+        let idx = usize::try_from(command_id.checked_sub(LIBRARY_MODULE_PICKER_ID_BASE)?).ok()?;
+        let library = self.module_library.lock().expect("Poisoned");
+        let (path, template) = library.get(idx)?;
+        Some(library_module_to_command_def(idx, path, template))
     }
 
     /// Reloads the module library from the user and app templates folders in the
@@ -7418,7 +7610,7 @@ fn to_command_def_in(m: &CommandMeta, section: CommandCategory) -> CommandDef {
     def
 }
 
-fn to_command_def(m: &CommandMeta) -> CommandDef {
+pub(crate) fn to_command_def(m: &CommandMeta) -> CommandDef {
     let cat = step_category(m.category);
 
     CommandDef {
@@ -7514,6 +7706,17 @@ fn parameter_target(
     Some(format!("{} › {label}", step_ref(project, step)))
 }
 
+/// Steps put in by [`PipelinesController::insert_picked`].
+struct Inserted {
+    /// The first one's index in the shown steps.
+    at: usize,
+    count: usize,
+    /// How many steps are shown now.
+    total: usize,
+    /// The first one's name.
+    label: String,
+}
+
 fn step_label(project: &ProjectSettings, step: &PipelineStepSettings) -> String {
     match &step.content {
         StepContent::Command(command) => command.name().to_string(),
@@ -7530,7 +7733,7 @@ fn step_label(project: &ProjectSettings, step: &PipelineStepSettings) -> String 
 const MODULE_PICKER_ID_BASE: i32 = 1_000_000;
 
 /// Picker ids of the module library's modules (not yet in the project).
-const LIBRARY_MODULE_PICKER_ID_BASE: i32 = 2_000_000;
+pub(crate) const LIBRARY_MODULE_PICKER_ID_BASE: i32 = 2_000_000;
 
 /// The picker entry of library module number `idx` (file `path`).
 fn library_module_to_command_def(idx: usize, path: &Path, template: &ModuleTemplate) -> CommandDef {
@@ -10480,6 +10683,100 @@ pub(crate) mod tests {
         );
     }
 
+    fn command_id(name: &str) -> i32 {
+        all_command_meta()
+            .into_iter()
+            .find(|m| m.name == name)
+            .unwrap_or_else(|| panic!("no command {name}"))
+            .id
+    }
+
+    /// The AI assistant's "+": after the selected step, which the new one
+    /// becomes (the next goes after it), ringed; its Undo takes it out as
+    /// an undo step of its own.
+    #[test]
+    fn the_assistant_s_plus_adds_after_the_selected_step_and_undo_takes_it_out() {
+        let (ui, ui_state, _controller) = selected(vec![step("Threshold"), step("Watershed")]);
+        let panel = ui.global::<PipelinesPanelState>();
+        panel.set_selected_step_id(0);
+        let place = panel.invoke_add_place();
+        assert!(
+            place.starts_with("after step ") && place.ends_with(" · Threshold"),
+            "{place}"
+        );
+
+        let first = panel.invoke_add_command(command_id("Bandpass"));
+        drain_ui_queue();
+        assert_eq!(first.pipeline_id, 1);
+        assert_eq!(first.place, place);
+        assert_eq!(
+            step_names(&ui_state, 1),
+            ["Threshold", "Bandpass", "Watershed"]
+        );
+        assert_eq!(panel.get_selected_step_id(), 1);
+        assert_eq!(panel.get_flash_step(), 1, "ringed");
+
+        let second = panel.invoke_add_command(command_id("Threshold"));
+        drain_ui_queue();
+        assert!(second.place.ends_with(" · Bandpass"), "{}", second.place);
+        assert_eq!(
+            step_names(&ui_state, 1),
+            ["Threshold", "Bandpass", "Threshold", "Watershed"]
+        );
+
+        assert!(panel.invoke_remove_added_step(1, second.step_id));
+        drain_ui_queue();
+        assert_eq!(
+            step_names(&ui_state, 1),
+            ["Threshold", "Bandpass", "Watershed"]
+        );
+        assert!(
+            !panel.invoke_remove_added_step(1, second.step_id),
+            "gone already"
+        );
+        // Each add and the removal are undo steps of their own.
+        assert!(ui_state.undo());
+        assert_eq!(step_names(&ui_state, 1).len(), 4, "the removal undone");
+        assert!(ui_state.undo());
+        assert_eq!(
+            step_names(&ui_state, 1),
+            ["Threshold", "Bandpass", "Watershed"]
+        );
+    }
+
+    #[test]
+    fn the_assistant_s_plus_starts_an_empty_pipeline_and_needs_one_shown() {
+        let (ui, ui_state, _controller) = selected(Vec::new());
+        let panel = ui.global::<PipelinesPanelState>();
+        assert_eq!(panel.invoke_add_place(), "as the first step of Pipeline 1");
+        let added = panel.invoke_add_command(command_id("Bandpass"));
+        drain_ui_queue();
+        assert!(added.step_id >= 0);
+        assert_eq!(step_names(&ui_state, 1), ["Bandpass"]);
+
+        panel.set_active_pipeline_id(-1);
+        assert_eq!(panel.invoke_add_place(), "");
+        assert_eq!(panel.invoke_add_command(command_id("Bandpass")).step_id, -1);
+        assert_eq!(step_names(&ui_state, 1), ["Bandpass"]);
+    }
+
+    /// The AI assistant shows a command's details as the picker does.
+    #[test]
+    fn a_command_is_described_as_in_the_picker() {
+        let (ui, _ui_state, _controller) = selected(Vec::new());
+        let picker = ui.global::<CommandPickerState>();
+        let id = command_id("AI Cellpose Segmentation");
+        let described = picker.invoke_describe(id);
+        picker.invoke_select(id);
+        let shown = picker.get_detail();
+        assert_eq!(described.name, shown.name);
+        assert_eq!(described.ram, shown.ram);
+        let cited: Vec<SharedString> = described.citations.iter().collect();
+        assert!(!cited.is_empty());
+        assert_eq!(cited, shown.citations.iter().collect::<Vec<_>>());
+        assert_eq!(picker.invoke_describe(-5).name, "");
+    }
+
     #[test]
     fn picking_a_module_inserts_a_step_using_it() {
         let (ui, ui_state, _controller) = selected(vec![step("Threshold")]);
@@ -12137,6 +12434,38 @@ pub(crate) mod tests {
             "now it's the project's"
         );
         assert_eq!(picker.get_shown_modules().row_count(), 1);
+    }
+
+    /// The assistant's "+" also takes a library module: copied into the
+    /// project and used as one step; described as the picker lists it.
+    #[test]
+    fn the_assistant_s_plus_adds_a_library_module() {
+        let (ui, ui_state, controller) = selected(vec![step("Threshold")]);
+        *controller.module_library.lock().unwrap() = vec![library_file(1)];
+        let picker = ui.global::<CommandPickerState>();
+        let listed = picker.invoke_library_modules();
+        assert_eq!(listed.row_count(), 1);
+        let id = listed.row_data(0).unwrap().id;
+        assert_eq!(id, LIBRARY_MODULE_PICKER_ID_BASE);
+        assert_eq!(picker.invoke_describe(id).name, "Smooth");
+        assert!(
+            picker.invoke_describe(id + 1).name.is_empty(),
+            "no such module"
+        );
+
+        let panel = ui.global::<PipelinesPanelState>();
+        panel.set_selected_step_id(0);
+        let added = panel.invoke_add_command(id);
+        drain_ui_queue();
+        assert!(added.step_id >= 0);
+        let project = ui_state.get_project();
+        assert_eq!(project.modules.len(), 1, "a copy in the project");
+        assert!(matches!(
+            &project.pipelines[0].steps[1].content,
+            StepContent::Module(g) if g.key == "SMOOTH"
+        ));
+        drop(project);
+        assert_eq!(panel.invoke_add_command(id + 1).step_id, -1);
     }
 
     #[test]

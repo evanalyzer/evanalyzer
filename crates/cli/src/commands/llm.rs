@@ -104,6 +104,7 @@ fn run_task(
         examples: &examples,
         history: &[],
         context: &args.context,
+        modules: "",
         budget: budget(connection(&settings, args.connection.as_deref())?),
     };
 

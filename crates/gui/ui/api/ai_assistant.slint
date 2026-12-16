@@ -8,6 +8,8 @@
 // The key is never shown, only its first and last characters; a new one
 // is typed in and saved on Apply (Cancel forgets it).
 
+import { CommandDef } from "command_selection.slint";
+
 // A connection in Settings › AI assistant (design canvas "AI assistant:
 // several server connections", A): its name and a line about it.
 export struct AiConnectionRow {
@@ -24,6 +26,9 @@ export global AiSettingsState {
     // Claude's or a server's.
     in property <[AiConnectionRow]> connections;
     in property <int> open: -1;
+    // Off: no model is asked - Ask only searches the manual (Apply saves
+    // it).
+    in-out property <bool> enabled: true;
     in-out property <string> edit-name;
     // What "Add connection" offers: Claude, Ollama, ..., with a line
     // each (where it runs).
@@ -126,20 +131,30 @@ export struct AiBlock {
 }
 
 // A page of the manual an Ask's answer is made from (the answer cites it
-// as [number]).
+// as [number]): a link to it on the website.
 export struct AiSource {
     number: int,
     // The page, e.g. "AI Cellpose Segmentation".
     title: string,
     // The section found ("Usage"), "" for the page's start.
     section: string,
-    // What the page is about, one sentence.
-    description: string,
     // Its address on the website, at the section.
     url: string,
-    // Its command figure, if it has one.
-    image: image,
-    has-image: bool,
+}
+
+// A command an Ask's answer names, or that a page it cites describes
+// (design canvas "AI assistant: add a found command to the pipeline",
+// board F): listed under the answer by category, as in Add step.
+export struct AiCommand {
+    def: CommandDef,
+    // The number the answer cites its page by ("1"; "" none).
+    reference: string,
+    // Added to the pipeline from this chat: its "+" is a ✓ (adds again).
+    added: bool,
+    // The first of its category in the list: its header shows, with the
+    // category's count.
+    group-first: bool,
+    group-count: int,
 }
 
 // One message of the AI assistant's chat (canvas "AI assistant panel:
@@ -149,13 +164,16 @@ export struct AiMessage {
     // 0 the user's prompt, 1 the model's answer (Markdown), 2 a note of the
     // app (what a proposal changes, applied, discarded), 3 an error, 4 what
     // the requests of an answer took ("2 requests · 38.2k in · 4.1k out ·
-    // 12.4 s"), 5 the manual's pages an Ask's answer is made from.
+    // 12.4 s"), 5 the manual's pages an Ask's answer is made from, 6 the
+    // commands it names.
     kind: int,
     text: string,
     // An answer in parts (empty for the others).
     blocks: [AiBlock],
     // 5: the pages, numbered as the answer cites them.
     sources: [AiSource],
+    // 6: the commands, by category.
+    commands: [AiCommand],
     // Its turn, counted from 0 (toggle-turn takes it).
     turn: int,
     // A prompt: 0 of the latest turn, 1 of a folded turn (one row, the
@@ -194,6 +212,9 @@ export global AiAssistantState {
     // The composer's model chip (design canvas "AI panel reading", board
     // F): "Sonnet 5.5 · High", "qwen3:8b · local".
     in property <string> model-label;
+    // AI switched off in the settings: Ask only searches the manual,
+    // Build is off, no model chip.
+    in property <bool> ai-off;
     // Its menu: a section per connection (canvas "several server
     // connections", chip A) - a Claude one with its models, a server with
     // its model ("" not set up); the one asked is ticked. A section's
@@ -226,8 +247,29 @@ export global AiAssistantState {
     in-out property <int> width-px: 0;
     in-out property <bool> wide;
 
+    // A command's details shown in the panel in the answer's place (-1:
+    // the answer; Back sets it). `detail-…` say about it: where it is
+    // cited, its page, whether it was added, where "+" puts it.
+    in-out property <int> detail-id: -1;
+    in property <CommandDef> detail;
+    in property <string> detail-reference;
+    in property <string> detail-url;
+    in property <bool> detail-added;
+    in property <string> add-place;
+    // The command last added and where ("after step 3 · Nuclei"; "":
+    // none) - the bar above the prompt, with Undo.
+    in property <string> added-name;
+    in property <string> added-place;
+
     callback send(string);
     callback stop();
+    // A link of an answer clicked: a command's name ("eva:command/12")
+    // opens its details, its "+" ("eva:add/12") adds it.
+    callback answer-link(string);
+    callback open-command(int);
+    callback add-command(int);
+    // Takes the step last added out again.
+    callback undo-add();
     callback toggle-change(int);
     callback apply();
     callback discard();

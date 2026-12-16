@@ -42,6 +42,21 @@ excerpts (`crates/llm/src/excerpts.rs`):
   cites them as [n]. The list of all commands only goes with a budget
   from 32,000 tokens on; the project is left out where it would take
   more than a third of the budget.
+- The commands an Ask's answer names by their exact name (whole words,
+  not in code), then those of the pages it cites (a source's `commands`,
+  the page's `Commands:` line), become links in the answer and rows under
+  it, with the number of the page about each
+  (`gui/src/editor/ai_assistant_controller.rs`). Their "+" goes through
+  `PipelinesPanelState.add-command`, the Add step dialog's insert:
+  after the selected step, one undo step; Undo removes that step by id
+  (`remove-added-step`).
+- The module library (`CommandPickerState.library-modules`, picker ids
+  from `LIBRARY_MODULE_PICKER_ID_BASE`) takes part too: an Ask's request
+  lists the modules (`PipelineRequest::modules`, at most 40, name and
+  short description; not searched, not sent with a Build), the first list
+  gets those `help::matching` ranks for the question (BM25 like the
+  manual), and their names in the answer become links and rows (last,
+  under "Module").
 - A Build always gets the file layout and the commands the project uses.
   If the budget holds every command's settings (about 75,000 tokens: Claude
   with `contextSize` 200,000), it gets all of them in one request. Else it

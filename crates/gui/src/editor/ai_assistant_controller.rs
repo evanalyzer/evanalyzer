@@ -13,6 +13,13 @@
 //! The model is asked off the UI thread; Stop forgets the request (its
 //! answer is dropped when it comes).
 //!
+//! The commands an Ask's answer names (and those of the pages it cites)
+//! become links in the answer and rows under it, as in Add step (design
+//! canvas "AI assistant: add a found command to the pipeline", board F): a
+//! command's details open in the panel, its "+" adds it to the shown
+//! pipeline at its defaults - after the selected step, which the new one
+//! becomes - and Undo takes the last one out again.
+//!
 //! **Author:** Joachim Danmayr
 //! **Date:** 2026-12-15
 //!
@@ -23,21 +30,23 @@
 use crate::editor::ai_settings_controller::{
     CLAUDE_MODELS, EFFORTS, claude_model_name, effort_index,
 };
+use crate::editor::pipelines_controller::{LIBRARY_MODULE_PICKER_ID_BASE, to_command_def};
 use crate::editor::undo_redo_controller::UndoRedoController;
 use crate::helper::markdown::{AnswerBlock, answer_blocks as split_answer};
 use crate::helper::ui_thread;
 use crate::{
-    AiAssistantState, AiBlock, AiCard, AiChange, AiListItem, AiMessage, AiSource, AppWindow,
-    UiState,
+    AiAssistantState, AiBlock, AiCard, AiChange, AiCommand, AiListItem, AiMessage, AiSource,
+    AppWindow, CommandDef, CommandPickerState, PipelinesPanelState, UiState,
 };
-use evanalyzer_app::llm::proposal::{ChangeKind, Proposal};
 use evanalyzer_app::llm::help::Source;
+use evanalyzer_app::llm::proposal::{ChangeKind, Proposal};
 use evanalyzer_app::llm::{
-    Message, PipelineGenerator, PipelineRequest, Requests, Role, figure, prompt, references,
+    Message, PipelineGenerator, PipelineRequest, Requests, Role, help, prompt, references,
 };
 use evanalyzer_app::user::{LlmConnectionKind, LlmSettings};
+use evanalyzer_cfg::settings::pipeline_command::{all_command_meta, default_command};
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
@@ -91,13 +100,43 @@ type MakeGenerator = dyn Fn(&UiState) -> Result<Box<dyn PipelineGenerator>, Stri
 
 /// A chat message shown: 0 the user's, 1 an answer, 2 a note, 3 an error,
 /// 4 what the requests of an answer took (tokens, time), 5 the manual's
-/// pages an Ask's answer is made from.
+/// pages an Ask's answer is made from, 6 the commands it names.
 const USER: i32 = 0;
 const ANSWER: i32 = 1;
 const NOTE: i32 = 2;
 const ERROR: i32 = 3;
 const USAGE: i32 = 4;
 const SOURCES: i32 = 5;
+const COMMANDS: i32 = 6;
+
+/// A command an Ask's answer names, or one a page it cites describes.
+#[derive(Debug, Clone, PartialEq)]
+struct Named {
+    id: i32,
+    /// The number the answer cites its page by.
+    reference: Option<usize>,
+}
+
+/// A module of the user's library (the templates folders), as the
+/// assistant suggests it: by its picker id.
+#[derive(Debug, Clone, PartialEq)]
+struct LibraryModule {
+    id: i32,
+    name: String,
+    summary: String,
+    description: String,
+}
+
+/// Most library modules an Ask's request lists for the model.
+const MAX_LISTED_MODULES: usize = 40;
+
+/// The step the last "+" added: Undo takes it out.
+#[derive(Debug, Clone, Copy)]
+struct LastAdded {
+    command: i32,
+    pipeline: i32,
+    step: i32,
+}
 
 pub struct AiAssistantController {
     ui: slint::Weak<AppWindow>,
@@ -121,10 +160,35 @@ struct Chat {
     usage: HashMap<i32, Requests>,
     /// The manual's pages each Ask was answered from, by turn.
     sources: HashMap<i32, Vec<Source>>,
+    /// The commands each Ask's answer names, by turn.
+    commands: HashMap<i32, Vec<Named>>,
+    /// How often each command was added from this chat: its "+" is a ✓.
+    added: HashMap<i32, usize>,
+    /// The commands whose details were opened: they stay in the list when
+    /// the answer doesn't name them.
+    opened: BTreeSet<i32>,
+    /// The library's modules as the latest request saw them.
+    library: Vec<LibraryModule>,
+    last_added: Option<LastAdded>,
     pending: Option<Pending>,
 }
 
 impl Chat {
+    /// Command or library module `id`'s name.
+    fn name_of(&self, id: i32) -> Option<String> {
+        if id >= LIBRARY_MODULE_PICKER_ID_BASE {
+            return self
+                .library
+                .iter()
+                .find(|m| m.id == id)
+                .map(|m| m.name.clone());
+        }
+        all_command_meta()
+            .into_iter()
+            .find(|m| m.id == id)
+            .map(|m| m.name.to_owned())
+    }
+
     /// Shows under turn `turn`'s answer what its requests took.
     fn note_usage(&mut self, turn: i32, requests: Requests) {
         if requests.is_empty() {
@@ -137,13 +201,18 @@ impl Chat {
         self.usage.insert(turn, requests);
     }
 
-    /// The latest turn's sources moved to its end: they come before the
-    /// answer, and stay under it once it is there.
-    fn sources_last(&mut self) {
-        let start = self.shown.iter().rposition(|(k, _)| *k == USER).unwrap_or(0);
-        if let Some(at) = self.shown[start..].iter().position(|(k, _)| *k == SOURCES) {
-            let sources = self.shown.remove(start + at);
-            self.shown.push(sources);
+    /// The latest turn's message of `kind` moved to its end: the pages
+    /// and commands come before the answer, and stay under it once it is
+    /// there.
+    fn to_end(&mut self, kind: i32) {
+        let start = self
+            .shown
+            .iter()
+            .rposition(|(k, _)| *k == USER)
+            .unwrap_or(0);
+        if let Some(at) = self.shown[start..].iter().position(|(k, _)| *k == kind) {
+            let message = self.shown.remove(start + at);
+            self.shown.push(message);
         }
     }
 }
@@ -225,6 +294,136 @@ impl AiAssistantController {
         state.on_new_chat(move || this.new_chat());
         let this = self.clone();
         state.on_toggle_turn(move |turn| this.toggle_turn(turn));
+        let this = self.clone();
+        state.on_answer_link(move |url| this.answer_link(&url));
+        let this = self.clone();
+        state.on_open_command(move |id| this.open_command(id));
+        let this = self.clone();
+        state.on_add_command(move |id| this.add_command(id));
+        let this = self.clone();
+        state.on_undo_add(move || this.undo_add());
+    }
+
+    /// A link of an answer: a command's name opens its details, its "+"
+    /// adds it.
+    fn answer_link(&self, url: &str) {
+        let id = |prefix: &str| {
+            url.strip_prefix(prefix)
+                .and_then(|id| id.parse::<i32>().ok())
+        };
+        if let Some(id) = id("eva:command/") {
+            self.open_command(id);
+        } else if let Some(id) = id("eva:add/") {
+            self.add_command(id);
+        }
+    }
+
+    /// Shows command `id`'s details in the panel, in the answer's place.
+    fn open_command(&self, id: i32) {
+        let Some(ui) = self.ui.upgrade() else {
+            return;
+        };
+        let detail = ui.global::<CommandPickerState>().invoke_describe(id);
+        if detail.name.is_empty() {
+            return;
+        }
+        let (reference, url) = {
+            let chat = self.chat.lock().expect("Poisoned");
+            // The latest turn naming it.
+            let mut turns: Vec<&i32> = chat.commands.keys().collect();
+            turns.sort_unstable_by(|a, b| b.cmp(a));
+            let named = turns.into_iter().find_map(|turn| {
+                chat.commands[turn]
+                    .iter()
+                    .find(|n| n.id == id)
+                    .map(|n| (*turn, n.reference))
+            });
+            let reference = named.and_then(|(_, r)| r);
+            // Its own page, else the page it is cited from.
+            let url = command_type(id)
+                .and_then(|kind| help::command_page(&kind))
+                .or_else(|| {
+                    let (turn, reference) = named?;
+                    let source = chat.sources.get(&turn)?.get(reference? - 1)?;
+                    Some(source.url.clone())
+                })
+                .unwrap_or_default();
+            (reference, url)
+        };
+        self.chat.lock().expect("Poisoned").opened.insert(id);
+        let state = ui.global::<AiAssistantState>();
+        state.set_detail(detail);
+        state.set_detail_reference(reference.map_or(SharedString::new(), |r| r.to_string().into()));
+        state.set_detail_url(url.into());
+        state.set_detail_id(id);
+        self.show_added(&ui);
+    }
+
+    /// The details' "Add again" and where "+" puts a command now.
+    fn show_added(&self, ui: &AppWindow) {
+        let state = ui.global::<AiAssistantState>();
+        let id = state.get_detail_id();
+        let added = self
+            .chat
+            .lock()
+            .expect("Poisoned")
+            .added
+            .get(&id)
+            .is_some_and(|n| *n > 0);
+        state.set_detail_added(added);
+        state.set_add_place(ui.global::<PipelinesPanelState>().invoke_add_place());
+    }
+
+    /// Command `id` into the shown pipeline (see `add-command`), shown in
+    /// the bar above the prompt with Undo.
+    fn add_command(&self, id: i32) {
+        let Some(ui) = self.ui.upgrade() else {
+            return;
+        };
+        let added = ui.global::<PipelinesPanelState>().invoke_add_command(id);
+        if added.step_id < 0 {
+            return;
+        }
+        let name = {
+            let mut chat = self.chat.lock().expect("Poisoned");
+            let name = chat.name_of(id).unwrap_or_default();
+            *chat.added.entry(id).or_default() += 1;
+            chat.last_added = Some(LastAdded {
+                command: id,
+                pipeline: added.pipeline_id,
+                step: added.step_id,
+            });
+            name
+        };
+        let state = ui.global::<AiAssistantState>();
+        state.set_added_name(name.into());
+        state.set_added_place(added.place);
+        self.show_added(&ui);
+        self.push();
+    }
+
+    /// Takes the step the last "+" added out again.
+    fn undo_add(&self) {
+        let Some(ui) = self.ui.upgrade() else {
+            return;
+        };
+        let Some(last) = self.chat.lock().expect("Poisoned").last_added.take() else {
+            return;
+        };
+        if ui
+            .global::<PipelinesPanelState>()
+            .invoke_remove_added_step(last.pipeline, last.step)
+        {
+            let mut chat = self.chat.lock().expect("Poisoned");
+            if let Some(n) = chat.added.get_mut(&last.command) {
+                *n = n.saturating_sub(1);
+            }
+        }
+        let state = ui.global::<AiAssistantState>();
+        state.set_added_name(SharedString::new());
+        state.set_added_place(SharedString::new());
+        self.show_added(&ui);
+        self.push();
     }
 
     /// The model chip's menu: entry `index` - a Claude connection's model
@@ -307,7 +506,10 @@ impl AiAssistantController {
         if prompt.is_empty() || self.chat.lock().expect("Poisoned").busy {
             return;
         }
-        let mode = if state.get_mode() == 0 {
+        // AI switched off in the settings: no model is asked, an Ask only
+        // searches the manual.
+        let enabled = self.app_state.llm_settings().enabled;
+        let mode = if state.get_mode() == 0 && enabled {
             Mode::Build
         } else {
             Mode::Ask
@@ -316,32 +518,47 @@ impl AiAssistantController {
         // A new prompt goes from the project without the preview.
         self.discard_quietly();
 
-        let generator = (self.make_generator)(&self.app_state);
+        let generator = enabled.then(|| (self.make_generator)(&self.app_state));
         // Without a model an Ask still shows the manual's pages.
-        let search_only = generator.is_err() && mode == Mode::Ask;
+        let search_only = mode == Mode::Ask && !matches!(generator, Some(Ok(_)));
         let generation = {
             let mut chat = self.chat.lock().expect("Poisoned");
             // Only the new turn is open.
             chat.open_turns.clear();
             chat.shown.push((USER, prompt.clone()));
             match &generator {
-                Ok(_) => {
+                Some(Ok(_)) => {
                     chat.generation += 1;
                     chat.busy = true;
                 }
-                Err(e) => chat.shown.push((ERROR, e.clone())),
+                Some(Err(e)) => chat.shown.push((ERROR, e.clone())),
+                None => {}
             }
             chat.generation
         };
         state.set_draft(SharedString::new());
+        // The new answer is read in the chat, not a command's details.
+        state.set_detail_id(-1);
         self.push();
-        let generator = generator.ok();
+        let generator = generator.and_then(Result::ok);
         if generator.is_none() && !search_only {
             return;
         }
 
         let project = self.app_state.get_project().settings.clone();
-        let history = self.chat.lock().expect("Poisoned").history.clone();
+        // The library's modules: suggested like commands, and an Ask's
+        // model may recommend them.
+        let library = library_modules(&ui);
+        let modules = if mode == Mode::Ask {
+            modules_text(&library)
+        } else {
+            String::new()
+        };
+        let history = {
+            let mut chat = self.chat.lock().expect("Poisoned");
+            chat.library = library.clone();
+            chat.history.clone()
+        };
         let budget = self.app_state.llm_settings().active_connection().map_or(
             evanalyzer_app::llm::Budget::UNLIMITED,
             evanalyzer_app::llm::budget,
@@ -355,6 +572,7 @@ impl AiAssistantController {
                 examples: &[],
                 history: &history,
                 context: "",
+                modules: &modules,
                 budget,
             };
             let answer = match (mode, generator) {
@@ -367,12 +585,15 @@ impl AiAssistantController {
                 }
                 (Mode::Ask, generator) => {
                     let chat = prompt::ask(&request);
-                    // The pages are shown while the model answers.
+                    // The pages and their commands, shown at once - a fast
+                    // first list, which the answer then sorts.
                     if let Ok(chat) = &chat {
                         let sources = chat.sources.clone();
+                        let mut commands = page_commands(&sources);
+                        commands.extend(matching_modules(&prompt, &library));
                         let this = this.clone();
                         ui_thread::invoke_from_event_loop(move || {
-                            this.found(generation, sources);
+                            this.found(generation, sources, commands);
                         })
                         .ok();
                     }
@@ -395,16 +616,24 @@ impl AiAssistantController {
         });
     }
 
-    /// The manual's pages for request `generation`, before its answer.
-    fn found(&self, generation: u64, sources: Vec<Source>) {
+    /// The manual's pages for request `generation` and the commands they
+    /// describe, found before its answer: shown at once ("Thinking…" has
+    /// its own line above the prompt).
+    fn found(&self, generation: u64, sources: Vec<Source>, commands: Vec<Named>) {
         {
             let mut chat = self.chat.lock().expect("Poisoned");
-            if chat.generation != generation || sources.is_empty() {
+            if chat.generation != generation || (sources.is_empty() && commands.is_empty()) {
                 return;
             }
             let turn = chat.shown.iter().filter(|(k, _)| *k == USER).count() as i32 - 1;
-            chat.sources.insert(turn, sources);
-            chat.shown.push((SOURCES, String::new()));
+            if !commands.is_empty() {
+                chat.commands.insert(turn, commands);
+                chat.shown.push((COMMANDS, String::new()));
+            }
+            if !sources.is_empty() {
+                chat.sources.insert(turn, sources);
+                chat.shown.push((SOURCES, String::new()));
+            }
         }
         self.push();
     }
@@ -428,8 +657,43 @@ impl AiAssistantController {
                     chat.history.push(Message::new(Role::User, prompt));
                     chat.history
                         .push(Message::new(Role::Assistant, text.clone()));
+                    // The answer sorts the first list: what it names or
+                    // cites; of the rest only what was opened or added.
+                    let mut named = named_commands(
+                        &text,
+                        chat.sources.get(&turn).map_or(&[][..], Vec::as_slice),
+                        &chat.library,
+                    );
+                    let kept: Vec<Named> = chat
+                        .commands
+                        .get(&turn)
+                        .into_iter()
+                        .flatten()
+                        .filter(|n| {
+                            !named.iter().any(|m| m.id == n.id)
+                                && (chat.opened.contains(&n.id)
+                                    || chat.added.get(&n.id).is_some_and(|c| *c > 0))
+                        })
+                        .cloned()
+                        .collect();
+                    named.extend(kept);
+                    let start = chat
+                        .shown
+                        .iter()
+                        .rposition(|(k, _)| *k == USER)
+                        .unwrap_or(0);
+                    if let Some(at) = chat.shown[start..].iter().position(|(k, _)| *k == COMMANDS) {
+                        chat.shown.remove(start + at);
+                    }
                     chat.shown.push((ANSWER, text));
                     chat.note_usage(turn, requests);
+                    // Under the answer and its tokens.
+                    if named.is_empty() {
+                        chat.commands.remove(&turn);
+                    } else {
+                        chat.commands.insert(turn, named);
+                        chat.shown.push((COMMANDS, String::new()));
+                    }
                     None
                 }
                 Ok(Answer::Built {
@@ -462,7 +726,9 @@ impl AiAssistantController {
                     }
                 }
             };
-            chat.sources_last();
+            // The commands and the pages under the answer (or its error).
+            chat.to_end(COMMANDS);
+            chat.to_end(SOURCES);
             preview
         };
         if let Some((proposal, ticked)) = preview {
@@ -591,6 +857,16 @@ impl AiAssistantController {
             chat.open_turns.clear();
             chat.usage.clear();
             chat.sources.clear();
+            chat.commands.clear();
+            chat.added.clear();
+            chat.opened.clear();
+            chat.last_added = None;
+        }
+        if let Some(ui) = self.ui.upgrade() {
+            let state = ui.global::<AiAssistantState>();
+            state.set_detail_id(-1);
+            state.set_added_name(SharedString::new());
+            state.set_added_place(SharedString::new());
         }
         self.push();
     }
@@ -614,18 +890,49 @@ impl AiAssistantController {
         let last_turn = shown.iter().map(|m| m.turn).max().unwrap_or(0);
         let (latest, earlier): (Vec<Shown>, Vec<Shown>) =
             shown.into_iter().partition(|m| m.turn == last_turn);
+        // The commands a turn's answer names: their names become links.
+        let links = |turn: i32| -> Vec<(String, i32, bool)> {
+            chat.commands
+                .get(&turn)
+                .into_iter()
+                .flatten()
+                .filter_map(|n| Some((chat.name_of(n.id)?, n.id)))
+                .flat_map(|(name, id)| {
+                    let added = chat.added.get(&id).is_some_and(|c| *c > 0);
+                    spellings(&name).into_iter().map(move |n| (n, id, added))
+                })
+                .collect()
+        };
+        // Library modules are listed as the picker lists them.
+        let library: Vec<CommandDef> = if chat
+            .commands
+            .values()
+            .flatten()
+            .any(|n| n.id >= LIBRARY_MODULE_PICKER_ID_BASE)
+        {
+            ui.global::<CommandPickerState>()
+                .invoke_library_modules()
+                .iter()
+                .collect()
+        } else {
+            Vec::new()
+        };
         let to_ui = |list: Vec<Shown>| -> Vec<AiMessage> {
             list.into_iter()
                 .map(|m| AiMessage {
                     kind: m.kind,
                     text: m.text.into(),
                     blocks: if m.kind == ANSWER {
-                        answer_blocks(m.text)
+                        answer_blocks(m.text, &links(m.turn))
                     } else {
                         ModelRc::default()
                     },
                     sources: match (m.kind, chat.sources.get(&m.turn)) {
                         (SOURCES, Some(found)) => source_cards(found),
+                        _ => ModelRc::default(),
+                    },
+                    commands: match (m.kind, chat.commands.get(&m.turn)) {
+                        (COMMANDS, Some(named)) => command_rows(named, &chat.added, &library),
                         _ => ModelRc::default(),
                     },
                     turn: m.turn,
@@ -673,33 +980,28 @@ impl AiAssistantController {
     }
 }
 
-/// The manual's pages as cards, numbered as the answer cites them; a
-/// command's figure decoded only now, for the turn shown.
+/// The manual's pages as links, numbered as the answer cites them.
 fn source_cards(sources: &[Source]) -> ModelRc<AiSource> {
     let cards: Vec<AiSource> = sources
         .iter()
         .enumerate()
-        .map(|(n, s)| {
-            let image = s
-                .image
-                .and_then(figure)
-                .and_then(|svg| slint::Image::load_from_svg_data(svg).ok());
-            AiSource {
-                number: n as i32 + 1,
-                title: s.title.as_str().into(),
-                section: s.section.as_str().into(),
-                description: s.description.as_str().into(),
-                url: s.url.as_str().into(),
-                has_image: image.is_some(),
-                image: image.unwrap_or_default(),
-            }
+        .map(|(n, s)| AiSource {
+            number: n as i32 + 1,
+            title: s.title.as_str().into(),
+            section: s.section.as_str().into(),
+            url: s.url.as_str().into(),
         })
         .collect();
     ModelRc::new(VecModel::from(cards))
 }
 
-/// An answer in the parts the panel draws (see [`AnswerBlock`]).
-fn answer_blocks(text: &str) -> ModelRc<AiBlock> {
+/// An answer in the parts the panel draws (see [`AnswerBlock`]); the
+/// names of `commands` (name, id, added) in its text and lists as links.
+fn answer_blocks(text: &str, commands: &[(String, i32, bool)]) -> ModelRc<AiBlock> {
+    let linked = |t: String| match commands.is_empty() {
+        true => t,
+        false => link_commands(&t, commands),
+    };
     let block = |kind: i32, text: String, cards: Vec<AiCard>| AiBlock {
         kind,
         text: text.into(),
@@ -709,7 +1011,7 @@ fn answer_blocks(text: &str) -> ModelRc<AiBlock> {
     let blocks: Vec<AiBlock> = split_answer(text)
         .into_iter()
         .map(|b| match b {
-            AnswerBlock::Paragraph(t) => block(0, t, Vec::new()),
+            AnswerBlock::Paragraph(t) => block(0, linked(t), Vec::new()),
             AnswerBlock::Heading(t) => block(1, t, Vec::new()),
             AnswerBlock::List(items) => AiBlock {
                 kind: 2,
@@ -719,7 +1021,7 @@ fn answer_blocks(text: &str) -> ModelRc<AiBlock> {
                         .map(|i| AiListItem {
                             level: i.level as i32,
                             marker: i.marker.into(),
-                            text: i.text.into(),
+                            text: linked(i.text).into(),
                         })
                         .collect::<Vec<_>>(),
                 )),
@@ -747,6 +1049,249 @@ fn answer_blocks(text: &str) -> ModelRc<AiBlock> {
         })
         .collect();
     ModelRc::new(VecModel::from(blocks))
+}
+
+/// Where the names of `names` (name, id) stand in `text`: (start, length,
+/// id) in the text's order. Whole words only, a longer name before one
+/// inside it ("Fill Object Holes" before "Fill Holes" would not overlap,
+/// "Threshold" in "Auto Threshold" does), not in code (between
+/// backticks) and not as a link's text already.
+fn find_names(text: &str, names: &[(&str, i32)]) -> Vec<(usize, usize, i32)> {
+    let mut longest_first: Vec<&(&str, i32)> =
+        names.iter().filter(|(n, _)| !n.is_empty()).collect();
+    longest_first.sort_by_key(|(n, _)| std::cmp::Reverse(n.len()));
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    let mut found: Vec<(usize, usize, i32)> = Vec::new();
+    for (name, id) in longest_first {
+        for (at, _) in text.match_indices(name) {
+            let end = at + name.len();
+            let whole = !word(text[..at].chars().next_back()) && !word(text[end..].chars().next());
+            let in_code = text[..at].matches('`').count() % 2 == 1;
+            let a_link = text[..at].ends_with('[') && text[end..].starts_with(']');
+            let overlaps = found.iter().any(|&(a, l, _)| at < a + l && a < end);
+            if whole && !in_code && !a_link && !overlaps {
+                found.push((at, name.len(), *id));
+            }
+        }
+    }
+    found.sort_unstable();
+    found
+}
+
+/// `text` with the names of `commands` (name, id, added) as links: the
+/// name opens the command's details, a "+" after it (✓ once added) adds it.
+fn link_commands(text: &str, commands: &[(String, i32, bool)]) -> String {
+    let names: Vec<(&str, i32)> = commands
+        .iter()
+        .map(|(n, id, _)| (n.as_str(), *id))
+        .collect();
+    let mut out = String::with_capacity(text.len() + 64);
+    let mut last = 0;
+    for (at, len, id) in find_names(text, &names) {
+        let added = commands.iter().any(|(_, i, a)| *i == id && *a);
+        out.push_str(&text[last..at]);
+        out.push_str(&format!(
+            "[{}](eva:command/{id})\u{a0}[{}](eva:add/{id})",
+            &text[at..at + len],
+            if added { "✓" } else { "+" }
+        ));
+        last = at + len;
+    }
+    out.push_str(&text[last..]);
+    out
+}
+
+/// How an answer may write command `name`: as it is and, for a name in
+/// one word ("GaussianBlur"), in words ("Gaussian Blur").
+fn spellings(name: &str) -> Vec<String> {
+    let mut spaced = String::with_capacity(name.len() + 4);
+    let mut before: Option<char> = None;
+    for c in name.chars() {
+        if c.is_uppercase() && before.is_some_and(|b| b.is_lowercase()) {
+            spaced.push(' ');
+        }
+        spaced.push(c);
+        before = Some(c);
+    }
+    if spaced == name {
+        vec![spaced]
+    } else {
+        vec![name.to_owned(), spaced]
+    }
+}
+
+/// Every command's types (`CELLPOSE`) by id - each takes building the
+/// command, so only when needed.
+fn command_types() -> Vec<(i32, String)> {
+    all_command_meta()
+        .iter()
+        .filter_map(|m| Some((m.id, command_type(m.id)?)))
+        .collect()
+}
+
+/// The commands the pages of `sources` describe, in their order, each
+/// with its page's number: the first list, before the answer.
+fn page_commands(sources: &[Source]) -> Vec<Named> {
+    if sources.iter().all(|s| s.commands.is_empty()) {
+        return Vec::new();
+    }
+    let types = command_types();
+    let mut out: Vec<Named> = Vec::new();
+    for (n, source) in sources.iter().enumerate() {
+        for kind in &source.commands {
+            if let Some((id, _)) = types.iter().find(|(_, t)| t == kind)
+                && !out.iter().any(|named| named.id == *id)
+            {
+                out.push(Named {
+                    id: *id,
+                    reference: Some(n + 1),
+                });
+            }
+        }
+    }
+    out
+}
+
+/// The library's modules, as the step picker has them.
+fn library_modules(ui: &AppWindow) -> Vec<LibraryModule> {
+    ui.global::<CommandPickerState>()
+        .invoke_library_modules()
+        .iter()
+        .map(|d| LibraryModule {
+            id: d.id,
+            name: d.name.to_string(),
+            summary: d.summary.to_string(),
+            description: d.description.to_string(),
+        })
+        .collect()
+}
+
+/// The library's modules for an Ask's model, one `- Name: summary` line
+/// each.
+fn modules_text(library: &[LibraryModule]) -> String {
+    library
+        .iter()
+        .take(MAX_LISTED_MODULES)
+        .map(|m| format!("- {}: {}\n", m.name, m.summary))
+        .collect()
+}
+
+/// The library modules question `prompt` is about, best first: the first
+/// list's modules, before the answer.
+fn matching_modules(prompt: &str, library: &[LibraryModule]) -> Vec<Named> {
+    let about: Vec<String> = library
+        .iter()
+        .map(|m| format!("{}\n{}", m.summary, m.description))
+        .collect();
+    let items: Vec<(&str, &str)> = library
+        .iter()
+        .zip(&about)
+        .map(|(m, about)| (m.name.as_str(), about.as_str()))
+        .collect();
+    help::matching(prompt, &items)
+        .into_iter()
+        .map(|i| Named {
+            id: library[i].id,
+            reference: None,
+        })
+        .collect()
+}
+
+/// A command's type in the project file and the manual (`CELLPOSE`).
+fn command_type(id: i32) -> Option<String> {
+    default_command(id).map(|c| c.key().to_ascii_uppercase())
+}
+
+/// The commands and library modules `text` (an answer) names, in its
+/// order, then the commands of the
+/// pages of `sources` it cites ("[2]") - each with the number of the page
+/// about it, if one is there.
+fn named_commands(text: &str, sources: &[Source], library: &[LibraryModule]) -> Vec<Named> {
+    let metas = all_command_meta();
+    let spelled: Vec<(String, i32)> = metas
+        .iter()
+        .map(|m| (m.name, m.id))
+        .chain(library.iter().map(|m| (m.name.as_str(), m.id)))
+        .flat_map(|(name, id)| spellings(name).into_iter().map(move |n| (n, id)))
+        .collect();
+    let names: Vec<(&str, i32)> = spelled.iter().map(|(n, id)| (n.as_str(), *id)).collect();
+    let mut ids: Vec<i32> = Vec::new();
+    for (_, _, id) in find_names(text, &names) {
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    let cited: Vec<&Source> = sources
+        .iter()
+        .enumerate()
+        .filter(|(n, s)| !s.commands.is_empty() && text.contains(&format!("[{}]", n + 1)))
+        .map(|(_, s)| s)
+        .collect();
+    if ids.is_empty() && cited.is_empty() {
+        return Vec::new();
+    }
+    let types = command_types();
+    for source in cited {
+        for kind in &source.commands {
+            if let Some((id, _)) = types.iter().find(|(_, t)| t == kind)
+                && !ids.contains(id)
+            {
+                ids.push(*id);
+            }
+        }
+    }
+    ids.into_iter()
+        .map(|id| Named {
+            id,
+            reference: types
+                .iter()
+                .find(|(i, _)| *i == id)
+                .and_then(|(_, kind)| sources.iter().position(|s| s.commands.contains(kind)))
+                .map(|n| n + 1),
+        })
+        .collect()
+}
+
+/// The rows of `named`, by category in Add step's order (the answer's
+/// order within one), each category's first with its header; the library
+/// modules (`library`, as the picker lists them) last.
+fn command_rows(
+    named: &[Named],
+    added: &HashMap<i32, usize>,
+    library: &[CommandDef],
+) -> ModelRc<AiCommand> {
+    let metas = all_command_meta();
+    let mut rows: Vec<(u8, AiCommand)> = named
+        .iter()
+        .filter_map(|n| {
+            // Library modules last, as in the picker.
+            let (order, def) = match metas.iter().find(|m| m.id == n.id) {
+                Some(m) => (m.category.display_order(), to_command_def(m)),
+                None => (u8::MAX, library.iter().find(|d| d.id == n.id)?.clone()),
+            };
+            Some((
+                order,
+                AiCommand {
+                    def,
+                    reference: n
+                        .reference
+                        .map_or(SharedString::new(), |r| r.to_string().into()),
+                    added: added.get(&n.id).is_some_and(|c| *c > 0),
+                    group_first: false,
+                    group_count: 0,
+                },
+            ))
+        })
+        .collect();
+    rows.sort_by_key(|(order, _)| *order);
+    for i in 0..rows.len() {
+        let order = rows[i].0;
+        rows[i].1.group_first = i == 0 || rows[i - 1].0 != order;
+        rows[i].1.group_count = rows.iter().filter(|(o, _)| *o == order).count() as i32;
+    }
+    ModelRc::new(VecModel::from(
+        rows.into_iter().map(|(_, row)| row).collect::<Vec<_>>(),
+    ))
 }
 
 /// The generator of the connection in use, with this computer's key.
@@ -788,6 +1333,7 @@ fn chip_entries(settings: &LlmSettings) -> Vec<(String, Option<String>)> {
 /// Shows the model asked on the composer's chip and in its menu: a
 /// section per connection, its name as caption.
 pub fn show_model(state: &AiAssistantState, settings: &LlmSettings) {
+    state.set_ai_off(!settings.enabled);
     let short = |name: &str| name.strip_prefix("Claude ").unwrap_or(name).to_string();
     let active = settings.active_connection();
     let mut names: Vec<SharedString> = Vec::new();
@@ -898,6 +1444,7 @@ mod tests {
     };
     use crate::editor::undo_redo_controller::tests::controller_for;
     use crate::helper::ui_thread::drain_ui_queue;
+    use crate::{AddedStep, CommandDef};
     use evanalyzer_app::llm::Message;
     use evanalyzer_app::llm::{Completion, LlmError, Tokens};
     use evanalyzer_app::project::utils::assign_step_ids;
@@ -1042,7 +1589,7 @@ mod tests {
     fn messages(ui: &AppWindow) -> Vec<(i32, String)> {
         all_messages(ui)
             .into_iter()
-            .filter(|m| m.kind != USAGE && m.kind != SOURCES)
+            .filter(|m| m.kind != USAGE && m.kind != SOURCES && m.kind != COMMANDS)
             .map(|m| (m.kind, m.text.to_string()))
             .collect()
     }
@@ -1264,26 +1811,182 @@ mod tests {
         assert!(!state.get_proposal(), "Ask never changes the project");
     }
 
-    /// An Ask shows the manual's pages it is answered from as cards
-    /// under the answer: numbered, with address and command figure.
+    fn page(title: &str, kind: &str) -> Source {
+        Source {
+            title: title.into(),
+            section: String::new(),
+            description: String::new(),
+            url: format!("https://evanalyzer.org/{}/", kind.to_lowercase()),
+            image: None,
+            commands: vec![kind.into()],
+        }
+    }
+
+    /// The pages and their commands come at once, a fast first list; the
+    /// answer then sorts it: what it cites or names stays, of the rest only
+    /// what was opened or added.
+    #[test]
+    fn the_first_list_comes_with_the_pages_and_the_answer_sorts_it() {
+        let s = setup(&[]);
+        let generation = {
+            let mut chat = s.controller.chat.lock().unwrap();
+            chat.shown.push((USER, "How do I split nuclei?".into()));
+            chat.busy = true;
+            chat.generation
+        };
+        let pages = vec![
+            page("AI Cellpose Segmentation", "CELLPOSE"),
+            page("AI StarDist Segmentation", "STARDIST"),
+            page("Watershed", "WATERSHED"),
+        ];
+        let first = page_commands(&pages);
+        assert_eq!(first.len(), 3);
+        assert_eq!(first[2].reference, Some(3));
+        s.controller.found(generation, pages, first);
+        let kinds: Vec<i32> = all_messages(&s.ui).iter().map(|m| m.kind).collect();
+        assert_eq!(kinds, [USER, COMMANDS, SOURCES], "at once, while it thinks");
+        assert_eq!(rows(&s.ui).len(), 3);
+
+        let stardist = command_id("AI Stardist Segmentation");
+        s.controller.chat.lock().unwrap().opened.insert(stardist);
+        s.controller.answered(
+            generation,
+            "How do I split nuclei?".into(),
+            Ok(Answer::Text {
+                text: "Use AI Cellpose Segmentation [1].".into(),
+                requests: Requests::default(),
+            }),
+        );
+        let kinds: Vec<i32> = all_messages(&s.ui).iter().map(|m| m.kind).collect();
+        assert_eq!(kinds, [USER, ANSWER, COMMANDS, SOURCES]);
+        let mut ids: Vec<i32> = rows(&s.ui).iter().map(|r| r.def.id).collect();
+        ids.sort_unstable();
+        let mut wanted = vec![command_id("AI Cellpose Segmentation"), stardist];
+        wanted.sort_unstable();
+        assert_eq!(ids, wanted, "Watershed, neither cited nor opened, goes");
+    }
+
+    /// The library's modules are suggested like commands: a first list
+    /// by the question's words, the model knows them, the answer's names
+    /// become links and rows (after the commands), "+" adds one.
+    #[test]
+    fn library_modules_are_suggested_and_added_like_commands() {
+        let module = LIBRARY_MODULE_PICKER_ID_BASE;
+        let library = vec![LibraryModule {
+            id: module,
+            name: "Nuclei Count".into(),
+            summary: "Segments nuclei and counts them".into(),
+            description: String::new(),
+        }];
+        let first = matching_modules("How do I count my nuclei?", &library);
+        assert_eq!(
+            first,
+            [Named {
+                id: module,
+                reference: None
+            }]
+        );
+        assert!(matching_modules("How do I save?", &library).is_empty());
+
+        let s = setup(&["Use the **Nuclei Count** module, then Watershed.".into()]);
+        let picker = s.ui.global::<CommandPickerState>();
+        picker.on_library_modules(move || {
+            ModelRc::new(VecModel::from(vec![CommandDef {
+                id: module,
+                name: "Nuclei Count".into(),
+                summary: "Segments nuclei and counts them".into(),
+                category: crate::StepCategory::Module,
+                is_module: true,
+                ..Default::default()
+            }]))
+        });
+        picker.on_describe(move |id| CommandDef {
+            id,
+            name: if id == module {
+                "Nuclei Count".into()
+            } else {
+                "".into()
+            },
+            ..Default::default()
+        });
+        let panel = s.ui.global::<PipelinesPanelState>();
+        let asked: Arc<Mutex<Vec<i32>>> = Arc::default();
+        let log = asked.clone();
+        panel.on_add_command(move |id| {
+            log.lock().unwrap().push(id);
+            AddedStep {
+                step_id: 4,
+                pipeline_id: 1,
+                place: "after step 3 · Nuclei".into(),
+            }
+        });
+        let state = s.ui.global::<AiAssistantState>();
+        state.set_mode(1);
+        s.controller.send("How do I count nuclei?");
+        drain_ui_queue();
+
+        let sent = s.fake.chats.lock().unwrap()[0]
+            .last()
+            .unwrap()
+            .content
+            .clone();
+        assert!(
+            sent.contains("- Nuclei Count: Segments nuclei and counts them"),
+            "{sent}"
+        );
+        let text = answer_text(&s.ui);
+        assert!(
+            text.contains(&format!("[Nuclei Count](eva:command/{module})")),
+            "{text}"
+        );
+        let rows = rows(&s.ui);
+        assert_eq!(rows.last().unwrap().def.id, module, "modules last");
+        assert!(rows.last().unwrap().group_first);
+        assert!(rows.iter().any(|r| r.def.id == command_id("Watershed")));
+
+        state.invoke_open_command(module);
+        assert_eq!(state.get_detail_id(), module);
+        assert_eq!(state.get_detail().name, "Nuclei Count");
+        state.invoke_add_command(module);
+        assert_eq!(*asked.lock().unwrap(), [module]);
+        assert_eq!(state.get_added_name(), "Nuclei Count");
+    }
+
+    #[test]
+    fn a_name_in_one_word_is_found_in_words_too() {
+        assert_eq!(spellings("GaussianBlur"), ["GaussianBlur", "Gaussian Blur"]);
+        assert_eq!(
+            spellings("AI Cellpose Segmentation"),
+            ["AI Cellpose Segmentation"]
+        );
+        let names = [("Blur", 1), ("Gaussian Blur", 2)];
+        let found: Vec<i32> = find_names("Apply Gaussian Blur, or Blur.", &names)
+            .into_iter()
+            .map(|(_, _, id)| id)
+            .collect();
+        assert_eq!(found, [2, 1]);
+    }
+
+    /// An Ask shows the manual's pages it is answered from as links under
+    /// the answer: numbered, with their address.
     #[test]
     fn ask_shows_the_manual_s_pages_under_the_answer() {
         let s = setup(&["Yes: **AI Cellpose Segmentation** [1].".into()]);
         let state = s.ui.global::<AiAssistantState>();
         state.set_mode(1);
-        s.controller.send("Is there a command which can run Cellpose?");
+        s.controller
+            .send("Is there a command which can run Cellpose?");
         drain_ui_queue();
 
         let kinds: Vec<i32> = state.get_latest().iter().map(|m| m.kind).collect();
-        assert_eq!(kinds, [USER, ANSWER, USAGE, SOURCES]);
-        let found = state.get_latest().row_data(3).unwrap().sources;
+        assert_eq!(kinds, [USER, ANSWER, USAGE, COMMANDS, SOURCES]);
+        let found = state.get_latest().row_data(4).unwrap().sources;
         let cards: Vec<AiSource> = found.iter().collect();
         assert_eq!(cards[0].number, 1);
         let cellpose = cards
             .iter()
             .find(|c| c.title == "AI Cellpose Segmentation")
             .expect("the Cellpose page is found");
-        assert!(cellpose.has_image, "its command figure");
         assert!(
             cellpose
                 .url
@@ -1296,6 +1999,209 @@ mod tests {
 
         s.controller.new_chat();
         assert_eq!(state.get_latest().row_count(), 0);
+    }
+
+    fn command_id(name: &str) -> i32 {
+        all_command_meta()
+            .into_iter()
+            .find(|m| m.name == name)
+            .unwrap_or_else(|| panic!("no command {name}"))
+            .id
+    }
+
+    /// The Ask of board F: the answer's command names as links, the
+    /// commands under it by category, each with its page's number.
+    fn ask_cellpose() -> Setup {
+        let s = setup(&[
+            "Yes. **AI Cellpose Segmentation** runs Cellpose-SAM [1]; then \
+             Watershed splits touching cells. `Threshold` is code."
+                .into(),
+        ]);
+        s.ui.global::<AiAssistantState>().set_mode(1);
+        s.controller.send("Is cellpose available in EVA?");
+        drain_ui_queue();
+        s
+    }
+
+    fn rows(ui: &AppWindow) -> Vec<AiCommand> {
+        let latest = ui.global::<AiAssistantState>().get_latest();
+        latest
+            .iter()
+            .find(|m| m.kind == COMMANDS)
+            .map(|m| m.commands.iter().collect())
+            .unwrap_or_default()
+    }
+
+    /// The number the Cellpose page is cited by in the latest answer.
+    fn cellpose_number(ui: &AppWindow) -> String {
+        let latest = ui.global::<AiAssistantState>().get_latest();
+        let sources = latest.iter().find(|m| m.kind == SOURCES).unwrap().sources;
+        let card = sources
+            .iter()
+            .find(|c| c.title == "AI Cellpose Segmentation")
+            .expect("the Cellpose page is found");
+        card.number.to_string()
+    }
+
+    fn answer_text(ui: &AppWindow) -> String {
+        let latest = ui.global::<AiAssistantState>().get_latest();
+        let answer = latest.iter().find(|m| m.kind == ANSWER).unwrap();
+        answer.blocks.iter().map(|b| b.text.to_string()).collect()
+    }
+
+    #[test]
+    fn an_answer_s_commands_are_links_and_rows_by_category() {
+        let s = ask_cellpose();
+        let cellpose = command_id("AI Cellpose Segmentation");
+        let watershed = command_id("Watershed");
+        let text = answer_text(&s.ui);
+        assert!(
+            text.contains(&format!(
+                "[AI Cellpose Segmentation](eva:command/{cellpose})\u{a0}[+](eva:add/{cellpose})"
+            )),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!("(eva:command/{watershed})")),
+            "{text}"
+        );
+        assert!(text.contains("`Threshold`"), "code stays code: {text}");
+
+        let rows = rows(&s.ui);
+        let names: Vec<String> = rows.iter().map(|r| r.def.name.to_string()).collect();
+        assert!(
+            names.contains(&"AI Cellpose Segmentation".to_string()),
+            "{names:?}"
+        );
+        assert!(names.contains(&"Watershed".to_string()), "{names:?}");
+        assert!(
+            !names.contains(&"Threshold".to_string()),
+            "not from code: {names:?}"
+        );
+        let row = rows.iter().find(|r| r.def.id == cellpose).unwrap();
+        assert_eq!(
+            row.reference,
+            cellpose_number(&s.ui),
+            "the number of its page"
+        );
+        assert!(!row.added);
+        // A header per category, with its count.
+        let firsts = rows.iter().filter(|r| r.group_first).count();
+        let categories: BTreeSet<String> = rows
+            .iter()
+            .map(|r| format!("{:?}", r.def.category))
+            .collect();
+        assert_eq!(firsts, categories.len());
+        assert!(rows[0].group_first);
+    }
+
+    #[test]
+    fn a_command_s_details_open_in_the_panel_and_back_returns() {
+        let s = ask_cellpose();
+        let state = s.ui.global::<AiAssistantState>();
+        let picker = s.ui.global::<CommandPickerState>();
+        picker.on_describe(|id| {
+            let mut def = CommandDef::default();
+            def.id = id;
+            def.name = "AI Cellpose Segmentation".into();
+            def.ram = "168 MB per analysis thread".into();
+            def
+        });
+        s.ui.global::<PipelinesPanelState>()
+            .on_add_place(|| "after step 3 · Nuclei".into());
+        let cellpose = command_id("AI Cellpose Segmentation");
+
+        state.invoke_answer_link(format!("eva:command/{cellpose}").into());
+        assert_eq!(state.get_detail_id(), cellpose);
+        assert_eq!(state.get_detail().ram, "168 MB per analysis thread");
+        assert_eq!(state.get_detail_reference(), cellpose_number(&s.ui));
+        assert_eq!(
+            state.get_detail_url(),
+            "https://evanalyzer.org/commands/ai-segmentation/cellpose/"
+        );
+        assert_eq!(state.get_add_place(), "after step 3 · Nuclei");
+        assert!(!state.get_detail_added());
+
+        // A new question goes back to the answer.
+        s.controller.send("And StarDist?");
+        assert_eq!(state.get_detail_id(), -1);
+    }
+
+    #[test]
+    fn plus_adds_the_command_shows_it_with_undo_and_undo_takes_it_out() {
+        let s = ask_cellpose();
+        let state = s.ui.global::<AiAssistantState>();
+        let panel = s.ui.global::<PipelinesPanelState>();
+        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+        let log = asked.clone();
+        panel.on_add_command(move |id| {
+            log.lock().unwrap().push(format!("add {id}"));
+            AddedStep {
+                step_id: 7,
+                pipeline_id: 1,
+                place: "after step 3 · Nuclei".into(),
+            }
+        });
+        let log = asked.clone();
+        panel.on_remove_added_step(move |pipeline, step| {
+            log.lock()
+                .unwrap()
+                .push(format!("remove {pipeline} {step}"));
+            true
+        });
+        let cellpose = command_id("AI Cellpose Segmentation");
+
+        state.invoke_answer_link(format!("eva:add/{cellpose}").into());
+        assert_eq!(state.get_added_name(), "AI Cellpose Segmentation");
+        assert_eq!(state.get_added_place(), "after step 3 · Nuclei");
+        let row = rows(&s.ui)
+            .into_iter()
+            .find(|r| r.def.id == cellpose)
+            .unwrap();
+        assert!(row.added, "its + is a ✓");
+        assert!(answer_text(&s.ui).contains(&format!("[✓](eva:add/{cellpose})")));
+
+        state.invoke_undo_add();
+        assert_eq!(
+            *asked.lock().unwrap(),
+            [format!("add {cellpose}"), "remove 1 7".to_string()]
+        );
+        assert_eq!(state.get_added_name(), "");
+        let row = rows(&s.ui)
+            .into_iter()
+            .find(|r| r.def.id == cellpose)
+            .unwrap();
+        assert!(!row.added, "a + again");
+        state.invoke_undo_add();
+        assert_eq!(asked.lock().unwrap().len(), 2, "nothing left to undo");
+    }
+
+    #[test]
+    fn nothing_is_added_where_no_pipeline_takes_it() {
+        let s = ask_cellpose();
+        let state = s.ui.global::<AiAssistantState>();
+        s.ui.global::<PipelinesPanelState>()
+            .on_add_command(|_| AddedStep {
+                step_id: -1,
+                pipeline_id: -1,
+                place: SharedString::new(),
+            });
+        state.invoke_add_command(command_id("Watershed"));
+        assert_eq!(state.get_added_name(), "");
+        assert!(rows(&s.ui).iter().all(|r| !r.added));
+    }
+
+    #[test]
+    fn names_are_found_as_whole_words_longest_first_not_in_code() {
+        let names = [("Fill Holes", 1), ("Fill Object Holes", 2), ("Blur", 3)];
+        let text = "Fill Object Holes, then Fill Holes; `Blur` and Blurry, [Blur](x) and Blur.";
+        let found: Vec<i32> = find_names(text, &names)
+            .into_iter()
+            .map(|(_, _, id)| id)
+            .collect();
+        assert_eq!(found, [2, 1, 3]);
+        let linked = link_commands("Use Blur.", &[("Blur".to_string(), 3, true)]);
+        assert_eq!(linked, "Use [Blur](eva:command/3)\u{a0}[✓](eva:add/3).");
     }
 
     /// Without a working AI connection an Ask still shows the manual's
@@ -1316,7 +2222,13 @@ mod tests {
         controller.send("How do I save the project?");
         drain_ui_queue();
 
-        let kinds: Vec<i32> = state.get_latest().iter().map(|m| m.kind).collect();
+        // The commands of the pages too, if they describe any.
+        let kinds: Vec<i32> = state
+            .get_latest()
+            .iter()
+            .map(|m| m.kind)
+            .filter(|k| *k != COMMANDS)
+            .collect();
         assert_eq!(kinds, [USER, ERROR, SOURCES]);
         assert!(!state.get_busy());
         // A Build without a model shows only the error.
@@ -1325,6 +2237,31 @@ mod tests {
         drain_ui_queue();
         let kinds: Vec<i32> = state.get_latest().iter().map(|m| m.kind).collect();
         assert_eq!(kinds, [USER, ERROR]);
+    }
+
+    /// AI switched off in the settings: no model is asked, also not for a
+    /// Build - the question only finds the manual's pages, without error.
+    #[test]
+    fn ai_switched_off_only_searches_the_manual() {
+        let s = setup(&["never asked".into()]);
+        let mut settings = s.app_state.llm_settings();
+        settings.enabled = false;
+        s.app_state.save_llm_settings(settings);
+        let state = s.ui.global::<AiAssistantState>();
+        state.set_mode(0);
+        s.controller.send("How do I save the project?");
+        drain_ui_queue();
+
+        assert!(state.get_ai_off());
+        assert!(s.fake.chats.lock().unwrap().is_empty(), "no model asked");
+        let kinds: Vec<i32> = state
+            .get_latest()
+            .iter()
+            .map(|m| m.kind)
+            .filter(|k| *k != COMMANDS)
+            .collect();
+        assert_eq!(kinds, [USER, SOURCES]);
+        assert!(!state.get_busy());
     }
 
     #[test]

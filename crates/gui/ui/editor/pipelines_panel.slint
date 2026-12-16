@@ -2339,9 +2339,12 @@ component StepRow inherits Rectangle {
     // Selected (what the step shortcuts act on): every list's lifted row
     // with a ring and a semibold name; hovered `row-hover`.
     property <bool> selected: PipelinesPanelState.selected-step-id == root.idx;
+    // Just added by the AI assistant: a blue ring for a moment (no
+    // animation: it is there, then it isn't).
+    property <bool> flashed: PipelinesPanelState.flash-step == root.idx;
     background: root.paused-here ? Ink.warn.with-alpha(0.18) : step.expanded ? Ink.panel : root.selected ? Ink.row-lift : head-ta.has-hover ? Ink.row-hover : transparent;
-    border-width: step.expanded || root.selected || root.paused-next ? 1px : 0px;
-    border-color: root.paused-next ? Ink.warn : step.expanded ? (root.selected ? Ink.text-faint : Ink.border) : Ink.row-lift-ring;
+    border-width: root.flashed ? 2px : step.expanded || root.selected || root.paused-next ? 1px : 0px;
+    border-color: root.flashed ? Ink.focus : root.paused-next ? Ink.warn : step.expanded ? (root.selected ? Ink.text-faint : Ink.border) : Ink.row-lift-ring;
     border-radius: Ink.radius-md;
     clip: true;
 
@@ -3238,6 +3241,15 @@ export component PipelinesPanel inherits Rectangle {
     // The pipelines area shows this many rows; more scroll.
     property <int> list-rows-max: 6;
     property <string> run-count: "\{PipelinesPanelState.enabled-pipeline-count} of \{PipelinesPanelState.pipelines.length} run";
+
+    // A step the AI assistant just added stays ringed this long.
+    Timer {
+        interval: 1600ms;
+        running: PipelinesPanelState.flash-step >= 0;
+        triggered => {
+            PipelinesPanelState.flash-step = -1;
+        }
+    }
 
     // ⌃ / ⌄: the pipelines area or the collapsed head; with no pipeline
     // the body lists them anyway - a new one then.

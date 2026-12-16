@@ -310,14 +310,15 @@ impl AiSettingsController {
         let details: Vec<SharedString> = PRESETS.iter().map(|p| p.1.into()).collect();
         state.set_presets(ModelRc::new(VecModel::from(names)));
         state.set_preset_details(ModelRc::new(VecModel::from(details)));
-        let open = settings.active_connection().map(|c| c.id.clone());
+        state.set_enabled(settings.enabled);
         *self.loaded.lock().expect("Poisoned") = Loaded {
             working: settings.clone(),
             settings,
             keys: keys.ok(),
             ..Default::default()
         };
-        self.open(open);
+        // All closed: a row opens its fields when clicked.
+        self.open(None);
     }
 
     /// Shows connection `id`'s fields (`None`: all closed) - the one open
@@ -603,6 +604,7 @@ impl AiSettingsController {
             return;
         };
         let mut loaded = self.loaded.lock().expect("Poisoned");
+        loaded.working.enabled = ui.global::<AiSettingsState>().get_enabled();
         if loaded.working != loaded.settings {
             let settings = loaded.working.clone();
             self.app_state.save_llm_settings(settings.clone());
@@ -794,6 +796,8 @@ mod tests {
                 ("Ollama".into(), "local · qwen3:8b".into(), false),
             ]
         );
+        assert_eq!(state.get_open(), -1, "all closed");
+        state.invoke_open_connection(0);
         assert_eq!(state.get_open(), 0);
         assert_eq!(state.get_claude_key_hint(), "");
         assert_eq!(state.get_claude_effort(), 2);
@@ -806,6 +810,7 @@ mod tests {
         assert_eq!(state.get_claude_new_key(), "");
         let backend = ui_state.local_backend();
         assert!(backend.load_llm_keys().unwrap().keys.is_empty());
+        state.invoke_open_connection(0);
 
         state.set_claude_new_key(" sk-ant-api03-abcdefghijklmnop3f9a ".into());
         state.set_claude_model(2);
@@ -893,7 +898,8 @@ mod tests {
 
         let state = ui.global::<AiSettingsState>();
         state.invoke_load();
-        assert_eq!(state.get_open(), 1, "the one in use opens");
+        assert_eq!(state.get_open(), -1, "all closed, also the one in use");
+        state.invoke_open_connection(1);
         assert_eq!(state.get_local_key_hint(), "•••• (set)");
         state.set_local_json(false);
         state.set_edit_name("claude".into());
@@ -1024,6 +1030,7 @@ mod tests {
         ui_state.save_llm_settings(settings.clone());
         let state = ui.global::<AiSettingsState>();
         state.invoke_load();
+        state.invoke_open_connection(0);
         assert_eq!(state.get_claude_effort(), 2);
         assert_eq!(state.get_claude_model(), 3, "shown after the offered ones");
         // Closed and opened again, still unchanged.
@@ -1031,6 +1038,29 @@ mod tests {
         state.invoke_open_connection(0);
         state.invoke_apply();
         assert_eq!(ui_state.llm_settings(), settings);
+    }
+
+    /// "Use an AI model" off is saved on Apply and switches the panel to
+    /// manual search; the connections stay.
+    #[test]
+    fn ai_switched_off_is_saved_and_shown_in_the_panel() {
+        let (ui, ui_state, _controller) = controller();
+        let state = ui.global::<AiSettingsState>();
+        state.invoke_load();
+        assert!(state.get_enabled(), "on by default");
+        state.set_enabled(false);
+        state.invoke_apply();
+        let saved = ui_state.llm_settings();
+        assert!(!saved.enabled);
+        assert_eq!(saved.connections, LlmSettings::default().connections);
+        assert!(ui.global::<crate::AiAssistantState>().get_ai_off());
+
+        state.invoke_load();
+        assert!(!state.get_enabled());
+        state.set_enabled(true);
+        state.invoke_apply();
+        assert!(ui_state.llm_settings().enabled);
+        assert!(!ui.global::<crate::AiAssistantState>().get_ai_off());
     }
 
     #[test]

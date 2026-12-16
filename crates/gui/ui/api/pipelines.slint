@@ -270,6 +270,16 @@ export struct Pipeline {
     source-index: int,
 }
 
+// A command the AI assistant added (`add-command`).
+export struct AddedStep {
+    // The new step's id in its pipeline (-1: nothing added).
+    step-id: int,
+    // The pipeline it went into.
+    pipeline-id: int,
+    // Where: "after step 3 · Nuclei", "as step 1 of Nuclei".
+    place: string,
+}
+
 export global Cat {
         public pure function color(c: StepCategory) -> color {
             if c == StepCategory.preprocess {
@@ -539,6 +549,20 @@ export global PipelinesPanelState {
         /// "thresholds.1.min_threshold").
         callback toggle-exposed(int, string);
         callback insert-step(int, int);          // pipeline-id, after-idx
+        // The AI assistant's "+": the command (its id) at its defaults
+        // after the selected step of the shown steps, else at their end,
+        // as one undo step; the new step is selected, so the next goes
+        // after it.
+        callback add-command(int) -> AddedStep;
+        // Where `add-command` puts a command now: "after step 3 · Nuclei",
+        // "as step 1 of Nuclei" ("": nowhere - no pipeline shown).
+        callback add-place() -> string;
+        // Removes the step `add-command` added (pipeline id, step id), as
+        // an undo step of its own - its Undo. False: it is gone already.
+        callback remove-added-step(int, int) -> bool;
+        // A step just added (its index in `active-commands`, -1 none):
+        // ringed for a moment.
+        in-out property <int> flash-step: -1;
     callback param-changed(int, string, string);
         // A Color Filter step picking its colours on the image (the step's
         // `id`; -1: none) and how many it has picked.

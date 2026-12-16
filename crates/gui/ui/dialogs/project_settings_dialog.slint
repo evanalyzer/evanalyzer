@@ -304,7 +304,7 @@ component AddConnectionButton inherits HorizontalLayout {
         y: add.height + 4px;
         close-policy: close-on-click-outside;
         InkMenuFrame {
-            menu-width: 300px;
+            menu-width: 360px;
             open-y: add.absolute-position.y + add.height + 4px;
             for name[i] in AiSettingsState.presets: InkMenuItem {
                 text: name;
@@ -445,7 +445,7 @@ export component ProjectSettingsDialog inherits InkDialog {
     property <string> kw-reduce-motion: "Reduce motion animation fly move accessibility";
     property <string> kw-auto-scale: "Auto-scale new images histogram open first time brightness contrast";
     property <string> kw-channel-colors: "Color channels without wavelength emission colour white open image";
-    property <string> kw-ai: "AI assistant LLM connection connections Claude Anthropic model API key local server Ollama llama.cpp LM Studio vLLM OpenRouter OpenAI ChatGPT compatible provider prompt pipeline generate";
+    property <string> kw-ai: "AI assistant use model off disable manual search LLM connection connections Claude Anthropic model API key local server Ollama llama.cpp LM Studio vLLM OpenRouter OpenAI ChatGPT compatible provider prompt pipeline generate";
     property <string> kw-trust: "Trusted scripts trust allow allowed revoke folders R Python export security permission run";
 
     // Whether `words` contain the search text (ignoring case).
@@ -1239,7 +1239,7 @@ export component ProjectSettingsDialog inherits InkDialog {
                                 spacing: 14px;
                                 SectionToggle {
                                     title: "AI assistant";
-                                    summary: "Who answers the AI assistant: Claude, a local Ollama, ChatGPT or another OpenAI-compatible server - set up several, switch in the panel.";
+                                    summary: "Who answers the AI assistant: Claude, a local Ollama, ChatGPT or another OpenAI-compatible server - set up several, switch in the panel. Or no AI: then it only searches the manual.";
                                     open: root.is-open(5);
                                     toggled => {
                                         root.toggle(5);
@@ -1247,6 +1247,20 @@ export component ProjectSettingsDialog inherits InkDialog {
                                 }
 
                                 if root.is-open(5): InkSettingsCard {
+                                    InkSettingRow {
+                                        control-width: 60px;
+                                        label: "Use an AI model";
+                                        description: "Off: the assistant only searches this manual, on this computer - nothing is sent anywhere, and Build is off.";
+                                        HorizontalLayout {
+                                            alignment: end;
+                                            Switch {
+                                                checked <=> AiSettingsState.enabled;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if root.is-open(5) && AiSettingsState.enabled: InkSettingsCard {
                                     for c[i] in AiSettingsState.connections: VerticalLayout {
                                         ConnectionRow {
                                             name: c.name;
@@ -1405,12 +1419,12 @@ export component ProjectSettingsDialog inherits InkDialog {
                                         vertical-alignment: center;
                                     }
                                 }
-                                if root.is-open(5): HorizontalLayout {
+                                if root.is-open(5) && AiSettingsState.enabled: HorizontalLayout {
                                     alignment: start;
                                     AddConnectionButton { }
                                 }
 
-                                if root.is-open(5): InkHint {
+                                if root.is-open(5) && AiSettingsState.enabled: InkHint {
                                     text: "Only the parts of EVAnalyzer's documentation that match a request go along, as many as the context size holds. A local server must be started with at least this context length (Ollama: OLLAMA_CONTEXT_LENGTH), else it cuts the request off without saying so.";
                                 }
                                 if root.is-open(5) && AiSettingsState.key-problem != "": InkHint {

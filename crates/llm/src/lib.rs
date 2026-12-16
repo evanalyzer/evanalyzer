@@ -130,6 +130,11 @@ pub struct PipelineRequest<'a> {
     /// More to know, e.g. the image's channels or pixel size. Empty for
     /// none.
     pub context: &'a str,
+    /// The user's library modules, one `- Name: what it does` line each:
+    /// an Ask may recommend them (each is added as one step). Not searched
+    /// and not sent with a Build (a built project holds commands only).
+    /// Empty for none.
+    pub modules: &'a str,
     /// How many tokens the model may get: the reference excerpts fill
     /// what the rest of the request leaves.
     pub budget: Budget,
@@ -302,10 +307,7 @@ fn timed<G: PipelineGenerator + ?Sized>(
     requests.0.push(Request {
         label,
         tokens: reply.tokens,
-        estimated: messages
-            .iter()
-            .map(|m| excerpts::tokens(&m.content))
-            .sum(),
+        estimated: messages.iter().map(|m| excerpts::tokens(&m.content)).sum(),
         duration: start.elapsed(),
     });
     Ok(reply.text)
@@ -380,6 +382,7 @@ mod tests {
             examples: &[],
             history,
             context: "",
+            modules: "",
             budget: Budget::UNLIMITED,
         }
     }
@@ -519,7 +522,27 @@ mod tests {
         assert_eq!(answer.sources[0].title, "AI Cellpose Segmentation");
         let chats = llm.chats.lock().unwrap();
         let last = &chats[0].last().unwrap().content;
-        assert!(last.contains("=== [1] AI Cellpose Segmentation ==="), "{last}");
+        assert!(
+            last.contains("=== [1] AI Cellpose Segmentation ==="),
+            "{last}"
+        );
+    }
+
+    /// The user's library modules go along with an Ask, not into the
+    /// search of the manual.
+    #[test]
+    fn an_ask_knows_the_user_s_library_modules() {
+        let mut request = request(None, &[]);
+        request.user_prompt = "how do I count nuclei?";
+        request.modules = "- Nuclei Count: segments and counts nuclei";
+        let chat = prompt::ask(&request).unwrap();
+        let last = &chat.messages.last().unwrap().content;
+        assert!(last.contains("Modules in the user's library"), "{last}");
+        assert!(
+            last.contains("- Nuclei Count: segments and counts nuclei"),
+            "{last}"
+        );
+        assert!(!crate::prompt::query(&request).contains("Nuclei Count"));
     }
 
     /// A budget too small for every command: the model chooses first, and

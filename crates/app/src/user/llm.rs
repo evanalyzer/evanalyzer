@@ -42,6 +42,9 @@ pub enum LlmProvider {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct LlmSettings {
+    /// Off: the AI assistant asks no model - an Ask only searches the
+    /// manual on this computer, nothing is sent; Build is off.
+    pub enabled: bool,
     /// The id of the connection asked; one that isn't there (removed)
     /// means the first.
     pub active: String,
@@ -63,6 +66,7 @@ impl Default for LlmSettings {
             LlmConnectionKind::OpenAiCompatible(Default::default()),
         );
         Self {
+            enabled: true,
             active: claude.id.clone(),
             connections: vec![claude, ollama],
         }

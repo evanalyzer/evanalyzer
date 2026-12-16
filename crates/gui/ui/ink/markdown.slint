@@ -34,9 +34,14 @@ export component InkMarkdownText inherits StyledText {
     // Read out without the marks.
     accessible-role: text;
     accessible-label: InkMarkdown.plain(root.markdown);
+    /// A link that is no web address clicked (the AI assistant's
+    /// "eva:command/12"); nothing else is opened.
+    callback app-link(string);
     link-clicked(url) => {
         if InkMarkdown.is-web-link(url) {
             Platform.open-url(url);
+        } else {
+            root.app-link(url);
         }
     }
 }

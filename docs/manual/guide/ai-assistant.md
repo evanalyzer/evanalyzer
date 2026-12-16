@@ -13,10 +13,27 @@ The AI assistant panel asks a large language model in two ways:
 - **Ask** - a question about EVAnalyzer or image processing ("how do I
   separate touching nuclei?", "how do I save the project?"). EVAnalyzer
   first looks up the pages of this manual that match the question and
-  shows them as cards under "From the manual": the command's figure, the
-  page and the section found. A click opens the page on the website. The
+  shows them as links under "From the manual": the page and the section
+  found. A click opens the page on the website. The
   model then answers from these pages and cites them as [1], [2]; nothing
-  changes. The cards also come without an AI connection.
+  changes. The links also come without an AI connection.
+
+  The commands the answer names are links: a command's name opens its
+  details in the panel (the same as in **Add step**: description, RAM,
+  what to cite, its manual page), its **+** adds it to the pipeline that
+  is open. Under the answer, "Commands in this answer" lists them by
+  category, with the number of the page about each. A command is added
+  at its defaults after the selected step - else at the end - and is
+  selected then, so the next one goes after it. A bar above the prompt
+  says where it went; **Undo** takes it out again (Ctrl+Z works too:
+  every add is one undo step).
+
+  The list comes at once with the pages, while the model still thinks:
+  the commands of the pages found, and the modules of your module
+  library (the templates folders) that match the question. The answer
+  then sorts it: what it names or cites stays, of the rest only what you
+  opened or added. The model is told your library's modules too, so it
+  can recommend one; a module is added as one step, like in **Add step**.
 
 With every request the model gets the parts of this manual and of the
 command reference that match it. They are built into the program, so the
@@ -52,11 +69,18 @@ the server reads.
 
 ## Settings
 
+**Use an AI model** (Settings › AI assistant, on by default) switched off:
+the assistant asks no model. A question only searches this manual on your
+computer and shows the matching pages and their commands; nothing is sent
+anywhere, and Build is off. The connections are kept for when you switch
+it on again. In the file: `"enabled": false`.
+
 In `settings.json` in the user folder (see [Where EVAnalyzer stores its data](/guide/settings/#where-evanalyzer-stores-its-data)), section `llm`. A
 field left out has the default shown:
 
 ```json
 "llm": {
+  "enabled": true,
   "active": "claude",
   "connections": [
     {

@@ -140,7 +140,10 @@ export component InkMenuItem inherits Rectangle {
                 width: 15px;
                 colorize: root.danger ? Ink.err : root.checked ? Ink.text : Ink.text-dim;
             }
+            // The name keeps its width; a note at the right is what gets
+            // cut when the row is too narrow.
             Text {
+                min-width: self.preferred-width;
                 text: root.text;
                 font-size: Ink.fs-body;
                 color: root.danger ? Ink.err : Ink.text;
@@ -162,6 +165,8 @@ export component InkMenuItem inherits Rectangle {
                 font-size: Ink.fs-caption;
                 color: Ink.text-mute;
                 vertical-alignment: center;
+                horizontal-alignment: right;
+                overflow: elide;
             }
             Text {
                 text: root.shortcut;
