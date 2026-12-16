@@ -147,12 +147,23 @@ pub(crate) enum AnswerBlock {
     /// Markdown of one paragraph.
     Paragraph(String),
     Heading(String),
-    /// Markdown of a list's lines, nested items with their indent.
-    List(String),
+    /// A list's items, each drawn with its text indented past its bullet.
+    List(Vec<ListItem>),
     /// A code block's lines as they are.
     Code(String),
     /// A table, a card per row (its header left out).
     Cards(Vec<AnswerCard>),
+}
+
+/// An item of a list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ListItem {
+    /// 0 a top item, 1 nested in it, ...
+    pub level: usize,
+    /// "•", "◦" nested, or the number ("2.").
+    pub marker: String,
+    /// Its markdown, its lines joined.
+    pub text: String,
 }
 
 /// A table row as a card: the first cell as its title, the second
@@ -239,7 +250,7 @@ pub(crate) fn answer_blocks(text: &str) -> Vec<AnswerBlock> {
                 items.push(l.trim_end());
                 i += 1;
             }
-            blocks.push(AnswerBlock::List(items.join("\n")));
+            blocks.push(AnswerBlock::List(list_items(&items)));
             continue;
         }
         // A paragraph: up to a blank line or something else starting.
@@ -262,6 +273,52 @@ pub(crate) fn answer_blocks(text: &str) -> Vec<AnswerBlock> {
         blocks.push(AnswerBlock::Paragraph(words.join(" ")));
     }
     blocks
+}
+
+/// A list's lines as items: a line without a marker continues the item
+/// before; the level from the indent (2 spaces or more a level).
+fn list_items(lines: &[&str]) -> Vec<ListItem> {
+    let mut items: Vec<ListItem> = Vec::new();
+    let mut indents: Vec<usize> = Vec::new();
+    for line in lines {
+        let indent = line.len() - line.trim_start().len();
+        let t = line.trim_start();
+        let marked = if let Some(rest) = ["- ", "* ", "+ "].iter().find_map(|m| t.strip_prefix(m)) {
+            Some((None, rest))
+        } else {
+            t.split_once(". ")
+                .filter(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+                .map(|(n, rest)| (Some(format!("{n}.")), rest))
+        };
+        match marked {
+            Some((number, rest)) => {
+                // The level: how many open indents are smaller.
+                while indents.last().is_some_and(|&i| i >= indent) {
+                    indents.pop();
+                }
+                let level = indents.len();
+                indents.push(indent);
+                let marker = number.unwrap_or_else(|| if level == 0 { "•" } else { "◦" }.into());
+                items.push(ListItem {
+                    level,
+                    marker,
+                    text: rest.trim().to_string(),
+                });
+            }
+            None => match items.last_mut() {
+                Some(item) => {
+                    item.text.push(' ');
+                    item.text.push_str(t.trim());
+                }
+                None => items.push(ListItem {
+                    level: 0,
+                    marker: "•".into(),
+                    text: t.trim().to_string(),
+                }),
+            },
+        }
+    }
+    items
 }
 
 /// A table row as a card (see [`AnswerCard`]).
@@ -428,7 +485,23 @@ mod tests {
             vec![
                 AnswerBlock::Paragraph("Use **Gaussian Blur**. It is the usual choice.".into()),
                 AnswerBlock::Heading("Tips".into()),
-                AnswerBlock::List("- one\n  - nested\n- two".into()),
+                AnswerBlock::List(vec![
+                    ListItem {
+                        level: 0,
+                        marker: "•".into(),
+                        text: "one".into(),
+                    },
+                    ListItem {
+                        level: 1,
+                        marker: "◦".into(),
+                        text: "nested".into(),
+                    },
+                    ListItem {
+                        level: 0,
+                        marker: "•".into(),
+                        text: "two".into(),
+                    },
+                ]),
                 AnswerBlock::Paragraph("After the list.".into()),
                 AnswerBlock::Cards(vec![
                     AnswerCard {
@@ -445,6 +518,22 @@ mod tests {
                 AnswerBlock::Paragraph("Note.".into()),
                 AnswerBlock::Code("if x:\n    eva.blur()".into()),
             ]
+        );
+    }
+
+    /// A numbered list keeps its numbers; a wrapped item's lines are one.
+    #[test]
+    fn lists_keep_their_numbers_and_wrapped_lines() {
+        let numbered = "1. **Open** the image\n   from the list\n2. Run it";
+        let AnswerBlock::List(items) = &answer_blocks(numbered)[0] else {
+            panic!("a list");
+        };
+        assert_eq!(
+            items
+                .iter()
+                .map(|i| (i.marker.as_str(), i.text.as_str()))
+                .collect::<Vec<_>>(),
+            vec![("1.", "**Open** the image from the list"), ("2.", "Run it")]
         );
     }
 

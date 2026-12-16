@@ -274,7 +274,7 @@ export component ProjectSettingsDialog inherits InkDialog {
     property <string> kw-reduce-motion: "Reduce motion animation fly move accessibility";
     property <string> kw-auto-scale: "Auto-scale new images histogram open first time brightness contrast";
     property <string> kw-channel-colors: "Color channels without wavelength emission colour white open image";
-    property <string> kw-ai: "AI assistant LLM Claude Anthropic model API key local server Ollama llama.cpp provider prompt pipeline generate";
+    property <string> kw-ai: "AI assistant LLM Claude Anthropic model API key local server Ollama llama.cpp OpenRouter OpenAI compatible provider prompt pipeline generate";
     property <string> kw-trust: "Trusted scripts trust allow allowed revoke folders R Python export security permission run";
 
     // Whether `words` contain the search text (ignoring case).
@@ -331,7 +331,12 @@ export component ProjectSettingsDialog inherits InkDialog {
         ViewportMemoryState.load();
         TrustedScriptsState.load();
         AiSettingsState.load();
-        if ProjectSettingsState.focus-grouping {
+        if AiSettingsState.focus-ai {
+            // Opened from the AI assistant's model chip: only its section.
+            root.open-0 = false;
+            root.open-5 = true;
+            AiSettingsState.focus-ai = false;
+        } else if ProjectSettingsState.focus-grouping {
             // Opened for the grouping: only its section open; the regex
             // field takes the focus (its row's init), else nothing.
             root.open-0 = false;
@@ -1063,7 +1068,7 @@ export component ProjectSettingsDialog inherits InkDialog {
                                 spacing: 14px;
                                 SectionToggle {
                                     title: "AI assistant";
-                                    summary: "Who answers “Ask AI”: Claude or a server on your network.";
+                                    summary: "Who answers “Ask AI”: Claude, OpenRouter or another OpenAI-compatible server.";
                                     open: root.is-open(5);
                                     toggled => {
                                         root.toggle(5);
@@ -1072,13 +1077,13 @@ export component ProjectSettingsDialog inherits InkDialog {
 
                                 if root.is-open(5): InkSettingsCard {
                                     InkSettingRow {
-                                        control-width: 200px;
+                                        control-width: 260px;
                                         label: "Provider";
                                         description: "Each keeps its own settings.";
                                         InkSegmented {
                                             label: "Provider";
                                             equal: true;
-                                            model: ["Claude", "Local server"];
+                                            model: ["Claude", "OpenAI-compatible"];
                                             selected: AiSettingsState.provider;
                                             picked(index) => {
                                                 AiSettingsState.provider = index;
@@ -1136,7 +1141,7 @@ export component ProjectSettingsDialog inherits InkDialog {
 
                                     if AiSettingsState.provider == 1: InkSettingBlock {
                                         label: "Server address";
-                                        description: "An OpenAI-compatible server up to its version, e.g. Ollama, llama.cpp, vLLM or LM Studio.";
+                                        description: "Up to its version: OpenRouter (https://openrouter.ai/api/v1), OpenAI, or a local server like Ollama, llama.cpp, vLLM or LM Studio.";
                                         LineEdit {
                                             placeholder-text: "http://localhost:11434/v1";
                                             text <=> AiSettingsState.local-url;
@@ -1145,7 +1150,7 @@ export component ProjectSettingsDialog inherits InkDialog {
                                     if AiSettingsState.provider == 1: InkSettingRow {
                                         control-width: 200px;
                                         label: "Model";
-                                        description: "Its name on the server.";
+                                        description: "Its name on the server, e.g. qwen3:8b, or anthropic/claude-sonnet-4.5 on OpenRouter.";
                                         LineEdit {
                                             placeholder-text: "qwen3:8b";
                                             text <=> AiSettingsState.local-model;
@@ -1154,15 +1159,10 @@ export component ProjectSettingsDialog inherits InkDialog {
                                     if AiSettingsState.provider == 1: InkSettingRow {
                                         control-width: 200px;
                                         label: "Context size";
-                                        description: "Tokens the model reads and writes per request. Start the server with at least this much. 16k for questions, 32k for building pipelines.";
-                                        InkSegmented {
-                                            label: "Context size";
-                                            equal: true;
-                                            model: ["4k", "8k", "16k", "32k", "64k"];
-                                            selected: AiSettingsState.local-context;
-                                            picked(index) => {
-                                                AiSettingsState.local-context = index;
-                                            }
+                                        description: "Tokens the model reads and writes per request, at most its context window. 16k for questions, 32k or more for building pipelines. A cloud model takes more: better answers, higher cost.";
+                                        ComboBox {
+                                            model: ["4k", "8k", "16k", "32k", "64k", "128k", "200k"];
+                                            current-index <=> AiSettingsState.local-context;
                                         }
                                     }
                                     if AiSettingsState.provider == 1: InkSettingRow {
@@ -1178,7 +1178,7 @@ export component ProjectSettingsDialog inherits InkDialog {
                                     }
                                     if AiSettingsState.provider == 1: InkSettingBlock {
                                         label: "API key";
-                                        description: "Only if the server asks for one. Kept only on this computer.";
+                                        description: "Only if the server asks for one (OpenRouter, OpenAI). Kept only on this computer.";
                                         ApiKeyField {
                                             hint: AiSettingsState.local-key-hint;
                                             placeholder: "None";
@@ -1189,7 +1189,7 @@ export component ProjectSettingsDialog inherits InkDialog {
                                 }
 
                                 if root.is-open(5) && AiSettingsState.provider == 1: InkHint {
-                                    text: "Only the parts of EVAnalyzer's documentation that match a request go along, as many as the context size holds. The server must be started with at least this context length (Ollama: OLLAMA_CONTEXT_LENGTH), else it cuts the request off without saying so.";
+                                    text: "Only the parts of EVAnalyzer's documentation that match a request go along, as many as the context size holds. A local server must be started with at least this context length (Ollama: OLLAMA_CONTEXT_LENGTH), else it cuts the request off without saying so.";
                                 }
                                 if root.is-open(5) && AiSettingsState.key-problem != "": InkHint {
                                     text: AiSettingsState.key-problem;

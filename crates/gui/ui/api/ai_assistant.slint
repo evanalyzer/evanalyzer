@@ -9,7 +9,7 @@
 // is typed in and saved on Apply (Cancel forgets it).
 
 export global AiSettingsState {
-    // 0 Claude, 1 a local server (OpenAI-compatible).
+    // 0 Claude, 1 an OpenAI-compatible server (local, OpenRouter, OpenAI).
     in-out property <int> provider;
 
     // Claude: the models offered ("Claude Opus 5.5", ...) and the one
@@ -23,12 +23,13 @@ export global AiSettingsState {
     // The stored key as "sk-ant-…3f9a" ("": none).
     in property <string> claude-key-hint;
 
-    // Local server: its address up to the version, the model's name, JSON
+    // OpenAI-compatible server: its address up to the version, the model's name, JSON
     // only (off for a server that rejects it), its key (most need none).
     in-out property <string> local-url;
     in-out property <string> local-model;
     in-out property <bool> local-json;
-    // The model's context window (0 4k, 1 8k, 2 16k, 3 32k, 4 64k; -1
+    // The model's context window (0 4k, 1 8k, 2 16k, 3 32k, 4 64k, 5 128k,
+    // 6 200k; -1
     // another value set in the settings file).
     in-out property <int> local-context;
     in property <string> local-key-hint;
@@ -45,6 +46,9 @@ export global AiSettingsState {
 
     // Reads the settings and keys anew (the dialog opened).
     callback load();
+    // The settings dialog opens with only the AI section open (the model
+    // chip's "AI settings…"); the dialog clears it.
+    in-out property <bool> focus-ai;
     // Saves what changed (Apply).
     callback apply();
 }
@@ -59,12 +63,24 @@ export struct AiCard {
     settings: string,
 }
 
+// An item of a list in an answer.
+export struct AiListItem {
+    // 0 a top item, 1 nested in it, ...
+    level: int,
+    // "•", "◦" or the number ("2.").
+    marker: string,
+    // Markdown.
+    text: string,
+}
+
 // A part of an answer, drawn on its own (board B).
 export struct AiBlock {
     // 0 a paragraph, 1 a heading, 2 a list, 3 code, 4 cards.
     kind: int,
-    // The paragraph's or list's Markdown, the heading, the code.
+    // The paragraph's Markdown, the heading, the code.
     text: string,
+    // A list's items.
+    items: [AiListItem],
     cards: [AiCard],
 }
 
@@ -110,6 +126,18 @@ export global AiAssistantState {
     in-out property <int> mode;
     // The model asked, e.g. "Claude Sonnet 5.5" ("" none set up).
     in property <string> provider-name;
+    // The composer's model chip (design canvas "AI panel reading", board
+    // F): "Sonnet 5.5 · High", "qwen3:8b · local".
+    in property <string> model-label;
+    // Its menu: the Claude models, then the OpenAI-compatible server's
+    // model (last; "" not set up); the one asked is ticked.
+    in property <[string]> model-names;
+    // Beside each: "strongest", "local · 16k".
+    in property <[string]> model-details;
+    in property <int> model-selected;
+    // The thinking level (0 Low … 3 Max); only Claude has one.
+    in property <int> effort;
+    in property <bool> effort-enabled;
     // A request is running (Stop ends it).
     in property <bool> busy;
     // The earlier turns (folded or not), then the latest turn on its own:
@@ -137,4 +165,8 @@ export global AiAssistantState {
     callback new-chat();
     // A turn's prompt clicked: its answer folds or unfolds.
     callback toggle-turn(int);
+    // The model chip's menu: a model (index into model-names) or a
+    // thinking level picked; saved at once.
+    callback pick-model(int);
+    callback pick-effort(int);
 }

@@ -31,7 +31,8 @@ pub enum LlmProvider {
     #[default]
     Claude,
     /// A server with OpenAI's chat completions API: a local one (llama.cpp,
-    /// Ollama, vLLM, LM Studio) or OpenAI. A key only if it asks for one.
+    /// Ollama, vLLM, LM Studio), OpenRouter or OpenAI. A key only if it
+    /// asks for one.
     OpenAiCompatible,
 }
 
@@ -84,7 +85,8 @@ impl Default for ClaudeSettings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct OpenAiSettings {
-    /// Up to and with the version, e.g. `http://localhost:11434/v1`.
+    /// Up to and with the version, e.g. `http://localhost:11434/v1` or
+    /// `https://openrouter.ai/api/v1`.
     pub base_url: String,
     pub model: String,
     /// Asks for JSON only; off for a server that rejects it.
@@ -94,7 +96,7 @@ pub struct OpenAiSettings {
     pub max_tokens: Option<u32>,
     pub timeout_secs: u64,
     /// The model's context window in tokens, prompt and answer: the
-    /// reference excerpts fill what the rest leaves. The server must be
+    /// reference excerpts fill what the rest leaves. A local server must be
     /// started with at least this much (Ollama: `OLLAMA_CONTEXT_LENGTH`),
     /// else it cuts the request off without saying so.
     pub context_size: u32,

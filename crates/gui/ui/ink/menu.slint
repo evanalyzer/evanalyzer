@@ -100,6 +100,8 @@ export component InkMenuItem inherits Rectangle {
     in property <string> text;
     /// "Ctrl S".
     in property <string> shortcut;
+    /// A short note at the right instead of a shortcut ("strongest").
+    in property <string> detail;
     in property <bool> enabled: true;
     /// A ✓ in place of the icon.
     in property <bool> checked: false;
@@ -154,6 +156,12 @@ export component InkMenuItem inherits Rectangle {
             }
             Rectangle {
                 horizontal-stretch: 1;
+            }
+            if root.detail != "": Text {
+                text: root.detail;
+                font-size: Ink.fs-caption;
+                color: Ink.text-mute;
+                vertical-alignment: center;
             }
             Text {
                 text: root.shortcut;

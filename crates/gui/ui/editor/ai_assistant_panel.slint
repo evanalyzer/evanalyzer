@@ -10,9 +10,10 @@
 // layout": only the latest turn is open, earlier ones fold to their prompt
 // (B); an answer's prompt stays pinned on top while the answer scrolls (A);
 // ⤢ widens the panel for reading, its edge is dragged in the workspace (C).
-import { ScrollView, TextEdit } from "std-widgets.slint";
-import { Ink, InkIcons, InkPanelHead, InkSegmented, InkButton, InkButtonKind, InkCheckbox, InkHint, InkMarkdownText, InkBusy, InkDivider, InkIconButton } from "../ink/ink.slint";
-import { AiAssistantState, AiBlock, AiCard, AiChange } from "../api/ai_assistant.slint";
+import { ScrollView } from "std-widgets.slint";
+import { Ink, InkIcons, InkPanelHead, InkSegmented, InkButton, InkButtonKind, InkCheckbox, InkHint, InkMarkdownText, InkBusy, InkDivider, InkIconButton, InkChip, InkMenuFrame, InkMenuItem, InkMenuCaption, InkMenuSeparator } from "../ink/ink.slint";
+import { AiAssistantState, AiBlock, AiCard, AiChange, AiSettingsState } from "../api/ai_assistant.slint";
+import { DialogType, GlobalAppState } from "../api/state.slint";
 import { PipelinesPanelState } from "../api/pipelines.slint";
 
 // A table row of an answer: the command, what it is for, its settings.
@@ -53,9 +54,28 @@ component AnswerBlocks inherits VerticalLayout {
 
     spacing: 8px;
     for b in root.blocks: VerticalLayout {
-        if b.kind == 0 || b.kind == 2: InkMarkdownText {
+        if b.kind == 0: InkMarkdownText {
             markdown: b.text;
             answer: true;
+        }
+        // Each item's text indented past its bullet, also where it wraps.
+        if b.kind == 2: VerticalLayout {
+            spacing: 4px;
+            for item in b.items: HorizontalLayout {
+                padding-left: item.level * 14px;
+                spacing: 6px;
+                Text {
+                    min-width: 10px;
+                    text: item.marker;
+                    color: Ink.text-dim;
+                    vertical-alignment: top;
+                }
+                InkMarkdownText {
+                    horizontal-stretch: 1;
+                    markdown: item.text;
+                    answer: true;
+                }
+            }
         }
         if b.kind == 1: Text {
             text: b.text;
@@ -95,8 +115,9 @@ component TurnRow inherits Rectangle {
     callback clicked;
 
     vertical-stretch: 0;
-    border-radius: Ink.radius-md;
-    background: touch.has-hover ? Ink.hover : Ink.raised;
+    border-radius: 8px;
+    // A faint tint of the text colour: shows on a glass panel too.
+    background: Ink.text.transparentize(touch.has-hover ? 0.92 : 0.96);
     accessible-role: button;
     accessible-label: root.open ? "Fold: " + root.text : "Unfold: " + root.text;
     accessible-action-default => {
@@ -111,11 +132,11 @@ component TurnRow inherits Rectangle {
     HorizontalLayout {
         padding-left: 6px;
         padding-right: 8px;
-        padding-top: 5px;
-        padding-bottom: 5px;
+        padding-top: 7px;
+        padding-bottom: 7px;
         spacing: 6px;
         Image {
-            y: 2px;
+            y: (parent.height - self.height) / 2;
             width: 14px;
             height: 14px;
             source: root.open ? InkIcons.caret-down : InkIcons.caret-right;
@@ -127,6 +148,7 @@ component TurnRow inherits Rectangle {
             // Folded: one line; unfolded: the whole prompt.
             wrap: root.open ? word-wrap : no-wrap;
             overflow: elide;
+            font-size: Ink.fs-secondary;
             color: Ink.text;
         }
         if !root.open: Text {
@@ -157,30 +179,37 @@ component ChatBubble inherits Rectangle {
     property <bool> pin: !root.mine && root.prompt != "" && root.view-top > root.y + 2px;
     property <length> pin-h: 30px;
     vertical-stretch: 0;
-    background: root.is-row ? transparent : root.mine ? Ink.raised : root.kind == 3 ? Ink.err-tint : transparent;
-    border-radius: Ink.radius-md;
+    // The question a white card with a thin border (canvas "AI assistant
+    // panel: reading and layout"), an error tinted.
+    background: root.is-row ? transparent : root.mine ? Ink.panel : root.kind == 3 ? Ink.err-tint : transparent;
+    border-width: root.mine && !root.is-row ? 1px : 0px;
+    border-color: Ink.border;
+    border-radius: root.mine ? Ink.radius-lg : Ink.radius-md;
 
-    if root.is-row: TurnRow {
-        text: root.text;
-        open: root.fold == 2;
-        clicked => {
-            root.toggle-fold();
-        }
-    }
-
-    if !root.is-row: VerticalLayout {
-        padding: root.mine || root.kind == 3 ? 8px : 0px;
-        padding-top: root.mine || root.kind == 3 ? 6px : 2px;
-        padding-bottom: root.mine || root.kind == 3 ? 6px : 2px;
-        if root.kind == 1: AnswerBlocks {
-            blocks: root.blocks;
-        }
-        if root.kind != 1: Text {
+    // One layout child that is always there: the bubble takes its height
+    // from it (an `if` child gives its parent no height).
+    VerticalLayout {
+        if root.is-row: TurnRow {
             text: root.text;
-            wrap: word-wrap;
-            font-size: root.kind == 2 ? Ink.fs-secondary : Ink.fs-body;
-            font-italic: root.kind == 2;
-            color: root.kind == 3 ? Ink.err : root.kind == 2 ? Ink.text-dim : Ink.text;
+            open: root.fold == 2;
+            clicked => {
+                root.toggle-fold();
+            }
+        }
+        if !root.is-row: VerticalLayout {
+            padding: root.mine ? 11px : root.kind == 3 ? 8px : 0px;
+            padding-top: root.mine ? 9px : root.kind == 3 ? 6px : 2px;
+            padding-bottom: root.mine ? 9px : root.kind == 3 ? 6px : 2px;
+            if root.kind == 1: AnswerBlocks {
+                blocks: root.blocks;
+            }
+            if root.kind != 1: Text {
+                text: root.text;
+                wrap: word-wrap;
+                font-size: root.kind == 2 ? Ink.fs-secondary : Ink.fs-body;
+                font-italic: root.kind == 2;
+                color: root.kind == 3 ? Ink.err : root.kind == 2 ? Ink.text-dim : Ink.text;
+            }
         }
     }
 
@@ -281,7 +310,6 @@ export component AiAssistantPanel inherits VerticalLayout {
 
     InkPanelHead {
         title: "AI assistant";
-        subtitle: AiAssistantState.provider-name;
         has-more: false;
         action-icon: AiAssistantState.wide ? InkIcons.collapse : InkIcons.expand;
         action-label: AiAssistantState.wide ? "Narrower" : root.can-widen ? "Wider for reading" : "";
@@ -447,53 +475,219 @@ export component AiAssistantPanel inherits VerticalLayout {
         }
     }
 
-    InkDivider { }
-
+    // The prompt as one card (canvas "AI assistant panel: reading and
+    // layout", board F): the text, below it the model chip, the hint and
+    // the send button (Stop while a request runs).
     VerticalLayout {
         padding: 10px;
-        spacing: 6px;
-        FocusScope {
-            height: 64px;
-            capture-key-pressed(e) => {
-                if e.text == Key.Return && !e.modifiers.shift {
-                    root.send();
-                    return accept;
+        padding-top: 6px;
+        Rectangle {
+            background: Ink.field;
+            border-radius: Ink.radius-lg;
+            border-width: 1px;
+            border-color: input.has-focus ? Ink.focus : Ink.border;
+            VerticalLayout {
+                padding: 10px;
+                padding-top: 8px;
+                padding-bottom: 8px;
+                spacing: 6px;
+                FocusScope {
+                    // Grows with the text up to five lines, then scrolls.
+                    height: clamp(input.preferred-height, 36px, 104px);
+                    capture-key-pressed(e) => {
+                        if e.text == Key.Return && !e.modifiers.shift {
+                            root.send();
+                            return accept;
+                        }
+                        reject
+                    }
+                    TouchArea {
+                        mouse-cursor: MouseCursor.text;
+                        clicked => {
+                            input.focus();
+                        }
+                    }
+                    Text {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        height: parent.height;
+                        visible: input.text == "";
+                        text: root.mode == 0 ? "What should the pipeline do?" : "Ask a question";
+                        font-size: Ink.fs-body;
+                        color: Ink.text-faint;
+                        vertical-alignment: top;
+                        accessible-role: none;
+                    }
+                    Rectangle {
+                        clip: true;
+                        input := TextInput {
+                            // How far the text is scrolled up (<= 0).
+                            property <length> scroll-y: 0px;
+                            y: min(0px, max(parent.height - self.height, self.scroll-y));
+                            width: parent.width;
+                            height: max(parent.height, self.preferred-height);
+                            wrap: word-wrap;
+                            single-line: false;
+                            text <=> AiAssistantState.draft;
+                            enabled: !AiAssistantState.busy;
+                            font-size: Ink.fs-body;
+                            color: Ink.text;
+                            selection-background-color: Ink.focus-ring;
+                            selection-foreground-color: Ink.text;
+                            accessible-label: root.mode == 0 ? "What should the pipeline do?" : "Ask a question";
+                            cursor-position-changed(pos) => {
+                                if pos.y + self.scroll-y < 0px {
+                                    self.scroll-y = -pos.y;
+                                } else if pos.y + self.scroll-y > parent.height - 18px {
+                                    self.scroll-y = parent.height - 18px - pos.y;
+                                }
+                            }
+                        }
+                    }
                 }
-                reject
-            }
-            field := TextEdit {
-                width: 100%;
-                height: 100%;
-                wrap: word-wrap;
-                font-size: Ink.fs-body;
-                text <=> AiAssistantState.draft;
-                enabled: !AiAssistantState.busy;
-                placeholder-text: root.mode == 0 ? "What should the pipeline do?" : "Ask a question";
+                HorizontalLayout {
+                    spacing: 8px;
+                    // The model asked and its thinking level; the menu
+                    // switches both.
+                    model-chip := InkChip {
+                        y: (parent.height - self.height) / 2;
+                        text: AiAssistantState.model-label == "" ? "Choose a model" : AiAssistantState.model-label;
+                        caret: true;
+                        opacity: AiAssistantState.busy ? 0.45 : 1.0;
+                        clicked => {
+                            if !AiAssistantState.busy {
+                                model-menu.show();
+                            }
+                        }
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        horizontal-alignment: right;
+                        text: AiAssistantState.proposal ? "Discards the preview" : "Enter sends";
+                        font-size: Ink.fs-caption;
+                        color: Ink.text-mute;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    send-button := Rectangle {
+                        property <bool> can: AiAssistantState.busy || AiAssistantState.draft != "";
+                        width: 28px;
+                        height: 28px;
+                        border-radius: 7px;
+                        background: !self.can ? Ink.raised : send-touch.has-hover ? Ink.primary-hover : Ink.primary;
+                        accessible-role: button;
+                        accessible-label: AiAssistantState.busy ? "Stop" : root.mode == 0 ? "Build" : "Ask";
+                        accessible-enabled: self.can;
+                        accessible-action-default => {
+                            root.send-or-stop();
+                        }
+                        Image {
+                            width: 14px;
+                            height: 14px;
+                            source: AiAssistantState.busy ? InkIcons.stop : InkIcons.send;
+                            colorize: send-button.can ? Ink.on-primary : Ink.text-faint;
+                        }
+                        send-touch := TouchArea {
+                            mouse-cursor: send-button.can ? MouseCursor.pointer : MouseCursor.default;
+                            clicked => {
+                                root.send-or-stop();
+                            }
+                        }
+                    }
+                }
             }
         }
-        HorizontalLayout {
-            spacing: 8px;
-            Text {
-                horizontal-stretch: 1;
-                text: AiAssistantState.proposal ? "A new prompt discards the preview" : "Enter sends · Shift Enter new line";
-                font-size: Ink.fs-caption;
-                color: Ink.text-mute;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-            if AiAssistantState.busy: InkButton {
-                text: "Stop";
-                icon: InkIcons.stop;
-                clicked => {
-                    AiAssistantState.stop();
+    }
+
+    function send-or-stop() {
+        if AiAssistantState.busy {
+            AiAssistantState.stop();
+        } else {
+            root.send();
+        }
+    }
+
+    // Above the chip: padding 8, captions 2 × 24, models × 28,
+    // separators 3 × 9, the thinking block 62, AI settings… 28.
+    property <length> model-menu-h: 8px + 2 * 24px + AiAssistantState.model-names.length * 28px + 3 * 9px + 62px + 28px;
+    model-menu := PopupWindow {
+        x: model-chip.absolute-position.x - root.absolute-position.x;
+        y: model-chip.absolute-position.y - root.absolute-position.y - root.model-menu-h - 8px;
+        close-policy: close-on-click-outside;
+        InkMenuFrame {
+            menu-width: 264px;
+            open-y: model-chip.absolute-position.y - root.model-menu-h - 8px;
+            HorizontalLayout {
+                padding-left: 4px;
+                InkMenuCaption {
+                    text: "CLAUDE";
                 }
             }
-            if !AiAssistantState.busy: InkButton {
-                kind: InkButtonKind.primary;
-                text: root.mode == 0 ? "Build" : "Ask";
-                enabled: AiAssistantState.draft != "";
+            for name[i] in AiAssistantState.model-names: VerticalLayout {
+                if i == AiAssistantState.model-names.length - 1: InkMenuSeparator { }
+                if i == AiAssistantState.model-names.length - 1: HorizontalLayout {
+                    padding-left: 4px;
+                    InkMenuCaption {
+                        text: "SERVER";
+                    }
+                }
+                InkMenuItem {
+                    text: name == "" ? "Not set up" : name;
+                    detail: AiAssistantState.model-details[i];
+                    enabled: name != "";
+                    checked: i == AiAssistantState.model-selected;
+                    clicked => {
+                        AiAssistantState.pick-model(i);
+                        model-menu.close();
+                    }
+                }
+            }
+            InkMenuSeparator { }
+            VerticalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-top: 4px;
+                padding-bottom: 8px;
+                spacing: 6px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: "Thinking";
+                        font-size: Ink.fs-secondary;
+                        font-weight: 600;
+                        color: Ink.text;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: AiAssistantState.effort-enabled ? "more: better, slower, costlier" : "set by the model on the server";
+                        font-size: Ink.fs-caption;
+                        color: Ink.text-mute;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+                InkSegmented {
+                    equal: true;
+                    label: "Thinking";
+                    model: ["Low", "Medium", "High", "Max"];
+                    // Off (the server's model decides): none chosen.
+                    selected: AiAssistantState.effort-enabled ? AiAssistantState.effort : -1;
+                    enabled: AiAssistantState.effort-enabled;
+                    picked(i) => {
+                        AiAssistantState.pick-effort(i);
+                    }
+                }
+            }
+            InkMenuSeparator { }
+            InkMenuItem {
+                icon: InkIcons.settings;
+                text: "AI settings…";
                 clicked => {
-                    root.send();
+                    model-menu.close();
+                    AiSettingsState.focus-ai = true;
+                    GlobalAppState.active-dialog = DialogType.project-settings;
                 }
             }
         }
@@ -508,6 +702,6 @@ export component AiAssistantPanel inherits VerticalLayout {
     }
 
     init => {
-        field.focus();
+        input.focus();
     }
 }

@@ -20,10 +20,15 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
+use crate::editor::ai_settings_controller::{
+    CLAUDE_MODELS, EFFORTS, claude_model_name, effort_index,
+};
 use crate::editor::undo_redo_controller::UndoRedoController;
 use crate::helper::markdown::{AnswerBlock, answer_blocks as split_answer};
 use crate::helper::ui_thread;
-use crate::{AiAssistantState, AiBlock, AiCard, AiChange, AiMessage, AppWindow, UiState};
+use crate::{
+    AiAssistantState, AiBlock, AiCard, AiChange, AiListItem, AiMessage, AppWindow, UiState,
+};
 use evanalyzer_app::llm::proposal::{ChangeKind, Proposal};
 use evanalyzer_app::llm::{Message, PipelineGenerator, PipelineRequest, Role, references};
 use evanalyzer_app::user::{LlmProvider, LlmSettings};
@@ -161,7 +166,11 @@ impl AiAssistantController {
             return;
         };
         let state = ui.global::<AiAssistantState>();
-        state.set_provider_name(provider_name(&self.app_state.llm_settings()).into());
+        show_model(&state, &self.app_state.llm_settings());
+        let this = self.clone();
+        state.on_pick_model(move |i| this.pick_model(i));
+        let this = self.clone();
+        state.on_pick_effort(move |i| this.pick_effort(i));
         let this = self.clone();
         state.on_send(move |text| this.send(text.as_str()));
         let this = self.clone();
@@ -176,6 +185,48 @@ impl AiAssistantController {
         state.on_new_chat(move || this.new_chat());
         let this = self.clone();
         state.on_toggle_turn(move |turn| this.toggle_turn(turn));
+    }
+
+    /// The model chip's menu: Claude model `index`, or past them the
+    /// OpenAI-compatible server (once it's set up). Saved at once.
+    fn pick_model(&self, index: i32) {
+        let mut settings = self.app_state.llm_settings();
+        match usize::try_from(index)
+            .ok()
+            .and_then(|i| CLAUDE_MODELS.get(i))
+        {
+            Some(&(id, _, refusal_fallback)) => {
+                settings.active = LlmProvider::Claude;
+                if settings.claude.model != id {
+                    settings.claude.model = id.to_string();
+                    settings.claude.refusal_fallback = refusal_fallback;
+                }
+            }
+            None if !settings.open_ai_compatible.model.trim().is_empty() => {
+                settings.active = LlmProvider::OpenAiCompatible;
+            }
+            None => return,
+        }
+        self.save_model(settings);
+    }
+
+    /// The model chip's thinking level (0 Low … 3 Max), Claude's only.
+    fn pick_effort(&self, index: i32) {
+        let Some(level) = usize::try_from(index).ok().and_then(|i| EFFORTS.get(i)) else {
+            return;
+        };
+        let mut settings = self.app_state.llm_settings();
+        settings.claude.effort = level.to_string();
+        self.save_model(settings);
+    }
+
+    fn save_model(&self, settings: LlmSettings) {
+        if settings != self.app_state.llm_settings() {
+            self.app_state.save_llm_settings(settings.clone());
+        }
+        if let Some(ui) = self.ui.upgrade() {
+            show_model(&ui.global::<AiAssistantState>(), &settings);
+        }
     }
 
     /// Folds or unfolds an earlier turn (the latest stays open).
@@ -204,7 +255,7 @@ impl AiAssistantController {
         } else {
             Mode::Ask
         };
-        state.set_provider_name(provider_name(&self.app_state.llm_settings()).into());
+        show_model(&state, &self.app_state.llm_settings());
         // A new prompt goes from the project without the preview.
         self.discard_quietly();
 
@@ -453,19 +504,19 @@ impl AiAssistantController {
             shown.into_iter().partition(|m| m.turn == last_turn);
         let to_ui = |list: Vec<Shown>| -> Vec<AiMessage> {
             list.into_iter()
-            .map(|m| AiMessage {
-                kind: m.kind,
-                text: m.text.into(),
-                blocks: if m.kind == ANSWER {
-                    answer_blocks(m.text)
-                } else {
-                    ModelRc::default()
-                },
-                turn: m.turn,
-                fold: m.fold,
-                prompt: m.prompt.into(),
-            })
-            .collect()
+                .map(|m| AiMessage {
+                    kind: m.kind,
+                    text: m.text.into(),
+                    blocks: if m.kind == ANSWER {
+                        answer_blocks(m.text)
+                    } else {
+                        ModelRc::default()
+                    },
+                    turn: m.turn,
+                    fold: m.fold,
+                    prompt: m.prompt.into(),
+                })
+                .collect()
         };
         let messages = to_ui(earlier);
         let latest = to_ui(latest);
@@ -505,13 +556,27 @@ fn answer_blocks(text: &str) -> ModelRc<AiBlock> {
         kind,
         text: text.into(),
         cards: ModelRc::new(VecModel::from(cards)),
+        ..Default::default()
     };
     let blocks: Vec<AiBlock> = split_answer(text)
         .into_iter()
         .map(|b| match b {
             AnswerBlock::Paragraph(t) => block(0, t, Vec::new()),
             AnswerBlock::Heading(t) => block(1, t, Vec::new()),
-            AnswerBlock::List(t) => block(2, t, Vec::new()),
+            AnswerBlock::List(items) => AiBlock {
+                kind: 2,
+                items: ModelRc::new(VecModel::from(
+                    items
+                        .into_iter()
+                        .map(|i| AiListItem {
+                            level: i.level as i32,
+                            marker: i.marker.into(),
+                            text: i.text.into(),
+                        })
+                        .collect::<Vec<_>>(),
+                )),
+                ..Default::default()
+            },
             AnswerBlock::Code(t) => block(3, t, Vec::new()),
             AnswerBlock::Cards(cards) => block(
                 4,
@@ -552,15 +617,88 @@ fn settings_generator(app_state: &UiState) -> Result<Box<dyn PipelineGenerator>,
     })
 }
 
+/// Shows the model asked on the composer's chip and in its menu.
+pub fn show_model(state: &AiAssistantState, settings: &LlmSettings) {
+    let claude = settings.active == LlmProvider::Claude;
+    let short = |name: &str| name.strip_prefix("Claude ").unwrap_or(name).to_string();
+    let mut names: Vec<SharedString> = CLAUDE_MODELS.iter().map(|m| short(m.1).into()).collect();
+    let local = &settings.open_ai_compatible;
+    names.push(local.model.trim().into());
+    let selected = if claude {
+        CLAUDE_MODELS
+            .iter()
+            .position(|m| m.0 == settings.claude.model)
+            .map_or(-1, |i| i as i32)
+    } else {
+        CLAUDE_MODELS.len() as i32
+    };
+    let effort = effort_index(&settings.claude.effort);
+    let label = if claude {
+        let level = ["Low", "Medium", "High", "Max"][effort as usize];
+        format!(
+            "{} · {level}",
+            short(&claude_model_name(&settings.claude.model))
+        )
+    } else {
+        provider_name(settings)
+    };
+    state.set_provider_name(provider_name(settings).into());
+    state.set_model_label(label.into());
+    state.set_model_names(ModelRc::new(VecModel::from(names)));
+    let server = if local.model.trim().is_empty() {
+        String::new()
+    } else {
+        {
+            // 16_384 → "16k", 128_000 → "128k".
+            let size = local.context_size;
+            let k = if size % 1024 == 0 {
+                size / 1024
+            } else {
+                size / 1000
+            };
+            format!("{} · {k}k", server_name(&local.base_url))
+        }
+    };
+    let details: Vec<SharedString> = ["strongest", "faster", "cheapest"]
+        .into_iter()
+        .map(SharedString::from)
+        .chain([server.into()])
+        .collect();
+    state.set_model_details(ModelRc::new(VecModel::from(details)));
+    state.set_model_selected(selected);
+    state.set_effort(effort);
+    state.set_effort_enabled(claude);
+}
+
 /// The model asked, as the panel's head shows it ("Claude Sonnet 5.5",
-/// "local: qwen3-8b").
+/// "qwen3:8b · local", "anthropic/claude-sonnet-4.5 · openrouter.ai").
 pub fn provider_name(settings: &LlmSettings) -> String {
     match settings.active {
-        LlmProvider::Claude => {
-            crate::editor::ai_settings_controller::claude_model_name(&settings.claude.model)
+        LlmProvider::Claude => claude_model_name(&settings.claude.model),
+        LlmProvider::OpenAiCompatible => {
+            let s = &settings.open_ai_compatible;
+            format!("{} · {}", s.model, server_name(&s.base_url))
         }
-        LlmProvider::OpenAiCompatible => format!("local: {}", settings.open_ai_compatible.model),
     }
+}
+
+/// Where an OpenAI-compatible server runs: "local" on this computer, else
+/// its host without port and a leading `api.` ("openrouter.ai",
+/// "openai.com", "192.168.1.5").
+fn server_name(base_url: &str) -> String {
+    let rest = base_url.split_once("://").map_or(base_url, |(_, r)| r);
+    let authority = rest.split('/').next().unwrap_or_default();
+    let authority = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = if let Some(v6) = authority.strip_prefix('[') {
+        v6.split(']').next().unwrap_or_default()
+    } else {
+        authority.split(':').next().unwrap_or_default()
+    };
+    let host = host.to_ascii_lowercase();
+    if host == "localhost" || host == "::1" || host.starts_with("127.") {
+        return "local".to_string();
+    }
+    host.strip_prefix("api.").unwrap_or(&host).to_string()
 }
 
 #[cfg(test)]
@@ -576,6 +714,30 @@ mod tests {
     use evanalyzer_app::project::utils::assign_step_ids;
     use evanalyzer_cfg::load_project_settings_from_str;
     use slint::Model;
+
+    #[test]
+    fn provider_name_names_model_and_server() {
+        let mut settings = LlmSettings {
+            active: LlmProvider::OpenAiCompatible,
+            ..Default::default()
+        };
+        assert_eq!(provider_name(&settings), "qwen3:8b · local");
+        settings.open_ai_compatible.base_url = "https://openrouter.ai/api/v1".into();
+        settings.open_ai_compatible.model = "anthropic/claude-sonnet-4.5".into();
+        assert_eq!(
+            provider_name(&settings),
+            "anthropic/claude-sonnet-4.5 · openrouter.ai"
+        );
+        for (url, name) in [
+            ("https://api.openai.com/v1", "openai.com"),
+            ("http://127.0.0.1:8080/v1", "local"),
+            ("http://[::1]:8080/v1", "local"),
+            ("http://192.168.1.5:11434/v1", "192.168.1.5"),
+            ("HTTP://LocalHost:11434/v1", "local"),
+        ] {
+            assert_eq!(server_name(url), name, "{url}");
+        }
+    }
 
     /// Answers with the given texts in turn and keeps every chat it got.
     #[derive(Clone, Default)]
@@ -684,7 +846,11 @@ mod tests {
 
     fn all_messages(ui: &AppWindow) -> Vec<AiMessage> {
         let state = ui.global::<AiAssistantState>();
-        state.get_messages().iter().chain(state.get_latest().iter()).collect()
+        state
+            .get_messages()
+            .iter()
+            .chain(state.get_latest().iter())
+            .collect()
     }
 
     fn steps(app_state: &UiState) -> usize {
@@ -857,6 +1023,49 @@ mod tests {
     }
 
     /// Earlier turns fold to their prompt unless opened; the latest stays
+    /// The model chip's menu saves a model and a thinking level at once;
+    /// the server is offered once it's set up, and has no level of its own.
+    #[test]
+    fn model_chip_switches_model_and_thinking() {
+        let s = setup(&[]);
+        let state = s.ui.global::<AiAssistantState>();
+        let mut settings = LlmSettings::default();
+        settings.open_ai_compatible.model = String::new();
+        s.app_state.save_llm_settings(settings);
+        s.controller.pick_model(1);
+        assert_eq!(state.get_model_label(), "Sonnet 5.5 · High");
+        assert_eq!(state.get_model_selected(), 1);
+        assert!(state.get_effort_enabled());
+
+        s.controller.pick_effort(3);
+        s.controller.pick_model(2);
+        let claude = s.app_state.llm_settings().claude;
+        assert_eq!(claude.effort, "max");
+        assert_eq!(claude.model, "claude-haiku-5-5");
+        assert!(!claude.refusal_fallback);
+        assert_eq!(state.get_model_label(), "Haiku 5.5 · Max");
+
+        // No server set up: offered as "", picking it changes nothing.
+        let names = state.get_model_names();
+        assert_eq!(names.row_count(), 4);
+        assert_eq!(names.row_data(3).unwrap(), "");
+        s.controller.pick_model(3);
+        assert_eq!(s.app_state.llm_settings().active, LlmProvider::Claude);
+
+        let mut settings = s.app_state.llm_settings();
+        settings.open_ai_compatible.base_url = "http://localhost:11434/v1".into();
+        settings.open_ai_compatible.model = "qwen3:8b".into();
+        s.app_state.save_llm_settings(settings);
+        s.controller.pick_model(3);
+        assert_eq!(
+            s.app_state.llm_settings().active,
+            LlmProvider::OpenAiCompatible
+        );
+        assert_eq!(state.get_model_label(), "qwen3:8b · local");
+        assert_eq!(state.get_model_selected(), 3);
+        assert!(!state.get_effort_enabled());
+    }
+
     /// open; what came back carries its prompt for the pinned bar.
     #[test]
     fn earlier_turns_fold_to_their_prompt() {
@@ -878,7 +1087,8 @@ mod tests {
                 .map(|m| (m.text.to_string(), m.turn, m.fold, m.prompt.to_string()))
                 .collect()
         };
-        let row = |t: &str, turn, fold, prompt: &str| (t.to_string(), turn, fold, prompt.to_string());
+        let row =
+            |t: &str, turn, fold, prompt: &str| (t.to_string(), turn, fold, prompt.to_string());
         assert_eq!(
             rows(&[]),
             [

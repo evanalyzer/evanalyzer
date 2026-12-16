@@ -29,7 +29,8 @@
 //! - [`reply`] - reads the project file out of a Build answer and loads it
 //!   like a saved file (migration, every problem with its place).
 //! - [`backends`] - the providers: Claude, and every server with OpenAI's
-//!   chat completions API (OpenAI, llama.cpp, Ollama, vLLM, LM Studio).
+//!   chat completions API (OpenAI, OpenRouter, llama.cpp, Ollama, vLLM,
+//!   LM Studio).
 //!
 //! A Build whose budget can't hold the settings of every command takes two
 //! requests: the model first chooses the commands it needs from the list

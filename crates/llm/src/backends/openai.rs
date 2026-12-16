@@ -8,10 +8,12 @@
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 //!
 //! The chat completions API (`POST {base_url}/chat/completions`): OpenAI,
-//! and the local servers that speak it - llama.cpp's `llama-server`
-//! (`http://localhost:8080/v1`), Ollama (`http://localhost:11434/v1`),
-//! vLLM, LM Studio. Not streamed: a local server on the same machine has
-//! no proxy that would cut an idle connection.
+//! routers like OpenRouter (`https://openrouter.ai/api/v1`, model ids like
+//! `anthropic/claude-sonnet-4.5`), and the local servers that speak it -
+//! llama.cpp's `llama-server` (`http://localhost:8080/v1`), Ollama
+//! (`http://localhost:11434/v1`), vLLM, LM Studio. Not streamed: a local
+//! server on the same machine has no proxy that would cut an idle
+//! connection.
 
 use std::time::Duration;
 
@@ -25,11 +27,14 @@ use crate::{LlmError, Message, PipelineGenerator, Role, Task};
 #[derive(Clone)]
 pub struct OpenAiConfig {
     /// Up to and with the version, without a trailing `/`, e.g.
-    /// `http://localhost:11434/v1` or `https://api.openai.com/v1`.
+    /// `http://localhost:11434/v1`, `https://openrouter.ai/api/v1` or
+    /// `https://api.openai.com/v1`.
     pub base_url: String,
-    /// The model as the server names it, e.g. `qwen3:8b`.
+    /// The model as the server names it, e.g. `qwen3:8b` or
+    /// `anthropic/claude-sonnet-4.5` (OpenRouter).
     pub model: String,
-    /// Sent as `Authorization: Bearer`. A local server mostly needs none.
+    /// Sent as `Authorization: Bearer`. A local server mostly needs none,
+    /// OpenRouter and OpenAI do.
     pub api_key: Option<String>,
     /// Asks the server for JSON only (`response_format: json_object`) when
     /// a project is built ([`Task::Build`]), never for an answer in words.
@@ -132,9 +137,19 @@ fn request_body(config: &OpenAiConfig, messages: &[Message], task: Task) -> Valu
     body
 }
 
-/// The text of the first choice.
+/// The text of the first choice. A router (OpenRouter) answers 200 also
+/// when the model behind it failed: with an `error` object at the top or
+/// in the choice and the finish reason `error` - its message is the error.
 fn read_answer(answer: &Value) -> Result<String, LlmError> {
     let choice = &answer["choices"][0];
+    let failed = choice["finish_reason"].as_str() == Some("error");
+    if failed || answer["error"].is_object() || choice["error"].is_object() {
+        let message = [&answer["error"], &choice["error"]]
+            .into_iter()
+            .find_map(|e| e["message"].as_str())
+            .unwrap_or("the model stopped with an error");
+        return Err(LlmError::Backend(message.to_owned()));
+    }
     match choice["finish_reason"].as_str() {
         Some("length") => return Err(LlmError::Truncated),
         Some("content_filter") => return Err(LlmError::Refused),
@@ -181,6 +196,24 @@ mod tests {
     fn answer_reports_cut_off() {
         let cut = json!({"choices": [{"finish_reason": "length", "message": {"content": "{"}}]});
         assert!(matches!(read_answer(&cut), Err(LlmError::Truncated)));
+    }
+
+    #[test]
+    fn answer_reports_error_of_the_model_behind() {
+        let in_choice = json!({"choices": [{"finish_reason": "error",
+            "error": {"code": 502, "message": "upstream timed out"},
+            "message": {"content": ""}}]});
+        let err = read_answer(&in_choice).unwrap_err();
+        assert_eq!(err.to_string(), "LLM backend error: upstream timed out");
+        let at_top = json!({"error": {"code": 429, "message": "rate limited"}});
+        let err = read_answer(&at_top).unwrap_err();
+        assert_eq!(err.to_string(), "LLM backend error: rate limited");
+        let bare = json!({"choices": [{"finish_reason": "error", "message": {}}]});
+        let err = read_answer(&bare).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "LLM backend error: the model stopped with an error"
+        );
     }
 
     /// One request to a local server: what it got and what it answered.

@@ -22,20 +22,21 @@ use std::sync::{Arc, Mutex};
 
 /// The Claude models offered: id, name shown, and whether it has the
 /// server-side fallback on refusals (Haiku hasn't).
-const CLAUDE_MODELS: [(&str, &str, bool); 3] = [
+pub(crate) const CLAUDE_MODELS: [(&str, &str, bool); 3] = [
     ("claude-opus-5-5", "Claude Opus 5.5", true),
     ("claude-sonnet-5-5", "Claude Sonnet 5.5", true),
     ("claude-haiku-5-5", "Claude Haiku 5.5", false),
 ];
 
 /// The thinking levels shown (Low, Medium, High, Max).
-const EFFORTS: [&str; 4] = ["low", "medium", "high", "max"];
+pub(crate) const EFFORTS: [&str; 4] = ["low", "medium", "high", "max"];
 
 /// The request sizes offered for Claude, in tokens.
 const CLAUDE_CONTEXTS: [u32; 4] = [32_000, 64_000, 128_000, 200_000];
 
-/// The context sizes offered for a local server, in tokens.
-const LOCAL_CONTEXTS: [u32; 5] = [4_096, 8_192, 16_384, 32_768, 65_536];
+/// The context sizes offered for an OpenAI-compatible server, in tokens:
+/// small local models up to cloud models behind OpenRouter or OpenAI.
+const LOCAL_CONTEXTS: [u32; 7] = [4_096, 8_192, 16_384, 32_768, 65_536, 128_000, 200_000];
 
 /// The index of `size` in `offered`; -1 for a size set by hand in the
 /// settings file, which stays unless another one is picked.
@@ -202,8 +203,9 @@ impl AiSettingsController {
         local.json_mode = state.get_local_json();
         if settings != loaded.settings {
             self.app_state.save_llm_settings(settings.clone());
-            ui.global::<crate::AiAssistantState>().set_provider_name(
-                crate::editor::ai_assistant_controller::provider_name(&settings).into(),
+            crate::editor::ai_assistant_controller::show_model(
+                &ui.global::<crate::AiAssistantState>(),
+                &settings,
             );
             loaded.settings = settings;
         }
@@ -254,7 +256,7 @@ pub(crate) fn claude_model_name(id: &str) -> String {
 }
 
 /// The level shown for `effort`; one not offered (xhigh) shows as High.
-fn effort_index(effort: &str) -> i32 {
+pub(crate) fn effort_index(effort: &str) -> i32 {
     match effort {
         "low" => 0,
         "medium" => 1,
