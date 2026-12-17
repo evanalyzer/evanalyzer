@@ -1185,14 +1185,10 @@ export component AiAssistantPanel inherits VerticalLayout {
                     model-chip := InkChip {
                         y: (parent.height - self.height) / 2;
                         text: AiAssistantState.ai-off ? "Manual only" : AiAssistantState.model-label == "" ? "Choose a model" : AiAssistantState.model-label;
-                        caret: !AiAssistantState.ai-off;
+                        caret: true;
                         opacity: AiAssistantState.busy ? 0.45 : 1.0;
                         clicked => {
-                            if AiAssistantState.ai-off {
-                                // Where AI is switched on again.
-                                AiSettingsState.focus-ai = true;
-                                GlobalAppState.active-dialog = DialogType.project-settings;
-                            } else if !AiAssistantState.busy {
+                            if !AiAssistantState.busy {
                                 model-menu.show();
                             }
                         }
@@ -1247,7 +1243,8 @@ export component AiAssistantPanel inherits VerticalLayout {
     // Above the chip: padding 8, a caption (24) per connection, models × 28,
     // separators (9) between sections and before thinking and AI
     // settings…, the thinking block 62, AI settings… 28.
-    property <length> model-menu-h: 8px + AiAssistantState.model-sections * 24px + AiAssistantState.model-names.length * 28px + (AiAssistantState.model-sections + 1) * 9px + 62px + 28px;
+    // And "Manual only" (28) with its separator (9).
+    property <length> model-menu-h: 8px + AiAssistantState.model-sections * 24px + AiAssistantState.model-names.length * 28px + (AiAssistantState.model-sections + 2) * 9px + 62px + 28px + 28px;
     model-menu := PopupWindow {
         x: model-chip.absolute-position.x - root.absolute-position.x;
         y: model-chip.absolute-position.y - root.absolute-position.y - root.model-menu-h - 8px;
@@ -1268,11 +1265,22 @@ export component AiAssistantPanel inherits VerticalLayout {
                     text: name == "" ? "Not set up" : name;
                     detail: AiAssistantState.model-details[i];
                     enabled: name != "";
-                    checked: i == AiAssistantState.model-selected;
+                    checked: !AiAssistantState.ai-off && i == AiAssistantState.model-selected;
                     clicked => {
                         AiAssistantState.pick-model(i);
                         model-menu.close();
                     }
+                }
+            }
+            InkMenuSeparator { }
+            // No AI: the question only searches this manual.
+            InkMenuItem {
+                text: "Manual only";
+                detail: "no AI";
+                checked: AiAssistantState.ai-off;
+                clicked => {
+                    AiAssistantState.pick-manual-only();
+                    model-menu.close();
                 }
             }
             InkMenuSeparator { }
@@ -1293,7 +1301,7 @@ export component AiAssistantPanel inherits VerticalLayout {
                     }
                     Text {
                         horizontal-stretch: 1;
-                        text: AiAssistantState.effort-enabled ? "more: better, slower, costlier" : "set by the model on the server";
+                        text: AiAssistantState.ai-off ? "no model asked" : AiAssistantState.effort-enabled ? "more: better, slower, costlier" : "set by the model on the server";
                         font-size: Ink.fs-caption;
                         color: Ink.text-mute;
                         vertical-alignment: center;
@@ -1305,8 +1313,8 @@ export component AiAssistantPanel inherits VerticalLayout {
                     label: "Thinking";
                     model: ["Low", "Medium", "High", "Max"];
                     // Off (the server's model decides): none chosen.
-                    selected: AiAssistantState.effort-enabled ? AiAssistantState.effort : -1;
-                    enabled: AiAssistantState.effort-enabled;
+                    selected: AiAssistantState.effort-enabled && !AiAssistantState.ai-off ? AiAssistantState.effort : -1;
+                    enabled: AiAssistantState.effort-enabled && !AiAssistantState.ai-off;
                     picked(i) => {
                         AiAssistantState.pick-effort(i);
                     }

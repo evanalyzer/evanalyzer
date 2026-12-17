@@ -304,4 +304,7 @@ export global AiAssistantState {
     // thinking level picked; saved at once.
     callback pick-model(int);
     callback pick-effort(int);
+    // "Manual only": no model, an Ask only searches the manual (AI off,
+    // as in the settings); picking a model switches it on again.
+    callback pick-manual-only();
 }

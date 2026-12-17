@@ -303,6 +303,8 @@ impl AiAssistantController {
         let this = self.clone();
         state.on_pick_effort(move |i| this.pick_effort(i));
         let this = self.clone();
+        state.on_pick_manual_only(move || this.pick_manual_only());
+        let this = self.clone();
         state.on_send(move |text| this.send(text.as_str()));
         let this = self.clone();
         state.on_stop(move || this.stop());
@@ -472,6 +474,17 @@ impl AiAssistantController {
             _ => return,
         }
         settings.active = id;
+        // A model picked: AI on again, if it was off.
+        settings.enabled = true;
+        self.save_model(settings);
+    }
+
+    /// The model chip's "Manual only": no model is asked, an Ask only
+    /// searches the manual (as Settings › AI assistant › Use an AI model
+    /// off). A model picked switches it on again.
+    fn pick_manual_only(&self) {
+        let mut settings = self.app_state.llm_settings();
+        settings.enabled = false;
         self.save_model(settings);
     }
 
@@ -2564,6 +2577,20 @@ mod tests {
             .collect();
         assert_eq!(kinds, [USER, SOURCES]);
         assert!(!state.get_busy());
+    }
+
+    /// "Manual only" in the model chip switches AI off as the settings
+    /// do; picking a model switches it on again.
+    #[test]
+    fn the_chip_switches_to_manual_only_and_a_model_back() {
+        let s = setup(&[]);
+        let state = s.ui.global::<AiAssistantState>();
+        state.invoke_pick_manual_only();
+        assert!(!s.app_state.llm_settings().enabled);
+        assert!(state.get_ai_off());
+        state.invoke_pick_model(0);
+        assert!(s.app_state.llm_settings().enabled);
+        assert!(!state.get_ai_off());
     }
 
     #[test]
