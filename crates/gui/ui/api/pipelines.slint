@@ -410,6 +410,12 @@ export global PipelinesPanelState {
         // none) - what the step shortcuts act on (Enter, Ctrl /, F9, Ctrl D,
         // Alt ↑/↓, Del; see shortcuts.slint).
         in-out property <int> selected-step-id: -1;
+        // Where new steps go (the insertion cursor): after this step (its
+        // index in `active-commands`), -1 before the first. Rust keeps one
+        // per pipeline and sets it with the steps; Add step, the AI
+        // assistant's "+" and Add to pipeline all insert here, and each
+        // add moves it after the new step.
+        in-out property <int> insert-after: -1;
         in-out property <int> filter-category: -1;
 
         // -- Breakpoints --
@@ -548,15 +554,17 @@ export global PipelinesPanelState {
         /// or hides it again: step index, setting path ("min_size",
         /// "thresholds.1.min_threshold").
         callback toggle-exposed(int, string);
+        // Opens Add step for pipeline `pipeline-id`'s shown steps after
+        // `after-idx` (-1: first); the cursor moves there too.
         callback insert-step(int, int);          // pipeline-id, after-idx
-        // The AI assistant's "+": the command (its id) at its defaults
-        // after the selected step of the shown steps, else at their end,
-        // as one undo step; the new step is selected, so the next goes
-        // after it.
+        // Moves the cursor of the shown steps after step `after-idx` (-1:
+        // before the first) - nothing opens.
+        callback place-cursor(int);
+        // The AI assistant's "+": the command (its id) at its defaults at
+        // the cursor (`insert-after`) of the shown steps, as one undo
+        // step; the new step is selected and the cursor moves after it, so
+        // the next goes after it.
         callback add-command(int) -> AddedStep;
-        // Where `add-command` puts a command now: "after step 3 · Nuclei",
-        // "as step 1 of Nuclei" ("": nowhere - no pipeline shown).
-        callback add-place() -> string;
         // Removes the step `add-command` added (pipeline id, step id), as
         // an undo step of its own - its Undo. False: it is gone already.
         callback remove-added-step(int, int) -> bool;
@@ -636,6 +644,28 @@ export global PipelinesPanelState {
             return;
         }
         self.set-step-break(id, self.step-marks[idx] == 1 || self.step-marks[idx] == 2 ? 0 : 1);
+    }
+
+    // A click on step `idx`: selected, and new steps go after it.
+    public function select-step(idx: int) {
+        self.selected-step-id = idx;
+        self.place-cursor(idx);
+    }
+
+    // Where the cursor puts a new step, for the "goes to" chip: "at the
+    // start", "after 3 · Threshold" (the step's number as its line shows
+    // it), "at the end", "as the first step".
+    public pure function cursor-place() -> string {
+        if self.active-commands.length == 0 {
+            return "as the first step";
+        }
+        if self.insert-after < 0 {
+            return "at the start";
+        }
+        if self.insert-after >= self.active-commands.length - 1 {
+            return "at the end";
+        }
+        return "after " + self.active-commands[self.insert-after].step-id + " · " + self.active-commands[self.insert-after].name;
     }
 
     // Shows no pipeline (`active-pipeline-id` -1): the pipelines area is

@@ -10,6 +10,7 @@
 // layout": only the latest turn is open, earlier ones fold to their prompt
 // (B); an answer's prompt stays pinned on top while the answer scrolls (A);
 // ⤢ widens the panel for reading, its edge is dragged in the workspace (C).
+import { InsertTargetChip } from "insert_target.slint";
 import { ScrollView } from "std-widgets.slint";
 import { Ink, InkIcons, InkTipZone, InkTipSide, InkPanelHead, InkSegmented, InkButton, InkButtonKind, InkCheckbox, InkHint, InkMarkdownText, InkBusy, InkDivider, InkIconButton, InkChip, InkMenuFrame, InkMenuItem, InkMenuCaption, InkMenuSeparator } from "../ink/ink.slint";
 import { AiAssistantState, AiBlock, AiCard, AiChange, AiCommand, AiSettingsState, AiSource } from "../api/ai_assistant.slint";
@@ -658,6 +659,22 @@ component ChatBubble inherits Rectangle {
                 font-weight: 600;
                 color: Ink.text-mute;
             }
+            // Where "+" puts them: the cursor in the Pipeline sidebar.
+            HorizontalLayout {
+                padding-top: 2px;
+                padding-bottom: 4px;
+                spacing: 8px;
+                Text {
+                    text: "+ adds to";
+                    font-size: Ink.fs-secondary;
+                    color: Ink.text-dim;
+                    vertical-alignment: center;
+                }
+                InsertTargetChip { }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+            }
             for c in root.commands: VerticalLayout {
                 spacing: 2px;
                 if c.group-first: SectionHeader {
@@ -1015,11 +1032,18 @@ export component AiAssistantPanel inherits VerticalLayout {
                         }
                     }
                 }
-                if AiAssistantState.add-place != "": Text {
-                    text: "Goes " + AiAssistantState.add-place;
-                    font-size: Ink.fs-secondary;
-                    color: Ink.text-dim;
-                    wrap: word-wrap;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Goes to";
+                        font-size: Ink.fs-secondary;
+                        color: Ink.text-dim;
+                        vertical-alignment: center;
+                    }
+                    InsertTargetChip { }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
                 }
                 InkButton {
                     kind: InkButtonKind.primary;

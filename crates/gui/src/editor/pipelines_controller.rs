@@ -75,6 +75,7 @@ use std::sync::Arc;
 use std::sync::{Condvar, Mutex};
 
 mod breakpoints;
+mod insert_cursor;
 mod script_draft;
 use breakpoints::set_breakpoint_marks;
 
@@ -137,6 +138,9 @@ pub struct PipelinesController {
 
     /// While "Edit in place" asks for the copy's name: (pipeline id, step index).
     pending_in_place: Mutex<Option<(u32, usize)>>,
+
+    /// Where new steps go in each pipeline's shown steps (see `insert_cursor`).
+    cursors: Mutex<insert_cursor::Cursors>,
 
     /// A setting waiting for "Expose setting": (pipeline id, step index,
     /// setting path, the parameters it could be added to).
@@ -222,6 +226,7 @@ impl PipelinesController {
             pending_expose: Mutex::new(None),
             model_notes: Mutex::default(),
             pending_in_place: Mutex::new(None),
+            cursors: Mutex::default(),
             module_library: Mutex::new(Vec::new()),
             pending_update: Mutex::new(None),
             parameter_edit_snapshot: Mutex::new(None),
@@ -1157,6 +1162,10 @@ impl PipelinesController {
             let manager = self.clone();
             ui.global::<PipelinesPanelState>().on_insert_step(
                 move |pipeline_id, step_after_idx| {
+                    // The cursor goes there too: it stays there after Done.
+                    if let Ok(id) = u32::try_from(pipeline_id) {
+                        manager.place_cursor(id, step_after_idx);
+                    }
                     let (pipeline_name, total_steps, context_cat, suggested_filter) = {
                         let project = manager.app_state.get_project();
                         if let Some(p) = project
@@ -1260,13 +1269,18 @@ impl PipelinesController {
             let manager = self.clone();
             ui.global::<PipelinesPanelState>()
                 .on_add_command(move |command_id| manager.add_command(command_id));
+            // A click between two steps (or on one): the cursor moves.
             let manager = self.clone();
-            ui.global::<PipelinesPanelState>().on_add_place(move || {
-                let Some(ui) = manager.ui.upgrade() else {
-                    return SharedString::new();
-                };
-                manager.add_place(&ui).1.into()
-            });
+            ui.global::<PipelinesPanelState>()
+                .on_place_cursor(move |after| {
+                    let Some(ui) = manager.ui.upgrade() else {
+                        return;
+                    };
+                    let pipeline_id = ui.global::<PipelinesPanelState>().get_active_pipeline_id();
+                    if let Ok(pipeline_id) = u32::try_from(pipeline_id) {
+                        manager.place_cursor(pipeline_id, after);
+                    }
+                });
             let manager = self.clone();
             ui.global::<PipelinesPanelState>()
                 .on_remove_added_step(move |pipeline_id, step_id| {
@@ -5581,6 +5595,7 @@ impl PipelinesController {
             manager.apply_picker_filter(&ui, "");
             ui.global::<PipelinesPanelState>()
                 .set_selected_step_id(last as i32);
+            manager.place_cursor(pipeline_id, last as i32);
         }
         manager.pipeline_settings_changed();
         manager.sync_steps_of_selected_pipeline_to_slint(PipelineId(pipeline_id), false);
@@ -5764,9 +5779,53 @@ impl PipelinesController {
         }))
     }
 
-    /// Where the AI assistant's "+" puts a command: after the selected
-    /// step of the shown ones, else after the last (-1: the first of none),
-    /// and that in words - "after step 3 · Nuclei", "as the first step of
+    /// The shown steps' cursor (see `insert_cursor`) of pipeline
+    /// `pipeline_id`: its own steps, or those of the module opened from it.
+    fn cursor_key(&self, pipeline_id: u32) -> insert_cursor::CursorKey {
+        (pipeline_id, self.open_module_key(pipeline_id))
+    }
+
+    /// After which of pipeline `pipeline_id`'s shown steps new steps go
+    /// (-1: before the first).
+    fn cursor_after(&self, project: &ProjectSettings, pipeline_id: u32) -> i32 {
+        let ids: Vec<StepId> = self
+            .shown_steps(project, pipeline_id)
+            .map(|steps| steps.iter().map(|s| s.id).collect())
+            .unwrap_or_default();
+        self.cursors
+            .lock()
+            .expect("Poisoned")
+            .after(&self.cursor_key(pipeline_id), &ids)
+    }
+
+    /// Moves pipeline `pipeline_id`'s cursor after its shown step `after`
+    /// (-1: before the first), and shows it if those steps are shown. An
+    /// open Add step follows: it adds there now.
+    fn place_cursor(&self, pipeline_id: u32, after: i32) {
+        let ids: Vec<StepId> = {
+            let project = self.app_state.get_project();
+            self.shown_steps(&project, pipeline_id)
+                .map(|steps| steps.iter().map(|s| s.id).collect())
+                .unwrap_or_default()
+        };
+        let key = self.cursor_key(pipeline_id);
+        let at = {
+            let mut cursors = self.cursors.lock().expect("Poisoned");
+            cursors.place(key.clone(), &ids, after);
+            cursors.after(&key, &ids)
+        };
+        let Some(ui) = self.ui.upgrade() else {
+            return;
+        };
+        let panel = ui.global::<PipelinesPanelState>();
+        if panel.get_active_pipeline_id() == pipeline_id as i32 {
+            panel.set_insert_after(at);
+            follow_cursor(&ui, pipeline_id as i32, at, ids.len() as i32);
+        }
+    }
+
+    /// Where the AI assistant's "+" puts a command: at the cursor of the
+    /// shown steps (-1: before the first), and that in words - "after step 3 · Nuclei", "as the first step of
     /// Nuclei" ("" and -1: no pipeline shown, or one only viewed).
     fn add_place(&self, ui: &AppWindow) -> (i32, String) {
         let panel = ui.global::<PipelinesPanelState>();
@@ -5778,11 +5837,7 @@ impl PipelinesController {
         let Some(steps) = self.shown_steps(&project, pipeline_id as u32) else {
             return (-1, String::new());
         };
-        let selected = panel.get_selected_step_id();
-        let after = match usize::try_from(selected) {
-            Ok(i) if i < steps.len() => Some(i),
-            _ => steps.len().checked_sub(1),
-        };
+        let after = usize::try_from(self.cursor_after(&project, pipeline_id as u32)).ok();
         match after {
             Some(i) => (
                 i as i32,
@@ -5832,6 +5887,7 @@ impl PipelinesController {
                 .map_or(-1, |step| step.id.0 as i32)
         };
         panel.set_selected_step_id(last as i32);
+        self.place_cursor(pipeline_id, last as i32);
         panel.set_flash_step(last as i32);
         self.pipeline_settings_changed();
         self.sync_steps_of_selected_pipeline_to_slint(PipelineId(pipeline_id), false);
@@ -5870,6 +5926,21 @@ impl PipelinesController {
     fn remove_step_at(self: &Arc<Self>, pipeline_id: u32, step_idx: i32) {
         let manager = self;
         let mut removed_step = None;
+        // A cursor after it goes after the step before it.
+        if let Ok(idx) = usize::try_from(step_idx) {
+            let ids: Vec<StepId> = {
+                let project = manager.app_state.get_project();
+                manager
+                    .shown_steps(&project, pipeline_id)
+                    .map(|steps| steps.iter().map(|s| s.id).collect())
+                    .unwrap_or_default()
+            };
+            manager.cursors.lock().expect("Poisoned").removing(
+                &manager.cursor_key(pipeline_id),
+                &ids,
+                idx,
+            );
+        }
 
         if let Some(key) = manager.open_module_key(pipeline_id) {
             // A step of the opened module: its bindings go with it.
@@ -6466,6 +6537,11 @@ impl PipelinesController {
             }
         };
         let pid = pipeline_id.0 as i32;
+        // Where new steps go in them.
+        let insert_after = {
+            let project = self.app_state.get_project();
+            self.cursor_after(&project, pipeline_id.0)
+        };
         // Model files are read through the backend (the server's, remotely).
         let backend = self.app_state.backend();
 
@@ -6900,6 +6976,8 @@ impl PipelinesController {
                     &state.get_tuned_settings(),
                     tuned,
                 ));
+                state.set_insert_after(insert_after);
+                follow_cursor(&ui, pid, insert_after, total_steps_count);
 
                 // Keep the pipeline tab's step counts in sync
                 let pipelines = state.get_pipelines();
@@ -8322,6 +8400,23 @@ fn picker_suggestion(
 }
 
 /// Shows a suggestion (see [`picker_suggestion`]) in the step picker.
+/// An open Add step adds where the cursor of the shown steps is
+/// (`after`, of `total` steps of pipeline `pipeline_id`) - also after a
+/// click in the Pipeline sidebar or the "goes to" chip while it's open.
+fn follow_cursor(ui: &AppWindow, pipeline_id: i32, after: i32, total: i32) {
+    if ui.global::<GlobalAppState>().get_active_dialog() != DialogType::CommandSelectionDialog {
+        return;
+    }
+    let picker = ui.global::<CommandPickerState>();
+    picker.set_pipeline_id(pipeline_id);
+    picker.set_insert_after_idx(after);
+    picker.set_total_steps(total);
+    picker.set_target_pipeline(
+        ui.global::<PipelinesPanelState>()
+            .get_active_pipeline_name(),
+    );
+}
+
 fn set_picker_suggestion(picker: &CommandPickerState<'_>, context_cat: i32, flags: [bool; 7]) {
     picker.set_context_category(context_cat);
     picker.set_fcat_pre(flags[0]);
@@ -10696,10 +10791,15 @@ pub(crate) mod tests {
     /// an undo step of its own.
     #[test]
     fn the_assistant_s_plus_adds_after_the_selected_step_and_undo_takes_it_out() {
-        let (ui, ui_state, _controller) = selected(vec![step("Threshold"), step("Watershed")]);
+        let (ui, ui_state, controller) = selected(vec![step("Threshold"), step("Watershed")]);
         let panel = ui.global::<PipelinesPanelState>();
-        panel.set_selected_step_id(0);
-        let place = panel.invoke_add_place();
+        panel.invoke_select_step(0);
+        assert_eq!(
+            panel.get_insert_after(),
+            0,
+            "the cursor follows the selection"
+        );
+        let place = controller.add_place(&ui).1;
         assert!(
             place.starts_with("after step ") && place.ends_with(" · Threshold"),
             "{place}"
@@ -10714,6 +10814,7 @@ pub(crate) mod tests {
             ["Threshold", "Bandpass", "Watershed"]
         );
         assert_eq!(panel.get_selected_step_id(), 1);
+        assert_eq!(panel.get_insert_after(), 1, "the next goes after it");
         assert_eq!(panel.get_flash_step(), 1, "ringed");
 
         let second = panel.invoke_add_command(command_id("Threshold"));
@@ -10746,18 +10847,72 @@ pub(crate) mod tests {
 
     #[test]
     fn the_assistant_s_plus_starts_an_empty_pipeline_and_needs_one_shown() {
-        let (ui, ui_state, _controller) = selected(Vec::new());
+        let (ui, ui_state, controller) = selected(Vec::new());
         let panel = ui.global::<PipelinesPanelState>();
-        assert_eq!(panel.invoke_add_place(), "as the first step of Pipeline 1");
+        assert_eq!(
+            controller.add_place(&ui).1,
+            "as the first step of Pipeline 1"
+        );
         let added = panel.invoke_add_command(command_id("Bandpass"));
         drain_ui_queue();
         assert!(added.step_id >= 0);
         assert_eq!(step_names(&ui_state, 1), ["Bandpass"]);
 
         panel.set_active_pipeline_id(-1);
-        assert_eq!(panel.invoke_add_place(), "");
+        assert_eq!(controller.add_place(&ui).1, "");
         assert_eq!(panel.invoke_add_command(command_id("Bandpass")).step_id, -1);
         assert_eq!(step_names(&ui_state, 1), ["Bandpass"]);
+    }
+
+    /// The cursor (canvas H5): a click between steps only places it; the
+    /// assistant's "+" and Add step insert there and move it on; Add step
+    /// opened at a gap takes it along; removing the step it follows moves
+    /// it up one.
+    #[test]
+    fn a_click_between_steps_places_the_cursor_and_every_add_goes_there() {
+        let (ui, ui_state, _controller) =
+            selected(vec![step("Threshold"), step("Watershed"), step("Bandpass")]);
+        let panel = ui.global::<PipelinesPanelState>();
+        let picker = ui.global::<CommandPickerState>();
+        assert_eq!(panel.get_insert_after(), 2, "a pipeline starts at its end");
+
+        panel.invoke_place_cursor(0);
+        assert_eq!(panel.get_insert_after(), 0);
+        assert_eq!(
+            ui.global::<GlobalAppState>().get_active_dialog(),
+            DialogType::None,
+            "placing opens nothing"
+        );
+        panel.invoke_add_command(command_id("Bandpass"));
+        drain_ui_queue();
+        assert_eq!(
+            step_names(&ui_state, 1),
+            ["Threshold", "Bandpass", "Watershed", "Bandpass"]
+        );
+        assert_eq!(panel.get_insert_after(), 1);
+
+        // "+ Add step here" before the first: Add step opens there, the
+        // cursor goes along, and each add in it moves it on.
+        panel.invoke_insert_step(1, -1);
+        assert_eq!(
+            ui.global::<GlobalAppState>().get_active_dialog(),
+            DialogType::CommandSelectionDialog
+        );
+        assert_eq!(panel.get_insert_after(), -1);
+        assert_eq!(picker.get_insert_after_idx(), -1);
+        picker.invoke_confirm(command_id("Threshold"));
+        drain_ui_queue();
+        assert_eq!(step_names(&ui_state, 1)[0], "Threshold");
+        assert_eq!(panel.get_insert_after(), 0);
+
+        // Moved in the sidebar while Add step is open: it adds there now.
+        panel.invoke_place_cursor(3);
+        assert_eq!(picker.get_insert_after_idx(), 3);
+
+        // The step it follows removed: it goes after the one before.
+        panel.invoke_remove_step(3);
+        drain_ui_queue();
+        assert_eq!(panel.get_insert_after(), 2);
     }
 
     /// The AI assistant shows a command's details as the picker does.
@@ -11246,11 +11401,12 @@ pub(crate) mod tests {
         assert!(ui_param(&ui, 0, "kernel_size").pinned);
     }
 
-    /// The insert line between two steps takes a click only in the number
-    /// column: at the same height further right, just inside the row above,
-    /// a click selects that step instead of adding one.
+    /// The gap between two steps (canvas H5): a click just inside a step
+    /// selects it (the cursor goes below it); a click on the gap only
+    /// places the cursor - nothing opens; "+ Add step here", shown while
+    /// it's hovered, places it and opens Add step there.
     #[test]
-    fn the_insert_line_between_steps_takes_a_click_only_in_the_number_column() {
+    fn a_click_on_the_gap_places_the_cursor_and_its_pill_opens_add_step() {
         use i_slint_backend_testing::ElementHandle;
         use slint::platform::{PointerEventButton, WindowEvent};
         let (ui, _ui_state, _controller) = selected(vec![step("Blur"), step("Threshold")]);
@@ -11258,12 +11414,14 @@ pub(crate) mod tests {
         ui.global::<crate::LayoutState>()
             .set_mode(crate::WorkspaceMode::Pipelines);
         let panel = ui.global::<PipelinesPanelState>();
-        panel.set_selected_step_id(1);
         drain_ui_queue();
-        let bar = ElementHandle::find_by_accessible_label(&ui, "Insert step · 2")
-            .find(|e| e.size().width > 0.0)
-            .expect("the insert line between the two steps");
-        let (at, size) = (bar.absolute_position(), bar.size());
+        let first = panel.get_active_commands().row_data(0).unwrap().name;
+        let gap_label = format!("New steps go after step 1 · {first}: place the cursor");
+        let gap = |label: &str| {
+            ElementHandle::find_by_accessible_label(&ui, label)
+                .find(|e| e.size().width > 0.0)
+                .expect("the gap between the two steps")
+        };
         let window = ui.window();
         let click = |x: f32, y: f32| {
             let position = slint::LogicalPosition::new(x, y);
@@ -11278,21 +11436,45 @@ pub(crate) mod tests {
             });
             drain_ui_queue();
         };
+        assert_eq!(panel.get_insert_after(), 1, "at the end");
 
-        // 3 px into the first step, mid-width: the step, not a new one.
+        // 3 px into the first step, mid-width: the step, and the cursor
+        // goes below it.
+        let bar = gap(&gap_label);
+        let (at, size) = (bar.absolute_position(), bar.size());
         click(at.x + size.width / 2.0, at.y - 3.0);
         assert_ne!(active_dialog(&ui), DialogType::CommandSelectionDialog);
         assert_eq!(panel.get_selected_step_id(), 0);
+        assert_eq!(panel.get_insert_after(), 0);
 
-        // The click also opened the step: the line moved down with it.
-        let bar = ElementHandle::find_by_accessible_label(&ui, "Insert step · 2")
-            .find(|e| e.size().width > 0.0)
-            .expect("the insert line below the opened step");
+        // Back to the end; a click on the gap (the step opened: it moved
+        // down) only places the cursor.
+        panel.invoke_place_cursor(1);
+        let bar = gap(&gap_label);
+        let (at, size) = (bar.absolute_position(), bar.size());
+        click(at.x + size.width / 3.0, at.y + size.height / 2.0);
+        assert_eq!(panel.get_insert_after(), 0);
+        assert_ne!(active_dialog(&ui), DialogType::CommandSelectionDialog);
+
+        // Its pill, at the right end: Add step after the first.
+        panel.invoke_place_cursor(1);
+        let bar = gap(&gap_label);
         let at = bar.absolute_position();
-        // The same height in the number column: insert after the first.
-        click(at.x + 14.0, at.y - 3.0);
+        let pill = ElementHandle::find_by_accessible_label(
+            &ui,
+            &format!("Add step after step 1 · {first}"),
+        )
+        .find(|e| e.size().width > 0.0)
+        .expect("the gap's pill");
+        let (p, ps) = (pill.absolute_position(), pill.size());
+        assert!(
+            p.y < at.y + 8.0 && p.y + ps.height > at.y,
+            "on the gap's line"
+        );
+        click(p.x + ps.width / 2.0, p.y + ps.height / 2.0);
         assert_eq!(active_dialog(&ui), DialogType::CommandSelectionDialog);
         assert_eq!(ui.global::<CommandPickerState>().get_insert_after_idx(), 0);
+        assert_eq!(panel.get_insert_after(), 0);
     }
 
     /// A setting's ⓘ shows while its row is hovered; its card, once

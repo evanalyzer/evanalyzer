@@ -48,7 +48,8 @@ excerpts (`crates/llm/src/excerpts.rs`):
   it, with the number of the page about each
   (`gui/src/editor/ai_assistant_controller.rs`). Their "+" goes through
   `PipelinesPanelState.add-command`, the Add step dialog's insert:
-  after the selected step, one undo step; Undo removes that step by id
+  at the shown steps' insertion cursor (`insert-after`, kept per
+  pipeline by `pipelines_controller/insert_cursor.rs`), one undo step; Undo removes that step by id
   (`remove-added-step`).
 - The module library (`CommandPickerState.library-modules`, picker ids
   from `LIBRARY_MODULE_PICKER_ID_BASE`) takes part too: an Ask's request

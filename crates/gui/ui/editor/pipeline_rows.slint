@@ -335,3 +335,83 @@ export component InsertBar inherits Rectangle {
         }
     }
 }
+
+// The gap between two steps, and where new steps go (the insertion
+// cursor): placed, a blue dot in the number column and a blue line. A
+// click on the gap only places the cursor there (the AI assistant's "+"
+// adds there, nothing opens); hovered, a light line and "+ Add step here"
+// at its right end, which places it and opens Add step in one click.
+export component StepGap inherits Rectangle {
+    // The cursor is here.
+    in property <bool> is-cursor;
+    // Where the step would go, for screen readers: "after step 3 · Threshold".
+    in property <string> place;
+    in property <length> dot-x: 20px;
+    in property <length> reach: 2px;
+    callback place-cursor;
+    callback add;
+
+    property <bool> shown: ta.has-hover || pill-ta.has-hover;
+    property <length> line-y: root.height / 2;
+
+    accessible-role: button;
+    accessible-label: root.is-cursor ? "New steps go " + root.place : "New steps go " + root.place + ": place the cursor";
+    accessible-action-default => {
+        root.place-cursor();
+    }
+
+    ta := TouchArea {
+        y: -root.reach;
+        height: root.height + 2 * root.reach;
+        mouse-cursor: pointer;
+        clicked => {
+            root.place-cursor();
+        }
+    }
+
+    if root.is-cursor || root.shown: Rectangle {
+        x: root.dot-x - 4px;
+        y: root.line-y - 4px;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: root.is-cursor ? Ink.focus : Ink.focus.transparentize(55%);
+    }
+
+    if root.is-cursor || root.shown: Rectangle {
+        x: root.dot-x + 4px;
+        y: root.line-y - 1px;
+        width: parent.width - self.x - 4px;
+        height: 2px;
+        border-radius: 1px;
+        background: root.is-cursor ? Ink.focus : Ink.focus.transparentize(55%);
+    }
+
+    // Always there (hidden): the hover counts on it too.
+    pill := Rectangle {
+        visible: root.shown;
+        x: parent.width - self.width - 4px;
+        y: root.line-y - 9px;
+        width: pill-text.preferred-width + 16px;
+        height: 18px;
+        border-radius: 9px;
+        background: pill-ta.has-hover ? Ink.focus.darker(20%) : Ink.focus;
+        accessible-role: button;
+        accessible-label: "Add step " + root.place;
+        accessible-action-default => {
+            root.add();
+        }
+        pill-text := Text {
+            text: "+ Add step here";
+            font-size: Ink.fs-caption;
+            font-weight: 600;
+            color: #FFFFFF;
+        }
+        pill-ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.add();
+            }
+        }
+    }
+}

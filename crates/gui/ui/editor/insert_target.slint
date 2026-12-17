@@ -1,0 +1,78 @@
+// Copyright 2026 Joachim Danmayr.
+// Licensed under the PolyForm Noncommercial License 1.0.0.
+
+// insert_target.slint
+// Where a new step goes, as a chip: "Nuclei · after 3 · Fill Holes ▾" -
+// the pipeline shown and its cursor (the blue line in the Pipeline
+// sidebar). Its menu picks another pipeline or another place without
+// leaving where it is: in Add step and in the AI assistant.
+
+import { Ink, InkChip, InkMenuFrame, InkMenuItem, InkMenuCaption, InkMenuSeparator } from "../ink/ink.slint";
+import { PipelinesPanelState } from "../api/pipelines.slint";
+import { PipelineFocusState } from "../api/pipeline_focus.slint";
+
+export component InsertTargetChip inherits Rectangle {
+    property <bool> has-pipeline: PipelinesPanelState.active-pipeline-id > 0;
+
+    height: chip.height;
+    preferred-width: chip.preferred-width;
+    min-width: 24px;
+    horizontal-stretch: 0;
+
+    chip := InkChip {
+        width: root.width;
+        swatch: root.has-pipeline ? Ink.focus : transparent;
+        text: root.has-pipeline ? PipelinesPanelState.active-pipeline-name + " · " + PipelinesPanelState.cursor-place() : "No pipeline open";
+        caret: true;
+        clicked => {
+            menu.show();
+        }
+    }
+
+    menu := PopupWindow {
+        y: chip.height + 4px;
+        close-policy: close-on-click-outside;
+        InkMenuFrame {
+            menu-width: 280px;
+            open-y: chip.absolute-position.y + chip.height + 4px;
+            InkMenuCaption {
+                text: "PIPELINE";
+            }
+            for p in PipelinesPanelState.pipelines: InkMenuItem {
+                text: p.name;
+                checked: p.id == PipelinesPanelState.active-pipeline-id;
+                clicked => {
+                    if p.id != PipelinesPanelState.active-pipeline-id {
+                        PipelinesPanelState.active-pipeline-id = p.id;
+                        PipelinesPanelState.select-pipeline(p.id);
+                        PipelineFocusState.pipeline-selected(p.id);
+                    }
+                    menu.close();
+                }
+            }
+            if root.has-pipeline && !PipelinesPanelState.steps-read-only: InkMenuSeparator { }
+            if root.has-pipeline && !PipelinesPanelState.steps-read-only: InkMenuCaption {
+                text: "PLACE IN " + PipelinesPanelState.active-pipeline-name.to-uppercase();
+            }
+            if root.has-pipeline && !PipelinesPanelState.steps-read-only: InkMenuItem {
+                text: PipelinesPanelState.active-commands.length == 0 ? "As the first step" : "At the start";
+                checked: PipelinesPanelState.insert-after < 0;
+                clicked => {
+                    PipelinesPanelState.place-cursor(-1);
+                    menu.close();
+                }
+            }
+            if root.has-pipeline && !PipelinesPanelState.steps-read-only: VerticalLayout {
+                for cmd[i] in PipelinesPanelState.active-commands: InkMenuItem {
+                    text: "After " + cmd.step-id + " · " + cmd.name;
+                    detail: i == PipelinesPanelState.active-commands.length - 1 ? "end" : "";
+                    checked: PipelinesPanelState.insert-after == i;
+                    clicked => {
+                        PipelinesPanelState.place-cursor(i);
+                        menu.close();
+                    }
+                }
+            }
+        }
+    }
+}

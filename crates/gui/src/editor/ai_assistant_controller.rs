@@ -380,7 +380,7 @@ impl AiAssistantController {
         self.show_added(&ui);
     }
 
-    /// The details' "Add again" and where "+" puts a command now.
+    /// The details' "Add again".
     fn show_added(&self, ui: &AppWindow) {
         let state = ui.global::<AiAssistantState>();
         let id = state.get_detail_id();
@@ -392,7 +392,6 @@ impl AiAssistantController {
             .get(&id)
             .is_some_and(|n| *n > 0);
         state.set_detail_added(added);
-        state.set_add_place(ui.global::<PipelinesPanelState>().invoke_add_place());
     }
 
     /// Command `id` into the shown pipeline (see `add-command`), shown in
@@ -2422,8 +2421,6 @@ mod tests {
             def.ram = "168 MB per analysis thread".into();
             def
         });
-        s.ui.global::<PipelinesPanelState>()
-            .on_add_place(|| "after step 3 · Nuclei".into());
         let cellpose = command_id("AI Cellpose Segmentation");
 
         state.invoke_answer_link(format!("eva:command/{cellpose}").into());
@@ -2434,7 +2431,6 @@ mod tests {
             state.get_detail_url(),
             "https://evanalyzer.org/commands/ai-segmentation/cellpose/"
         );
-        assert_eq!(state.get_add_place(), "after step 3 · Nuclei");
         assert!(!state.get_detail_added());
 
         // A new question goes back to the answer.

@@ -55,7 +55,7 @@ import {
 import { InkPopupSurface } from "../ink/ink.slint";
 
 import { FocusModeButton } from "pipeline_focus.slint";
-import { PipelineRow, InsertBar } from "pipeline_rows.slint";
+import { PipelineRow, InsertBar, StepGap } from "pipeline_rows.slint";
 import { StepNoteField } from "step_note.slint";
 import { CommandPaletteState } from "../api/command_palette.slint";
 import {
@@ -2363,7 +2363,7 @@ component StepRow inherits Rectangle {
                 focus-on-click: false;
                 changed has-focus => {
                     if self.has-focus {
-                        PipelinesPanelState.selected-step-id = root.idx;
+                        PipelinesPanelState.select-step(root.idx);
                     }
                 }
                 key-pressed(e) => {
@@ -2382,7 +2382,7 @@ component StepRow inherits Rectangle {
                 // arrow - the row's width is for the name and values).
                 mouse-cursor: pointer;
                 clicked => {
-                    PipelinesPanelState.selected-step-id = root.idx;
+                    PipelinesPanelState.select-step(root.idx);
                     root.toggle-expanded();
                 }
 
@@ -2535,7 +2535,7 @@ component StepRow inherits Rectangle {
                                 }
                                 mark-ta := TouchArea {
                                     clicked => {
-                                        PipelinesPanelState.selected-step-id = root.idx;
+                                        PipelinesPanelState.select-step(root.idx);
                                         root.toggle-expanded();
                                     }
                                 }
@@ -3752,12 +3752,16 @@ export component PipelinesPanel inherits Rectangle {
                     }
                 }
 
-                if PipelinesPanelState.active-commands.length > 0 && !PipelinesPanelState.steps-read-only: InsertBar {
+                if PipelinesPanelState.active-commands.length > 0 && !PipelinesPanelState.steps-read-only: StepGap {
                     height: 8px;
                     reach: 0px;
                     dot-x: 20px;
-                    tag: "Insert step · 1";
-                    insert => {
+                    is-cursor: PipelinesPanelState.insert-after < 0;
+                    place: "at the start";
+                    place-cursor => {
+                        PipelinesPanelState.place-cursor(-1);
+                    }
+                    add => {
                         PipelinesPanelState.insert-step(PipelinesPanelState.active-pipeline-id, -1);
                     }
                 }
@@ -3861,14 +3865,18 @@ export component PipelinesPanel inherits Rectangle {
                         }
                     }
 
-                    if !PipelinesPanelState.steps-read-only && !(cmd.section >= 0 && cmd.section-folded): InsertBar {
+                    if !PipelinesPanelState.steps-read-only && !(cmd.section >= 0 && cmd.section-folded): StepGap {
                         height: 8px;
                         // The step number (the breakpoint's circle) starts
-                        // 8 px into the 34 px line: 5 px stay off it.
-                        reach: 5px;
+                        // 8 px into the 34 px line: the reach stays off it.
+                        reach: 2px;
                         dot-x: 20px;
-                        tag: "Insert step · \{i + 2}";
-                        insert => {
+                        is-cursor: PipelinesPanelState.insert-after == i;
+                        place: "after step " + cmd.step-id + " · " + cmd.name;
+                        place-cursor => {
+                            PipelinesPanelState.place-cursor(i);
+                        }
+                        add => {
                             PipelinesPanelState.insert-step(PipelinesPanelState.active-pipeline-id, i);
                         }
                     }
@@ -3934,8 +3942,9 @@ export component PipelinesPanel inherits Rectangle {
                     small: true;
                     icon: InkIcons.add;
                     text: "Add step";
+                    tip: "Adds " + PipelinesPanelState.cursor-place() + " - where the blue cursor is. Click between two steps to move it.";
                     clicked => {
-                        PipelinesPanelState.insert-step(PipelinesPanelState.active-pipeline-id, PipelinesPanelState.active-commands.length);
+                        PipelinesPanelState.insert-step(PipelinesPanelState.active-pipeline-id, PipelinesPanelState.insert-after);
                     }
                 }
 

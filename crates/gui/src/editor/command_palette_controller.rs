@@ -290,7 +290,7 @@ fn run(ui: &AppWindow, id: &str) {
                 return;
             };
             layout.set_mode(WorkspaceMode::Pipelines);
-            panel.set_selected_step_id(idx as i32);
+            panel.invoke_select_step(idx as i32);
             let steps = panel.get_active_commands();
             if let Some(mut step) = steps.row_data(idx)
                 && !step.expanded

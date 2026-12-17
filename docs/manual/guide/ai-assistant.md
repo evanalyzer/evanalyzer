@@ -24,8 +24,12 @@ The AI assistant panel asks a large language model in two ways:
   the pipeline that is open. Under the answer, "Commands in this answer"
   lists them by category, with the number of the page about each and a
   **+** that adds one at once. A command is added
-  at its defaults after the selected step - else at the end - and is
-  selected then, so the next one goes after it. A bar above the prompt
+  at its defaults where the blue cursor is in the Pipeline sidebar (see
+  [Where new steps go](pipelines.md#where-new-steps-go)), and the cursor
+  moves after it, so the next one goes after it. The chip next to
+  "Commands in this answer" and in the details says where
+  (_Nuclei · after 3 · Fill Holes_); its menu picks another pipeline or
+  place. A bar above the prompt
   says where it went; **Undo** takes it out again (Ctrl+Z works too:
   every add is one undo step).
 

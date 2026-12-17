@@ -13,7 +13,8 @@ import { Places } from "../api/layout.slint";
 // Layout (1080 × 680, centered modal):
 //
 //   ┌------------------------------------------------------------------┐
-//   │  Add step               After step 4 of "Nucleus pipeline"   ✕   │   ← header strip (44)
+//   │  Add step                                                    ✕   │   ← header strip (44)
+//   │  Goes to (● Nuclei · after 4 · Fill Holes ▾)                     │   ← the cursor's chip
 //   ├------------------------------------------------------------------┤
 //   │  🔍  Search commands…                                            │   ← search
 //   │                                                                  │
@@ -57,6 +58,7 @@ import { CommandDef, PickerStyle } from "../api/command_selection.slint";
 import { ScrollView } from "std-widgets.slint";
 import { SectionHeader, CommandRow, DetailPane } from "../editor/command_parts.slint";
 import { Ink } from "../ink/palette.slint";
+import { InsertTargetChip } from "../editor/insert_target.slint";
 
 // ---------- Command library data ----------
 // ---------- Command picker global state ----------
@@ -246,7 +248,6 @@ export component CommandSelectionDialog inherits InkDialog {
     property <bool> module-picked: root.has-detail && root.detail.is-module && root.selected-id != -1;
 
     title: "Add step";
-    subtitle: insert-after-idx < 0 ? "Append to \"\{target-pipeline}\"" : "After step \{insert-after-idx + 1} of \"\{target-pipeline}\"";
     card-width: 760px;
     card-height: PickerStyle.modal-h;
     content-padding: 0px;
@@ -277,6 +278,26 @@ export component CommandSelectionDialog inherits InkDialog {
 
         VerticalLayout {
             spacing: 0;
+
+            // Where it goes: the cursor in the Pipeline sidebar, which
+            // follows each add; the chip's menu moves it.
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                padding-top: 8px;
+                padding-bottom: 4px;
+                spacing: 8px;
+                Text {
+                    text: "Goes to";
+                    font-size: Ink.fs-secondary;
+                    color: Ink.text-dim;
+                    vertical-alignment: center;
+                }
+                InsertTargetChip { }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+            }
 
             // Commands | Modules: a search counts the hits of both.
             Rectangle {

@@ -273,13 +273,12 @@ export global AiAssistantState {
 
     // A command's details shown in the panel in the answer's place (-1:
     // the answer; Back sets it). `detail-…` say about it: where it is
-    // cited, its page, whether it was added, where "+" puts it.
+    // cited, its page, whether it was added.
     in-out property <int> detail-id: -1;
     in property <CommandDef> detail;
     in property <string> detail-reference;
     in property <string> detail-url;
     in property <bool> detail-added;
-    in property <string> add-place;
     // The command last added and where ("after step 3 · Nuclei"; "":
     // none) - the bar above the prompt, with Undo.
     in property <string> added-name;
