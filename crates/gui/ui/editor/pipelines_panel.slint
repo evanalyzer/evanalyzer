@@ -55,7 +55,7 @@ import {
 import { InkPopupSurface } from "../ink/ink.slint";
 
 import { FocusModeButton } from "pipeline_focus.slint";
-import { PipelineRow, InsertBar, StepGap } from "pipeline_rows.slint";
+import { PipelineRow, InsertGap } from "pipeline_rows.slint";
 import { StepNoteField } from "step_note.slint";
 import { CommandPaletteState } from "../api/command_palette.slint";
 import {
@@ -3403,23 +3403,34 @@ export component PipelinesPanel inherits Rectangle {
                             // The insert lines above each row and below the
                             // last, in a layer above all rows - the next row
                             // would cover them.
-                            for p[i] in PipelinesPanelState.pipelines: InsertBar {
+                            // No cursor here: only the pill adds.
+                            for p[i] in PipelinesPanelState.pipelines: InsertGap {
                                 y: 5px + i * root.pipeline-row-h;
                                 height: 0px;
-                                reach: 6px;
+                                reach: 2px;
                                 dot-x: 12px;
-                                tag: "New pipeline · \{i + 1}";
-                                insert => {
+                                has-cursor: false;
+                                pill-text: "+ New pipeline here";
+                                add-label: "New pipeline";
+                                place: i == 0 ? "at the top" : "after " + PipelinesPanelState.pipelines[i - 1].name;
+                                // The tray clips: the top line's pill below it.
+                                pill-shift: i == 0 ? 6px : 0px;
+                                add => {
                                     PipelinesPanelState.insert-pipeline(i);
                                 }
                             }
-                            if PipelinesPanelState.pipelines.length > 0: InsertBar {
+                            if PipelinesPanelState.pipelines.length > 0: InsertGap {
                                 y: 5px + PipelinesPanelState.pipelines.length * root.pipeline-row-h;
                                 height: 0px;
-                                reach: 6px;
+                                reach: 2px;
                                 dot-x: 12px;
-                                tag: "New pipeline · \{PipelinesPanelState.pipelines.length + 1}";
-                                insert => {
+                                has-cursor: false;
+                                pill-text: "+ New pipeline here";
+                                add-label: "New pipeline";
+                                place: "at the end";
+                                // The tray clips: the pill above the line.
+                                pill-shift: -6px;
+                                add => {
                                     PipelinesPanelState.insert-pipeline(PipelinesPanelState.pipelines.length);
                                 }
                             }
@@ -3752,7 +3763,7 @@ export component PipelinesPanel inherits Rectangle {
                     }
                 }
 
-                if PipelinesPanelState.active-commands.length > 0 && !PipelinesPanelState.steps-read-only: StepGap {
+                if PipelinesPanelState.active-commands.length > 0 && !PipelinesPanelState.steps-read-only: InsertGap {
                     height: 8px;
                     reach: 0px;
                     dot-x: 20px;
@@ -3865,7 +3876,7 @@ export component PipelinesPanel inherits Rectangle {
                         }
                     }
 
-                    if !PipelinesPanelState.steps-read-only && !(cmd.section >= 0 && cmd.section-folded): StepGap {
+                    if !PipelinesPanelState.steps-read-only && !(cmd.section >= 0 && cmd.section-folded): InsertGap {
                         height: 8px;
                         // The step number (the breakpoint's circle) starts
                         // 8 px into the 34 px line: the reach stays off it.

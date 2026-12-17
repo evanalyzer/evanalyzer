@@ -11401,6 +11401,57 @@ pub(crate) mod tests {
         assert!(ui_param(&ui, 0, "kernel_size").pinned);
     }
 
+    /// Between pipelines the gap looks the same but has no cursor: a click
+    /// on its line does nothing (a slip at a row's border opens no
+    /// dialog); its pill "+ New pipeline here" adds one there (its name
+    /// dialog opens).
+    #[test]
+    fn only_the_pill_between_pipelines_adds_one_there() {
+        use i_slint_backend_testing::ElementHandle;
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let (ui, _ui_state, _controller) = selected(vec![step("Blur")]);
+        ui.window().set_size(slint::LogicalSize::new(1280.0, 900.0));
+        ui.global::<crate::LayoutState>()
+            .set_mode(crate::WorkspaceMode::Pipelines);
+        drain_ui_queue();
+        let window = ui.window();
+        let click = |x: f32, y: f32| {
+            let position = slint::LogicalPosition::new(x, y);
+            window.dispatch_event(WindowEvent::PointerMoved { position });
+            window.dispatch_event(WindowEvent::PointerPressed {
+                position,
+                button: PointerEventButton::Left,
+            });
+            window.dispatch_event(WindowEvent::PointerReleased {
+                position,
+                button: PointerEventButton::Left,
+            });
+            drain_ui_queue();
+        };
+        // The line has no height (it sits on the rows' border); its pill has.
+        let line = ElementHandle::find_by_accessible_label(&ui, "New pipeline at the end")
+            .find(|e| e.size().width > 0.0 && e.size().height == 0.0)
+            .expect("the line below the last pipeline");
+        let (at, size) = (line.absolute_position(), line.size());
+
+        click(at.x + size.width / 3.0, at.y);
+        assert_ne!(
+            active_dialog(&ui),
+            DialogType::PipelineEdit,
+            "the line alone"
+        );
+
+        let pill = ElementHandle::find_by_accessible_label(&ui, "New pipeline at the end")
+            .filter(|e| e.size().width > 0.0)
+            .find(|e| e.size().height > 0.0)
+            .expect("the line's pill");
+        let (p, ps) = (pill.absolute_position(), pill.size());
+        click(at.x + size.width / 3.0, at.y);
+        click(p.x + ps.width / 2.0, p.y + ps.height / 2.0);
+        assert_eq!(active_dialog(&ui), DialogType::PipelineEdit);
+        assert_eq!(ui.global::<PipelineEditState>().get_new_at(), 1);
+    }
+
     /// The gap between two steps (canvas H5): a click just inside a step
     /// selects it (the cursor goes below it); a click on the gap only
     /// places the cursor - nothing opens; "+ Add step here", shown while

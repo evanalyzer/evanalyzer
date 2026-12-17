@@ -258,96 +258,28 @@ export component PipelineRow inherits Rectangle {
     }
 }
 
-// Where a new step or pipeline goes: hovered, a blue line, a round + in
-// the number column and a tag on the line ("Insert step · 4"); a click
-// inserts there. Its hit area is only the number column (`zone-width`)
-// between two rows, reaching `reach` into them - the rest of a row's
-// width always selects the row, right to its edge, and passing over the
-// list shows no line. In the steps the number is the breakpoint: `reach`
-// stays short of its circle. Between pipeline rows it sits in a layer
-// above them, or the next row would cover it.
-export component InsertBar inherits Rectangle {
-    in property <string> tag;
-    // x of the + (its centre), the number column.
-    in property <length> dot-x: 16px;
-    in property <length> reach: 4px;
-    // The hit area's width from the left: the number column.
-    in property <length> zone-width: 28px;
-    callback insert;
-
-    property <bool> shown: ta.has-hover;
-    property <length> line-y: root.height / 2;
-
-    accessible-role: button;
-    accessible-label: root.tag;
-    accessible-action-default => {
-        root.insert();
-    }
-
-    ta := TouchArea {
-        x: 0px;
-        width: root.zone-width;
-        y: -root.reach;
-        height: root.height + 2 * root.reach;
-        mouse-cursor: pointer;
-        clicked => {
-            root.insert();
-        }
-    }
-
-    if root.shown: Rectangle {
-        x: root.dot-x + 10px;
-        y: root.line-y - 1px;
-        width: parent.width - self.x - 4px;
-        height: 2px;
-        border-radius: 1px;
-        background: Ink.focus;
-    }
-
-    if root.shown: Rectangle {
-        x: root.dot-x - 10px;
-        y: root.line-y - 10px;
-        width: 20px;
-        height: 20px;
-        border-radius: 10px;
-        background: Ink.focus;
-        border-width: 2px;
-        border-color: Ink.panel;
-        Image {
-            source: InkIcons.add;
-            width: 10px;
-            colorize: #FFFFFF;
-        }
-    }
-
-    if root.shown: Rectangle {
-        x: parent.width - self.width - 4px;
-        y: root.line-y - 9px;
-        width: tag-text.preferred-width + 14px;
-        height: 18px;
-        border-radius: 4px;
-        background: Ink.focus;
-        tag-text := Text {
-            text: root.tag;
-            font-size: Ink.fs-caption;
-            font-weight: 500;
-            color: #FFFFFF;
-        }
-    }
-}
-
-// The gap between two steps, and where new steps go (the insertion
-// cursor): placed, a blue dot in the number column and a blue line. A
-// click on the gap only places the cursor there (the AI assistant's "+"
-// adds there, nothing opens); hovered, a light line and "+ Add step here"
-// at its right end, which places it and opens Add step in one click.
-export component StepGap inherits Rectangle {
+// The gap between two steps or pipelines, where a new one goes. Hovered:
+// a light line with a dot in the number column and a pill at its right
+// end ("+ Add step here") - a click on it adds there.
+// Between steps it is also the insertion cursor: placed, the dot and line
+// are blue and stay; a click on the gap only places it (the AI assistant's
+// "+" adds there, nothing opens). Between pipelines (`has-cursor` false)
+// there is no cursor: only the pill adds, a click on the line does nothing.
+export component InsertGap inherits Rectangle {
+    // Placing a cursor: steps. Without, only the pill adds.
+    in property <bool> has-cursor: true;
     // The cursor is here.
     in property <bool> is-cursor;
-    // Where the step would go, for screen readers: "after step 3 · Threshold".
+    // Where it would go, for screen readers: "after step 3 · Threshold".
     in property <string> place;
+    in property <string> pill-text: "+ Add step here";
+    // "Add step", "New pipeline": the pill's label for screen readers.
+    in property <string> add-label: "Add step";
     in property <length> dot-x: 20px;
     in property <length> reach: 2px;
+    // Moves the pill down (+) or up (-) from the line - at the edge of a
+    // list that clips, so it stays inside.
+    in property <length> pill-shift: 0px;
     callback place-cursor;
     callback add;
 
@@ -355,17 +287,25 @@ export component StepGap inherits Rectangle {
     property <length> line-y: root.height / 2;
 
     accessible-role: button;
-    accessible-label: root.is-cursor ? "New steps go " + root.place : "New steps go " + root.place + ": place the cursor";
+    accessible-label: !root.has-cursor ? root.add-label + " " + root.place : root.is-cursor ? "New steps go " + root.place : "New steps go " + root.place + ": place the cursor";
     accessible-action-default => {
-        root.place-cursor();
+        if root.has-cursor {
+            root.place-cursor();
+        } else {
+            root.add();
+        }
     }
 
     ta := TouchArea {
         y: -root.reach;
         height: root.height + 2 * root.reach;
         mouse-cursor: pointer;
+        // Without a cursor a click on the line does nothing: only the pill
+        // adds, so a slip at a row's border opens no dialog.
         clicked => {
-            root.place-cursor();
+            if root.has-cursor {
+                root.place-cursor();
+            }
         }
     }
 
@@ -391,18 +331,18 @@ export component StepGap inherits Rectangle {
     pill := Rectangle {
         visible: root.shown;
         x: parent.width - self.width - 4px;
-        y: root.line-y - 9px;
+        y: root.line-y - 9px + root.pill-shift;
         width: pill-text.preferred-width + 16px;
         height: 18px;
         border-radius: 9px;
         background: pill-ta.has-hover ? Ink.focus.darker(20%) : Ink.focus;
         accessible-role: button;
-        accessible-label: "Add step " + root.place;
+        accessible-label: root.add-label + " " + root.place;
         accessible-action-default => {
             root.add();
         }
         pill-text := Text {
-            text: "+ Add step here";
+            text: root.pill-text;
             font-size: Ink.fs-caption;
             font-weight: 600;
             color: #FFFFFF;
