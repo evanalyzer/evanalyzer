@@ -28,6 +28,7 @@ use std::sync::Arc;
 
 pub mod ai_assistant_controller;
 pub(crate) mod ai_pictures;
+pub(crate) mod ai_sent;
 pub mod ai_learning_controller;
 pub(crate) mod ai_learning_features;
 pub mod ai_settings_controller;

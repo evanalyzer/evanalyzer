@@ -330,6 +330,14 @@ pub trait PipelineGenerator: Send + Sync {
         Ok(reply)
     }
 
+    /// The request that sends `messages`, for the user to read before it
+    /// goes ("What is sent"): its address, then its body as indented
+    /// JSON, each picture's data as a placeholder. The API key goes in a
+    /// header and is never in it. `None`: the provider doesn't show it.
+    fn shown_request(&self, _messages: &[Message], _task: Task) -> Option<String> {
+        None
+    }
+
     /// [`Task::Build`]: the project made or changed as the prompt asks -
     /// first the commands it needs, if not all fit the budget.
     fn build(&self, request: &PipelineRequest) -> Result<Built, LlmError> {

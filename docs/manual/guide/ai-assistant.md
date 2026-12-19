@@ -91,6 +91,9 @@ or changing the contrast afterwards doesn't change it.
 The pictures go only with the question they were added to; the chat keeps
 their names, not the pictures. Nothing is saved in the project, and New
 chat drops them. A 1024 x 1024 picture costs about 1,400 tokens with Claude.
+A question sent earlier keeps its pictures as thumbnails, also when its
+turn is folded (a picture mark with their count; open the turn to see
+them).
 
 Before the first picture goes to a server on another computer (Claude,
 OpenRouter, ChatGPT), the panel asks: the pictures leave this computer, so
@@ -99,6 +102,36 @@ don't send patient or unpublished data unless your institution allows it.
 this computer (Ollama, llama.cpp) is never asked about, but it must be
 one that reads pictures (e.g. `qwen2.5vl`, `gemma3`, `llama3.2-vision`);
 a text-only model rejects the request or ignores the picture.
+
+## What is sent
+
+Before you press Send you can see everything the model gets. The eye
+button next to the camera (or **Show what is sent** in the pictures
+question) opens **What is sent** for the question you typed: each request
+as it will go, split into its parts.
+
+- **From EVAnalyzer** - the same for everyone and fixed by this version:
+  the rules, the list of all commands, the task and the parts of the
+  manual or of the file schemas that match your words.
+- **From you** - your question, the current project (shortened: the first
+  images of the list, no results), the pictures with their facts, the
+  earlier chat and, in Ask, the names of your library modules.
+
+Click a part to read its text; **Raw request** shows the HTTP request as
+the provider gets it. The API key goes in a header and is never shown,
+and a picture's data is replaced by its size. The text can't be edited.
+Your own parts have a switch: leave the pictures, the earlier chat, the
+library modules or, in Ask, the project out of this question; the tokens
+update. Your question always goes, and so does the project in Build (it is
+what Build changes). **Send** sends the question as shown, without asking
+about the pictures again; what you left out is for this question only.
+**Copy all** and **Save as text…** give every part of every request, e.g.
+for a methods section.
+
+A Build that is too large for one request first lets the model pick its
+commands (request 1), then builds with their settings (request 2). Request
+2 can't be shown exactly before: its command settings depend on the
+model's answer, so the dialog shows the ones your words match.
 
 ## How much the model reads
 

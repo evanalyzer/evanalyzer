@@ -1,0 +1,394 @@
+// Copyright 2026 Joachim Danmayr.
+// Licensed under the PolyForm Noncommercial License 1.0.0.
+
+// dialogs/ai_sent_dialog.slint — "What is sent" (canvas "AI assistant:
+// what is sent", board App): the AI assistant's next question as the
+// model will get it, before Send. Each request is listed by its parts,
+// EVAnalyzer's (the same for everyone) and the user's; the text is
+// read-only, the user's own data can be left out of this question.
+// Readable shows a part's text, Raw request the HTTP request as the
+// provider gets it (without the API key, picture data as its size).
+
+import { ScrollView } from "std-widgets.slint";
+import { AiAssistantState, AiSentPart } from "../api/ai_assistant.slint";
+import { Ink, InkButton, InkButtonKind, InkDialog, InkSegmented, InkSwitch, InkTipSide, InkTipZone } from "../ink/ink.slint";
+
+// One part in the list: its name and tokens, the user's with a Leave out
+// switch (or "always" and why).
+component SentRow inherits Rectangle {
+    in property <AiSentPart> part;
+    callback picked;
+    callback leave;
+
+    border-radius: Ink.radius-md;
+    background: root.part.selected ? Ink.row-select : touch.has-hover ? Ink.row-hover : transparent;
+    accessible-role: button;
+    accessible-label: root.part.name + ", " + root.part.meta;
+    accessible-action-default => {
+        root.picked();
+    }
+    touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.picked();
+        }
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 8px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: 8px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 1px;
+            Text {
+                text: root.part.name;
+                font-size: Ink.fs-body;
+                color: root.part.left-out ? Ink.text-faint : Ink.text;
+                overflow: elide;
+            }
+            Text {
+                text: root.part.meta;
+                font-size: Ink.fs-secondary;
+                color: root.part.left-out ? Ink.left-out : Ink.text-mute;
+            }
+        }
+        if root.part.leave == 1: InkSwitch {
+            y: (parent.height - self.height) / 2;
+            text: "";
+            accessible-label: "Send " + root.part.name;
+            checked: !root.part.left-out;
+            toggled => {
+                root.leave();
+            }
+        }
+        if root.part.leave == 2: Text {
+            text: "always";
+            font-size: Ink.fs-caption;
+            color: Ink.text-mute;
+            vertical-alignment: center;
+            always-touch := TouchArea { }
+            InkTipZone {
+                width: 100%;
+                height: 100%;
+                wanted: always-touch.has-hover;
+                text: "Always sent";
+                sub: root.part.why;
+                side: InkTipSide.above;
+            }
+        }
+    }
+}
+
+// A group's caption and what it holds.
+component GroupHead inherits VerticalLayout {
+    in property <string> title;
+    in property <string> hint;
+    padding-left: 10px;
+    padding-top: 10px;
+    padding-bottom: 4px;
+    spacing: 1px;
+    Text {
+        text: root.title;
+        font-size: Ink.fs-caption;
+        font-weight: 600;
+        letter-spacing: 0.6px;
+        color: Ink.text-mute;
+    }
+    Text {
+        text: root.hint;
+        font-size: Ink.fs-secondary;
+        color: Ink.text-mute;
+        wrap: word-wrap;
+    }
+}
+
+export component AiSentDialog inherits InkDialog {
+    title: "What is sent";
+    subtitle: AiAssistantState.sent-to;
+    card-width: min(960px, root.width - 48px);
+    card-height: 660px;
+    modal: true;
+    content-padding: 0px;
+    close => {
+        AiAssistantState.sent-close();
+    }
+
+    // The clipboard (Slint has no clipboard API).
+    clip := TextInput {
+        visible: false;
+        width: 0;
+        height: 0;
+    }
+    property <bool> copied-all;
+    property <bool> copied-part;
+
+    function copy(text: string) {
+        clip.text = text;
+        clip.select-all();
+        clip.copy();
+        clip.clear-selection();
+        clip.text = "";
+    }
+
+    VerticalLayout {
+        // What goes, and the views.
+        VerticalLayout {
+            padding-left: 20px;
+            padding-right: 16px;
+            padding-top: 2px;
+            padding-bottom: 10px;
+            spacing: 8px;
+            Text {
+                text: AiAssistantState.sent-busy ? "Putting the request together…" : AiAssistantState.sent-summary + " · Nothing leaves this computer until you press Send.";
+                font-size: Ink.fs-secondary;
+                color: Ink.text-dim;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                if AiAssistantState.sent-requests.length > 1: InkSegmented {
+                    horizontal-stretch: 0;
+                    label: "Request";
+                    model: AiAssistantState.sent-requests;
+                    selected: AiAssistantState.sent-request;
+                    picked(i) => {
+                        AiAssistantState.sent-pick-request(i);
+                    }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+                InkSegmented {
+                    horizontal-stretch: 0;
+                    label: "View";
+                    model: ["Readable", "Raw request"];
+                    selected: AiAssistantState.sent-raw ? 1 : 0;
+                    picked(i) => {
+                        AiAssistantState.sent-view(i == 1);
+                    }
+                }
+            }
+        }
+        Rectangle {
+            height: 1px;
+            background: Ink.border;
+        }
+
+        HorizontalLayout {
+            vertical-stretch: 1;
+            // The parts.
+            ScrollView {
+                width: 290px;
+                VerticalLayout {
+                    padding: 6px;
+                    alignment: start;
+                    GroupHead {
+                        title: "FROM EVANALYZER";
+                        hint: "The same for everyone, fixed by this version";
+                    }
+                    for p in AiAssistantState.sent-ours: SentRow {
+                        part: p;
+                        picked => {
+                            AiAssistantState.sent-pick(p.index);
+                        }
+                    }
+                    GroupHead {
+                        title: "FROM YOU";
+                        hint: "Switch off what should stay on this computer";
+                    }
+                    for p in AiAssistantState.sent-yours: SentRow {
+                        part: p;
+                        picked => {
+                            AiAssistantState.sent-pick(p.index);
+                        }
+                        leave => {
+                            AiAssistantState.sent-leave(p.index);
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                width: 1px;
+                background: Ink.border;
+            }
+
+            // The part shown (or the raw request).
+            VerticalLayout {
+                horizontal-stretch: 1;
+                padding-left: 18px;
+                padding-right: 18px;
+                padding-top: 12px;
+                padding-bottom: 14px;
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text {
+                        text: AiAssistantState.sent-name;
+                        font-size: Ink.fs-heading;
+                        font-weight: 600;
+                        color: Ink.text;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: AiAssistantState.sent-meta;
+                        font-size: Ink.fs-secondary;
+                        color: Ink.text-mute;
+                        vertical-alignment: center;
+                    }
+                    InkButton {
+                        small: true;
+                        text: root.copied-part ? "Copied" : "Copy";
+                        enabled: !AiAssistantState.sent-left-out && !AiAssistantState.sent-busy;
+                        clicked => {
+                            root.copy(AiAssistantState.sent-full-text());
+                            root.copied-part = true;
+                            root.copied-all = false;
+                        }
+                    }
+                }
+                Text {
+                    text: AiAssistantState.sent-about;
+                    font-size: Ink.fs-secondary;
+                    color: Ink.text-dim;
+                    wrap: word-wrap;
+                }
+                if AiAssistantState.sent-not-exact != "": Rectangle {
+                    background: Ink.info-tint;
+                    border-radius: Ink.radius-md;
+                    HorizontalLayout {
+                        padding: 8px;
+                        padding-left: 10px;
+                        Text {
+                            text: AiAssistantState.sent-not-exact;
+                            font-size: Ink.fs-secondary;
+                            color: Ink.text;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+                if AiAssistantState.sent-left-out: Rectangle {
+                    background: Ink.left-out-tint;
+                    border-radius: Ink.radius-md;
+                    HorizontalLayout {
+                        padding: 8px;
+                        padding-left: 10px;
+                        Text {
+                            text: "Left out: not sent with this question. Switch it on in the list to send it.";
+                            font-size: Ink.fs-secondary;
+                            color: Ink.left-out;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+                if AiAssistantState.sent-has-picture: HorizontalLayout {
+                    spacing: 14px;
+                    alignment: start;
+                    Rectangle {
+                        width: 240px;
+                        height: 180px;
+                        border-radius: Ink.radius-md;
+                        border-width: 1px;
+                        border-color: Ink.border;
+                        background: Ink.viewport;
+                        clip: true;
+                        Image {
+                            width: parent.width - 2px;
+                            height: parent.height - 2px;
+                            source: AiAssistantState.sent-picture;
+                            image-fit: contain;
+                            accessible-role: image;
+                            accessible-label: AiAssistantState.sent-name;
+                        }
+                    }
+                    Text {
+                        text: AiAssistantState.sent-picture-line;
+                        font-size: Ink.fs-secondary;
+                        color: Ink.text-dim;
+                        wrap: word-wrap;
+                        horizontal-stretch: 1;
+                    }
+                }
+                if !AiAssistantState.sent-left-out: Rectangle {
+                    vertical-stretch: 1;
+                    background: Ink.field;
+                    border-radius: Ink.radius-md;
+                    border-width: 1px;
+                    border-color: Ink.border-soft;
+                    text-scroll := ScrollView {
+                        // Wrapped to what is in view: no sideways scrolling.
+                        content-width: self.visible-width;
+                        VerticalLayout {
+                            width: text-scroll.visible-width;
+                            padding: 12px;
+                            Text {
+                                text: AiAssistantState.sent-text;
+                                font-family: Ink.font-mono;
+                                font-size: Ink.fs-secondary;
+                                color: Ink.text;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+                if AiAssistantState.sent-left-out: Rectangle {
+                    vertical-stretch: 1;
+                }
+            }
+        }
+
+        Rectangle {
+            height: 1px;
+            background: Ink.border;
+        }
+        HorizontalLayout {
+            padding-left: 20px;
+            padding-right: 16px;
+            padding-top: 10px;
+            padding-bottom: 10px;
+            spacing: 8px;
+            InkButton {
+                text: root.copied-all ? "Copied" : "Copy all";
+                enabled: !AiAssistantState.sent-busy;
+                clicked => {
+                    root.copy(AiAssistantState.sent-all-text());
+                    root.copied-all = true;
+                    root.copied-part = false;
+                }
+            }
+            InkButton {
+                text: "Save as text…";
+                enabled: !AiAssistantState.sent-busy;
+                clicked => {
+                    AiAssistantState.sent-save();
+                }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: "The API key goes in a header: never shown or saved here.";
+                font-size: Ink.fs-secondary;
+                color: Ink.text-mute;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            InkButton {
+                text: "Cancel";
+                kind: InkButtonKind.quiet;
+                clicked => {
+                    AiAssistantState.sent-close();
+                }
+            }
+            InkButton {
+                text: "Send";
+                kind: InkButtonKind.primary;
+                enabled: !AiAssistantState.sent-busy;
+                clicked => {
+                    AiAssistantState.sent-send();
+                }
+            }
+        }
+    }
+}

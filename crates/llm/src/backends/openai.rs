@@ -28,7 +28,9 @@ use serde_json::{Value, json};
 use ureq::Agent;
 
 use super::http;
-use crate::{Completion, Delta, LlmError, Message, OnDelta, PipelineGenerator, Role, Task, Tokens};
+use crate::{
+    Completion, Delta, LlmError, Message, OnDelta, Picture, PipelineGenerator, Role, Task, Tokens,
+};
 
 /// Settings of [`OpenAiCompatible`].
 #[derive(Clone)]
@@ -129,6 +131,14 @@ impl PipelineGenerator for OpenAiCompatible {
         )?;
         read_stream(BufReader::new(response.into_body().into_reader()), on)
     }
+
+    fn shown_request(&self, messages: &[Message], task: Task) -> Option<String> {
+        let body = body(&self.config, messages, task, &super::placeholder);
+        Some(super::shown(
+            &format!("{}/chat/completions", self.config.base_url),
+            &body,
+        ))
+    }
 }
 
 /// A model a server offers ([`list_models`]).
@@ -177,6 +187,16 @@ fn read_models(answer: &Value) -> Result<Vec<ServerModel>, LlmError> {
 }
 
 fn request_body(config: &OpenAiConfig, messages: &[Message], task: Task) -> Value {
+    body(config, messages, task, &|p| super::base64(&p.png))
+}
+
+/// [`request_body`], with `data` as each picture's data.
+fn body(
+    config: &OpenAiConfig,
+    messages: &[Message],
+    task: Task,
+    data: &dyn Fn(&Picture) -> String,
+) -> Value {
     let messages: Vec<Value> = messages
         .iter()
         .map(|m| {
@@ -192,7 +212,7 @@ fn request_body(config: &OpenAiConfig, messages: &[Message], task: Task) -> Valu
             let mut content = vec![json!({"type": "text", "text": m.content})];
             content.extend(m.pictures.iter().map(|p| {
                 json!({"type": "image_url", "image_url": {
-                    "url": format!("data:image/png;base64,{}", super::base64(&p.png)),
+                    "url": format!("data:image/png;base64,{}", data(p)),
                 }})
             }));
             json!({"role": role, "content": content})

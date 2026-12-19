@@ -169,6 +169,23 @@ export struct AiPicture {
     thumb: image,
 }
 
+// A row of "What is sent" (canvas "AI assistant: what is sent", board
+// App): a part of the request, or the user's data left out of it.
+export struct AiSentPart {
+    // Its place in the request (what pick and leave name).
+    index: int,
+    name: string,
+    // "≈ 1.2k tokens", or "left out".
+    meta: string,
+    // 0 EVAnalyzer's (no switch), 1 the user's (a Leave out switch), 2 the
+    // user's but always sent (`why`).
+    leave: int,
+    left-out: bool,
+    // The tip of the switch or of "always".
+    why: string,
+    selected: bool,
+}
+
 export struct AiMessage {
     // 0 the user's prompt, 1 the model's answer (Markdown), 2 a note of the
     // app (what a proposal changes, applied, discarded), 3 an error, 4 what
@@ -315,6 +332,52 @@ export global AiAssistantState {
     callback remove-picture(int);
     // Send anyway (and don't ask again), or not.
     callback privacy-answer(bool, bool);
+
+    // "What is sent" (canvas "AI assistant: what is sent", board App): the
+    // requests of the draft before Send, read-only, the user's data with
+    // Leave out switches. Opened by the input's link and the pictures
+    // question; kept only while open.
+    callback show-sent();
+    // The model it goes to and where: "Claude Opus 5.5 · anthropic.com".
+    in property <string> sent-to;
+    // "1 request · ≈ 4.8k tokens · 1 picture".
+    in property <string> sent-summary;
+    // Being put together (the parts aren't there yet).
+    in property <bool> sent-busy;
+    // A Build that first lets the model pick its commands: one label per
+    // request ("Request 1 · choose commands"); none for one request.
+    in property <[string]> sent-requests;
+    in property <int> sent-request;
+    // A request not shown exactly: why ("" if it is).
+    in property <string> sent-not-exact;
+    // The parts, EVAnalyzer's and the user's.
+    in property <[AiSentPart]> sent-ours;
+    in property <[AiSentPart]> sent-yours;
+    // The part shown: its name, what it is, its text (long ones cut),
+    // and a picture's picture.
+    in property <string> sent-name;
+    in property <string> sent-meta;
+    in property <string> sent-about;
+    in property <string> sent-text;
+    in property <bool> sent-left-out;
+    in property <bool> sent-has-picture;
+    in property <image> sent-picture;
+    in property <string> sent-picture-line;
+    // The request as the provider sends it, instead of the parts.
+    in property <bool> sent-raw;
+    callback sent-pick(int);
+    callback sent-leave(int);
+    callback sent-pick-request(int);
+    callback sent-view(bool);
+    // The whole text of the part shown (or the raw request), and of all
+    // requests: for the clipboard.
+    pure callback sent-full-text() -> string;
+    pure callback sent-all-text() -> string;
+    callback sent-save();
+    // Sends the draft as the dialog shows it (the pictures question
+    // counts as answered: the user saw them go).
+    callback sent-send();
+    callback sent-close();
     callback send(string);
     callback stop();
     // A link of an answer clicked: a command's name ("eva:command/12")

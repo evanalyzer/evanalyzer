@@ -31,19 +31,20 @@ use crate::editor::ai_settings_controller::{
     CLAUDE_MODELS, EFFORTS, claude_model_name, effort_index,
 };
 use crate::editor::ai_pictures;
+use crate::editor::ai_sent::{self, Key, LeftOut, Offered};
 use crate::editor::pipelines_controller::{LIBRARY_MODULE_PICKER_ID_BASE, to_command_def};
 use crate::editor::undo_redo_controller::UndoRedoController;
 use crate::helper::markdown::{AnswerBlock, answer_blocks as split_answer};
 use crate::helper::ui_thread;
 use crate::{
     AiAssistantState, AiBlock, AiCard, AiChange, AiCommand, AiListItem, AiMessage, AiPicture,
-    AiSource, AppWindow, CommandDef, ImageMetaData, ViewportState, CommandPickerState, PipelinesPanelState, UiState,
+    AiSource, AppWindow, CommandDef, DialogType, FileRequest, GlobalAppState, ImageMetaData, ViewportState, CommandPickerState, PipelinesPanelState, UiState,
 };
 use evanalyzer_app::llm::help::Source;
 use evanalyzer_app::llm::proposal::{ChangeKind, Proposal};
 use evanalyzer_app::llm::{
-    Delta, Message, Picture, PipelineGenerator, PipelineRequest, Requests, Role, excerpts, help,
-    prompt, references,
+    Budget, Delta, Message, Picture, PipelineGenerator, PipelineRequest, Requests, Role, Task,
+    excerpts, help, prompt, references,
 };
 use evanalyzer_app::user::{LlmConnectionKind, LlmSettings};
 use evanalyzer_cfg::settings::pipeline_command::{all_command_meta, default_command};
@@ -213,6 +214,52 @@ struct Chat {
     /// Connections the user let pictures go to in this session (kept over
     /// New chat).
     pictures_ok: BTreeSet<String>,
+    /// The user's data left out of the next question ("What is sent").
+    left_out: LeftOut,
+    /// The user pressed Send in "What is sent": they saw the next
+    /// question's pictures go, so they aren't asked again for it.
+    agreed: bool,
+    /// "What is sent", while it is open.
+    sent: Option<Sent>,
+    /// Counts its previews: one made before the latest change is dropped.
+    sent_generation: u64,
+}
+
+/// "What is sent" while it is open: the requests of the draft, the one
+/// shown and its part.
+#[derive(Debug)]
+struct Sent {
+    /// The model and where it runs: "Claude Opus 5.5 · anthropic.com".
+    to: String,
+    requests: Vec<ai_sent::Request>,
+    /// Why the requests couldn't be put together.
+    error: Option<String>,
+    busy: bool,
+    request: usize,
+    selected: Key,
+    raw: bool,
+}
+
+impl Sent {
+    fn current(&self) -> Option<&ai_sent::Request> {
+        self.requests.get(self.request)
+    }
+
+    /// The selected part of the request shown.
+    fn row(&self) -> Option<&ai_sent::Row> {
+        self.current()?.rows.iter().find(|r| r.key == self.selected)
+    }
+}
+
+/// What a question's request is made of besides the prompt and the
+/// pictures, without what the user left out: the same for Send and "What
+/// is sent".
+struct Inputs {
+    project: Option<ProjectSettings>,
+    library: Vec<LibraryModule>,
+    modules: String,
+    history: Vec<Message>,
+    budget: Budget,
 }
 
 impl Chat {
@@ -368,6 +415,26 @@ impl AiAssistantController {
         state.on_remove_picture(move |i| this.remove_picture(i as usize));
         let this = self.clone();
         state.on_privacy_answer(move |send, remember| this.privacy_answer(send, remember));
+        let this = self.clone();
+        state.on_show_sent(move || this.show_sent());
+        let this = self.clone();
+        state.on_sent_pick(move |i| this.sent_pick(i as usize));
+        let this = self.clone();
+        state.on_sent_leave(move |i| this.sent_leave(i as usize));
+        let this = self.clone();
+        state.on_sent_pick_request(move |i| this.sent_pick_request(i as usize));
+        let this = self.clone();
+        state.on_sent_view(move |raw| this.sent_view(raw));
+        let this = self.clone();
+        state.on_sent_full_text(move || this.sent_full_text().into());
+        let this = self.clone();
+        state.on_sent_all_text(move || this.sent_all_text().into());
+        let this = self.clone();
+        state.on_sent_save(move || this.sent_save());
+        let this = self.clone();
+        state.on_sent_send(move || this.sent_send());
+        let this = self.clone();
+        state.on_sent_close(move || this.sent_close());
     }
 
     /// The viewer waits for a region (the camera in the prompt).
@@ -516,7 +583,8 @@ impl AiAssistantController {
         {
             let mut chat = self.chat.lock().expect("Poisoned");
             if index < chat.pictures.len() {
-                chat.pictures.remove(index);
+                let gone = chat.pictures.remove(index);
+                chat.left_out.pictures.remove(&gone.name);
             }
         }
         self.push();
@@ -558,7 +626,12 @@ impl AiAssistantController {
         let connection = settings.active_connection()?;
         let local = server_name(connection.base_url()) == "local";
         let chat = self.chat.lock().expect("Poisoned");
-        (!chat.pictures.is_empty()
+        let going = chat
+            .pictures
+            .iter()
+            .any(|p| !chat.left_out.pictures.contains(&p.name));
+        (going
+            && !chat.agreed
             && !local
             && !connection.pictures_allowed
             && !chat.pictures_ok.contains(&connection.id))
@@ -764,6 +837,442 @@ impl AiAssistantController {
         self.push();
     }
 
+    /// Build or Ask, as the panel's switch is; an Ask with AI off in the
+    /// settings (no model is asked, the manual is searched).
+    fn mode(&self, state: &AiAssistantState) -> Mode {
+        if state.get_mode() == 0 && self.app_state.llm_settings().enabled {
+            Mode::Build
+        } else {
+            Mode::Ask
+        }
+    }
+
+    /// What the request of a question is made of besides its prompt and
+    /// pictures, without what the user `left_out`: the project (a Build's
+    /// always), the library's modules (only an Ask's), the chat so far and
+    /// the budget. Send and "What is sent" both take it from here.
+    fn inputs(&self, ui: &AppWindow, mode: Mode, left_out: &LeftOut) -> Inputs {
+        // The library's modules: suggested like commands, and an Ask's
+        // model may recommend them.
+        let library = library_modules(ui);
+        let modules = if mode == Mode::Ask && !left_out.modules {
+            modules_text(&library)
+        } else {
+            String::new()
+        };
+        let history = if left_out.earlier {
+            Vec::new()
+        } else {
+            self.chat.lock().expect("Poisoned").history.clone()
+        };
+        let project = (mode == Mode::Build || !left_out.project)
+            .then(|| self.app_state.get_project().settings.clone());
+        let budget = self
+            .app_state
+            .llm_settings()
+            .active_connection()
+            .map_or(Budget::UNLIMITED, evanalyzer_app::llm::budget);
+        Inputs {
+            project,
+            library,
+            modules,
+            history,
+            budget,
+        }
+    }
+
+    /// Opens "What is sent" for the draft, on the first picture going (or
+    /// the question).
+    fn show_sent(self: &Arc<Self>) {
+        let Some(ui) = self.ui.upgrade() else {
+            return;
+        };
+        let state = ui.global::<AiAssistantState>();
+        if state.get_draft().trim().is_empty() {
+            return;
+        }
+        let settings = self.app_state.llm_settings();
+        let place = settings
+            .active_connection()
+            .map(|c| server_name(c.base_url()))
+            .unwrap_or_default();
+        let model = state.get_model_label().to_string();
+        let to = match (model.is_empty(), place.as_str()) {
+            (true, _) => place.clone(),
+            (false, "") => model,
+            (false, "local") => format!("{model} · this computer"),
+            (false, _) => format!("{model} · {place}"),
+        };
+        {
+            let mut chat = self.chat.lock().expect("Poisoned");
+            let selected = chat
+                .pictures
+                .iter()
+                .find(|p| !chat.left_out.pictures.contains(&p.name))
+                .map_or(Key::Kind(prompt::PartKind::Request), |p| {
+                    Key::Picture(p.name.clone())
+                });
+            chat.sent = Some(Sent {
+                to,
+                requests: Vec::new(),
+                error: None,
+                busy: true,
+                request: 0,
+                selected,
+                raw: false,
+            });
+        }
+        state.set_privacy_open(false);
+        ui.global::<GlobalAppState>()
+            .set_active_dialog(DialogType::AiSent);
+        self.refresh_sent();
+    }
+
+    /// Puts the draft's requests together again (opened, a part left out
+    /// or taken in), off the UI thread: as Send would make them.
+    fn refresh_sent(self: &Arc<Self>) {
+        let Some(ui) = self.ui.upgrade() else {
+            return;
+        };
+        let state = ui.global::<AiAssistantState>();
+        let mode = self.mode(&state);
+        let task = match mode {
+            Mode::Build => Task::Build,
+            Mode::Ask => Task::Ask,
+        };
+        let prompt = state.get_draft().trim().to_string();
+        let (left_out, pictures, mut offered, generation) = {
+            let mut chat = self.chat.lock().expect("Poisoned");
+            let Some(sent) = chat.sent.as_mut() else {
+                return;
+            };
+            sent.busy = true;
+            chat.sent_generation += 1;
+            let offered = Offered {
+                earlier: !chat.history.is_empty(),
+                modules: false,
+                pictures: chat.pictures.iter().map(|p| p.name.clone()).collect(),
+            };
+            let pictures: Vec<Picture> = chat
+                .pictures
+                .iter()
+                .filter(|p| !chat.left_out.pictures.contains(&p.name))
+                .filter_map(|p| p.picture.clone())
+                .collect();
+            (chat.left_out.clone(), pictures, offered, chat.sent_generation)
+        };
+        let inputs = self.inputs(&ui, mode, &left_out);
+        offered.modules = !inputs.library.is_empty();
+        let generator = (self.make_generator)(&self.app_state);
+        self.push_sent();
+        let this = self.clone();
+        ui_thread::spawn(move || {
+            let request = PipelineRequest {
+                user_prompt: &prompt,
+                references: references(),
+                project: inputs.project.as_ref(),
+                examples: &[],
+                history: &inputs.history,
+                context: "",
+                pictures: &pictures,
+                modules: &inputs.modules,
+                budget: inputs.budget,
+            };
+            let made = prompt::preview(task, &request)
+                .map(|previews| {
+                    let raws = previews
+                        .iter()
+                        .map(|p| {
+                            generator
+                                .as_ref()
+                                .ok()
+                                .and_then(|g| g.shown_request(&p.messages, task))
+                        })
+                        .collect();
+                    ai_sent::requests(task, &previews, raws, &left_out, &offered)
+                })
+                .map_err(|e| e.to_string());
+            ui_thread::invoke_from_event_loop(move || this.sent_made(generation, made)).ok();
+        });
+    }
+
+    /// The draft's requests are put together: shown, unless the dialog
+    /// closed or something changed since.
+    fn sent_made(&self, generation: u64, made: Result<Vec<ai_sent::Request>, String>) {
+        {
+            let mut chat = self.chat.lock().expect("Poisoned");
+            if chat.sent_generation != generation {
+                return;
+            }
+            let Some(sent) = chat.sent.as_mut() else {
+                return;
+            };
+            sent.busy = false;
+            match made {
+                Ok(requests) => {
+                    sent.requests = requests;
+                    sent.error = None;
+                }
+                Err(e) => {
+                    sent.requests.clear();
+                    sent.error = Some(e);
+                }
+            }
+            sent.request = sent.request.min(sent.requests.len().saturating_sub(1));
+            if sent.row().is_none() {
+                sent.selected = Key::Kind(prompt::PartKind::Request);
+            }
+        }
+        self.push_sent();
+    }
+
+    /// Shows "What is sent" as it is now.
+    fn push_sent(&self) {
+        let Some(ui) = self.ui.upgrade() else {
+            return;
+        };
+        let state = ui.global::<AiAssistantState>();
+        let chat = self.chat.lock().expect("Poisoned");
+        let Some(sent) = chat.sent.as_ref() else {
+            return;
+        };
+        state.set_sent_to(sent.to.as_str().into());
+        state.set_sent_busy(sent.busy);
+        state.set_sent_raw(sent.raw);
+        let labels: Vec<SharedString> = sent
+            .requests
+            .iter()
+            .filter(|r| !r.label.is_empty())
+            .map(|r| r.label.as_str().into())
+            .collect();
+        state.set_sent_requests(ModelRc::new(VecModel::from(labels)));
+        state.set_sent_request(sent.request as i32);
+        let Some(request) = sent.current() else {
+            state.set_sent_summary(
+                sent.error
+                    .as_deref()
+                    .map(|e| format!("Can't put the request together: {e}"))
+                    .unwrap_or_default()
+                    .into(),
+            );
+            state.set_sent_ours(ModelRc::default());
+            state.set_sent_yours(ModelRc::default());
+            state.set_sent_text(SharedString::new());
+            state.set_sent_has_picture(false);
+            return;
+        };
+        let pictures = match request.pictures() {
+            0 => String::new(),
+            1 => " · 1 picture".to_string(),
+            n => format!(" · {n} pictures"),
+        };
+        let tokens = ai_sent::short_tokens(request.tokens());
+        state.set_sent_summary(
+            match sent.requests.len() {
+                1 => format!("1 request · ≈ {tokens} tokens{pictures}"),
+                n => format!(
+                    "{n} requests (the second after the model picks its commands) · this one ≈ {tokens} tokens{pictures}"
+                ),
+            }
+            .into(),
+        );
+        state.set_sent_not_exact(if request.exact || sent.raw {
+            SharedString::new()
+        } else {
+            ai_sent::NOT_EXACT.into()
+        });
+        let selected = if sent.raw {
+            Key::Kind(prompt::PartKind::Rules)
+        } else {
+            sent.selected.clone()
+        };
+        let none = Key::Picture(String::new());
+        let shown_key = if sent.raw { &none } else { &selected };
+        state.set_sent_ours(ModelRc::new(VecModel::from(ai_sent::ui_rows(
+            request, false, shown_key,
+        ))));
+        state.set_sent_yours(ModelRc::new(VecModel::from(ai_sent::ui_rows(
+            request, true, shown_key,
+        ))));
+        if sent.raw {
+            state.set_sent_name("The request as sent".into());
+            state.set_sent_meta(SharedString::new());
+            state.set_sent_about(
+                "As the provider gets it. The API key goes in a header and is not shown; each picture's data is replaced by its size."
+                    .into(),
+            );
+            state.set_sent_text(
+                ai_sent::shown_text(request.raw.as_deref().unwrap_or(
+                    "This connection doesn't show its request: set it up in AI settings… first.",
+                ))
+                .into(),
+            );
+            state.set_sent_left_out(false);
+            state.set_sent_has_picture(false);
+            return;
+        }
+        let Some(row) = sent.row() else {
+            return;
+        };
+        state.set_sent_name(row.name.as_str().into());
+        state.set_sent_meta(if row.left_out {
+            "left out".into()
+        } else {
+            format!("≈ {} tokens", ai_sent::short_tokens(row.tokens)).into()
+        });
+        state.set_sent_about(row.about.into());
+        state.set_sent_left_out(row.left_out);
+        state.set_sent_text(ai_sent::shown_text(row.text.trim_start_matches('\n')).into());
+        match row.picture.as_ref().and_then(picture_image) {
+            Some((image, line)) => {
+                state.set_sent_picture(image);
+                state.set_sent_picture_line(line.into());
+                state.set_sent_has_picture(true);
+            }
+            None => {
+                state.set_sent_picture(slint::Image::default());
+                state.set_sent_has_picture(false);
+            }
+        }
+    }
+
+    /// A row of the request shown, by its place.
+    fn sent_key(&self, index: usize) -> Option<Key> {
+        let chat = self.chat.lock().expect("Poisoned");
+        let sent = chat.sent.as_ref()?;
+        Some(sent.current()?.rows.get(index)?.key.clone())
+    }
+
+    fn sent_pick(&self, index: usize) {
+        let Some(key) = self.sent_key(index) else {
+            return;
+        };
+        if let Some(sent) = self.chat.lock().expect("Poisoned").sent.as_mut() {
+            sent.selected = key;
+            sent.raw = false;
+        }
+        self.push_sent();
+    }
+
+    /// Leaves a part of the user's out of the next question, or takes it
+    /// in again: the requests are put together anew (the excerpts get
+    /// what it frees).
+    fn sent_leave(self: &Arc<Self>, index: usize) {
+        let Some(key) = self.sent_key(index) else {
+            return;
+        };
+        {
+            let mut chat = self.chat.lock().expect("Poisoned");
+            chat.left_out.toggle(&key);
+            if let Some(sent) = chat.sent.as_mut() {
+                sent.selected = key;
+            }
+        }
+        self.refresh_sent();
+        // The chips show the pictures left out.
+        self.push();
+    }
+
+    fn sent_pick_request(&self, index: usize) {
+        if let Some(sent) = self.chat.lock().expect("Poisoned").sent.as_mut() {
+            sent.request = index.min(sent.requests.len().saturating_sub(1));
+        }
+        self.push_sent();
+    }
+
+    fn sent_view(&self, raw: bool) {
+        if let Some(sent) = self.chat.lock().expect("Poisoned").sent.as_mut() {
+            sent.raw = raw;
+        }
+        self.push_sent();
+    }
+
+    /// All of the part shown (or of the raw request), for Copy.
+    fn sent_full_text(&self) -> String {
+        let chat = self.chat.lock().expect("Poisoned");
+        let Some(sent) = chat.sent.as_ref() else {
+            return String::new();
+        };
+        if sent.raw {
+            return sent
+                .current()
+                .and_then(|r| r.raw.clone())
+                .unwrap_or_default();
+        }
+        sent.row()
+            .map(|r| r.text.trim_start_matches('\n').to_string())
+            .unwrap_or_default()
+    }
+
+    /// Every request, all parts and as sent, for Copy all and Save as
+    /// text.
+    fn sent_all_text(&self) -> String {
+        let chat = self.chat.lock().expect("Poisoned");
+        chat.sent
+            .as_ref()
+            .map(|s| ai_sent::all_text(&s.requests, &s.to))
+            .unwrap_or_default()
+    }
+
+    /// Saves [`sent_all_text`](Self::sent_all_text) as a text file the
+    /// user picks.
+    fn sent_save(&self) {
+        let text = self.sent_all_text();
+        if text.is_empty() {
+            return;
+        }
+        let backend = self.app_state.backend();
+        self.app_state.file_browser.open(
+            FileRequest::save_file("Save what is sent")
+                .filter("Text files", &["txt"])
+                .file_name("what-is-sent.txt"),
+            move |path| {
+                let Some(path) = path else { return };
+                std::thread::spawn(move || {
+                    match backend.files().write_file(&path, text.as_bytes()) {
+                        Ok(()) => log::info!("What is sent saved as {}", path.display()),
+                        Err(e) => log::warn!("What is sent not saved as {}: {e}", path.display()),
+                    }
+                });
+            },
+        );
+    }
+
+    /// Send in "What is sent": the draft goes as shown. The user saw its
+    /// pictures go, so they aren't asked again for this question.
+    fn sent_send(self: &Arc<Self>) {
+        let Some(ui) = self.ui.upgrade() else {
+            return;
+        };
+        let draft = ui.global::<AiAssistantState>().get_draft();
+        self.chat.lock().expect("Poisoned").agreed = true;
+        self.sent_close();
+        self.send(draft.as_str());
+    }
+
+    /// Closes "What is sent": nothing of it is kept.
+    fn sent_close(&self) {
+        {
+            let mut chat = self.chat.lock().expect("Poisoned");
+            chat.sent = None;
+            chat.sent_generation += 1;
+        }
+        let Some(ui) = self.ui.upgrade() else {
+            return;
+        };
+        let state = ui.global::<AiAssistantState>();
+        state.set_sent_ours(ModelRc::default());
+        state.set_sent_yours(ModelRc::default());
+        state.set_sent_requests(ModelRc::default());
+        state.set_sent_text(SharedString::new());
+        state.set_sent_picture(slint::Image::default());
+        state.set_sent_has_picture(false);
+        let app = ui.global::<GlobalAppState>();
+        if app.get_active_dialog() == DialogType::AiSent {
+            app.set_active_dialog(DialogType::None);
+        }
+    }
+
     /// Sends `text` as Build or Ask, as the panel's switch is.
     fn send(self: &Arc<Self>, text: &str) {
         let prompt = text.trim().to_string();
@@ -777,11 +1286,7 @@ impl AiAssistantController {
         // AI switched off in the settings: no model is asked, an Ask only
         // searches the manual.
         let enabled = self.app_state.llm_settings().enabled;
-        let mode = if state.get_mode() == 0 && enabled {
-            Mode::Build
-        } else {
-            Mode::Ask
-        };
+        let mode = self.mode(&state);
         show_model(&state, &self.app_state.llm_settings());
         // Pictures leave this computer only once the user agreed.
         if enabled && let Some(to) = self.ask_before_pictures() {
@@ -796,18 +1301,27 @@ impl AiAssistantController {
         let generator = enabled.then(|| (self.make_generator)(&self.app_state));
         // Without a model an Ask still shows the manual's pages.
         let search_only = mode == Mode::Ask && !matches!(generator, Some(Ok(_)));
-        let (generation, pictures) = {
+        let (generation, pictures, left_out) = {
             let mut chat = self.chat.lock().expect("Poisoned");
             // Only the new turn is open.
             chat.open_turns.clear();
             // The pictures go with a request to a model; without one
-            // (an error, the manual only) they stay for the next try.
+            // (an error, the manual only) they stay for the next try, and
+            // so does what the user left out. Pictures left out go.
             let mut pictures = Vec::new();
-            if matches!(generator, Some(Ok(_))) && !chat.pictures.is_empty() {
+            let mut left_out = chat.left_out.clone();
+            if matches!(generator, Some(Ok(_))) {
+                left_out = std::mem::take(&mut chat.left_out);
+                chat.agreed = false;
                 let turn = chat.shown.iter().filter(|(k, _)| *k == USER).count() as i32;
-                let mut sent = std::mem::take(&mut chat.pictures);
+                let mut sent: Vec<ChatPicture> = std::mem::take(&mut chat.pictures)
+                    .into_iter()
+                    .filter(|p| !left_out.pictures.contains(&p.name))
+                    .collect();
                 pictures = sent.iter_mut().filter_map(|p| p.picture.take()).collect();
-                chat.turn_pictures.insert(turn, sent);
+                if !sent.is_empty() {
+                    chat.turn_pictures.insert(turn, sent);
+                }
             }
             chat.shown.push((USER, prompt.clone()));
             match &generator {
@@ -820,7 +1334,7 @@ impl AiAssistantController {
                 None => {}
             }
             chat.scroll = Some(Scroll::Question);
-            (chat.generation, pictures)
+            (chat.generation, pictures, left_out)
         };
         state.set_draft(SharedString::new());
         // The model short ("qwen3:8b", "Sonnet 5.5"), as the chip shows it.
@@ -844,24 +1358,9 @@ impl AiAssistantController {
             return;
         }
 
-        let project = self.app_state.get_project().settings.clone();
-        // The library's modules: suggested like commands, and an Ask's
-        // model may recommend them.
-        let library = library_modules(&ui);
-        let modules = if mode == Mode::Ask {
-            modules_text(&library)
-        } else {
-            String::new()
-        };
-        let history = {
-            let mut chat = self.chat.lock().expect("Poisoned");
-            chat.library = library.clone();
-            chat.history.clone()
-        };
-        let budget = self.app_state.llm_settings().active_connection().map_or(
-            evanalyzer_app::llm::Budget::UNLIMITED,
-            evanalyzer_app::llm::budget,
-        );
+        let inputs = self.inputs(&ui, mode, &left_out);
+        let library = inputs.library.clone();
+        self.chat.lock().expect("Poisoned").library = library.clone();
         // The chat keeps the question with the names of its pictures: they
         // aren't sent again.
         let remembered = if pictures.is_empty() {
@@ -878,13 +1377,13 @@ impl AiAssistantController {
             let request = PipelineRequest {
                 user_prompt: &prompt,
                 references: references(),
-                project: Some(&project),
+                project: inputs.project.as_ref(),
                 examples: &[],
-                history: &history,
+                history: &inputs.history,
                 context: "",
                 pictures: &pictures,
-                modules: &modules,
-                budget,
+                modules: &inputs.modules,
+                budget: inputs.budget,
             };
             // The model's phases and an Ask's text as they stream, to the
             // panel at most every 100 ms; Stop (a newer generation) ends
@@ -1259,6 +1758,8 @@ impl AiAssistantController {
             chat.pictures.clear();
             chat.turn_pictures.clear();
             chat.taken = 0;
+            chat.left_out = LeftOut::default();
+            chat.agreed = false;
         }
         if let Some(ui) = self.ui.upgrade() {
             let state = ui.global::<AiAssistantState>();
@@ -1632,6 +2133,27 @@ fn short_count(n: usize) -> String {
     } else {
         format!("{:.1}k", n as f64 / 1000.0)
     }
+}
+
+/// A picture of the request as "What is sent" shows it, and a line of
+/// what it is.
+fn picture_image(picture: &Picture) -> Option<(slint::Image, String)> {
+    let rgba = image::load_from_memory_with_format(&picture.png, image::ImageFormat::Png)
+        .ok()?
+        .to_rgba8();
+    let buffer = SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+        rgba.as_raw(),
+        rgba.width(),
+        rgba.height(),
+    );
+    let line = format!(
+        "PNG · {} × {} px · {} KB\n≈ {} tokens for the picture, its facts below\n\nAs the viewer shows it: 8-bit, the channels in their display colours and contrast.",
+        picture.width,
+        picture.height,
+        picture.png.len().div_ceil(1024),
+        ai_sent::short_tokens(picture.tokens())
+    );
+    Some((slint::Image::from_rgba8(buffer), line))
 }
 
 /// The library's modules, as the step picker has them.
@@ -2367,6 +2889,92 @@ mod tests {
         assert_eq!((first(&s).fold, first(&s).pictures.row_count()), (1, 1));
         s.controller.toggle_turn(0);
         assert_eq!((first(&s).fold, first(&s).pictures.row_count()), (2, 1));
+    }
+
+    /// "What is sent" shows the draft's request by its parts, the user's
+    /// with Leave out switches. Send there sends it as shown - a picture
+    /// left out stays home, the earlier chat left out isn't sent - without
+    /// asking about the pictures again; what was left out is for that
+    /// question only.
+    #[test]
+    fn what_is_sent_shows_the_parts_and_sends_without_what_is_left_out() {
+        let s = setup(&["Otsu.".into(), "Yes.".into()]);
+        let state = s.ui.global::<AiAssistantState>();
+        state.set_mode(1);
+        s.controller.send("Which threshold?");
+        drain_ui_queue();
+        {
+            let mut chat = s.controller.chat.lock().unwrap();
+            chat.pictures.push(test_picture("Region 1"));
+            chat.pictures.push(test_picture("Region 2"));
+        }
+        state.set_draft("And here?".into());
+        state.invoke_show_sent();
+        drain_ui_queue();
+        let dialog = || s.ui.global::<GlobalAppState>().get_active_dialog();
+        assert_eq!(dialog(), DialogType::AiSent);
+        assert!(!state.get_sent_busy());
+        let rows = |rows: ModelRc<crate::AiSentPart>| -> Vec<(String, i32)> {
+            rows.iter().map(|r| (r.name.to_string(), r.leave)).collect()
+        };
+        let ours = rows(state.get_sent_ours());
+        assert_eq!(ours[0], ("Rules".to_string(), 0));
+        assert!(ours.iter().all(|(_, leave)| *leave == 0), "{ours:?}");
+        let yours = rows(state.get_sent_yours());
+        for (name, leave) in [
+            ("Earlier chat", 1),
+            ("Picture 1 · Region 1", 1),
+            ("Picture 2 · Region 2", 1),
+            ("Current project", 1),
+            ("Your question", 2),
+        ] {
+            assert!(yours.contains(&(name.to_string(), leave)), "{yours:?}");
+        }
+        // It opens on the first picture.
+        assert_eq!(state.get_sent_name(), "Picture 1 · Region 1");
+        assert!(state.get_sent_summary().contains("2 pictures"));
+
+        let index = |name: &str| {
+            state
+                .get_sent_yours()
+                .iter()
+                .find(|r| r.name == name)
+                .unwrap()
+                .index
+        };
+        state.invoke_sent_leave(index("Picture 1 · Region 1"));
+        drain_ui_queue();
+        state.invoke_sent_leave(index("Earlier chat"));
+        drain_ui_queue();
+        let left: Vec<String> = state
+            .get_sent_yours()
+            .iter()
+            .filter(|r| r.left_out)
+            .map(|r| r.name.to_string())
+            .collect();
+        assert_eq!(left, ["Earlier chat", "Region 1"]);
+        assert!(state.get_sent_summary().contains("1 picture"));
+        assert!(state.invoke_sent_all_text().contains("Left out: not sent"));
+
+        state.invoke_sent_send();
+        drain_ui_queue();
+        assert!(!state.get_privacy_open(), "not asked: they saw it go");
+        assert_eq!(dialog(), DialogType::None);
+        {
+            let chats = s.fake.chats.lock().unwrap();
+            let last = chats.last().unwrap();
+            assert_eq!(last.len(), 2, "rules and the question, no earlier chat");
+            let pictures: Vec<&str> = last
+                .iter()
+                .flat_map(|m| m.pictures.iter().map(|p| p.name.as_str()))
+                .collect();
+            assert_eq!(pictures, ["Region 2"]);
+        }
+        let chat = s.controller.chat.lock().unwrap();
+        assert!(chat.pictures.is_empty());
+        assert_eq!(chat.left_out, LeftOut::default());
+        assert!(!chat.agreed);
+        assert!(chat.sent.is_none());
     }
 
     #[test]

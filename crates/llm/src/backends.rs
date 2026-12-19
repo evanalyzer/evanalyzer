@@ -21,6 +21,24 @@ pub mod claude;
 mod http;
 pub mod openai;
 
+/// What a shown request has in place of a picture's data: its size, not
+/// the bytes.
+pub(crate) fn placeholder(picture: &crate::Picture) -> String {
+    format!(
+        "<PNG {} × {} px, {} KB, not shown here>",
+        picture.width,
+        picture.height,
+        picture.png.len().div_ceil(1024)
+    )
+}
+
+/// A request as the user reads it ("What is sent"): where it goes, then
+/// its body as indented JSON. The API key goes in a header: not shown.
+pub(crate) fn shown(url: &str, body: &serde_json::Value) -> String {
+    let json = serde_json::to_string_pretty(body).unwrap_or_default();
+    format!("POST {url}\n\n{json}")
+}
+
 /// `bytes` in standard Base64 with padding, as both APIs take a picture.
 pub(crate) fn base64(bytes: &[u8]) -> String {
     const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

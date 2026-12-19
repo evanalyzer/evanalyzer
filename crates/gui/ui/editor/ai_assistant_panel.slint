@@ -358,6 +358,33 @@ component PromptPictures inherits HorizontalLayout {
     }
 }
 
+// Opens "What is sent" for the draft: a link.
+component SentLink inherits Text {
+    callback activated;
+    font-size: Ink.fs-caption;
+    vertical-alignment: center;
+    color: link-touch.has-hover ? Ink.text : Ink.focus;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => {
+        root.activated();
+    }
+    link-touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.activated();
+        }
+    }
+    InkTipZone {
+        width: 100%;
+        height: 100%;
+        wanted: link-touch.has-hover;
+        text: "What is sent";
+        sub: "Every part of the question as the model gets it, before Send. Leave out your own data there.";
+        side: InkTipSide.above;
+    }
+}
+
 // A prompt of an earlier turn as one row: ▸ folded (its answer left out),
 // ▾ unfolded. Clicked: folds or unfolds.
 component TurnRow inherits Rectangle {
@@ -1181,7 +1208,10 @@ export component AiAssistantPanel inherits VerticalLayout {
         }
     }
 
+    // Only as tall as its rows (at most the 160 px list): the answer above
+    // keeps the rest of the panel.
     if AiAssistantState.proposal: VerticalLayout {
+        vertical-stretch: 0;
         InkDivider { }
         VerticalLayout {
             padding: 10px;
@@ -1192,6 +1222,7 @@ export component AiAssistantPanel inherits VerticalLayout {
                 color: Ink.text-dim;
             }
             ScrollView {
+                vertical-stretch: 0;
                 max-height: 160px;
                 preferred-height: changes.preferred-height;
                 changes := VerticalLayout {
@@ -1286,8 +1317,17 @@ export component AiAssistantPanel inherits VerticalLayout {
                     text: "Don't ask again for this connection";
                 }
                 HorizontalLayout {
-                    alignment: end;
                     spacing: 8px;
+                    // The pictures and all else that goes, before deciding.
+                    SentLink {
+                        text: "Show what is sent";
+                        activated => {
+                            root.show-sent();
+                        }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
                     InkButton {
                         text: "Cancel";
                         kind: InkButtonKind.quiet;
@@ -1413,6 +1453,20 @@ export component AiAssistantPanel inherits VerticalLayout {
                             } else {
                                 AiAssistantState.start-capture();
                             }
+                        }
+                    }
+                    // What the question sends, before Send (canvas "AI
+                    // assistant: what is sent").
+                    if !AiAssistantState.ai-off: InkIconButton {
+                        y: (parent.height - self.height) / 2;
+                        size: 28px;
+                        icon: InkIcons.preview;
+                        label: "What is sent";
+                        enabled: AiAssistantState.draft != "" && !AiAssistantState.busy;
+                        disabled-reason: AiAssistantState.busy ? "While the model answers" : "Type a question first";
+                        tip-side: InkTipSide.above;
+                        clicked => {
+                            root.show-sent();
                         }
                     }
                     Text {
@@ -1553,6 +1607,13 @@ export component AiAssistantPanel inherits VerticalLayout {
                 }
             }
         }
+    }
+
+    // "What is sent" for the question as Send would send it: Build or Ask
+    // as the switch shows.
+    function show-sent() {
+        AiAssistantState.mode = root.mode;
+        AiAssistantState.show-sent();
     }
 
     function send() {

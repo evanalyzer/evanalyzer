@@ -20,6 +20,10 @@
 //! question, found without the model ([`help`]), numbered for the model
 //! to cite. The list of all commands only goes with a large budget: a
 //! small model needs its few thousand tokens for the manual.
+//!
+//! [`preview`] shows a request before it goes ("What is sent"): the same
+//! chat, split into its [`Part`]s. The last message is built from these
+//! parts, so what the preview shows is what is sent.
 
 use crate::excerpts::{self, tokens};
 use crate::help::{self, Source};
@@ -116,6 +120,14 @@ pub fn build(task: Task, request: &PipelineRequest) -> Result<Vec<Message>, LlmE
 /// A Build's chat, with the commands `chosen` in a first request
 /// ([`choose`]): the file layout, then their settings first.
 pub fn build_with(request: &PipelineRequest, chosen: &[String]) -> Result<Vec<Message>, LlmError> {
+    Ok(build_pieces(request, chosen)?.0)
+}
+
+/// [`build_with`], with the parts of its last message.
+fn build_pieces(
+    request: &PipelineRequest,
+    chosen: &[String],
+) -> Result<(Vec<Message>, Vec<Piece>), LlmError> {
     let mut parts = Parts::new(request, BUILD, true)?;
     let mut commands: Vec<String> = chosen.to_vec();
     commands.extend(parts.in_use.iter().cloned());
@@ -133,9 +145,9 @@ pub fn build_with(request: &PipelineRequest, chosen: &[String]) -> Result<Vec<Me
         0.0,
         parts.left,
     );
-    let text = parts.request(BUILD, &picked);
-    parts.messages.push(request_message(request, text));
-    Ok(parts.messages)
+    let pieces = parts.request(BUILD, &picked);
+    parts.messages.push(request_message(request, joined(&pieces)));
+    Ok((parts.messages, pieces))
 }
 
 /// An Ask's chat and the manual's pages it is answered from.
@@ -153,6 +165,11 @@ pub struct AskChat {
 /// project is left out where it would take more than a third of the
 /// budget: the manual matters more for an answer.
 pub fn ask(request: &PipelineRequest) -> Result<AskChat, LlmError> {
+    Ok(ask_pieces(request)?.0)
+}
+
+/// [`ask`], with the parts of its last message.
+fn ask_pieces(request: &PipelineRequest) -> Result<(AskChat, Vec<Piece>), LlmError> {
     let mut messages = Vec::with_capacity(2 + request.history.len());
     messages.push(Message::new(
         Role::System,
@@ -165,21 +182,28 @@ pub fn ask(request: &PipelineRequest) -> Result<AskChat, LlmError> {
         .map(|p| serde_json::to_value(shortened(p)))
         .transpose()
         .map_err(|e| LlmError::Backend(format!("cannot write the project: {e}")))?;
-    let mut rest = request_text(request, project.as_ref());
-    if project.is_some() && tokens(&rest) > request.budget.context / 3 {
-        rest = format!(
-            "\n\n(The current project is left out: too large for this model.){}",
-            request_text(request, None)
+    let mut rest = request_pieces(request, project.as_ref());
+    if project.is_some() && tokens(&joined(&rest)) > request.budget.context / 3 {
+        rest = request_pieces(request, None);
+        rest.insert(
+            0,
+            (
+                PartKind::Project,
+                "\n\n(The current project is left out: too large for this model.)".into(),
+            ),
         );
     }
     if !request.modules.is_empty() {
-        rest.insert_str(0, &format!("{ASK_MODULES}{}", request.modules));
+        rest.insert(
+            0,
+            (PartKind::Modules, format!("{ASK_MODULES}{}", request.modules)),
+        );
     }
     let used = messages.iter().map(Message::tokens).sum::<usize>()
         + picture_tokens(request)
         + tokens(ASK)
         + tokens(ASK_HEADING)
-        + tokens(&rest);
+        + tokens(&joined(&rest));
     let left = request
         .budget
         .context
@@ -188,17 +212,17 @@ pub fn ask(request: &PipelineRequest) -> Result<AskChat, LlmError> {
         .min(ASK_EXCERPTS);
     let found = help::find(request, left);
 
-    let mut text = String::from(ASK);
+    let mut pieces = vec![(PartKind::Task, ASK.to_string())];
     if !found.text.is_empty() {
-        text.push_str(ASK_HEADING);
-        text.push_str(&found.text);
+        pieces.push((PartKind::Excerpts, format!("{ASK_HEADING}{}", found.text)));
     }
-    text.push_str(&rest);
-    messages.push(request_message(request, text));
-    Ok(AskChat {
+    pieces.extend(rest);
+    messages.push(request_message(request, joined(&pieces)));
+    let chat = AskChat {
         messages,
         sources: found.sources,
-    })
+    };
+    Ok((chat, pieces))
 }
 
 /// The heading of the user's library modules in an Ask.
@@ -220,6 +244,14 @@ const ASK_HEADING: &str = "\n\nManual excerpts (numbered; cite them as [n]):\n";
 /// if all fit - then one request does - and always for an Ask (its pages
 /// are found by [`help::find`]).
 pub fn choose(task: Task, request: &PipelineRequest) -> Result<Option<Vec<Message>>, LlmError> {
+    Ok(choose_pieces(task, request)?.map(|(messages, _)| messages))
+}
+
+/// [`choose`], with the parts of its last message.
+fn choose_pieces(
+    task: Task,
+    request: &PipelineRequest,
+) -> Result<Option<(Vec<Message>, Vec<Piece>)>, LlmError> {
     if task == Task::Ask {
         return Ok(None);
     }
@@ -242,9 +274,9 @@ pub fn choose(task: Task, request: &PipelineRequest) -> Result<Option<Vec<Messag
         0.0,
         parts.left.min(CHOOSE_EXCERPTS),
     );
-    let text = parts.request(CHOOSE, &picked);
-    parts.messages.push(request_message(request, text));
-    Ok(Some(parts.messages))
+    let pieces = parts.request(CHOOSE, &picked);
+    parts.messages.push(request_message(request, joined(&pieces)));
+    Ok(Some((parts.messages, pieces)))
 }
 
 /// The commands a [`choose`] answer names, in its order: every word that
@@ -282,8 +314,8 @@ fn all_commands_fit(parts: &Parts) -> bool {
 struct Parts {
     /// System message, examples, conversation - without the request.
     messages: Vec<Message>,
-    /// Context, current project and the user's prompt.
-    rest: String,
+    /// Context, pictures, current project and the user's prompt.
+    rest: Vec<Piece>,
     chunks: Vec<excerpts::Chunk>,
     /// The commands of the current project.
     in_use: BTreeSet<String>,
@@ -307,12 +339,12 @@ impl Parts {
             .map(|p| serde_json::to_value(shortened(p)))
             .transpose()
             .map_err(|e| LlmError::Backend(format!("cannot write the project: {e}")))?;
-        let rest = request_text(request, project.as_ref());
+        let rest = request_pieces(request, project.as_ref());
         let used = messages.iter().map(Message::tokens).sum::<usize>()
             + picture_tokens(request)
             + tokens(task_text)
             + tokens(EXCERPTS)
-            + tokens(&rest);
+            + tokens(&joined(&rest));
         let left = request
             .budget
             .context
@@ -332,15 +364,17 @@ impl Parts {
         })
     }
 
-    /// The last message: the task, the excerpts, the rest.
-    fn request(&self, task_text: &str, picked: &[&excerpts::Chunk]) -> String {
-        let mut text = String::from(task_text);
+    /// The last message's parts: the task, the excerpts, the rest.
+    fn request(&self, task_text: &str, picked: &[&excerpts::Chunk]) -> Vec<Piece> {
+        let mut pieces = vec![(PartKind::Task, task_text.to_string())];
         if !picked.is_empty() {
-            text.push_str(EXCERPTS);
-            text.push_str(&excerpts::render(picked));
+            pieces.push((
+                PartKind::Excerpts,
+                format!("{EXCERPTS}{}", excerpts::render(picked)),
+            ));
         }
-        text.push_str(&self.rest);
-        text
+        pieces.extend(self.rest.iter().cloned());
+        pieces
     }
 }
 
@@ -431,34 +465,197 @@ pub fn correction(problem: &str) -> String {
     )
 }
 
-/// The request after the task and the excerpts: the context, the current
+/// A part of the last message: what it is and its text.
+type Piece = (PartKind, String);
+
+/// The last message's text: its parts one after the other.
+fn joined(pieces: &[Piece]) -> String {
+    pieces.iter().map(|(_, text)| text.as_str()).collect()
+}
+
+/// The request after the task and the excerpts: the context, each
+/// picture's facts (the first under the pictures' heading), the current
 /// project (`shown`: shortened, as JSON, without indentation - it costs
 /// tokens and tells the model nothing) and the user's prompt.
-fn request_text(request: &PipelineRequest, shown: Option<&serde_json::Value>) -> String {
-    let mut text = String::new();
+fn request_pieces(request: &PipelineRequest, shown: Option<&serde_json::Value>) -> Vec<Piece> {
+    let mut pieces = Vec::new();
     if !request.context.is_empty() {
-        text.push_str("\n\nContext:\n");
-        text.push_str(request.context);
+        pieces.push((PartKind::Context, format!("\n\nContext:\n{}", request.context)));
     }
-    if !request.pictures.is_empty() {
-        text.push_str(PICTURES);
-        for (i, picture) in request.pictures.iter().enumerate() {
-            text.push_str(&format!("\n\nPicture {} \"{}\":\n{}", i + 1, picture.name, picture.facts));
-        }
+    for (i, picture) in request.pictures.iter().enumerate() {
+        let heading = if i == 0 { PICTURES } else { "" };
+        pieces.push((
+            PartKind::Picture,
+            format!(
+                "{heading}\n\nPicture {} \"{}\":\n{}",
+                i + 1,
+                picture.name,
+                picture.facts
+            ),
+        ));
     }
     if let (Some(project), Some(shown)) = (request.project, shown) {
-        text.push_str("\n\nCurrent project:\n");
-        text.push_str(&shown.to_string());
+        let mut text = format!("\n\nCurrent project:\n{shown}");
         let all = project.images.list.0.len();
         if all > SHOWN_IMAGES {
             text.push_str(&format!(
                 "\n(The image list shows {SHOWN_IMAGES} of its {all} images.)"
             ));
         }
+        pieces.push((PartKind::Project, text));
     }
-    text.push_str("\n\nRequest:\n");
-    text.push_str(request.user_prompt);
-    text
+    pieces.push((
+        PartKind::Request,
+        format!("\n\nRequest:\n{}", request.user_prompt),
+    ));
+    pieces
+}
+
+/// What a part of a request is: [`preview`] lists a request by its parts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum PartKind {
+    /// EVAnalyzer's rules for the model: the system message's start.
+    Rules,
+    /// The list of all commands, one line each (in the system message).
+    Commands,
+    /// The worked examples.
+    Examples,
+    /// The conversation so far: the user's earlier prompts and answers.
+    Earlier,
+    /// What the model is asked to do.
+    Task,
+    /// The parts of EVAnalyzer's documentation that match the request.
+    Excerpts,
+    /// The user's library modules (an Ask).
+    Modules,
+    /// More about the image.
+    Context,
+    /// A picture's facts; its PNG goes with the message.
+    Picture,
+    /// The current project, shortened - or that it is left out.
+    Project,
+    /// The user's prompt.
+    Request,
+}
+
+impl PartKind {
+    /// Written by EVAnalyzer, the same for everyone; else the user's own
+    /// data.
+    pub fn from_evanalyzer(self) -> bool {
+        matches!(
+            self,
+            Self::Rules | Self::Commands | Self::Examples | Self::Task | Self::Excerpts
+        )
+    }
+}
+
+/// One part of a request, as [`preview`] shows it.
+#[derive(Debug, Clone)]
+pub struct Part {
+    pub kind: PartKind,
+    /// Its text as sent. The earlier messages' parts are the messages one
+    /// after the other, each under who wrote it.
+    pub text: String,
+    /// A [`PartKind::Picture`]'s picture.
+    pub picture: Option<crate::Picture>,
+}
+
+impl Part {
+    /// About how many tokens the model reads for it.
+    pub fn tokens(&self) -> usize {
+        tokens(&self.text) + self.picture.as_ref().map_or(0, crate::Picture::tokens)
+    }
+}
+
+/// One request as it will be sent, for the user to read before it goes.
+#[derive(Debug, Clone)]
+pub struct Preview {
+    /// What it does: "Choose commands", "Build" or "Ask".
+    pub label: &'static str,
+    /// Exactly what goes. `false` for a Build's second request: its
+    /// excerpts are the settings of the commands the model picks in the
+    /// first, so here they are only the ones the request itself matches.
+    pub exact: bool,
+    /// The chat as the model gets it.
+    pub messages: Vec<Message>,
+    pub parts: Vec<Part>,
+}
+
+/// The requests `task` sends for `request`, each split into its parts -
+/// built as sending builds them, without sending. A Build takes one
+/// request, or two if the model must first choose its commands
+/// ([`choose`]); the corrections after an invalid answer aren't known
+/// before.
+pub fn preview(task: Task, request: &PipelineRequest) -> Result<Vec<Preview>, LlmError> {
+    let one = |label, exact, (messages, pieces): (Vec<Message>, Vec<Piece>)| Preview {
+        label,
+        exact,
+        parts: parts_of(request, &messages, pieces),
+        messages,
+    };
+    Ok(match task {
+        Task::Ask => {
+            let (chat, pieces) = ask_pieces(request)?;
+            vec![one("Ask", true, (chat.messages, pieces))]
+        }
+        Task::Build => match choose_pieces(task, request)? {
+            Some(first) => vec![
+                one("Choose commands", true, first),
+                one("Build", false, build_pieces(request, &[])?),
+            ],
+            None => vec![one("Build", true, build_pieces(request, &[])?)],
+        },
+    })
+}
+
+/// The parts of a request's chat: the system message's rules and list of
+/// commands, the examples, the conversation, then the last message's
+/// `pieces`, each picture with its own.
+fn parts_of(request: &PipelineRequest, messages: &[Message], pieces: Vec<Piece>) -> Vec<Part> {
+    let part = |kind, text: String| Part {
+        kind,
+        text,
+        picture: None,
+    };
+    let mut parts = Vec::with_capacity(pieces.len() + 4);
+    let (system, rest) = messages.split_first().expect("a chat starts with its rules");
+    let (rules, commands) = system.content.split_at(RULES.len().min(system.content.len()));
+    parts.push(part(PartKind::Rules, rules.to_string()));
+    if !commands.is_empty() {
+        parts.push(part(PartKind::Commands, commands.to_string()));
+    }
+    let earlier = &rest[..rest.len().saturating_sub(1)];
+    let (examples, history) = earlier.split_at((2 * request.examples.len()).min(earlier.len()));
+    for (kind, chat) in [(PartKind::Examples, examples), (PartKind::Earlier, history)] {
+        if !chat.is_empty() {
+            parts.push(part(kind, conversation(chat)));
+        }
+    }
+    let mut pictures = request.pictures.iter();
+    parts.extend(pieces.into_iter().map(|(kind, text)| Part {
+        picture: (kind == PartKind::Picture)
+            .then(|| pictures.next().cloned())
+            .flatten(),
+        kind,
+        text,
+    }));
+    parts
+}
+
+/// Messages one after the other, each under who wrote it.
+fn conversation(messages: &[Message]) -> String {
+    messages
+        .iter()
+        .map(|m| {
+            let who = match m.role {
+                Role::User => "User",
+                Role::Assistant => "Model",
+                Role::System => "System",
+            };
+            format!("{who}:\n{}", m.content)
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 #[cfg(test)]
@@ -493,9 +690,90 @@ mod tests {
             budget: crate::Budget::UNLIMITED,
         };
         let shown = serde_json::to_value(shortened(&project)).unwrap();
-        let text = request_text(&request, Some(&shown));
+        let text = joined(&request_pieces(&request, Some(&shown)));
         assert!(text.contains("img_2.tif"));
         assert!(!text.contains("img_3.tif"));
         assert!(text.contains("shows 3 of its 5 images"));
+    }
+
+    /// "What is sent" shows the chat that sending builds, request by
+    /// request: its parts make up the system message and the last
+    /// message exactly, a picture's part carries the picture, and a Build
+    /// too large for one request shows both, the second not exact.
+    #[test]
+    fn a_preview_is_the_chat_that_is_sent_in_its_parts() {
+        let project = ProjectSettings::default();
+        let history = [
+            Message::new(Role::User, "How do I open a folder?"),
+            Message::new(Role::Assistant, "Use Other folder."),
+        ];
+        let picture = crate::Picture {
+            name: "Region 1".into(),
+            png: Arc::from(&b"png"[..]),
+            width: 300,
+            height: 200,
+            facts: "Shows all of it.".into(),
+        };
+        let small = crate::Budget {
+            context: 30_000,
+            answer: 4_000,
+        };
+        for task in [Task::Ask, Task::Build] {
+            for budget in [crate::Budget::UNLIMITED, small] {
+                let request = PipelineRequest {
+                    user_prompt: "count the nuclei",
+                    references: crate::references(),
+                    project: Some(&project),
+                    examples: &[],
+                    history: &history,
+                    context: "",
+                    pictures: std::slice::from_ref(&picture),
+                    modules: if task == Task::Ask { "- Nuclei: finds nuclei" } else { "" },
+                    budget,
+                };
+                let previews = preview(task, &request).unwrap();
+                let sent = match task {
+                    Task::Ask => vec![ask(&request).unwrap().messages],
+                    Task::Build => {
+                        let mut chats: Vec<_> = choose(task, &request).unwrap().into_iter().collect();
+                        chats.push(build_with(&request, &[]).unwrap());
+                        chats
+                    }
+                };
+                let shown: Vec<Vec<Message>> = previews.iter().map(|p| p.messages.clone()).collect();
+                assert_eq!(shown, sent, "{task:?}");
+                for p in &previews {
+                    let text = |kinds: &dyn Fn(PartKind) -> bool| -> String {
+                        p.parts
+                            .iter()
+                            .filter(|x| kinds(x.kind))
+                            .map(|x| x.text.as_str())
+                            .collect()
+                    };
+                    assert_eq!(
+                        text(&|k| matches!(k, PartKind::Rules | PartKind::Commands)),
+                        p.messages[0].content
+                    );
+                    assert_eq!(
+                        text(&|k| k >= PartKind::Task),
+                        p.messages.last().unwrap().content
+                    );
+                    assert!(text(&|k| k == PartKind::Earlier).contains("Model:\nUse Other folder."));
+                    let shot = p.parts.iter().find(|x| x.kind == PartKind::Picture).unwrap();
+                    assert_eq!(shot.picture.as_ref(), Some(&picture));
+                    assert!(shot.text.contains("Shows all of it."));
+                    assert_eq!(p.parts.last().unwrap().kind, PartKind::Request);
+                    assert_eq!(
+                        p.parts.iter().any(|x| x.kind == PartKind::Modules),
+                        task == Task::Ask
+                    );
+                }
+                let exact: Vec<bool> = previews.iter().map(|p| p.exact).collect();
+                match (task, budget == small) {
+                    (Task::Build, true) => assert_eq!(exact, [true, false]),
+                    _ => assert_eq!(exact, [true]),
+                }
+            }
+        }
     }
 }

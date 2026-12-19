@@ -23,7 +23,9 @@ use serde_json::{Value, json};
 use ureq::Agent;
 
 use super::http;
-use crate::{Completion, Delta, LlmError, Message, OnDelta, PipelineGenerator, Role, Task, Tokens};
+use crate::{
+    Completion, Delta, LlmError, Message, OnDelta, Picture, PipelineGenerator, Role, Task, Tokens,
+};
 
 const API_VERSION: &str = "2026-10-21";
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
@@ -118,10 +120,23 @@ impl PipelineGenerator for Claude {
         let response = http::post(&self.agent, &url, &headers, &body)?;
         read_stream(BufReader::new(response.into_body().into_reader()), on)
     }
+
+    fn shown_request(&self, messages: &[Message], _task: Task) -> Option<String> {
+        let body = body(&self.config, messages, &super::placeholder);
+        Some(super::shown(
+            &format!("{}/v1/messages", self.config.base_url),
+            &body,
+        ))
+    }
 }
 
 /// The request: system text as one cached block, the rest as turns.
 fn request_body(config: &ClaudeConfig, messages: &[Message]) -> Value {
+    body(config, messages, &|p| super::base64(&p.png))
+}
+
+/// [`request_body`], with `data` as each picture's data.
+fn body(config: &ClaudeConfig, messages: &[Message], data: &dyn Fn(&Picture) -> String) -> Value {
     let system: Vec<Value> = messages
         .iter()
         .filter(|m| m.role == Role::System)
@@ -147,7 +162,7 @@ fn request_body(config: &ClaudeConfig, messages: &[Message]) -> Value {
                     json!({"type": "image", "source": {
                         "type": "base64",
                         "media_type": "image/png",
-                        "data": super::base64(&p.png),
+                        "data": data(p),
                     }})
                 })
                 .collect();
@@ -303,6 +318,30 @@ mod tests {
         assert_eq!(content[0]["source"]["media_type"], "image/png");
         assert_eq!(content[0]["source"]["data"], "Zm9v");
         assert_eq!(content[1]["text"], "what is this?");
+    }
+
+    /// "What is sent" shows the request as sending makes it: its address
+    /// and body, the picture's data as a placeholder, never the key.
+    #[test]
+    fn the_shown_request_is_the_sent_one_without_picture_data() {
+        let mut question = Message::new(Role::User, "what is this?");
+        question.pictures = vec![crate::Picture {
+            name: "Region 1".into(),
+            png: std::sync::Arc::from(&b"foo"[..]),
+            width: 312,
+            height: 247,
+            facts: String::new(),
+        }];
+        let messages = [Message::new(Role::System, "rules"), question];
+        let claude = Claude::new(ClaudeConfig::new("secret-key"));
+        let shown = claude.shown_request(&messages, Task::Ask).unwrap();
+        let (address, body) = shown.split_once("\n\n").unwrap();
+        assert_eq!(address, "POST https://api.anthropic.com/v1/messages");
+        let mut sent = request_body(&claude.config, &messages);
+        sent["messages"][0]["content"][0]["source"]["data"] =
+            "<PNG 312 × 247 px, 1 KB, not shown here>".into();
+        assert_eq!(serde_json::from_str::<Value>(body).unwrap(), sent);
+        assert!(!shown.contains("secret-key"));
     }
 
     #[test]
