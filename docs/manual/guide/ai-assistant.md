@@ -63,6 +63,43 @@ model chip. Each connection talks to one of two kinds of provider:
 
 Models from Hugging Face run through one of the local servers.
 
+## Pictures of the image
+
+A model sees your cells better than it can read about them: the size of
+the nuclei, whether they touch, how noisy the background is. The camera
+button next to the model chip adds a picture of the image to the next
+question, in Build and in Ask:
+
+1. Click the camera. The viewer dims; drag a rectangle over the part to
+   show (its size in image pixels stands above it), or click **Whole
+   view** for everything in view. Esc or **Cancel** leaves.
+2. Tick **Objects** to draw the objects into the picture - for questions
+   about a result ("why are these two nuclei one object?").
+3. **Add to question** puts the picture over the prompt as a chip; the
+   chip's tip shows what goes to the model, ✕ takes it out. Up to four
+   pictures go with one question, e.g. one that looks right and one that
+   doesn't ("Region 1 is fine, Region 2 is too bright").
+
+The picture shows the image as the viewer does - the channels in their
+colours and contrast - at most one picture pixel per image pixel and at
+most 1024 pixels long. It goes along with what it can't show: where it
+lies in the image, its size in pixels and µm, the pixel size, the
+channels shown and the pixel type, so the model can turn "about 28 px
+wide" into a filter radius. A picture is taken when it is added: zooming
+or changing the contrast afterwards doesn't change it.
+
+The pictures go only with the question they were added to; the chat keeps
+their names, not the pictures. Nothing is saved in the project, and New
+chat drops them. A 1024 x 1024 picture costs about 1,400 tokens with Claude.
+
+Before the first picture goes to a server on another computer (Claude,
+OpenRouter, ChatGPT), the panel asks: the pictures leave this computer, so
+don't send patient or unpublished data unless your institution allows it.
+**Don't ask again for this connection** remembers the answer. A model on
+this computer (Ollama, llama.cpp) is never asked about, but it must be
+one that reads pictures (e.g. `qwen2.5vl`, `gemma3`, `llama3.2-vision`);
+a text-only model rejects the request or ignores the picture.
+
 ## How much the model reads
 
 A model reads a limited number of tokens per request (its context):

@@ -20,8 +20,8 @@ use evanalyzer_llm::backends::claude::{Claude, ClaudeConfig};
 use evanalyzer_llm::backends::openai::{OpenAiCompatible, OpenAiConfig};
 pub use evanalyzer_llm::backends::openai::{ServerModel, list_models};
 pub use evanalyzer_llm::{
-    Budget, Completion, Delta, LlmError, Message, OnDelta, PipelineGenerator, PipelineRequest,
-    Requests, Role, Task, Tokens, excerpts, figure, help, prompt, references,
+    Budget, Completion, Delta, LlmError, Message, OnDelta, Picture, PipelineGenerator,
+    PipelineRequest, Requests, Role, Task, Tokens, excerpts, figure, help, prompt, references,
 };
 use std::time::Duration;
 

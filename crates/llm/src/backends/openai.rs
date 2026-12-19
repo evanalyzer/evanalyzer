@@ -185,7 +185,17 @@ fn request_body(config: &OpenAiConfig, messages: &[Message], task: Task) -> Valu
                 Role::User => "user",
                 Role::Assistant => "assistant",
             };
-            json!({"role": role, "content": m.content})
+            if m.pictures.is_empty() {
+                return json!({"role": role, "content": m.content});
+            }
+            // The text, then the pictures as data URLs.
+            let mut content = vec![json!({"type": "text", "text": m.content})];
+            content.extend(m.pictures.iter().map(|p| {
+                json!({"type": "image_url", "image_url": {
+                    "url": format!("data:image/png;base64,{}", super::base64(&p.png)),
+                }})
+            }));
+            json!({"role": role, "content": content})
         })
         .collect();
     let mut body = json!({
@@ -417,6 +427,23 @@ mod tests {
         config.max_tokens = None;
         let body = request_body(&config, &[], Task::Build);
         assert!(body.get("response_format").is_none() && body.get("max_tokens").is_none());
+    }
+
+    /// A message with pictures: its text, then each as a PNG data URL.
+    #[test]
+    fn pictures_follow_their_text_as_data_urls() {
+        let mut question = Message::new(Role::User, "what is this?");
+        question.pictures = vec![crate::Picture {
+            name: "Region 1".into(),
+            png: std::sync::Arc::from(&b"foo"[..]),
+            width: 2,
+            height: 2,
+            facts: String::new(),
+        }];
+        let body = request_body(&OpenAiConfig::local("http://x/v1", "m"), &[question], Task::Ask);
+        let content = &body["messages"][0]["content"];
+        assert_eq!(content[0]["text"], "what is this?");
+        assert_eq!(content[1]["image_url"]["url"], "data:image/png;base64,Zm9v");
     }
 
     /// A streamed answer: thinking (as a field or a `<think>` block) told

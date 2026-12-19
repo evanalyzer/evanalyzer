@@ -30,24 +30,25 @@
 use crate::editor::ai_settings_controller::{
     CLAUDE_MODELS, EFFORTS, claude_model_name, effort_index,
 };
+use crate::editor::ai_pictures;
 use crate::editor::pipelines_controller::{LIBRARY_MODULE_PICKER_ID_BASE, to_command_def};
 use crate::editor::undo_redo_controller::UndoRedoController;
 use crate::helper::markdown::{AnswerBlock, answer_blocks as split_answer};
 use crate::helper::ui_thread;
 use crate::{
-    AiAssistantState, AiBlock, AiCard, AiChange, AiCommand, AiListItem, AiMessage, AiSource,
-    AppWindow, CommandDef, CommandPickerState, PipelinesPanelState, UiState,
+    AiAssistantState, AiBlock, AiCard, AiChange, AiCommand, AiListItem, AiMessage, AiPicture,
+    AiSource, AppWindow, CommandDef, ImageMetaData, ViewportState, CommandPickerState, PipelinesPanelState, UiState,
 };
 use evanalyzer_app::llm::help::Source;
 use evanalyzer_app::llm::proposal::{ChangeKind, Proposal};
 use evanalyzer_app::llm::{
-    Delta, Message, PipelineGenerator, PipelineRequest, Requests, Role, excerpts, help, prompt,
-    references,
+    Delta, Message, Picture, PipelineGenerator, PipelineRequest, Requests, Role, excerpts, help,
+    prompt, references,
 };
 use evanalyzer_app::user::{LlmConnectionKind, LlmSettings};
 use evanalyzer_cfg::settings::pipeline_command::{all_command_meta, default_command};
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
-use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, SharedString, VecModel};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
@@ -134,6 +135,30 @@ struct LibraryModule {
 /// Most library modules an Ask's request lists for the model.
 const MAX_LISTED_MODULES: usize = 40;
 
+/// A picture of the next question (a chip over the prompt), or of one sent
+/// (shown over it, its PNG gone).
+struct ChatPicture {
+    name: String,
+    /// Under the name: "412 × 300 px".
+    line: String,
+    /// What the model is told about it.
+    facts: String,
+    thumb: SharedPixelBuffer<Rgb8Pixel>,
+    /// Until it is sent.
+    picture: Option<Picture>,
+}
+
+impl ChatPicture {
+    fn to_ui(&self) -> AiPicture {
+        AiPicture {
+            name: self.name.as_str().into(),
+            line: self.line.as_str().into(),
+            facts: self.facts.as_str().into(),
+            thumb: slint::Image::from_rgb8(self.thumb.clone()),
+        }
+    }
+}
+
 /// The step the last "+" added: Undo takes it out.
 #[derive(Debug, Clone, Copy)]
 struct LastAdded {
@@ -179,6 +204,15 @@ struct Chat {
     scroll: Option<Scroll>,
     last_added: Option<LastAdded>,
     pending: Option<Pending>,
+    /// The pictures of the next question.
+    pictures: Vec<ChatPicture>,
+    /// The pictures sent with each turn's question, by turn.
+    turn_pictures: HashMap<i32, Vec<ChatPicture>>,
+    /// Pictures taken in this chat: the next is "Region n + 1".
+    taken: usize,
+    /// Connections the user let pictures go to in this session (kept over
+    /// New chat).
+    pictures_ok: BTreeSet<String>,
 }
 
 impl Chat {
@@ -326,6 +360,209 @@ impl AiAssistantController {
         state.on_add_command(move |id| this.add_command(id));
         let this = self.clone();
         state.on_undo_add(move || this.undo_add());
+        let this = self.clone();
+        state.on_start_capture(move || this.start_capture());
+        let this = self.clone();
+        state.on_capture(move |x, y, w, h, whole| this.capture([x, y, w, h], whole));
+        let this = self.clone();
+        state.on_remove_picture(move |i| this.remove_picture(i as usize));
+        let this = self.clone();
+        state.on_privacy_answer(move |send, remember| this.privacy_answer(send, remember));
+    }
+
+    /// The viewer waits for a region (the camera in the prompt).
+    fn start_capture(&self) {
+        let Some(ui) = self.ui.upgrade() else {
+            return;
+        };
+        let full = self.chat.lock().expect("Poisoned").pictures.len() >= ai_pictures::MAX_PICTURES;
+        if !full && self.app_state.get_project().get_selected_image_series().is_some() {
+            ui.global::<AiAssistantState>().set_capturing(true);
+        } else if !full {
+            self.say(ERROR, "Open an image first: the picture is taken from the viewer.");
+            self.push();
+        }
+    }
+
+    /// `region` (image pixels; the whole view if `whole`) as the viewer
+    /// shows it, a picture of the next question.
+    fn capture(&self, region: [f32; 4], whole: bool) {
+        let Some(ui) = self.ui.upgrade() else {
+            return;
+        };
+        let state = ui.global::<AiAssistantState>();
+        state.set_capturing(false);
+        match self.take_picture(&ui, region, whole) {
+            Ok(picture) => self.chat.lock().expect("Poisoned").pictures.push(picture),
+            Err(e) => self.say(ERROR, &e),
+        }
+        self.push();
+    }
+
+    fn take_picture(
+        &self,
+        ui: &AppWindow,
+        [x, y, w, h]: [f32; 4],
+        whole: bool,
+    ) -> Result<ChatPicture, String> {
+        let project = self.app_state.get_project();
+        let series = project
+            .get_selected_image_series()
+            .ok_or("Open an image first: the picture is taken from the viewer.")?;
+        let (image_w, image_h) = (series.image_width as f32, series.image_height as f32);
+        // Whole image pixels, inside the image: rounded as the size the
+        // viewer showed while dragging.
+        let x0 = x.max(0.0).round();
+        let y0 = y.max(0.0).round();
+        let x1 = (x0 + w.round()).min(image_w);
+        let y1 = (y0 + h.round()).min(image_h);
+        if x1 - x0 < 1.0 || y1 - y0 < 1.0 {
+            return Err("The region lies outside the image.".into());
+        }
+        let region = [x0, y0, x1 - x0, y1 - y0];
+        let view = ui.global::<ViewportState>();
+        let image = ui
+            .get_display_image()
+            .to_rgb8()
+            .ok_or("The image isn't drawn yet - try again in a moment.")?;
+        let objects = ui.global::<AiAssistantState>().get_capture_objects();
+        let object_layer = objects
+            .then(|| ui.get_object_image().to_rgba8())
+            .flatten();
+        let shown = ai_pictures::Shown {
+            image: &image,
+            image_rect: [
+                view.get_hr_img_x(),
+                view.get_hr_img_y(),
+                view.get_hr_img_w(),
+                view.get_hr_img_h(),
+            ],
+            objects: object_layer.as_ref().map(|layer| {
+                (
+                    layer,
+                    [
+                        view.get_obj_img_x(),
+                        view.get_obj_img_y(),
+                        view.get_obj_img_w(),
+                        view.get_obj_img_h(),
+                    ],
+                )
+            }),
+        };
+        let taken = ai_pictures::take(&shown, region)
+            .ok_or("The image isn't drawn yet - try again in a moment.")?;
+        let png = taken.png()?;
+
+        let sizes = project.get_pixel_sizes();
+        let colors = project.get_channel_display_colors();
+        let channels: Vec<(String, [f32; 3])> = series
+            .channels
+            .iter()
+            .filter(|(_, c)| c.visible.unwrap_or(true))
+            .map(|(id, c)| {
+                let name = if c.name.is_empty() {
+                    format!("channel {id}")
+                } else {
+                    c.name.clone()
+                };
+                (name, colors.get(id).copied().unwrap_or([1.0, 1.0, 1.0]))
+            })
+            .collect();
+        let file = project
+            .get_current_image_path_cloned()
+            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .unwrap_or_default();
+        let pixel_type = ui.global::<ImageMetaData>().get_pixel_type();
+        let whole_px = region.map(|v| v as u32);
+        let facts = ai_pictures::facts(&ai_pictures::Facts {
+            file: &file,
+            image_w: series.image_width,
+            image_h: series.image_height,
+            region: whole_px,
+            whole_view: whole,
+            picture: (taken.width, taken.height),
+            // 1 nm is the default of an image that doesn't say.
+            pixel_nm: (sizes.x > 1.0 && sizes.y > 1.0).then_some((sizes.x, sizes.y)),
+            channels,
+            rgb_image: series.rgb,
+            pixel_type: &pixel_type,
+            objects: object_layer.is_some(),
+        });
+        let name = {
+            let mut chat = self.chat.lock().expect("Poisoned");
+            chat.taken += 1;
+            if whole {
+                format!("View {}", chat.taken)
+            } else {
+                format!("Region {}", chat.taken)
+            }
+        };
+        Ok(ChatPicture {
+            line: ai_pictures::chip_line(whole_px, object_layer.is_some()),
+            thumb: taken.thumbnail(),
+            picture: Some(Picture {
+                name: name.clone(),
+                png: png.into(),
+                width: taken.width,
+                height: taken.height,
+                facts: facts.clone(),
+            }),
+            name,
+            facts,
+        })
+    }
+
+    fn remove_picture(&self, index: usize) {
+        {
+            let mut chat = self.chat.lock().expect("Poisoned");
+            if index < chat.pictures.len() {
+                chat.pictures.remove(index);
+            }
+        }
+        self.push();
+    }
+
+    /// The answer to "Send pictures of the image to …?": send the question
+    /// now (and don't ask again for this connection), or keep it.
+    fn privacy_answer(self: &Arc<Self>, send: bool, remember: bool) {
+        let Some(ui) = self.ui.upgrade() else {
+            return;
+        };
+        let state = ui.global::<AiAssistantState>();
+        state.set_privacy_open(false);
+        if !send {
+            return;
+        }
+        let mut settings = self.app_state.llm_settings();
+        let Some(id) = settings.active_connection().map(|c| c.id.clone()) else {
+            return;
+        };
+        self.chat
+            .lock()
+            .expect("Poisoned")
+            .pictures_ok
+            .insert(id.clone());
+        if remember {
+            if let Some(c) = settings.connections.iter_mut().find(|c| c.id == id) {
+                c.pictures_allowed = true;
+            }
+            self.save_model(settings);
+        }
+        self.send(state.get_draft().as_str());
+    }
+
+    /// The connection pictures would go to, if the user must be asked
+    /// first: on another computer, not allowed for good or this session.
+    fn ask_before_pictures(&self) -> Option<String> {
+        let settings = self.app_state.llm_settings();
+        let connection = settings.active_connection()?;
+        let local = server_name(connection.base_url()) == "local";
+        let chat = self.chat.lock().expect("Poisoned");
+        (!chat.pictures.is_empty()
+            && !local
+            && !connection.pictures_allowed
+            && !chat.pictures_ok.contains(&connection.id))
+        .then(|| connection.name.clone())
     }
 
     /// A link of an answer: a command's name opens its details (with
@@ -546,16 +783,32 @@ impl AiAssistantController {
             Mode::Ask
         };
         show_model(&state, &self.app_state.llm_settings());
+        // Pictures leave this computer only once the user agreed.
+        if enabled && let Some(to) = self.ask_before_pictures() {
+            state.set_privacy_to(to.into());
+            state.set_privacy_open(true);
+            return;
+        }
+        state.set_privacy_open(false);
         // A new prompt goes from the project without the preview.
         self.discard_quietly();
 
         let generator = enabled.then(|| (self.make_generator)(&self.app_state));
         // Without a model an Ask still shows the manual's pages.
         let search_only = mode == Mode::Ask && !matches!(generator, Some(Ok(_)));
-        let generation = {
+        let (generation, pictures) = {
             let mut chat = self.chat.lock().expect("Poisoned");
             // Only the new turn is open.
             chat.open_turns.clear();
+            // The pictures go with a request to a model; without one
+            // (an error, the manual only) they stay for the next try.
+            let mut pictures = Vec::new();
+            if matches!(generator, Some(Ok(_))) && !chat.pictures.is_empty() {
+                let turn = chat.shown.iter().filter(|(k, _)| *k == USER).count() as i32;
+                let mut sent = std::mem::take(&mut chat.pictures);
+                pictures = sent.iter_mut().filter_map(|p| p.picture.take()).collect();
+                chat.turn_pictures.insert(turn, sent);
+            }
             chat.shown.push((USER, prompt.clone()));
             match &generator {
                 Some(Ok(_)) => {
@@ -567,7 +820,7 @@ impl AiAssistantController {
                 None => {}
             }
             chat.scroll = Some(Scroll::Question);
-            chat.generation
+            (chat.generation, pictures)
         };
         state.set_draft(SharedString::new());
         // The model short ("qwen3:8b", "Sonnet 5.5"), as the chip shows it.
@@ -609,6 +862,17 @@ impl AiAssistantController {
             evanalyzer_app::llm::Budget::UNLIMITED,
             evanalyzer_app::llm::budget,
         );
+        // The chat keeps the question with the names of its pictures: they
+        // aren't sent again.
+        let remembered = if pictures.is_empty() {
+            prompt.clone()
+        } else {
+            let names: Vec<&str> = pictures.iter().map(|p| p.name.as_str()).collect();
+            format!(
+                "{prompt}\n\n(Pictures shown with this question, not sent again: {}.)",
+                names.join(", ")
+            )
+        };
         let this = self.clone();
         ui_thread::spawn(move || {
             let request = PipelineRequest {
@@ -618,6 +882,7 @@ impl AiAssistantController {
                 examples: &[],
                 history: &history,
                 context: "",
+                pictures: &pictures,
                 modules: &modules,
                 budget,
             };
@@ -657,7 +922,7 @@ impl AiAssistantController {
                             let tokens: usize = chat
                                 .messages
                                 .iter()
-                                .map(|m| excerpts::tokens(&m.content))
+                                .map(Message::tokens)
                                 .sum();
                             let this = this.clone();
                             ui_thread::invoke_from_event_loop(move || {
@@ -678,7 +943,7 @@ impl AiAssistantController {
                 }
                 .map_err(|e| e.to_string());
             ui_thread::invoke_from_event_loop(move || {
-                this.answered(generation, prompt, answer);
+                this.answered(generation, remembered, answer);
             })
             .ok();
         });
@@ -991,9 +1256,14 @@ impl AiAssistantController {
             chat.added.clear();
             chat.opened.clear();
             chat.last_added = None;
+            chat.pictures.clear();
+            chat.turn_pictures.clear();
+            chat.taken = 0;
         }
         if let Some(ui) = self.ui.upgrade() {
             let state = ui.global::<AiAssistantState>();
+            state.set_capturing(false);
+            state.set_privacy_open(false);
             state.set_detail_id(-1);
             state.set_added_name(SharedString::new());
             state.set_added_place(SharedString::new());
@@ -1071,6 +1341,13 @@ impl AiAssistantController {
                         (USER, Some(r)) => r.short().into(),
                         _ => SharedString::new(),
                     },
+                    pictures: match (m.kind, chat.turn_pictures.get(&m.turn)) {
+                        // Folded too: the row shows their count.
+                        (USER, Some(sent)) => ModelRc::new(VecModel::from(
+                            sent.iter().map(ChatPicture::to_ui).collect::<Vec<_>>(),
+                        )),
+                        _ => ModelRc::default(),
+                    },
                 })
                 .collect()
         };
@@ -1098,6 +1375,19 @@ impl AiAssistantController {
             })
             .unwrap_or_default();
         state.set_busy(chat.busy);
+        state.set_pictures(ModelRc::new(VecModel::from(
+            chat.pictures
+                .iter()
+                .map(ChatPicture::to_ui)
+                .collect::<Vec<_>>(),
+        )));
+        let full = chat.pictures.len() >= ai_pictures::MAX_PICTURES;
+        state.set_can_capture(!full);
+        state.set_capture_off_reason(if full {
+            format!("At most {} pictures per question", ai_pictures::MAX_PICTURES).into()
+        } else {
+            SharedString::new()
+        });
         state.set_proposal(chat.pending.is_some());
         state.set_messages(ModelRc::new(VecModel::from(messages)));
         state.set_latest(ModelRc::new(VecModel::from(latest)));
@@ -1943,6 +2233,140 @@ mod tests {
             .map(|l| l.split(':').next().unwrap())
             .collect();
         assert_eq!(labels, ["Choose commands", "Build"]);
+    }
+
+    fn test_picture(name: &str) -> ChatPicture {
+        ChatPicture {
+            name: name.into(),
+            line: "4 × 4 px".into(),
+            facts: "pixel size unknown".into(),
+            thumb: SharedPixelBuffer::new(4, 4),
+            picture: Some(Picture {
+                name: name.into(),
+                png: Arc::from(&[1u8][..]),
+                width: 4,
+                height: 4,
+                facts: "pixel size unknown".into(),
+            }),
+        }
+    }
+
+    /// A region dragged over the shown image becomes a chip with its
+    /// facts, cut to the image; one outside it is an error, no chip.
+    #[test]
+    fn a_region_of_the_shown_image_becomes_a_chip_with_its_facts() {
+        let s = setup(&[]);
+        s.ui.set_display_image(slint::Image::from_rgb8(
+            SharedPixelBuffer::<Rgb8Pixel>::new(2, 2),
+        ));
+        let view = s.ui.global::<ViewportState>();
+        view.set_hr_img_w(2.0);
+        view.set_hr_img_h(2.0);
+        let state = s.ui.global::<AiAssistantState>();
+        state.invoke_start_capture();
+        assert!(state.get_capturing());
+        state.invoke_capture(0.2, 0.3, 5.0, 5.0, false);
+        assert!(!state.get_capturing());
+        let chips = state.get_pictures();
+        assert_eq!(chips.row_count(), 1);
+        let chip = chips.row_data(0).unwrap();
+        assert_eq!(chip.name, "Region 1");
+        assert_eq!(chip.line, "2 × 2 px");
+        assert!(chip.facts.contains("region x 0, y 0, 2 × 2 px"), "{}", chip.facts);
+        assert!(chip.facts.contains("channels shown: Ch0"), "{}", chip.facts);
+
+        state.invoke_capture(5.0, 5.0, 1.0, 1.0, false);
+        assert_eq!(state.get_pictures().row_count(), 1);
+        assert_eq!(
+            messages(&s.ui).last().unwrap(),
+            &(ERROR, "The region lies outside the image.".into())
+        );
+        state.invoke_remove_picture(0);
+        assert_eq!(state.get_pictures().row_count(), 0);
+    }
+
+    /// Pictures go with the question - once the user agreed that they may
+    /// leave this computer - and show over it, no longer as chips. The
+    /// next question names them, but doesn't send them again.
+    #[test]
+    fn pictures_go_with_the_question_once_agreed() {
+        let s = setup(&["Use Cellpose.".into(), "Yes.".into()]);
+        let state = s.ui.global::<AiAssistantState>();
+        state.set_mode(1);
+        s.controller
+            .chat
+            .lock()
+            .unwrap()
+            .pictures
+            .push(test_picture("Region 1"));
+        s.controller.push();
+        assert_eq!(state.get_pictures().row_count(), 1);
+        // Claude, not allowed yet: asked first, nothing sent, the draft kept.
+        state.set_draft("Which command?".into());
+        s.controller.send("Which command?");
+        drain_ui_queue();
+        assert!(state.get_privacy_open());
+        assert_eq!(state.get_privacy_to(), "Claude");
+        assert!(s.fake.chats.lock().unwrap().is_empty());
+        assert_eq!(state.get_draft(), "Which command?");
+
+        state.invoke_privacy_answer(true, true);
+        drain_ui_queue();
+        assert!(!state.get_privacy_open());
+        {
+            let chats = s.fake.chats.lock().unwrap();
+            assert_eq!(chats.len(), 1);
+            let last = chats[0].last().unwrap();
+            assert_eq!(last.pictures.len(), 1);
+            assert!(last.content.contains("Picture 1 \"Region 1\""), "{}", last.content);
+        }
+        assert_eq!(state.get_pictures().row_count(), 0);
+        let question = all_messages(&s.ui)
+            .into_iter()
+            .find(|m| m.kind == USER)
+            .unwrap();
+        assert_eq!(question.pictures.row_count(), 1);
+        assert!(
+            s.app_state
+                .llm_settings()
+                .active_connection()
+                .unwrap()
+                .pictures_allowed
+        );
+
+        s.controller
+            .chat
+            .lock()
+            .unwrap()
+            .pictures
+            .push(test_picture("Region 2"));
+        s.controller.send("And this one?");
+        drain_ui_queue();
+        assert!(!state.get_privacy_open(), "not asked again");
+        let chats = s.fake.chats.lock().unwrap();
+        let chat = &chats[1];
+        assert!(
+            chat.iter()
+                .any(|m| m.content.contains("not sent again: Region 1."))
+        );
+        let sent: Vec<&str> = chat
+            .iter()
+            .flat_map(|m| m.pictures.iter().map(|p| p.name.as_str()))
+            .collect();
+        assert_eq!(sent, ["Region 2"]);
+        drop(chats);
+
+        // The first question folds to a row and keeps its picture, opened
+        // as well as folded.
+        let first = |s: &Setup| {
+            all_messages(&s.ui)
+                .into_iter()
+                .find(|m| m.kind == USER && m.turn == 0)
+                .unwrap()
+        };
+        assert_eq!((first(&s).fold, first(&s).pictures.row_count()), (1, 1));
+        s.controller.toggle_turn(0);
+        assert_eq!((first(&s).fold, first(&s).pictures.row_count()), (2, 1));
     }
 
     #[test]

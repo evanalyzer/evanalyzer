@@ -134,7 +134,7 @@ pub fn build_with(request: &PipelineRequest, chosen: &[String]) -> Result<Vec<Me
         parts.left,
     );
     let text = parts.request(BUILD, &picked);
-    parts.messages.push(Message::new(Role::User, text));
+    parts.messages.push(request_message(request, text));
     Ok(parts.messages)
 }
 
@@ -175,7 +175,8 @@ pub fn ask(request: &PipelineRequest) -> Result<AskChat, LlmError> {
     if !request.modules.is_empty() {
         rest.insert_str(0, &format!("{ASK_MODULES}{}", request.modules));
     }
-    let used = messages.iter().map(|m| tokens(&m.content)).sum::<usize>()
+    let used = messages.iter().map(Message::tokens).sum::<usize>()
+        + picture_tokens(request)
         + tokens(ASK)
         + tokens(ASK_HEADING)
         + tokens(&rest);
@@ -193,7 +194,7 @@ pub fn ask(request: &PipelineRequest) -> Result<AskChat, LlmError> {
         text.push_str(&found.text);
     }
     text.push_str(&rest);
-    messages.push(Message::new(Role::User, text));
+    messages.push(request_message(request, text));
     Ok(AskChat {
         messages,
         sources: found.sources,
@@ -203,6 +204,12 @@ pub fn ask(request: &PipelineRequest) -> Result<AskChat, LlmError> {
 /// The heading of the user's library modules in an Ask.
 const ASK_MODULES: &str = "\n\nModules in the user's library (each is added as one step; \
 recommend one by its exact name where it fits):\n";
+
+/// The heading of the facts of the request's pictures.
+const PICTURES: &str = "\n\nPictures of the user's image come with this request, in this \
+order. They show the image as the viewer displays it (8-bit, the channels in their \
+display colours and contrast), so brightness in them is not the measured intensity. \
+Use the facts below for sizes and scale:";
 
 /// The heading of an Ask's excerpts.
 const ASK_HEADING: &str = "\n\nManual excerpts (numbered; cite them as [n]):\n";
@@ -236,7 +243,7 @@ pub fn choose(task: Task, request: &PipelineRequest) -> Result<Option<Vec<Messag
         parts.left.min(CHOOSE_EXCERPTS),
     );
     let text = parts.request(CHOOSE, &picked);
-    parts.messages.push(Message::new(Role::User, text));
+    parts.messages.push(request_message(request, text));
     Ok(Some(parts.messages))
 }
 
@@ -301,7 +308,8 @@ impl Parts {
             .transpose()
             .map_err(|e| LlmError::Backend(format!("cannot write the project: {e}")))?;
         let rest = request_text(request, project.as_ref());
-        let used = messages.iter().map(|m| tokens(&m.content)).sum::<usize>()
+        let used = messages.iter().map(Message::tokens).sum::<usize>()
+            + picture_tokens(request)
             + tokens(task_text)
             + tokens(EXCERPTS)
             + tokens(&rest);
@@ -402,6 +410,18 @@ fn shortened(project: &ProjectSettings) -> ProjectSettings {
     shown
 }
 
+/// The request's user message: its text with the request's pictures.
+fn request_message(request: &PipelineRequest, text: String) -> Message {
+    let mut message = Message::new(Role::User, text);
+    message.pictures = request.pictures.to_vec();
+    message
+}
+
+/// About how many tokens the model reads for the request's pictures.
+fn picture_tokens(request: &PipelineRequest) -> usize {
+    request.pictures.iter().map(crate::Picture::tokens).sum()
+}
+
 /// The message after a Build answer that didn't load.
 pub fn correction(problem: &str) -> String {
     format!(
@@ -419,6 +439,12 @@ fn request_text(request: &PipelineRequest, shown: Option<&serde_json::Value>) ->
     if !request.context.is_empty() {
         text.push_str("\n\nContext:\n");
         text.push_str(request.context);
+    }
+    if !request.pictures.is_empty() {
+        text.push_str(PICTURES);
+        for (i, picture) in request.pictures.iter().enumerate() {
+            text.push_str(&format!("\n\nPicture {} \"{}\":\n{}", i + 1, picture.name, picture.facts));
+        }
     }
     if let (Some(project), Some(shown)) = (request.project, shown) {
         text.push_str("\n\nCurrent project:\n");
@@ -462,6 +488,7 @@ mod tests {
             examples: &[],
             history: &[],
             context: "",
+            pictures: &[],
             modules: "",
             budget: crate::Budget::UNLIMITED,
         };

@@ -13,7 +13,7 @@
 import { InsertTargetChip } from "insert_target.slint";
 import { ScrollView } from "std-widgets.slint";
 import { Ink, InkIcons, InkTipZone, InkTipSide, InkPanelHead, InkSegmented, InkButton, InkButtonKind, InkCheckbox, InkHint, InkMarkdownText, InkBusy, InkDivider, InkIconButton, InkChip, InkMenuFrame, InkMenuItem, InkMenuCaption, InkMenuSeparator } from "../ink/ink.slint";
-import { AiAssistantState, AiBlock, AiCard, AiChange, AiCommand, AiSettingsState, AiSource } from "../api/ai_assistant.slint";
+import { AiAssistantState, AiBlock, AiCard, AiChange, AiCommand, AiPicture, AiSettingsState, AiSource } from "../api/ai_assistant.slint";
 import { PickerStyle } from "../api/command_selection.slint";
 import { SectionHeader, CommandRow, CommandDetailBody } from "command_parts.slint";
 import { DialogType, GlobalAppState } from "../api/state.slint";
@@ -333,6 +333,31 @@ component BarButton inherits Rectangle {
     }
 }
 
+// The pictures sent with a question, as thumbnails; the tip shows each
+// one's name and facts.
+component PromptPictures inherits HorizontalLayout {
+    in property <[AiPicture]> pictures;
+    alignment: start;
+    spacing: 6px;
+    for p in root.pictures: Image {
+        width: 56px;
+        height: 42px;
+        source: p.thumb;
+        image-fit: contain;
+        accessible-role: image;
+        accessible-label: p.name;
+        pic-touch := TouchArea { }
+        InkTipZone {
+            width: 100%;
+            height: 100%;
+            wanted: pic-touch.has-hover;
+            text: p.name;
+            sub: p.facts;
+            side: InkTipSide.below;
+        }
+    }
+}
+
 // A prompt of an earlier turn as one row: ▸ folded (its answer left out),
 // ▾ unfolded. Clicked: folds or unfolds.
 component TurnRow inherits Rectangle {
@@ -340,6 +365,9 @@ component TurnRow inherits Rectangle {
     in property <bool> open;
     // The turn's tokens ("38.2k in · 4.1k out"), else "answer".
     in property <string> detail;
+    // The pictures sent with the prompt: folded a mark with their count,
+    // unfolded the thumbnails under the prompt.
+    in property <[AiPicture]> pictures;
     callback clicked;
 
     vertical-stretch: 0;
@@ -357,33 +385,58 @@ component TurnRow inherits Rectangle {
             root.clicked();
         }
     }
-    HorizontalLayout {
+    VerticalLayout {
         padding-left: 6px;
         padding-right: 8px;
         padding-top: 7px;
         padding-bottom: 7px;
         spacing: 6px;
-        Image {
-            y: (parent.height - self.height) / 2;
-            width: 14px;
-            height: 14px;
-            source: root.open ? InkIcons.caret-down : InkIcons.caret-right;
-            colorize: Ink.text-dim;
+        HorizontalLayout {
+            spacing: 6px;
+            Image {
+                y: (parent.height - self.height) / 2;
+                width: 14px;
+                height: 14px;
+                source: root.open ? InkIcons.caret-down : InkIcons.caret-right;
+                colorize: Ink.text-dim;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.text;
+                // Folded: one line; unfolded: the whole prompt.
+                wrap: root.open ? word-wrap : no-wrap;
+                overflow: elide;
+                font-size: Ink.fs-secondary;
+                color: Ink.text;
+            }
+            if !root.open && root.pictures.length > 0: HorizontalLayout {
+                spacing: 3px;
+                accessible-role: AccessibleRole.text;
+                accessible-label: root.pictures.length == 1 ? "1 picture" : root.pictures.length + " pictures";
+                Image {
+                    y: (parent.height - self.height) / 2;
+                    width: 12px;
+                    height: 12px;
+                    source: InkIcons.capture;
+                    colorize: Ink.text-mute;
+                }
+                Text {
+                    text: root.pictures.length;
+                    font-size: Ink.fs-caption;
+                    color: Ink.text-mute;
+                    vertical-alignment: center;
+                }
+            }
+            if !root.open: Text {
+                text: root.detail != "" ? root.detail : "answer";
+                font-size: Ink.fs-caption;
+                color: Ink.text-mute;
+                vertical-alignment: center;
+            }
         }
-        Text {
-            horizontal-stretch: 1;
-            text: root.text;
-            // Folded: one line; unfolded: the whole prompt.
-            wrap: root.open ? word-wrap : no-wrap;
-            overflow: elide;
-            font-size: Ink.fs-secondary;
-            color: Ink.text;
-        }
-        if !root.open: Text {
-            text: root.detail != "" ? root.detail : "answer";
-            font-size: Ink.fs-caption;
-            color: Ink.text-mute;
-            vertical-alignment: center;
+        if root.open && root.pictures.length > 0: PromptPictures {
+            padding-left: 20px;
+            pictures: root.pictures;
         }
     }
 }
@@ -568,6 +621,67 @@ component WaitingSlot inherits Rectangle {
     }
 }
 
+// A picture of the next question (canvas "AI assistant: image region
+// capture", board B): its thumbnail, beside it name and size when it is
+// the only one, ✕ takes it out; the tip shows what goes to the model.
+component PictureChip inherits Rectangle {
+    in property <AiPicture> picture;
+    in property <bool> wide;
+    callback remove;
+
+    width: chip-row.preferred-width;
+    height: chip-row.preferred-height;
+    background: Ink.raised;
+    border-radius: Ink.radius-md;
+    border-width: 1px;
+    border-color: chip-touch.has-hover ? Ink.text-faint : Ink.border;
+    chip-touch := TouchArea { }
+    chip-row := HorizontalLayout {
+        padding: 3px;
+        padding-right: 2px;
+        spacing: 6px;
+        Image {
+            width: 56px;
+            height: 42px;
+            source: root.picture.thumb;
+            image-fit: contain;
+            accessible-role: image;
+            accessible-label: root.picture.name;
+        }
+        if root.wide: VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.picture.name;
+                font-size: Ink.fs-secondary;
+                color: Ink.text;
+            }
+            Text {
+                text: root.picture.line;
+                font-size: Ink.fs-caption;
+                color: Ink.text-mute;
+            }
+        }
+        InkIconButton {
+            y: (parent.height - self.height) / 2;
+            size: 22px;
+            icon: InkIcons.close;
+            label: "Remove " + root.picture.name;
+            clicked => {
+                root.remove();
+            }
+        }
+    }
+    InkTipZone {
+        width: 100%;
+        height: 100%;
+        wanted: chip-touch.has-hover;
+        text: root.picture.name;
+        sub: root.picture.facts;
+        side: InkTipSide.above;
+    }
+}
+
 component ChatBubble inherits Rectangle {
     in property <int> kind;
     in property <string> text;
@@ -577,6 +691,8 @@ component ChatBubble inherits Rectangle {
     in property <int> fold;
     in property <string> prompt;
     in property <string> detail;
+    // A prompt's pictures, over its text.
+    in property <[AiPicture]> pictures;
     // The chat's scroll position: the top of what is in view, in the
     // chat's content (from its top).
     in property <length> view-top;
@@ -603,6 +719,7 @@ component ChatBubble inherits Rectangle {
         if root.is-row: TurnRow {
             text: root.text;
             detail: root.detail;
+            pictures: root.pictures;
             open: root.fold == 2;
             clicked => {
                 root.toggle-fold();
@@ -702,6 +819,10 @@ component ChatBubble inherits Rectangle {
                 link(url) => {
                     AiAssistantState.answer-link(url);
                 }
+            }
+            if root.mine && root.pictures.length > 0: PromptPictures {
+                pictures: root.pictures;
+                padding-bottom: 6px;
             }
             if root.kind != 1: Text {
                 text: root.text;
@@ -905,6 +1026,7 @@ export component AiAssistantPanel inherits VerticalLayout {
                     fold: m.fold;
                     prompt: m.prompt;
                     detail: m.detail;
+                    pictures: m.pictures;
                     view-top: -chat.content-y;
                     toggle-fold => {
                         AiAssistantState.toggle-turn(m.turn);
@@ -926,6 +1048,7 @@ export component AiAssistantPanel inherits VerticalLayout {
                         fold: m.fold;
                         prompt: m.prompt;
                         detail: m.detail;
+                        pictures: m.pictures;
                         view-top: -chat.content-y - latest.y;
                         scroll-to(y) => {
                             chat.content-y = -min(latest.y + y, max(0px, chat.content-height - chat.visible-height));
@@ -1137,6 +1260,51 @@ export component AiAssistantPanel inherits VerticalLayout {
                 }
             }
         }
+        // Before the first picture goes to another computer (board C2).
+        if AiAssistantState.privacy-open: Rectangle {
+            height: privacy-col.preferred-height;
+            background: Ink.raised;
+            border-radius: Ink.radius-lg;
+            border-width: 1px;
+            border-color: Ink.border;
+            privacy-col := VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
+                Text {
+                    text: "Send pictures of the image to " + AiAssistantState.privacy-to + "?";
+                    font-weight: 600;
+                    color: Ink.text;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: "The pictures leave this computer. Don't send patient or unpublished data unless your institution allows it. A model on this computer (Ollama) keeps them here.";
+                    font-size: Ink.fs-secondary;
+                    color: Ink.text-dim;
+                    wrap: word-wrap;
+                }
+                remember := InkCheckbox {
+                    text: "Don't ask again for this connection";
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    InkButton {
+                        text: "Cancel";
+                        kind: InkButtonKind.quiet;
+                        clicked => {
+                            AiAssistantState.privacy-answer(false, false);
+                        }
+                    }
+                    InkButton {
+                        text: "Send";
+                        kind: InkButtonKind.primary;
+                        clicked => {
+                            AiAssistantState.privacy-answer(true, remember.checked);
+                        }
+                    }
+                }
+            }
+        }
         Rectangle {
             background: Ink.field;
             border-radius: Ink.radius-lg;
@@ -1147,6 +1315,17 @@ export component AiAssistantPanel inherits VerticalLayout {
                 padding-top: 8px;
                 padding-bottom: 8px;
                 spacing: 6px;
+                if AiAssistantState.pictures.length > 0: HorizontalLayout {
+                    alignment: start;
+                    spacing: 6px;
+                    for p[i] in AiAssistantState.pictures: PictureChip {
+                        picture: p;
+                        wide: AiAssistantState.pictures.length == 1;
+                        remove => {
+                            AiAssistantState.remove-picture(i);
+                        }
+                    }
+                }
                 FocusScope {
                     // Grows with the text up to five lines, then scrolls.
                     height: clamp(input.preferred-height, 36px, 104px);
@@ -1214,6 +1393,25 @@ export component AiAssistantPanel inherits VerticalLayout {
                         clicked => {
                             if !AiAssistantState.busy {
                                 model-menu.show();
+                            }
+                        }
+                    }
+                    // A region of the image as a picture (board A1); not
+                    // without a model.
+                    if !AiAssistantState.ai-off: InkIconButton {
+                        y: (parent.height - self.height) / 2;
+                        size: 28px;
+                        icon: InkIcons.capture;
+                        label: "Add image region";
+                        active: AiAssistantState.capturing;
+                        enabled: AiAssistantState.can-capture && !AiAssistantState.busy;
+                        disabled-reason: AiAssistantState.capture-off-reason;
+                        tip-side: InkTipSide.above;
+                        clicked => {
+                            if AiAssistantState.capturing {
+                                AiAssistantState.capturing = false;
+                            } else {
+                                AiAssistantState.start-capture();
                             }
                         }
                     }

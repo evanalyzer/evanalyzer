@@ -158,6 +158,11 @@ pub struct LlmConnection {
     pub name: String,
     #[serde(flatten)]
     pub kind: LlmConnectionKind,
+    /// The user agreed to send pictures of images to it ("Don't ask
+    /// again"); off: asked before the first one goes to a server on
+    /// another computer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pictures_allowed: bool,
 }
 
 impl LlmConnection {
@@ -166,6 +171,7 @@ impl LlmConnection {
             id: id.into(),
             name: name.into(),
             kind,
+            pictures_allowed: false,
         }
     }
 

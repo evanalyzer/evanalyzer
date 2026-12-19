@@ -136,7 +136,23 @@ fn request_body(config: &ClaudeConfig, messages: &[Message]) -> Value {
             } else {
                 "assistant"
             };
-            json!({"role": role, "content": m.content})
+            if m.pictures.is_empty() {
+                return json!({"role": role, "content": m.content});
+            }
+            // The pictures first, then the text that refers to them.
+            let mut content: Vec<Value> = m
+                .pictures
+                .iter()
+                .map(|p| {
+                    json!({"type": "image", "source": {
+                        "type": "base64",
+                        "media_type": "image/png",
+                        "data": super::base64(&p.png),
+                    }})
+                })
+                .collect();
+            content.push(json!({"type": "text", "text": m.content}));
+            json!({"role": role, "content": content})
         })
         .collect();
     let mut body = json!({
@@ -267,6 +283,26 @@ mod tests {
         assert_eq!(body["fallbacks"], "default");
         // The key goes in a header only.
         assert!(!body.to_string().contains("key\""));
+    }
+
+    /// A message with pictures: each as a Base64 PNG block, then its text.
+    #[test]
+    fn pictures_go_before_their_text() {
+        let mut question = Message::new(Role::User, "what is this?");
+        question.pictures = vec![crate::Picture {
+            name: "Region 1".into(),
+            png: std::sync::Arc::from(&b"foo"[..]),
+            width: 2,
+            height: 2,
+            facts: String::new(),
+        }];
+        let messages = [Message::new(Role::System, "rules"), question];
+        let body = request_body(&ClaudeConfig::new("key"), &messages);
+        let content = &body["messages"][0]["content"];
+        assert_eq!(content[0]["type"], "image");
+        assert_eq!(content[0]["source"]["media_type"], "image/png");
+        assert_eq!(content[0]["source"]["data"], "Zm9v");
+        assert_eq!(content[1]["text"], "what is this?");
     }
 
     #[test]

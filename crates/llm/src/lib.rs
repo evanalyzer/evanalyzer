@@ -55,6 +55,7 @@ pub mod usage;
 pub use errors::LlmError;
 
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
+use std::sync::Arc;
 use std::time::Instant;
 
 pub use usage::{Request, Requests, Tokens};
@@ -130,6 +131,10 @@ pub struct PipelineRequest<'a> {
     /// More to know, e.g. the image's channels or pixel size. Empty for
     /// none.
     pub context: &'a str,
+    /// Pictures of the image for the model to look at (regions the user
+    /// picked in the viewer): sent with the request, each with its facts
+    /// in the text. Empty for none.
+    pub pictures: &'a [Picture],
     /// The user's library modules, one `- Name: what it does` line each:
     /// an Ask may recommend them (each is added as one step). Not searched
     /// and not sent with a Build (a built project holds commands only).
@@ -230,6 +235,8 @@ pub enum Role {
 pub struct Message {
     pub role: Role,
     pub content: String,
+    /// Shown to the model with the text (a [`Role::User`] message only).
+    pub pictures: Vec<Picture>,
 }
 
 impl Message {
@@ -237,7 +244,48 @@ impl Message {
         Self {
             role,
             content: content.into(),
+            pictures: Vec::new(),
         }
+    }
+
+    /// About how many tokens the model reads for it: text and pictures.
+    pub fn tokens(&self) -> usize {
+        excerpts::tokens(&self.content) + self.pictures.iter().map(Picture::tokens).sum::<usize>()
+    }
+}
+
+/// A picture of the image for the model: a region as the viewer shows it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Picture {
+    /// How the text refers to it, e.g. "Region 1".
+    pub name: String,
+    /// The picture as PNG. Shared: the request's chat is cloned per
+    /// attempt, the bytes are not.
+    pub png: Arc<[u8]>,
+    pub width: u32,
+    pub height: u32,
+    /// What the picture can't show - where it lies in the image, the
+    /// pixel size, the channels - one fact per line. Sent as text.
+    pub facts: String,
+}
+
+impl Picture {
+    /// About how many tokens a model reads for it: Claude's rule (width x
+    /// height / 750), close for the others too.
+    pub fn tokens(&self) -> usize {
+        (self.width as usize * self.height as usize / 750).max(1)
+    }
+}
+
+impl std::fmt::Debug for Picture {
+    /// The name and size, not the bytes.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Picture")
+            .field("name", &self.name)
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("png", &self.png.len())
+            .finish()
     }
 }
 
@@ -372,7 +420,7 @@ fn timed<G: PipelineGenerator + ?Sized>(
     requests.0.push(Request {
         label,
         tokens: reply.tokens,
-        estimated: messages.iter().map(|m| excerpts::tokens(&m.content)).sum(),
+        estimated: messages.iter().map(Message::tokens).sum(),
         duration: start.elapsed(),
     });
     Ok(reply.text)
@@ -447,6 +495,7 @@ mod tests {
             examples: &[],
             history,
             context: "",
+            pictures: &[],
             modules: "",
             budget: Budget::UNLIMITED,
         }
@@ -654,6 +703,36 @@ mod tests {
         let all = prompt::build(Task::Build, &request).unwrap();
         let last = &all.last().unwrap().content;
         assert!(last.contains("watershed_only") && last.contains("blur_only"));
+    }
+
+    /// Pictures go with the request's message of every request a Build
+    /// takes (the model also chooses the commands from them), their facts
+    /// in its text, and count in the estimate.
+    #[test]
+    fn pictures_go_with_the_request_and_its_facts_in_the_text() {
+        let pictures = [Picture {
+            name: "Region 1".into(),
+            png: Arc::from(&[1u8, 2, 3][..]),
+            width: 750,
+            height: 100,
+            facts: "pixel size 0.325 µm".into(),
+        }];
+        let mut request = request(None, &[]);
+        request.pictures = &pictures;
+        let llm = Replay::new(&[&example_json()]);
+        let built = llm.build(&request).unwrap();
+        let chats = llm.chats.lock().unwrap();
+        let last = chats[0].last().unwrap();
+        assert_eq!(last.pictures, pictures);
+        assert!(last.content.contains("Picture 1 \"Region 1\":\npixel size 0.325 µm"));
+        assert!(chats[0].iter().rev().skip(1).all(|m| m.pictures.is_empty()));
+        assert_eq!(pictures[0].tokens(), 100);
+        assert!(built.requests.0[0].estimated >= excerpts::tokens(&last.content) + 100);
+
+        let ask = prompt::ask(&request).unwrap();
+        let last = ask.messages.last().unwrap();
+        assert_eq!(last.pictures.len(), 1);
+        assert!(last.content.contains("Region 1"));
     }
 
     #[test]

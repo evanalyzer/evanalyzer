@@ -160,6 +160,15 @@ export struct AiCommand {
 // One message of the AI assistant's chat (canvas "AI assistant panel:
 // reading and layout", boards A and B). A turn is a prompt and what came
 // back for it; only the latest is open, an earlier one folds to its prompt.
+// A picture of the image with a question (canvas "AI assistant: image
+// region capture"): its name, a line of what it is, its thumbnail.
+export struct AiPicture {
+    name: string,
+    line: string,
+    facts: string,
+    thumb: image,
+}
+
 export struct AiMessage {
     // 0 the user's prompt, 1 the model's answer (Markdown), 2 a note of the
     // app (what a proposal changes, applied, discarded), 3 an error, 4 what
@@ -185,6 +194,8 @@ export struct AiMessage {
     // 4: one line per request (its tip); a folded prompt: the turn's
     // tokens ("38.2k in · 4.1k out", "" unknown).
     detail: string,
+    // A prompt's pictures.
+    pictures: [AiPicture],
 }
 
 // One change of a Build proposal, ticked on to take it.
@@ -284,6 +295,26 @@ export global AiAssistantState {
     in property <string> added-name;
     in property <string> added-place;
 
+    // The pictures of the next question (chips over the prompt).
+    in property <[AiPicture]> pictures;
+    // A picture can be added: a model asked, an image shown, fewer than
+    // the most.
+    in property <bool> can-capture: true;
+    // Why not, for the camera's tip ("" when it can).
+    in property <string> capture-off-reason;
+    // The viewer waits for a region to be dragged.
+    in-out property <bool> capturing;
+    // The objects drawn into the picture.
+    in-out property <bool> capture-objects;
+    // Asked before the first picture goes to another computer: to whom.
+    in property <bool> privacy-open;
+    in property <string> privacy-to;
+    callback start-capture();
+    // A region (or the whole view) in image pixels.
+    callback capture(float, float, float, float, bool);
+    callback remove-picture(int);
+    // Send anyway (and don't ask again), or not.
+    callback privacy-answer(bool, bool);
     callback send(string);
     callback stop();
     // A link of an answer clicked: a command's name ("eva:command/12")
