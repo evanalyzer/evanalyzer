@@ -27,18 +27,19 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
+use crate::editor::ai_pictures;
+use crate::editor::ai_sent::{self, Key, LeftOut, Offered};
 use crate::editor::ai_settings_controller::{
     CLAUDE_MODELS, EFFORTS, claude_model_name, effort_index,
 };
-use crate::editor::ai_pictures;
-use crate::editor::ai_sent::{self, Key, LeftOut, Offered};
 use crate::editor::pipelines_controller::{LIBRARY_MODULE_PICKER_ID_BASE, to_command_def};
 use crate::editor::undo_redo_controller::UndoRedoController;
 use crate::helper::markdown::{AnswerBlock, answer_blocks as split_answer};
 use crate::helper::ui_thread;
 use crate::{
     AiAssistantState, AiBlock, AiCard, AiChange, AiCommand, AiListItem, AiMessage, AiPicture,
-    AiSource, AppWindow, CommandDef, DialogType, FileRequest, GlobalAppState, ImageMetaData, ViewportState, CommandPickerState, PipelinesPanelState, UiState,
+    AiSource, AppWindow, CommandDef, CommandPickerState, DialogType, FileRequest, GlobalAppState,
+    ImageMetaData, PipelinesPanelState, UiState, ViewportState,
 };
 use evanalyzer_app::llm::help::Source;
 use evanalyzer_app::llm::proposal::{ChangeKind, Proposal};
@@ -49,7 +50,9 @@ use evanalyzer_app::llm::{
 use evanalyzer_app::user::{LlmConnectionKind, LlmSettings};
 use evanalyzer_cfg::settings::pipeline_command::{all_command_meta, default_command};
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
-use slint::{ComponentHandle, Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, SharedString, VecModel};
+use slint::{
+    ComponentHandle, Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, SharedString, VecModel,
+};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
@@ -443,10 +446,19 @@ impl AiAssistantController {
             return;
         };
         let full = self.chat.lock().expect("Poisoned").pictures.len() >= ai_pictures::MAX_PICTURES;
-        if !full && self.app_state.get_project().get_selected_image_series().is_some() {
+        if !full
+            && self
+                .app_state
+                .get_project()
+                .get_selected_image_series()
+                .is_some()
+        {
             ui.global::<AiAssistantState>().set_capturing(true);
         } else if !full {
-            self.say(ERROR, "Open an image first: the picture is taken from the viewer.");
+            self.say(
+                ERROR,
+                "Open an image first: the picture is taken from the viewer.",
+            );
             self.push();
         }
     }
@@ -493,9 +505,7 @@ impl AiAssistantController {
             .to_rgb8()
             .ok_or("The image isn't drawn yet - try again in a moment.")?;
         let objects = ui.global::<AiAssistantState>().get_capture_objects();
-        let object_layer = objects
-            .then(|| ui.get_object_image().to_rgba8())
-            .flatten();
+        let object_layer = objects.then(|| ui.get_object_image().to_rgba8()).flatten();
         let shown = ai_pictures::Shown {
             image: &image,
             image_rect: [
@@ -959,7 +969,12 @@ impl AiAssistantController {
                 .filter(|p| !chat.left_out.pictures.contains(&p.name))
                 .filter_map(|p| p.picture.clone())
                 .collect();
-            (chat.left_out.clone(), pictures, offered, chat.sent_generation)
+            (
+                chat.left_out.clone(),
+                pictures,
+                offered,
+                chat.sent_generation,
+            )
         };
         let inputs = self.inputs(&ui, mode, &left_out);
         offered.modules = !inputs.library.is_empty();
@@ -1418,11 +1433,7 @@ impl AiAssistantController {
                             let sources = chat.sources.clone();
                             let mut commands = page_commands(&sources);
                             commands.extend(matching_modules(&prompt, &library));
-                            let tokens: usize = chat
-                                .messages
-                                .iter()
-                                .map(Message::tokens)
-                                .sum();
+                            let tokens: usize = chat.messages.iter().map(Message::tokens).sum();
                             let this = this.clone();
                             ui_thread::invoke_from_event_loop(move || {
                                 this.found(generation, sources, commands, tokens);
@@ -1885,7 +1896,11 @@ impl AiAssistantController {
         let full = chat.pictures.len() >= ai_pictures::MAX_PICTURES;
         state.set_can_capture(!full);
         state.set_capture_off_reason(if full {
-            format!("At most {} pictures per question", ai_pictures::MAX_PICTURES).into()
+            format!(
+                "At most {} pictures per question",
+                ai_pictures::MAX_PICTURES
+            )
+            .into()
         } else {
             SharedString::new()
         });
@@ -2794,7 +2809,11 @@ mod tests {
         let chip = chips.row_data(0).unwrap();
         assert_eq!(chip.name, "Region 1");
         assert_eq!(chip.line, "2 × 2 px");
-        assert!(chip.facts.contains("region x 0, y 0, 2 × 2 px"), "{}", chip.facts);
+        assert!(
+            chip.facts.contains("region x 0, y 0, 2 × 2 px"),
+            "{}",
+            chip.facts
+        );
         assert!(chip.facts.contains("channels shown: Ch0"), "{}", chip.facts);
 
         state.invoke_capture(5.0, 5.0, 1.0, 1.0, false);
@@ -2840,7 +2859,11 @@ mod tests {
             assert_eq!(chats.len(), 1);
             let last = chats[0].last().unwrap();
             assert_eq!(last.pictures.len(), 1);
-            assert!(last.content.contains("Picture 1 \"Region 1\""), "{}", last.content);
+            assert!(
+                last.content.contains("Picture 1 \"Region 1\""),
+                "{}",
+                last.content
+            );
         }
         assert_eq!(state.get_pictures().row_count(), 0);
         let question = all_messages(&s.ui)

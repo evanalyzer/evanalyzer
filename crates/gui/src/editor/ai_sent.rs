@@ -191,19 +191,32 @@ fn rows(task: Task, preview: &Preview, left_out: &LeftOut, offered: &Offered) ->
     // The user's data left out: listed where it would go.
     let mut missing: Vec<(Key, PartKind, String)> = Vec::new();
     if offered.earlier && left_out.earlier {
-        missing.push((Key::Kind(PartKind::Earlier), PartKind::Earlier, String::new()));
+        missing.push((
+            Key::Kind(PartKind::Earlier),
+            PartKind::Earlier,
+            String::new(),
+        ));
     }
     if task == Task::Ask && offered.modules && left_out.modules {
-        missing.push((Key::Kind(PartKind::Modules), PartKind::Modules, String::new()));
+        missing.push((
+            Key::Kind(PartKind::Modules),
+            PartKind::Modules,
+            String::new(),
+        ));
     }
-    for name in offered.pictures.iter().filter(|n| left_out.pictures.contains(*n)) {
+    for name in offered
+        .pictures
+        .iter()
+        .filter(|n| left_out.pictures.contains(*n))
+    {
         missing.push((Key::Picture(name.clone()), PartKind::Picture, name.clone()));
     }
-    if task == Task::Ask
-        && left_out.project
-        && !rows.iter().any(|r| r.kind == PartKind::Project)
-    {
-        missing.push((Key::Kind(PartKind::Project), PartKind::Project, String::new()));
+    if task == Task::Ask && left_out.project && !rows.iter().any(|r| r.kind == PartKind::Project) {
+        missing.push((
+            Key::Kind(PartKind::Project),
+            PartKind::Project,
+            String::new(),
+        ));
     }
     for (key, kind, picture) in missing {
         let at = rows
@@ -283,7 +296,9 @@ fn about(task: Task, kind: PartKind) -> &'static str {
         PartKind::Rules => {
             "What EVAnalyzer is and that the model relies only on the excerpts. The same for everyone."
         }
-        PartKind::Commands => "Every command of this version, one line each. The same for everyone.",
+        PartKind::Commands => {
+            "Every command of this version, one line each. The same for everyone."
+        }
         PartKind::Examples => "Worked examples for the model.",
         PartKind::Earlier => {
             "Your earlier questions and the answers in this chat, so a follow-up makes sense. Pictures are not sent again."
@@ -300,8 +315,12 @@ fn about(task: Task, kind: PartKind) -> &'static str {
             "The region you picked, as the viewer shows it, and its facts. No file name or metadata of the image."
         }
         PartKind::Project => match task {
-            Task::Ask => "Your project, shortened (the first images of the list), so the answer fits it.",
-            Task::Build => "Your project, shortened (the first images of the list): Build changes it.",
+            Task::Ask => {
+                "Your project, shortened (the first images of the list), so the answer fits it."
+            }
+            Task::Build => {
+                "Your project, shortened (the first images of the list): Build changes it."
+            }
         },
         PartKind::Request => "What you typed.",
     }
@@ -313,7 +332,9 @@ fn leave(task: Task, kind: PartKind) -> Leave {
         PartKind::Earlier | PartKind::Modules | PartKind::Picture => Leave::Switch,
         PartKind::Project => match task {
             Task::Ask => Leave::Switch,
-            Task::Build => Leave::Always("Build changes this project: without it a new one would be built"),
+            Task::Build => {
+                Leave::Always("Build changes this project: without it a new one would be built")
+            }
         },
         PartKind::Request => Leave::Always("Your question itself: change it in the input"),
         _ => Leave::Fixed,
@@ -488,11 +509,18 @@ mod tests {
                 ("Region 1", true, Leave::Switch),
                 ("Picture 1 · Region 2", false, Leave::Switch),
                 ("Current project", true, Leave::Switch),
-                ("Your question", false, Leave::Always("Your question itself: change it in the input")),
+                (
+                    "Your question",
+                    false,
+                    Leave::Always("Your question itself: change it in the input")
+                ),
             ]
         );
         assert_eq!(requests[0].pictures(), 1);
-        assert_eq!(requests[0].tokens(), requests[0].rows.iter().map(|r| r.tokens).sum::<usize>());
+        assert_eq!(
+            requests[0].tokens(),
+            requests[0].rows.iter().map(|r| r.tokens).sum::<usize>()
+        );
         // EVAnalyzer's group and the user's.
         let ours = ui_rows(&requests[0], false, &Key::Kind(PartKind::Rules));
         assert_eq!(ours.len(), 2);
@@ -505,7 +533,10 @@ mod tests {
     /// A Build's project always goes along.
     #[test]
     fn a_build_always_sends_the_project() {
-        assert!(matches!(leave(Task::Build, PartKind::Project), Leave::Always(_)));
+        assert!(matches!(
+            leave(Task::Build, PartKind::Project),
+            Leave::Always(_)
+        ));
         assert_eq!(leave(Task::Ask, PartKind::Project), Leave::Switch);
     }
 

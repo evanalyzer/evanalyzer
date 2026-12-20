@@ -7699,6 +7699,12 @@ Claude reads a lot, a small local model 4,000 to 32,000. The setting
 more of the manual the model gets and the better it answers harder
 questions. Building pipelines needs about 32k.
 
+Of `contextSize`, a part is kept free for the answer (see `maxTokens` under
+[Settings](#settings)); the request gets the rest. A Build sends the
+settings of every command when they fit in it, in one request; otherwise
+the model first chooses the commands it needs, and a second request brings
+only their settings. The same rule holds for Claude and every server.
+
 A local server must be started with at least `contextSize`, else it cuts
 the request without saying so. Ollama, for example, reads only 4,096 tokens
 unless told otherwise: `OLLAMA_CONTEXT_LENGTH=16384 ollama serve`, or the
@@ -7730,7 +7736,6 @@ field left out has the default shown:
       "provider": "claude",
       "model": "claude-opus-5-5",
       "effort": "high",
-      "maxTokens": 64000,
       "baseUrl": "https://api.anthropic.com",
       "refusalFallback": true,
       "timeoutSecs": 1200,
@@ -7773,7 +7778,10 @@ vLLM, OpenAI, OpenRouter or any other server.
   window: start the server with at least this much, else it cuts the
   request off without saying so. Ollama: `OLLAMA_CONTEXT_LENGTH=16384
   ollama serve`; llama.cpp: `llama-server -c 16384`.
-- `maxTokens` (local) - left out, the server's limit applies.
+- `maxTokens` - the most tokens of one answer, thinking included. The same
+  rule for every connection: set, that much of `contextSize` (at most half)
+  is kept for the answer; left out, a third is kept, and the server's limit
+  applies (Claude is asked for 64,000).
 
 ## API keys
 

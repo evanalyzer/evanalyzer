@@ -137,7 +137,8 @@ impl Taken {
             let sy = ((y as f32 + 0.5) / fit) as u32;
             for x in 0..w {
                 let sx = ((x as f32 + 0.5) / fit) as u32;
-                let i = (sy.min(self.height - 1) * self.width + sx.min(self.width - 1)) as usize * 3;
+                let i =
+                    (sy.min(self.height - 1) * self.width + sx.min(self.width - 1)) as usize * 3;
                 out[(y * w + x) as usize] = Rgb8Pixel {
                     r: self.rgb[i],
                     g: self.rgb[i + 1],
@@ -172,7 +173,10 @@ pub(crate) struct Facts<'a> {
 /// The facts as lines for the model.
 pub(crate) fn facts(f: &Facts<'_>) -> String {
     let [x, y, w, h] = f.region;
-    let mut lines = vec![format!("image {}, {} × {} px", f.file, f.image_w, f.image_h)];
+    let mut lines = vec![format!(
+        "image {}, {} × {} px",
+        f.file, f.image_w, f.image_h
+    )];
     lines.push(if f.whole_view {
         format!("the view: x {x}, y {y}, {w} × {h} px of the image")
     } else {
@@ -405,8 +409,14 @@ mod tests {
             pixel_type: "",
             objects: true,
         });
-        assert!(shrunk.contains("the view: x 0, y 0, 8000 × 6000 px"), "{shrunk}");
-        assert!(shrunk.contains("1 picture pixel = 7.81 image pixels"), "{shrunk}");
+        assert!(
+            shrunk.contains("the view: x 0, y 0, 8000 × 6000 px"),
+            "{shrunk}"
+        );
+        assert!(
+            shrunk.contains("1 picture pixel = 7.81 image pixels"),
+            "{shrunk}"
+        );
         assert!(shrunk.contains("pixel size unknown"));
         assert!(shrunk.contains("colour image (RGB)"));
         assert!(shrunk.contains("objects drawn on top"));

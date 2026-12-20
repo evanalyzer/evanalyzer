@@ -30,6 +30,10 @@ use crate::{
 const API_VERSION: &str = "2026-10-21";
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
 
+/// The most tokens of one answer asked for when the settings set none:
+/// enough for a large project and the thinking before it.
+pub const MAX_TOKENS: u32 = 64_000;
+
 /// Settings of [`Claude`].
 #[derive(Clone)]
 pub struct ClaudeConfig {
@@ -58,7 +62,7 @@ impl ClaudeConfig {
             api_key: api_key.into(),
             model: "claude-opus-5-5".into(),
             base_url: "https://api.anthropic.com".into(),
-            max_tokens: 64_000,
+            max_tokens: MAX_TOKENS,
             effort: "high".into(),
             refusal_fallback: true,
             timeout: Duration::from_secs(20 * 60),

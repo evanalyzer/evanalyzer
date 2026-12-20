@@ -146,7 +146,9 @@ fn build_pieces(
         parts.left,
     );
     let pieces = parts.request(BUILD, &picked);
-    parts.messages.push(request_message(request, joined(&pieces)));
+    parts
+        .messages
+        .push(request_message(request, joined(&pieces)));
     Ok((parts.messages, pieces))
 }
 
@@ -196,7 +198,10 @@ fn ask_pieces(request: &PipelineRequest) -> Result<(AskChat, Vec<Piece>), LlmErr
     if !request.modules.is_empty() {
         rest.insert(
             0,
-            (PartKind::Modules, format!("{ASK_MODULES}{}", request.modules)),
+            (
+                PartKind::Modules,
+                format!("{ASK_MODULES}{}", request.modules),
+            ),
         );
     }
     let used = messages.iter().map(Message::tokens).sum::<usize>()
@@ -275,7 +280,9 @@ fn choose_pieces(
         parts.left.min(CHOOSE_EXCERPTS),
     );
     let pieces = parts.request(CHOOSE, &picked);
-    parts.messages.push(request_message(request, joined(&pieces)));
+    parts
+        .messages
+        .push(request_message(request, joined(&pieces)));
     Ok(Some((parts.messages, pieces)))
 }
 
@@ -480,7 +487,10 @@ fn joined(pieces: &[Piece]) -> String {
 fn request_pieces(request: &PipelineRequest, shown: Option<&serde_json::Value>) -> Vec<Piece> {
     let mut pieces = Vec::new();
     if !request.context.is_empty() {
-        pieces.push((PartKind::Context, format!("\n\nContext:\n{}", request.context)));
+        pieces.push((
+            PartKind::Context,
+            format!("\n\nContext:\n{}", request.context),
+        ));
     }
     for (i, picture) in request.pictures.iter().enumerate() {
         let heading = if i == 0 { PICTURES } else { "" };
@@ -618,8 +628,12 @@ fn parts_of(request: &PipelineRequest, messages: &[Message], pieces: Vec<Piece>)
         picture: None,
     };
     let mut parts = Vec::with_capacity(pieces.len() + 4);
-    let (system, rest) = messages.split_first().expect("a chat starts with its rules");
-    let (rules, commands) = system.content.split_at(RULES.len().min(system.content.len()));
+    let (system, rest) = messages
+        .split_first()
+        .expect("a chat starts with its rules");
+    let (rules, commands) = system
+        .content
+        .split_at(RULES.len().min(system.content.len()));
     parts.push(part(PartKind::Rules, rules.to_string()));
     if !commands.is_empty() {
         parts.push(part(PartKind::Commands, commands.to_string()));
@@ -632,12 +646,14 @@ fn parts_of(request: &PipelineRequest, messages: &[Message], pieces: Vec<Piece>)
         }
     }
     let mut pictures = request.pictures.iter();
-    parts.extend(pieces.into_iter().map(|(kind, text)| Part {
-        picture: (kind == PartKind::Picture)
-            .then(|| pictures.next().cloned())
-            .flatten(),
-        kind,
-        text,
+    parts.extend(pieces.into_iter().map(|(kind, text)| {
+        Part {
+            picture: (kind == PartKind::Picture)
+                .then(|| pictures.next().cloned())
+                .flatten(),
+            kind,
+            text,
+        }
     }));
     parts
 }
@@ -728,19 +744,25 @@ mod tests {
                     history: &history,
                     context: "",
                     pictures: std::slice::from_ref(&picture),
-                    modules: if task == Task::Ask { "- Nuclei: finds nuclei" } else { "" },
+                    modules: if task == Task::Ask {
+                        "- Nuclei: finds nuclei"
+                    } else {
+                        ""
+                    },
                     budget,
                 };
                 let previews = preview(task, &request).unwrap();
                 let sent = match task {
                     Task::Ask => vec![ask(&request).unwrap().messages],
                     Task::Build => {
-                        let mut chats: Vec<_> = choose(task, &request).unwrap().into_iter().collect();
+                        let mut chats: Vec<_> =
+                            choose(task, &request).unwrap().into_iter().collect();
                         chats.push(build_with(&request, &[]).unwrap());
                         chats
                     }
                 };
-                let shown: Vec<Vec<Message>> = previews.iter().map(|p| p.messages.clone()).collect();
+                let shown: Vec<Vec<Message>> =
+                    previews.iter().map(|p| p.messages.clone()).collect();
                 assert_eq!(shown, sent, "{task:?}");
                 for p in &previews {
                     let text = |kinds: &dyn Fn(PartKind) -> bool| -> String {
@@ -758,8 +780,14 @@ mod tests {
                         text(&|k| k >= PartKind::Task),
                         p.messages.last().unwrap().content
                     );
-                    assert!(text(&|k| k == PartKind::Earlier).contains("Model:\nUse Other folder."));
-                    let shot = p.parts.iter().find(|x| x.kind == PartKind::Picture).unwrap();
+                    assert!(
+                        text(&|k| k == PartKind::Earlier).contains("Model:\nUse Other folder.")
+                    );
+                    let shot = p
+                        .parts
+                        .iter()
+                        .find(|x| x.kind == PartKind::Picture)
+                        .unwrap();
                     assert_eq!(shot.picture.as_ref(), Some(&picture));
                     assert!(shot.text.contains("Shows all of it."));
                     assert_eq!(p.parts.last().unwrap().kind, PartKind::Request);

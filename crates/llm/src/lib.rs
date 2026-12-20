@@ -732,7 +732,10 @@ mod tests {
         let chats = llm.chats.lock().unwrap();
         let last = chats[0].last().unwrap();
         assert_eq!(last.pictures, pictures);
-        assert!(last.content.contains("Picture 1 \"Region 1\":\npixel size 0.325 µm"));
+        assert!(
+            last.content
+                .contains("Picture 1 \"Region 1\":\npixel size 0.325 µm")
+        );
         assert!(chats[0].iter().rev().skip(1).all(|m| m.pictures.is_empty()));
         assert_eq!(pictures[0].tokens(), 100);
         assert!(built.requests.0[0].estimated >= excerpts::tokens(&last.content) + 100);

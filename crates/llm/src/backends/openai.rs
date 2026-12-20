@@ -460,7 +460,11 @@ mod tests {
             height: 2,
             facts: String::new(),
         }];
-        let body = request_body(&OpenAiConfig::local("http://x/v1", "m"), &[question], Task::Ask);
+        let body = request_body(
+            &OpenAiConfig::local("http://x/v1", "m"),
+            &[question],
+            Task::Ask,
+        );
         let content = &body["messages"][0]["content"];
         assert_eq!(content[0]["text"], "what is this?");
         assert_eq!(content[1]["image_url"]["url"], "data:image/png;base64,Zm9v");

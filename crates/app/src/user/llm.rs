@@ -204,6 +204,14 @@ impl LlmConnection {
             LlmConnectionKind::OpenAiCompatible(s) => s.context_size,
         }
     }
+
+    /// The most tokens of one answer, if set.
+    pub fn max_tokens(&self) -> Option<u32> {
+        match &self.kind {
+            LlmConnectionKind::Claude(c) => c.max_tokens,
+            LlmConnectionKind::OpenAiCompatible(s) => s.max_tokens,
+        }
+    }
 }
 
 /// The settings of a connection, by what it talks to.
@@ -221,7 +229,12 @@ pub struct ClaudeSettings {
     pub model: String,
     /// `low`, `medium`, `high`, `xhigh` or `max`.
     pub effort: String,
-    pub max_tokens: u32,
+    /// The most tokens of one answer, thinking included. Unset: the API is
+    /// asked for [`evanalyzer_llm::backends::claude::MAX_TOKENS`], and a
+    /// third of `context_size` is kept for the answer - as for every
+    /// connection ([`crate::llm::budget`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_tokens: Option<u32>,
     pub base_url: String,
     /// Off for models without server-side fallback (e.g. Haiku).
     pub refusal_fallback: bool,
@@ -238,7 +251,7 @@ impl Default for ClaudeSettings {
         Self {
             model: c.model,
             effort: c.effort,
-            max_tokens: c.max_tokens,
+            max_tokens: None,
             base_url: c.base_url,
             refusal_fallback: c.refusal_fallback,
             timeout_secs: c.timeout.as_secs(),
@@ -257,7 +270,9 @@ pub struct OpenAiSettings {
     pub model: String,
     /// Asks for JSON only; off for a server that rejects it.
     pub json_mode: bool,
-    /// Unset: the server's limit.
+    /// The most tokens of one answer, thinking included. Unset: the
+    /// server's limit, and a third of `context_size` is kept for the answer
+    /// - as for every connection ([`crate::llm::budget`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_tokens: Option<u32>,
     pub timeout_secs: u64,

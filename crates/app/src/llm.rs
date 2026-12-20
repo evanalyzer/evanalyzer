@@ -16,7 +16,7 @@ pub mod proposal;
 
 use crate::user::llm::{LlmConnection, LlmConnectionKind, LlmKeys, LlmSettings, stored_key};
 use evanalyzer_cfg::core_types::InternalErrors;
-use evanalyzer_llm::backends::claude::{Claude, ClaudeConfig};
+use evanalyzer_llm::backends::claude::{Claude, ClaudeConfig, MAX_TOKENS};
 use evanalyzer_llm::backends::openai::{OpenAiCompatible, OpenAiConfig};
 pub use evanalyzer_llm::backends::openai::{ServerModel, list_models};
 pub use evanalyzer_llm::{
@@ -73,7 +73,7 @@ pub fn generator(
                 api_key: key.to_owned(),
                 model: model.unwrap_or(&s.model).to_owned(),
                 base_url: s.base_url.trim_end_matches('/').to_owned(),
-                max_tokens: s.max_tokens,
+                max_tokens: s.max_tokens.unwrap_or(MAX_TOKENS),
                 effort: s.effort.clone(),
                 refusal_fallback: s.refusal_fallback,
                 timeout: Duration::from_secs(s.timeout_secs),
@@ -118,16 +118,14 @@ pub fn server_models(
 }
 
 /// The tokens one request to the connection may take, and how many of
-/// them are kept for the answer: the most it may write (`maxTokens`), at
-/// most half; for a server without `maxTokens` a third, which holds a
-/// small project and the thinking before it.
+/// them are kept for the answer - one rule for every connection: the most
+/// it may write (`maxTokens`), at most half; without `maxTokens` a third,
+/// which holds a project and the thinking before it. The prompt gets the
+/// rest, and whether a Build is one request or two follows from it
+/// ([`evanalyzer_llm::prompt::choose`]).
 pub fn budget(connection: &LlmConnection) -> Budget {
-    let (context, answer) = match &connection.kind {
-        LlmConnectionKind::Claude(s) => (s.context_size, s.max_tokens),
-        LlmConnectionKind::OpenAiCompatible(s) => {
-            (s.context_size, s.max_tokens.unwrap_or(s.context_size / 3))
-        }
-    };
+    let context = connection.context_size();
+    let answer = connection.max_tokens().unwrap_or(context / 3);
     Budget {
         context: context as usize,
         answer: answer.min(context / 2) as usize,
@@ -175,10 +173,11 @@ mod tests {
     #[test]
     fn the_answer_gets_at_most_half_of_the_budget() {
         let mut settings = LlmSettings::default();
+        // One rule for Claude and every server: unset, a third.
         let claude = budget(settings.connection("claude").unwrap());
-        assert_eq!((claude.context, claude.answer), (128_000, 64_000));
+        assert_eq!((claude.context, claude.answer), (128_000, 42_666));
         if let LlmConnectionKind::Claude(c) = &mut settings.connection_mut("claude").unwrap().kind {
-            c.max_tokens = 200_000;
+            c.max_tokens = Some(200_000);
         }
         assert_eq!(
             budget(settings.connection("claude").unwrap()).answer,
