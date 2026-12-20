@@ -177,6 +177,28 @@ fn paths_read_write_and_glob_through_the_host() {
 /// Paths are equal by their text in a list, a tuple and a dict's values
 /// too, not only with `==` (CPython: `Path('a') in [Path('a')]` is true).
 #[test]
+fn a_missing_attribute_is_an_error_where_it_is_read() {
+    let mut h = FsHost::with_files(&[], &[]);
+    run_in(
+        "import re\nfrom pathlib import Path\ndef has(read):\n    try:\n        read()\n        return True\n    except AttributeError:\n        return False\n\
+         m = re.match('a', 'a')\n\
+         print(has(lambda: m.group), has(lambda: m.nope), has(lambda: re.compile('a').sub), has(lambda: re.compile('a').nope))\n\
+         print(has(lambda: Path('a').exists), has(lambda: Path('a').nope))\n\
+         try:\n    m.nope\nexcept AttributeError as e:\n    print(e)\n\
+         try:\n    if Path('a').nope:\n        pass\nexcept AttributeError as e:\n    print(e)\n",
+        &mut h,
+        &[],
+    )
+    .unwrap();
+    assert_eq!(
+        h.out,
+        "True False True False\nTrue False\n\
+         're.Match' object has no attribute 'nope'\n\
+         'PosixPath' object has no attribute 'nope'\n"
+    );
+}
+
+#[test]
 fn equal_paths_are_found_with_in() {
     let mut h = FsHost::with_files(&[], &[]);
     run_in(
@@ -674,6 +696,10 @@ const PRINTS_LIKE_CPYTHON: &[(&str, &str)] = &[
     (
         "import statistics as st\nprint(st.quantiles([5.0], n=4), st.quantiles([1, 2, 3, 4], n=2), st.quantiles([1, 2, 3, 4, 5], n=4, method='inclusive'))",
         "[5.0, 5.0, 5.0] [2.5] [2.0, 3.0, 4.0]\n",
+    ),
+    (
+        "import statistics as st\nprint(st.quantiles([5], n=4), st.quantiles([2.5], n=3))",
+        "[5, 5, 5] [2.5, 2.5]\n",
     ),
     (
         "import statistics as st\nprint(st.mean([1, 2, 3, 4]), st.fmean([1, 2]), st.pstdev([1, 2, 3, 4]), st.stdev([1, 2, 3, 4]), st.variance([1, 2, 3]), st.pvariance([1, 2]))",

@@ -293,6 +293,58 @@ fn uncaught_errors_name_the_line() {
 }
 
 #[test]
+fn an_invalid_except_class_is_an_error_of_its_line() {
+    assert_eq!(
+        run_err("try:\n    1 / 0\nexcept 1:\n    pass"),
+        "line 3: TypeError: catching classes that do not inherit from BaseException is not allowed"
+    );
+    // A class that matches is still fine, and an error of the body keeps its line.
+    assert_eq!(
+        run("try:\n    1 / 0\nexcept (ValueError, ZeroDivisionError):\n    print('caught')"),
+        "caught\n"
+    );
+}
+
+#[test]
+fn z_is_only_for_floats() {
+    assert_eq!(
+        run_err("format(1, 'z')"),
+        "line 1: ValueError: Negative zero coercion (z) not allowed in integer format specifier"
+    );
+    assert_eq!(
+        run_err("format('a', 'z')"),
+        "line 1: ValueError: Negative zero coercion (z) not allowed in string format specifier"
+    );
+    assert_eq!(
+        run("print(format(-0.0, 'z.1f'), format(1, 'zf'))"),
+        "0.0 1.000000\n"
+    );
+}
+
+#[test]
+fn iterators_and_views_have_the_type_names_of_python() {
+    assert_eq!(
+        run(
+            "print(type(iter([])).__name__, type(iter(())).__name__, type(iter(range(2))).__name__, \
+             type({}.keys()).__name__, type({}.values()).__name__, type({}.items()).__name__)\n\
+             print(type(iter([])) == type(iter([1])), type({}.keys()) == type({}.values()))"
+        ),
+        "list_iterator tuple_iterator range_iterator dict_keys dict_values dict_items\nTrue False\n"
+    );
+}
+
+#[test]
+fn repr_escapes_what_python_does_not_print() {
+    assert_eq!(
+        run(
+            "print(repr('\\u0378'), repr('\\u00e9'), repr('\\u200b'), repr('\\u3000'), \
+             repr('\\U000e0001'), repr('\\U0001f600'), repr('\\u00a0'), repr('\\x7f'), repr(' ~'))"
+        ),
+        "'\\u0378' 'é' '\\u200b' '\\u3000' '\\U000e0001' '😀' '\\xa0' '\\x7f' ' ~'\n"
+    );
+}
+
+#[test]
 fn integer_overflow_is_an_error() {
     assert!(run_err("print(2 ** 64)").contains("OverflowError"));
     assert!(run_err("x = 9223372036854775807\nx += 1").contains("OverflowError"));

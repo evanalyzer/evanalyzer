@@ -222,6 +222,10 @@ impl NativeObject for NdArray {
         }
     }
 
+    fn has_method(&self, name: &str) -> bool {
+        crate::members::has_member(crate::ScriptType::Array, name)
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }

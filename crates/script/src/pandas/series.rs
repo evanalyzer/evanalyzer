@@ -57,6 +57,25 @@ pub(crate) enum Operand {
     Values(Vec<Value>),
 }
 
+/// The rows of a list of labels (`s[["a", "b"]]`, `s[other_series]`: its
+/// values); `None`: the key is no list.
+fn label_rows(index: &Index, key: &Value) -> Result<Option<Vec<usize>>, NativeError> {
+    let labels = match operand(key) {
+        Operand::Values(labels) => labels,
+        Operand::Series(o) => o.col.values(),
+        Operand::Scalar(_) => return Ok(None),
+    };
+    labels
+        .iter()
+        .map(|l| {
+            index
+                .position(l)
+                .ok_or_else(|| NativeError::missing_key(l.clone()))
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some)
+}
+
 pub(crate) fn operand(v: &Value) -> Operand {
     if let Some(s) = series_of(v) {
         return Operand::Series(s);
@@ -292,6 +311,34 @@ fn cmp_each(op: CmpOp, a: &Col, b: &Col) -> Result<Vec<bool>, NativeError> {
 }
 
 impl SeriesData {
+    /// `s[rows] = value`: one value for every row, a list in the rows'
+    /// order or a series by label.
+    /// `value` is read before the series is borrowed to be written, as it
+    /// can be the series itself (`s[s > 0] = s * 2`).
+    pub(crate) fn assign(&mut self, rows: &[usize], value: Operand) -> Result<(), NativeError> {
+        let values: Vec<Value> = match value {
+            Operand::Scalar(v) => vec![v; rows.len()],
+            Operand::Values(v) => v,
+            Operand::Series(o) => rows
+                .iter()
+                .map(|r| {
+                    o.index
+                        .position(&self.index.get(*r))
+                        .map_or_else(nan, |p| o.col.get(p))
+                })
+                .collect(),
+        };
+        if values.len() != rows.len() {
+            return Err(NativeError::value_error(
+                "cannot set using a list-like indexer with a different length than the value",
+            ));
+        }
+        for (r, v) in rows.iter().zip(values) {
+            self.col.set(*r, v);
+        }
+        Ok(())
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.col.len()
     }
@@ -839,17 +886,21 @@ impl NativeObject for SeriesObj {
                 }
                 Value::Object(Rc::new(super::strings::StrAccessor(s.clone())))
             }
-            "loc" => Value::Object(Rc::new(super::frame::SeriesIndexer {
-                series: s.clone(),
-                positional: false,
-            })),
-            "iloc" => Value::Object(Rc::new(super::frame::SeriesIndexer {
-                series: s.clone(),
-                positional: true,
-            })),
             "is_unique" => Value::Bool(s.nunique(false) == s.len()),
             _ => return None,
         })
+    }
+
+    fn get_view(self: Rc<Self>, name: &str) -> Option<Value> {
+        let positional = match name {
+            "loc" => false,
+            "iloc" => true,
+            _ => return None,
+        };
+        Some(Value::Object(Rc::new(super::frame::SeriesIndexer {
+            series: self,
+            positional,
+        })))
     }
 
     fn get_item(&self, key: &Value) -> Option<Result<Value, NativeError>> {
@@ -862,20 +913,7 @@ impl NativeObject for SeriesObj {
                 let t = s.take(&rows);
                 return Ok(series_value(t.col, t.index, t.name));
             }
-            if let Operand::Values(labels)
-            | Operand::Series(SeriesData {
-                col: Col::Obj(labels),
-                ..
-            }) = operand(key)
-            {
-                let mut rows = Vec::new();
-                for l in &labels {
-                    rows.push(
-                        s.index
-                            .position(l)
-                            .ok_or_else(|| NativeError::missing_key(l.clone()))?,
-                    );
-                }
+            if let Some(rows) = label_rows(&s.index, key)? {
                 let t = s.take(&rows);
                 return Ok(series_value(t.col, t.index, t.name));
             }
@@ -891,40 +929,27 @@ impl NativeObject for SeriesObj {
     }
 
     fn set_item(&self, key: Value, value: Value) -> Option<Result<(), NativeError>> {
-        let mut s = self.0.borrow_mut();
+        // Key and value can be the series itself: both are read before the
+        // series is borrowed to be written.
+        let value = operand(&value);
         Some((|| {
+            let s = self.0.borrow();
             let sliced = super::frame::slice_key(&s.index, &key)?;
             let rows = match sliced
                 .map_or_else(|| SeriesData::mask_rows(&s.index, &key), |r| Ok(Some(r)))?
             {
                 Some(r) => r,
-                None => vec![
-                    s.index
-                        .position(&key)
-                        .ok_or_else(|| NativeError::missing_key(key.clone()))?,
-                ],
+                None => match label_rows(&s.index, &key)? {
+                    Some(r) => r,
+                    None => vec![
+                        s.index
+                            .position(&key)
+                            .ok_or_else(|| NativeError::missing_key(key.clone()))?,
+                    ],
+                },
             };
-            let values: Vec<Value> = match operand(&value) {
-                Operand::Scalar(v) => vec![v; rows.len()],
-                Operand::Values(v) => v,
-                Operand::Series(o) => rows
-                    .iter()
-                    .map(|r| {
-                        o.index
-                            .position(&s.index.get(*r))
-                            .map_or_else(nan, |p| o.col.get(p))
-                    })
-                    .collect(),
-            };
-            if values.len() != rows.len() {
-                return Err(NativeError::value_error(
-                    "cannot set using a list-like indexer with a different length than the value",
-                ));
-            }
-            for (r, v) in rows.iter().zip(values) {
-                s.col.set(*r, v);
-            }
-            Ok(())
+            drop(s);
+            self.0.borrow_mut().assign(&rows, value)
         })())
     }
 
@@ -991,6 +1016,10 @@ impl NativeObject for SeriesObj {
     ) -> Option<Result<Value, NativeError>> {
         let s = self.0.borrow().clone();
         Some(method(&s, ctx, name, args))
+    }
+
+    fn has_method(&self, name: &str) -> bool {
+        crate::members::has_member(crate::ScriptType::Series, name)
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -1283,7 +1312,9 @@ fn method(
             } else {
                 s.index.all()
             };
-            let rows = sort_rows_na(&[keys], &[asc], na_first(&a[1])?);
+            let keys = [keys];
+            check_sortable(&keys)?;
+            let rows = sort_rows_na(&keys, &[asc], na_first(&a[1])?);
             let t = s.take(&rows);
             Ok(series_value(t.col, t.index, t.name))
         }
@@ -1488,6 +1519,38 @@ pub(crate) fn na_first(v: &Value) -> Result<bool, NativeError> {
             "invalid na_position: {o}"
         ))),
     }
+}
+
+/// Whether the keys can be sorted as pandas sorts them: numbers with
+/// numbers and texts with texts (missing values aside), else the TypeError
+/// of comparing the two kinds.
+pub(crate) fn check_sortable(keys: &[Vec<Value>]) -> Result<(), NativeError> {
+    fn kind(v: &Value) -> Option<&'static str> {
+        match v {
+            Value::Int(_) | Value::Float(_) | Value::Bool(_) => Some("number"),
+            Value::Str(_) => Some("str"),
+            Value::Tuple(_) => Some("tuple"),
+            _ => None,
+        }
+    }
+    for col in keys {
+        let mut first: Option<(&Value, &'static str)> = None;
+        for v in col.iter().filter(|v| !is_missing(v)) {
+            let Some(k) = kind(v) else { continue };
+            match first {
+                None => first = Some((v, k)),
+                Some((f, fk)) if fk != k => {
+                    return Err(NativeError::type_error(format!(
+                        "'<' not supported between instances of '{}' and '{}'",
+                        v.type_name(),
+                        f.type_name()
+                    )));
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    Ok(())
 }
 
 /// [`sort_rows`] with the missing values at the start or at the end.

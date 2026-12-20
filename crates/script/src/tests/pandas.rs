@@ -151,6 +151,74 @@ print(p.quantile(0.3), p.median())
 }
 
 #[test]
+fn a_list_of_labels_reads_and_writes_rows() {
+    assert_eq!(
+        run(
+            "s = pd.Series([1, 2, 3])\nprint(s[pd.Series([0, 2])].tolist(), s[[2, 1]].tolist())\n\
+             t = pd.Series([1, 2, 3], index=['a', 'b', 'c'])\n\
+             t[['a', 'b']] = pd.Series([9, 8], index=['b', 'a'])\nprint(t.tolist())\n\
+             t.loc['c'] = 7\nt.iloc[0] = 0\nt.loc[t > 8] = -1\nprint(t.tolist())\n\
+             t[t > 5] = t * 10\nt.iloc[[0, 1]] = [4, 5]\nprint(t.tolist())\n\
+             u = t\nu.loc['a'] = 1\nprint(t['a'])"
+        ),
+        "[1, 3] [3, 2]\n[8, 9, 3]\n[0, -1, 7]\n[4, 5, 70]\n1\n"
+    );
+    assert_eq!(
+        run_err("s = pd.Series([1, 2])\ns[[0, 5]] = 1"),
+        "line 3: KeyError: 5"
+    );
+    assert_eq!(
+        run_err("s = pd.Series([1, 2])\ns.iloc[[0, 1]] = [1, 2, 3]"),
+        "line 3: ValueError: cannot set using a list-like indexer with a different length than the value"
+    );
+}
+
+#[test]
+fn a_missing_member_is_an_error_where_it_is_read() {
+    assert_eq!(
+        run(
+            "s = pd.Series([1])\ndf = pd.DataFrame({'a': [1]})\ndef has(read):\n    try:\n        read()\n        return True\n    except AttributeError:\n        return False\n\
+             print(has(lambda: s.sum), has(lambda: s.nope), has(lambda: df.head), has(lambda: df.a), has(lambda: df.nope))\n\
+             print(has(lambda: df.groupby('a').agg), has(lambda: s.values.tolist), has(lambda: df.columns.nope))\n\
+             f = s.sum\nprint(f())"
+        ),
+        "True False True True False\nTrue True False\n1\n"
+    );
+    assert_eq!(
+        run_err("s = pd.Series([1])\nif s.nope:\n    pass"),
+        "line 3: AttributeError: 'Series' object has no attribute 'nope'"
+    );
+}
+
+#[test]
+fn a_multi_index_prints_its_names() {
+    assert_eq!(
+        run(
+            "df = pd.DataFrame({'a': ['x', 'y'], 'b': [1, 2], 'c': [3, 4]})\n\
+             print(repr(df.set_index(['a', 'b']).index))"
+        ),
+        "MultiIndex([('x', 1),\n            ('y', 2)],\n           names=['a', 'b'])\n"
+    );
+}
+
+#[test]
+fn values_of_different_kinds_do_not_sort() {
+    assert_eq!(
+        run_err("pd.Series(['b', 1, None]).sort_values()"),
+        "line 2: TypeError: '<' not supported between instances of 'int' and 'str'"
+    );
+    assert_eq!(
+        run_err("pd.DataFrame({'a': [1, 'x']}).sort_values('a')"),
+        "line 2: TypeError: '<' not supported between instances of 'str' and 'int'"
+    );
+    // Missing values sort with anything; numbers of both kinds sort together.
+    assert_eq!(
+        run("print(pd.Series([2.5, None, 1, True]).sort_values().tolist())"),
+        "[1, True, 2.5, None]\n"
+    );
+}
+
+#[test]
 fn masks_sorting_loc_and_iloc_select_rows() {
     let out = run(r#"
 df = pd.DataFrame({"g": ["a", "b", "a", "c"], "x": [1, 2, 3, 4], "y": [0.5, 1.25, None, 3.0]})

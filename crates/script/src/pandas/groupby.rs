@@ -739,6 +739,15 @@ impl NativeObject for GroupBy {
         })())
     }
 
+    fn has_method(&self, name: &str) -> bool {
+        let of = if self.single {
+            crate::ScriptType::SeriesGroupBy
+        } else {
+            crate::ScriptType::DataFrameGroupBy
+        };
+        crate::members::has_member(of, name)
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }

@@ -15,8 +15,8 @@
 use super::col::{Col, DType, is_missing, nan};
 use super::index::{Index, Labels, index_value};
 use super::series::{
-    Operand, SeriesData, astype, describe, dtype_arg, na_first, operand, round_to, series_value,
-    sort_rows, sort_rows_na,
+    Operand, SeriesData, astype, check_sortable, describe, dtype_arg, na_first, operand, round_to,
+    series_value, sort_rows, sort_rows_na,
 };
 use super::{fmt, frame_of, groupby, io, no_method, series_of};
 use crate::ast::{BinOp, CmpOp};
@@ -1092,6 +1092,10 @@ impl NativeObject for FrameObj {
         Some(method(&self.0, ctx, name, args))
     }
 
+    fn has_method(&self, name: &str) -> bool {
+        crate::members::has_member(crate::ScriptType::DataFrame, name)
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -1195,6 +1199,7 @@ fn method(
                 .iter()
                 .map(|b| f.column(b).map(Col::values))
                 .collect::<Result<_, _>>()?;
+            check_sortable(&keys)?;
             let rows = sort_rows_na(&keys, &asc, na_first(&a[2])?);
             let mut out = f.take(&rows);
             if flag(&a[3], false) {
@@ -1204,7 +1209,9 @@ fn method(
         }
         "sort_index" => {
             let a = bind(args, name, &["ascending"], 0)?;
-            let rows = sort_rows(&[f.index.all()], &[flag(&a[0], true)]);
+            let keys = [f.index.all()];
+            check_sortable(&keys)?;
+            let rows = sort_rows(&keys, &[flag(&a[0], true)]);
             Ok(frame_value(f.take(&rows)))
         }
         "reset_index" => {
@@ -1996,21 +2003,28 @@ impl NativeObject for FrameIndexer {
     }
 }
 
-/// `s.loc` / `s.iloc` (reading).
+/// `s.loc` / `s.iloc`: a view of the series, so that writing to it changes
+/// the series.
 pub(crate) struct SeriesIndexer {
-    pub(crate) series: SeriesData,
+    pub(crate) series: Rc<super::series::SeriesObj>,
     pub(crate) positional: bool,
 }
 
 impl SeriesIndexer {
     fn get(&self, key: &Value) -> Result<Value, NativeError> {
-        let s = &self.series;
+        let s = self.series.0.borrow();
         let (rows, one) = select_axis(&s.index, key, self.positional)?;
         if one {
             return Ok(s.col.get(rows[0]));
         }
         let t = s.take(&rows);
         Ok(series_value(t.col, t.index, t.name))
+    }
+
+    fn set(&self, key: &Value, value: &Value) -> Result<(), NativeError> {
+        let value = operand(value);
+        let (rows, _) = select_axis(&self.series.0.borrow().index, key, self.positional)?;
+        self.series.0.borrow_mut().assign(&rows, value)
     }
 }
 
@@ -2029,6 +2043,10 @@ impl NativeObject for SeriesIndexer {
 
     fn takes_slices(&self) -> bool {
         true
+    }
+
+    fn set_item(&self, key: Value, value: Value) -> Option<Result<(), NativeError>> {
+        Some(self.set(&key, &value))
     }
 
     fn as_any(&self) -> &dyn Any {
