@@ -195,6 +195,50 @@ pub fn catalog(references: &[Reference]) -> String {
     text
 }
 
+/// The project file's layout and the settings of every command in one
+/// piece, each definition they use once: a chunk per command repeats the
+/// ones they share, about 10,000 tokens more. The same text for every
+/// request, so a provider's prompt cache serves it. Empty without a
+/// project schema.
+pub fn every_command(references: &[Reference]) -> String {
+    for reference in references.iter().filter(|r| r.name.ends_with(".json")) {
+        let Ok(schema) = serde_json::from_str::<Value>(reference.text) else {
+            continue;
+        };
+        let Some(defs) = schema.get("$defs").and_then(Value::as_object) else {
+            continue;
+        };
+        let mut root = schema.as_object().cloned().unwrap_or_default();
+        root.remove("$defs");
+        let fields = root
+            .get("properties")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        if !fields.contains_key("pipelines") {
+            continue;
+        }
+        let commands = commands(defs);
+        let mut stop: BTreeSet<&str> = commands.iter().map(|(_, d)| *d).collect();
+        stop.insert("PipelineCommand");
+        let mut start: Vec<&str> = LAYOUT_FIELDS
+            .iter()
+            .filter_map(|f| fields.get(*f))
+            .flat_map(refs)
+            .collect();
+        let mut list = Vec::with_capacity(commands.len());
+        for (kind, def) in &commands {
+            let settings = defs.get(*def).unwrap_or(&Value::Null);
+            start.extend(refs(settings));
+            list.push(json!({ "type": kind, "settings": settings }));
+        }
+        let used = closure(defs, &start, &stop);
+        return json!({ "schema": root, "commands": list, "$defs": pick_defs(defs, &used) })
+            .to_string();
+    }
+    String::new()
+}
+
 /// The chunks to send: those in `must` first, then up to `command_share`
 /// of what is left the commands named by the best ranked texts and the
 /// best ranked commands, then the best ranked of all by `query`, as long
@@ -1025,5 +1069,61 @@ Tables of every object, also after a Blur.
             assert!(chunks.iter().any(|c| c.layout));
             assert!(catalog(crate::references()).lines().count() > 50);
         }
+    }
+
+    /// Every command's settings in one piece: each command once, each
+    /// definition once - smaller than the command chunks together, which
+    /// repeat the definitions they share.
+    #[test]
+    fn every_command_writes_each_definition_once() {
+        let text = every_command(crate::references());
+        let value: Value = serde_json::from_str(&text).unwrap();
+        let chunks = chunks(crate::references());
+        let listed: Vec<&str> = value["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["type"].as_str().unwrap())
+            .collect();
+        let commands: Vec<&str> = chunks.iter().filter_map(|c| c.command.as_deref()).collect();
+        assert_eq!(listed, commands);
+        assert!(value["schema"]["properties"]["pipelines"].is_object());
+        // Every $ref of the commands and their definitions is defined in
+        // it - but the list of commands and their settings, which
+        // "commands" holds. (The file layout's other fields come with
+        // excerpts of their own, as in the layout chunk.)
+        let schema: Value = serde_json::from_str(
+            crate::references()
+                .iter()
+                .find(|r| r.name == "project.schema.json")
+                .unwrap()
+                .text,
+        )
+        .unwrap();
+        let defs = schema["$defs"].as_object().unwrap();
+        let inline: Vec<&str> = super::commands(defs).iter().map(|(_, d)| *d).collect();
+        let used = super::refs(&value["commands"])
+            .into_iter()
+            .chain(super::refs(&value["$defs"]));
+        for name in used {
+            assert!(
+                value["$defs"].get(name).is_some()
+                    || name == "PipelineCommand"
+                    || inline.contains(&name),
+                "{name}"
+            );
+        }
+        let separate: usize = chunks
+            .iter()
+            .filter(|c| c.layout || c.command.is_some())
+            .map(cost)
+            .sum();
+        assert!(
+            tokens(&text) < separate * 9 / 10,
+            "{} vs {separate}",
+            tokens(&text)
+        );
+        // The same text every time: a provider's cache needs it so.
+        assert_eq!(text, every_command(crate::references()));
     }
 }

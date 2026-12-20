@@ -16,6 +16,14 @@
 //! The excerpts get what the [`Budget`](crate::Budget) leaves after the
 //! rest of the chat and the answer.
 //!
+//! A Build whose budget holds the settings of every command and
+//! [`BUILD_GUIDE_MIN`] of the guide besides is one request: the settings
+//! go as a second system message ([`excerpts::every_command`]), the same
+//! text for every Build, so the cache serves it too, and the guide's
+//! sections that match fill the rest. A smaller budget takes two: the
+//! model first chooses its commands ([`choose`]), then gets their
+//! settings.
+//!
 //! An Ask takes one request ([`ask`]): the manual's pages that match the
 //! question, found without the model ([`help`]), numbered for the model
 //! to cite. The list of all commands only goes with a large budget: a
@@ -108,6 +116,15 @@ pub const ASK_EXCERPTS: usize = 12_000;
 /// pay for more just to pick names.
 pub const CHOOSE_EXCERPTS: usize = 16_000;
 
+/// The least room for the guide in a Build that sends every command's
+/// settings: as much as the choose step gets, so one request never knows
+/// less of the workflows than two would.
+pub const BUILD_GUIDE_MIN: usize = CHOOSE_EXCERPTS;
+
+/// The heading of the settings of every command (a system message).
+const EVERY_COMMAND: &str = "Reference: the project file's layout and the settings of every \
+command (from project.schema.json, each definition once under $defs):\n";
+
 /// The chat for `task`: system message, examples, conversation, request.
 /// A Build's without commands chosen first, an Ask's as [`ask`] makes it.
 pub fn build(task: Task, request: &PipelineRequest) -> Result<Vec<Message>, LlmError> {
@@ -129,14 +146,33 @@ fn build_pieces(
     chosen: &[String],
 ) -> Result<(Vec<Message>, Vec<Piece>), LlmError> {
     let mut parts = Parts::new(request, BUILD, true)?;
+    let query = query(request);
+    // Every command fits (a large budget): all go, none left to chance,
+    // as a system message of their own the cache serves; the request
+    // brings the guide.
+    if let Some(every) = chosen
+        .is_empty()
+        .then(|| every_command(request, &parts))
+        .flatten()
+    {
+        let room = parts.left.saturating_sub(tokens(&every));
+        parts.messages.insert(1, Message::new(Role::System, every));
+        let guide: Vec<excerpts::Chunk> = parts
+            .chunks
+            .iter()
+            .filter(|c| !c.layout && c.command.is_none())
+            .cloned()
+            .collect();
+        let picked = excerpts::pick(&guide, &query, &[], 0.0, 0.0, room);
+        let pieces = parts.request(BUILD, &picked);
+        parts
+            .messages
+            .push(request_message(request, joined(&pieces)));
+        return Ok((parts.messages, pieces));
+    }
     let mut commands: Vec<String> = chosen.to_vec();
     commands.extend(parts.in_use.iter().cloned());
-    // Every command fits (a large budget): all go, none left to chance.
-    if chosen.is_empty() && all_commands_fit(&parts) {
-        commands.extend(parts.chunks.iter().filter_map(|c| c.command.clone()));
-    }
     let must = excerpts::must(&parts.chunks, &commands);
-    let query = query(request);
     let picked = excerpts::pick(
         &parts.chunks,
         &query,
@@ -261,7 +297,8 @@ fn choose_pieces(
         return Ok(None);
     }
     let parts = Parts::new(request, BUILD, true)?;
-    if all_commands_fit(&parts) {
+    let nothing_to_choose = !parts.chunks.iter().any(|c| c.command.is_some());
+    if nothing_to_choose || every_command(request, &parts).is_some() {
         return Ok(None);
     }
     let mut parts = Parts::new(request, CHOOSE, true)?;
@@ -305,16 +342,16 @@ pub fn read_chosen(answer: &str, references: &[crate::Reference], at_most: usize
     chosen
 }
 
-/// Whether the file layout and every command's settings fit what a
-/// request leaves for excerpts.
-fn all_commands_fit(parts: &Parts) -> bool {
-    let all: usize = parts
-        .chunks
-        .iter()
-        .filter(|c| c.layout || c.command.is_some())
-        .map(excerpts::cost)
-        .sum();
-    all <= parts.left
+/// The system message with the file layout and every command's settings
+/// ([`excerpts::every_command`]), if it and [`BUILD_GUIDE_MIN`] of the
+/// guide fit what a request leaves for excerpts.
+fn every_command(request: &PipelineRequest, parts: &Parts) -> Option<String> {
+    let every = excerpts::every_command(request.references);
+    if every.is_empty() {
+        return None;
+    }
+    let every = format!("{EVERY_COMMAND}{every}");
+    (tokens(&every) + BUILD_GUIDE_MIN <= parts.left).then_some(every)
 }
 
 /// What every request is made of, and the tokens it leaves for excerpts.
@@ -528,6 +565,9 @@ pub enum PartKind {
     Rules,
     /// The list of all commands, one line each (in the system message).
     Commands,
+    /// The file layout and every command's settings: a Build's second
+    /// system message when its budget holds them.
+    Reference,
     /// The worked examples.
     Examples,
     /// The conversation so far: the user's earlier prompts and answers.
@@ -554,7 +594,12 @@ impl PartKind {
     pub fn from_evanalyzer(self) -> bool {
         matches!(
             self,
-            Self::Rules | Self::Commands | Self::Examples | Self::Task | Self::Excerpts
+            Self::Rules
+                | Self::Commands
+                | Self::Reference
+                | Self::Examples
+                | Self::Task
+                | Self::Excerpts
         )
     }
 }
@@ -619,7 +664,8 @@ pub fn preview(task: Task, request: &PipelineRequest) -> Result<Vec<Preview>, Ll
 }
 
 /// The parts of a request's chat: the system message's rules and list of
-/// commands, the examples, the conversation, then the last message's
+/// commands, every command's settings if a second system message brings
+/// them, the examples, the conversation, then the last message's
 /// `pieces`, each picture with its own.
 fn parts_of(request: &PipelineRequest, messages: &[Message], pieces: Vec<Piece>) -> Vec<Part> {
     let part = |kind, text: String| Part {
@@ -627,16 +673,22 @@ fn parts_of(request: &PipelineRequest, messages: &[Message], pieces: Vec<Piece>)
         text,
         picture: None,
     };
-    let mut parts = Vec::with_capacity(pieces.len() + 4);
-    let (system, rest) = messages
-        .split_first()
-        .expect("a chat starts with its rules");
-    let (rules, commands) = system
+    let mut parts = Vec::with_capacity(pieces.len() + 5);
+    let systems = messages
+        .iter()
+        .take_while(|m| m.role == Role::System)
+        .count()
+        .max(1);
+    let (system, rest) = messages.split_at(systems);
+    let (rules, commands) = system[0]
         .content
-        .split_at(RULES.len().min(system.content.len()));
+        .split_at(RULES.len().min(system[0].content.len()));
     parts.push(part(PartKind::Rules, rules.to_string()));
     if !commands.is_empty() {
         parts.push(part(PartKind::Commands, commands.to_string()));
+    }
+    for every in &system[1..] {
+        parts.push(part(PartKind::Reference, every.content.clone()));
     }
     let earlier = &rest[..rest.len().saturating_sub(1)];
     let (examples, history) = earlier.split_at((2 * request.examples.len()).min(earlier.len()));
@@ -776,6 +828,13 @@ mod tests {
                         text(&|k| matches!(k, PartKind::Rules | PartKind::Commands)),
                         p.messages[0].content
                     );
+                    // Every command's settings: the second system message
+                    // of a Build with room, else none.
+                    let every = task == Task::Build && budget != small;
+                    assert_eq!(p.messages[1].role == Role::System, every);
+                    if every {
+                        assert_eq!(text(&|k| k == PartKind::Reference), p.messages[1].content);
+                    }
                     assert_eq!(
                         text(&|k| k >= PartKind::Task),
                         p.messages.last().unwrap().content
@@ -802,6 +861,162 @@ mod tests {
                     _ => assert_eq!(exact, [true]),
                 }
             }
+        }
+    }
+
+    fn build_request<'a>(
+        prompt: &'a str,
+        project: Option<&'a ProjectSettings>,
+        history: &'a [Message],
+        context: usize,
+    ) -> PipelineRequest<'a> {
+        PipelineRequest {
+            user_prompt: prompt,
+            references: crate::references(),
+            project,
+            examples: &[],
+            history,
+            context: "",
+            pictures: &[],
+            modules: "",
+            budget: crate::Budget {
+                context,
+                answer: context / 3,
+            },
+        }
+    }
+
+    /// A Build with room sends every command's settings as a system
+    /// message of its own, the same text whatever is asked and whatever
+    /// the project, so the provider's cache serves it from the second
+    /// Build on; the guide's sections that match go in the request. With
+    /// less room than the settings and the guide's minimum, two requests.
+    #[test]
+    fn every_command_s_settings_are_the_same_text_for_every_build() {
+        let project = ProjectSettings::default();
+        let history = [
+            Message::new(Role::User, "count spots"),
+            Message::new(Role::Assistant, "I added a pipeline."),
+        ];
+        let a = build_with(
+            &build_request("count the spots in each cell", None, &[], 200_000),
+            &[],
+        )
+        .unwrap();
+        let b = build_with(
+            &build_request("track cells over time", Some(&project), &history, 200_000),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(a[1].role, Role::System);
+        assert_eq!(a[1].content, b[1].content);
+        assert_eq!(a[0].content, b[0].content);
+        assert!(a[1].content.starts_with(EVERY_COMMAND));
+        assert!(a[1].content.contains("\"WATERSHED\"") && a[1].content.contains("\"CELLPOSE\""));
+        // The request brings the guide, not the settings again.
+        let last = &a.last().unwrap().content;
+        assert!(
+            last.contains("Spot Count per Cell"),
+            "{}",
+            &last[..last.len().min(2_000)]
+        );
+        assert!(!last.contains("command WATERSHED"));
+        for context in [200_000, 128_000, 30_000] {
+            let request = build_request("count the spots in each cell", None, &[], context);
+            let chats = preview(Task::Build, &request).unwrap().len();
+            // 128k keeps a third for the answer: the settings and the
+            // guide's minimum don't fit what is left.
+            assert_eq!(chats, if context == 200_000 { 1 } else { 2 }, "{context}");
+        }
+    }
+
+    /// Build requests and the pages of the guide that show how: each finds
+    /// one of them in the least room the guide gets ([`BUILD_GUIDE_MIN`]).
+    /// Found with the question test of the assistant's tokens work: every
+    /// cap below today's room cuts sections of these pages, so the guide
+    /// fills what the budget leaves.
+    #[test]
+    fn a_build_finds_the_guide_pages_that_show_how() {
+        const BUILDS: &[(&str, &[&str])] = &[
+            ("count the spots in each cell", &["Spot Count per Cell"]),
+            ("count the spots in my images", &["Spot Count"]),
+            (
+                "colocalization of spots in two channels",
+                &["Spot Colocalization"],
+            ),
+            (
+                "segment nuclei with cellpose and measure their intensity",
+                &["AI Cellpose Segmentation", "Measure Image Intensity"],
+            ),
+            (
+                "detect nuclei with a threshold and split touching ones",
+                &["Threshold", "Watershed"],
+            ),
+            (
+                "track cells over time",
+                &[
+                    "Track LAP",
+                    "Track Overlap",
+                    "Track Kalman",
+                    "Track Nearest Neighbor",
+                ],
+            ),
+            (
+                "trace neurites and measure their branches",
+                &[
+                    "Trace Filaments",
+                    "Measure Filament Tree",
+                    "Skeletonize Objects",
+                    "Measure Object Skeleton",
+                ],
+            ),
+            (
+                "subtract the background and detect spots",
+                &["Rolling Ball", "Find Maxima", "Spot Count"],
+            ),
+            (
+                "classify cells by size into small and large",
+                &["Classify Objects"],
+            ),
+            (
+                "measure the area of brown DAB staining in H&E images",
+                &["Color Deconvolution", "Measure Image Area Occupied"],
+            ),
+            (
+                "distance of each spot to its nucleus",
+                &["Measure Object Distance To Parent", "Relate Objects"],
+            ),
+            (
+                "train a pixel classifier to segment tissue",
+                &["AI Pixel Classifier", "Training a Classifier"],
+            ),
+            (
+                "export a table of all cells to csv after every run",
+                &["Exports"],
+            ),
+            (
+                "pearson colocalization between red and green channel",
+                &["Measure Image & Object Colocalization"],
+            ),
+        ];
+        let guide: Vec<excerpts::Chunk> = excerpts::chunks(crate::references())
+            .into_iter()
+            .filter(|c| !c.layout && c.command.is_none())
+            .collect();
+        for (prompt, pages) in BUILDS {
+            let picked = excerpts::pick(&guide, prompt, &[], 0.0, 0.0, BUILD_GUIDE_MIN);
+            let found = picked.iter().any(|c| {
+                pages.iter().any(|p| {
+                    c.title == *p
+                        || c.title.starts_with(&format!("{p} >"))
+                        || c.title.starts_with(&format!("{p} (part"))
+                })
+            });
+            assert!(
+                found,
+                "{prompt}: {:?}",
+                picked.iter().map(|c| &c.title).collect::<Vec<_>>()
+            );
         }
     }
 }

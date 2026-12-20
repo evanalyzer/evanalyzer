@@ -705,12 +705,14 @@ mod tests {
         assert!(second.contains("watershed_only"));
         assert!(!second.contains("blur_only"));
 
-        // Room for all: one request with every command.
+        // Room for all: one request, every command in a system message
+        // of its own.
         request.budget = Budget::UNLIMITED;
         assert!(prompt::choose(Task::Build, &request).unwrap().is_none());
         let all = prompt::build(Task::Build, &request).unwrap();
-        let last = &all.last().unwrap().content;
-        assert!(last.contains("watershed_only") && last.contains("blur_only"));
+        let every = &all[1].content;
+        assert_eq!(all[1].role, Role::System);
+        assert!(every.contains("watershed_only") && every.contains("blur_only"));
     }
 
     /// Pictures go with the request's message of every request a Build

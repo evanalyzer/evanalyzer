@@ -143,9 +143,16 @@ questions. Building pipelines needs about 32k.
 
 Of `contextSize`, a part is kept free for the answer (see `maxTokens` under
 [Settings](#settings)); the request gets the rest. A Build sends the
-settings of every command when they fit in it, in one request; otherwise
-the model first chooses the commands it needs, and a second request brings
-only their settings. The same rule holds for Claude and every server.
+settings of every command when they and 16,000 tokens of the guide fit in
+it, in one request; otherwise the model first chooses the commands it
+needs, and a second request brings only their settings. The same rule
+holds for Claude and every server. With Claude that takes `contextSize`
+200,000; at 128,000 a Build is two requests.
+
+In one request the settings of every command come first and are the same
+text for every Build, so the provider keeps them in its cache: within five
+minutes of a Build, the next one pays a small part of the price for them.
+Claude charges more for the first, which writes them into the cache.
 
 A local server must be started with at least `contextSize`, else it cuts
 the request without saying so. Ollama, for example, reads only 4,096 tokens

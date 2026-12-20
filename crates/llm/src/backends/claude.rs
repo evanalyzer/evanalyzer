@@ -12,9 +12,10 @@
 //! busy instead of idle until the answer is done; the app shows the
 //! thinking and the text as they come ([`Delta`]).
 //!
-//! The system message (rules + project schema) is the same for every
-//! request, so it is marked for prompt caching: after the first request it
-//! is read from the cache at a tenth of the price.
+//! The system messages (the rules with the list of commands; for a Build
+//! with room, every command's settings) are the same for every request, so
+//! each is a block marked for prompt caching: within five minutes of a
+//! request, the next reads them from the cache at a fraction of the price.
 
 use std::io::{BufRead, BufReader};
 use std::time::Duration;
@@ -134,7 +135,7 @@ impl PipelineGenerator for Claude {
     }
 }
 
-/// The request: system text as one cached block, the rest as turns.
+/// The request: each system message as a cached block, the rest as turns.
 fn request_body(config: &ClaudeConfig, messages: &[Message]) -> Value {
     body(config, messages, &|p| super::base64(&p.png))
 }
@@ -289,6 +290,7 @@ mod tests {
     fn request_caches_the_system_text_and_maps_roles() {
         let messages = [
             Message::new(Role::System, "rules"),
+            Message::new(Role::System, "every command"),
             Message::new(Role::User, "q"),
             Message::new(Role::Assistant, "a"),
             Message::new(Role::User, "q2"),
@@ -296,6 +298,10 @@ mod tests {
         let body = request_body(&ClaudeConfig::new("key"), &messages);
         assert_eq!(body["system"][0]["text"], "rules");
         assert_eq!(body["system"][0]["cache_control"]["type"], "ephemeral");
+        // A second system message is a cache point of its own: an Ask
+        // shares the first with a Build.
+        assert_eq!(body["system"][1]["text"], "every command");
+        assert_eq!(body["system"][1]["cache_control"]["type"], "ephemeral");
         assert_eq!(body["messages"].as_array().unwrap().len(), 3);
         assert_eq!(body["messages"][1]["role"], "assistant");
         assert_eq!(body["stream"], true);

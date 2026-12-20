@@ -197,8 +197,31 @@ fn body(
     task: Task,
     data: &dyn Fn(&Picture) -> String,
 ) -> Value {
-    let messages: Vec<Value> = messages
+    // The system messages at the start as one: many servers' chat
+    // templates take only one, and a server's prefix cache doesn't need
+    // them apart.
+    let systems = messages
         .iter()
+        .take_while(|m| m.role == Role::System)
+        .count();
+    let joined = (systems > 1).then(|| {
+        Message::new(
+            Role::System,
+            messages[..systems]
+                .iter()
+                .map(|m| m.content.as_str())
+                .collect::<Vec<_>>()
+                .join("\n\n"),
+        )
+    });
+    let messages = match &joined {
+        Some(one) => std::iter::once(one)
+            .chain(&messages[systems..])
+            .collect::<Vec<_>>(),
+        None => messages.iter().collect(),
+    };
+    let messages: Vec<Value> = messages
+        .into_iter()
         .map(|m| {
             let role = match m.role {
                 Role::System => "system",
@@ -421,6 +444,27 @@ mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
+
+    /// Several system messages at the start go as one: many chat
+    /// templates reject a second.
+    #[test]
+    fn the_system_messages_go_as_one() {
+        let config = OpenAiConfig::local("http://x/v1", "m");
+        let body = request_body(
+            &config,
+            &[
+                Message::new(Role::System, "rules"),
+                Message::new(Role::System, "every command"),
+                Message::new(Role::User, "u"),
+            ],
+            Task::Build,
+        );
+        let messages = body["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0]["role"], "system");
+        assert_eq!(messages[0]["content"], "rules\n\nevery command");
+        assert_eq!(messages[1]["content"], "u");
+    }
 
     #[test]
     fn request_maps_roles_and_options() {

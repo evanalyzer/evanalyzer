@@ -512,4 +512,161 @@ Press Ctrl+S to save the project file.
                 .is_some_and(|svg| svg.windows(4).any(|w| w == b"<svg"))
         );
     }
+
+    /// Questions users ask and the pages that answer them: each finds one
+    /// of its pages in the room an Ask gets with Claude
+    /// ([`crate::prompt::ASK_EXCERPTS`]). Checked against stricter cuts:
+    /// every one that sends fewer tokens drops sections of these pages, so
+    /// the cut stays at [`excerpts::ASK_MIN_SCORE`].
+    #[test]
+    fn questions_find_the_pages_that_answer_them() {
+        /// Questions users ask, each with the pages any one of which answers it.
+        const QUESTIONS: &[(&str, &[&str])] = &[
+            ("What is blur for?", &["Blur", "Gaussian Blur"]),
+            ("what does the threshold command do", &["Threshold"]),
+            (
+                "is there a command that runs cellpose?",
+                &["AI Cellpose Segmentation"],
+            ),
+            (
+                "How can I separate touching cells?",
+                &["Watershed", "Propagation"],
+            ),
+            (
+                "how do I remove uneven background illumination",
+                &["Rolling Ball", "Illumination Correction"],
+            ),
+            (
+                "how do I measure colocalization of two channels",
+                &[
+                    "Measure Image & Object Colocalization",
+                    "Colocalize Objects",
+                    "Spot Colocalization",
+                ],
+            ),
+            ("How do I count spots per cell?", &["Spot Count per Cell"]),
+            ("how do I export results to excel", &["Exports"]),
+            (
+                "how do I track cells over time",
+                &[
+                    "Track LAP",
+                    "Track Overlap",
+                    "Track Kalman",
+                    "Track Nearest Neighbor",
+                ],
+            ),
+            (
+                "what is an object class",
+                &["Object Classes", "Classes & Objects"],
+            ),
+            (
+                "Which image formats can EVAnalyzer open?",
+                &["Image Formats"],
+            ),
+            (
+                "how much RAM does my computer need",
+                &["System Requirements"],
+            ),
+            (
+                "keyboard shortcut to switch channels",
+                &["Keyboard Shortcuts"],
+            ),
+            (
+                "how do I write a python script",
+                &["Your first script", "Scripting", "Language"],
+            ),
+            (
+                "how do I set a breakpoint in a script",
+                &["Breakpoints and debugging"],
+            ),
+            (
+                "how to train a random forest pixel classifier",
+                &[
+                    "Training a Classifier",
+                    "AI Pixel Classifier",
+                    "Random Forest",
+                ],
+            ),
+            (
+                "how do I measure the area and circularity of objects",
+                &["Measure Object Shape", "Objects & Metrics"],
+            ),
+            (
+                "fill holes inside objects",
+                &["Fill Object Holes", "Fill Holes"],
+            ),
+            (
+                "how to get the distance of spots to the nucleus",
+                &["Measure Object Distance To Parent", "Relate Objects"],
+            ),
+            (
+                "how do I skeletonize neurons and measure branches",
+                &[
+                    "Skeletonize Objects",
+                    "Measure Object Skeleton",
+                    "Measure Filament Tree",
+                    "Trace Filaments",
+                ],
+            ),
+            ("separate H&E stain into channels", &["Color Deconvolution"]),
+            (
+                "can I run an analysis from the command line",
+                &["Command Line Interface"],
+            ),
+            (
+                "whole slide images: objects cut at tile borders",
+                &["Cross-Tile Object Merging"],
+            ),
+            (
+                "detect spots with a neural network",
+                &["AI SpotNet Spot Detection", "SpotNet"],
+            ),
+            ("what does Voronoi do", &["Voronoi"]),
+            (
+                "how to enhance the contrast of a dark image",
+                &["Enhance Contrast", "Intensity Transform"],
+            ),
+            (
+                "how do I detect edges",
+                &["Canny Edge Detection", "Sobel Edge Detection"],
+            ),
+            (
+                "measure the texture of cells",
+                &["Measure Image & Object Texture"],
+            ),
+            ("what is a module", &["Modules"]),
+            ("find local maxima as seeds", &["Find Maxima"]),
+            (
+                "how does the AI assistant work and what is sent",
+                &["AI Assistant"],
+            ),
+            (
+                "control EVAnalyzer from another computer",
+                &["Remote Control"],
+            ),
+            (
+                "stardist or cellpose for nuclei?",
+                &["AI Stardist Segmentation", "AI Cellpose Segmentation"],
+            ),
+            ("how do I classify objects by size", &["Classify Objects"]),
+        ];
+        let mut missed = Vec::new();
+        for (question, pages) in QUESTIONS {
+            let found = find(
+                &request(question, crate::references()),
+                crate::prompt::ASK_EXCERPTS,
+            );
+            if !found
+                .sources
+                .iter()
+                .any(|s| pages.contains(&s.title.as_str()))
+            {
+                missed.push(format!(
+                    "{question}: {:?}",
+                    found.sources.iter().map(|s| &s.title).collect::<Vec<_>>()
+                ));
+            }
+        }
+        assert!(missed.is_empty(), "{missed:#?}");
+    }
 }

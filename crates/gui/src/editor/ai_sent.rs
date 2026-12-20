@@ -268,6 +268,7 @@ fn name(task: Task, request: &str, kind: PartKind) -> &'static str {
     match kind {
         PartKind::Rules => "Rules",
         PartKind::Commands => "Command list",
+        PartKind::Reference => "Command settings",
         PartKind::Examples => "Examples",
         PartKind::Earlier => "Earlier chat",
         PartKind::Task => match (task, request) {
@@ -298,6 +299,9 @@ fn about(task: Task, kind: PartKind) -> &'static str {
         }
         PartKind::Commands => {
             "Every command of this version, one line each. The same for everyone."
+        }
+        PartKind::Reference => {
+            "The project file's layout and the settings of every command. The same for every Build, so the provider can keep it in its cache and charges less for it from the second Build on."
         }
         PartKind::Examples => "Worked examples for the model.",
         PartKind::Earlier => {
