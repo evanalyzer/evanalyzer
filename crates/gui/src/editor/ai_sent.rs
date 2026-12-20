@@ -282,6 +282,7 @@ fn name(task: Task, request: &str, kind: PartKind) -> &'static str {
         },
         PartKind::Modules => "Library modules",
         PartKind::Context => "Image context",
+        PartKind::Workspace => "Where you are",
         PartKind::Picture => "Picture",
         PartKind::Project => "Current project",
         PartKind::Request => match task {
@@ -315,6 +316,9 @@ fn about(task: Task, kind: PartKind) -> &'static str {
             "The names of the modules in your library, so the model can suggest one."
         }
         PartKind::Context => "More about the image.",
+        PartKind::Workspace => {
+            "The pipeline you have open, where new steps go, and the script open in the editor (with your changes not yet applied), so the model changes what you look at."
+        }
         PartKind::Picture => {
             "The region you picked, as the viewer shows it, and its facts. No file name or metadata of the image."
         }

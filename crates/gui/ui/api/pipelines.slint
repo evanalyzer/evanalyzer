@@ -565,6 +565,9 @@ export global PipelinesPanelState {
         // step; the new step is selected and the cursor moves after it, so
         // the next goes after it.
         callback add-command(int) -> AddedStep;
+        // Where the user is, for the AI assistant: the pipeline shown, the
+        // step cursor, the script open in the editor ("" none).
+        callback ai-workspace() -> string;
         // Removes the step `add-command` added (pipeline id, step id), as
         // an undo step of its own - its Undo. False: it is gone already.
         callback remove-added-step(int, int) -> bool;

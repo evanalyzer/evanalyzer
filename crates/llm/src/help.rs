@@ -376,6 +376,7 @@ Press Ctrl+S to save the project file.
             examples: &[],
             history: &[],
             context: "",
+            workspace: "",
             pictures: &[],
             modules: "",
             budget: Budget::UNLIMITED,

@@ -349,6 +349,8 @@ export component Workspace inherits Rectangle {
         text-ok <=> CodeEditorState.text-ok;
         notice <=> CodeEditorState.notice;
         start-line <=> CodeEditorState.start-line;
+        cursor-at <=> CodeEditorState.cursor;
+        load-token: CodeEditorState.load-token;
         track(t, c, typing) => {
             CodeEditorState.track(t, c, typing);
         }

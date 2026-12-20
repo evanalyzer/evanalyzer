@@ -106,6 +106,8 @@ impl UndoRedoController {
         self.object_list_controller
             .sync_selected_object_to_slint(false);
         self.viewport_controller.trigger_image_redraw_objects();
+        // The code editor shows its step's script as it is now.
+        self.pipelines_controller.follow_script_editor();
 
         if let Some(ui) = self.ui.upgrade() {
             let active_pipeline_id = ui.global::<PipelinesPanelState>().get_active_pipeline_id();

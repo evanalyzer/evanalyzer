@@ -556,6 +556,15 @@ fn request_pieces(request: &PipelineRequest, shown: Option<&serde_json::Value>) 
             format!("\n\nContext:\n{}", request.context),
         ));
     }
+    if !request.workspace.is_empty() {
+        pieces.push((
+            PartKind::Workspace,
+            format!(
+                "\n\nWhere the user is in EVAnalyzer:\n{}",
+                request.workspace
+            ),
+        ));
+    }
     for (i, picture) in request.pictures.iter().enumerate() {
         let heading = if i == 0 { PICTURES } else { "" };
         pieces.push((
@@ -607,6 +616,9 @@ pub enum PartKind {
     Modules,
     /// More about the image.
     Context,
+    /// Where the user is: the pipeline shown, the step cursor, the open
+    /// script.
+    Workspace,
     /// A picture's facts; its PNG goes with the message.
     Picture,
     /// The current project, shortened - or that it is left out.
@@ -801,6 +813,7 @@ mod tests {
             examples: &[],
             history: &[],
             context: "",
+            workspace: "",
             pictures: &[],
             modules: "",
             budget: crate::Budget::UNLIMITED,
@@ -843,6 +856,7 @@ mod tests {
                     examples: &[],
                     history: &history,
                     context: "",
+                    workspace: "",
                     pictures: std::slice::from_ref(&picture),
                     modules: if task == Task::Ask {
                         "- Nuclei: finds nuclei"
@@ -912,6 +926,30 @@ mod tests {
         }
     }
 
+    /// Where the user is goes with the request, as its own part, but
+    /// isn't searched: the manual found stays the question's.
+    #[test]
+    fn the_workspace_is_sent_but_not_searched() {
+        let mut request = build_request("blur the image", None, &[], 200_000);
+        request.workspace = "- Shown: pipeline \"Nuclei\" (id 2).";
+        assert!(!query(&request).contains("Nuclei"));
+        for task in [Task::Ask, Task::Build] {
+            let previews = preview(task, &request).unwrap();
+            let part = previews
+                .last()
+                .unwrap()
+                .parts
+                .iter()
+                .find(|p| p.kind == PartKind::Workspace)
+                .expect("a workspace part");
+            assert!(
+                part.text.contains("pipeline \"Nuclei\" (id 2)"),
+                "{}",
+                part.text
+            );
+        }
+    }
+
     fn build_request<'a>(
         prompt: &'a str,
         project: Option<&'a ProjectSettings>,
@@ -925,6 +963,7 @@ mod tests {
             examples: &[],
             history,
             context: "",
+            workspace: "",
             pictures: &[],
             modules: "",
             budget: crate::Budget {

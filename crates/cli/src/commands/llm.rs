@@ -104,6 +104,7 @@ fn run_task(
         examples: &examples,
         history: &[],
         context: &args.context,
+        workspace: "",
         pictures: &[],
         modules: "",
         budget: budget(

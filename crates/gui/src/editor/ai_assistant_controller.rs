@@ -272,6 +272,9 @@ struct Inputs {
     modules: String,
     history: Vec<Message>,
     budget: Budget,
+    /// Where the user is: the pipeline shown, the step cursor, the open
+    /// script.
+    workspace: String,
 }
 
 impl Chat {
@@ -899,12 +902,17 @@ impl AiAssistantController {
             let chat = self.chat.lock().expect("Poisoned");
             self.earlier(&chat.history, mode).to_vec()
         };
+        let workspace = ui
+            .global::<PipelinesPanelState>()
+            .invoke_ai_workspace()
+            .to_string();
         Inputs {
             project,
             library,
             modules,
             history,
             budget,
+            workspace,
         }
     }
 
@@ -1023,6 +1031,7 @@ impl AiAssistantController {
                 examples: &[],
                 history: &inputs.history,
                 context: "",
+                workspace: &inputs.workspace,
                 pictures: &pictures,
                 modules: &inputs.modules,
                 budget: inputs.budget,
@@ -1447,6 +1456,7 @@ impl AiAssistantController {
                 examples: &[],
                 history: &inputs.history,
                 context: "",
+                workspace: &inputs.workspace,
                 pictures: &pictures,
                 modules: &inputs.modules,
                 budget: inputs.budget,

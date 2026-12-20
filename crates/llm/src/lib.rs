@@ -131,6 +131,11 @@ pub struct PipelineRequest<'a> {
     /// More to know, e.g. the image's channels or pixel size. Empty for
     /// none.
     pub context: &'a str,
+    /// Where the user is in the app: the pipeline shown, where new steps
+    /// go, the script open in the editor. Sent, but not searched (its
+    /// words would pull the manual towards pipelines and scripts). Empty
+    /// for none.
+    pub workspace: &'a str,
     /// Pictures of the image for the model to look at (regions the user
     /// picked in the viewer): sent with the request, each with its facts
     /// in the text. Empty for none.
@@ -503,6 +508,7 @@ mod tests {
             examples: &[],
             history,
             context: "",
+            workspace: "",
             pictures: &[],
             modules: "",
             budget: Budget::UNLIMITED,

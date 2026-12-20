@@ -7630,6 +7630,29 @@ one of two kinds of provider:
 
 Models from Hugging Face run through one of the local servers.
 
+## Where you are
+
+Every request tells the model where you work, so "add a blur here" lands
+where you look:
+
+- the pipeline shown in the Pipeline panel - or the module open in it -
+  which Build changes unless you name another one;
+- the step cursor: new steps go after the step it stands at, unless you
+  say where;
+- the script open in the script editor: its step and the line the cursor
+  is on, and, when it has changes not applied yet, the script as it is in
+  the editor - so Build changes what you see.
+
+**What is sent** shows this as **Where you are**. It is not used to search
+the manual.
+
+When a Build's preview, its Apply or Discard, or Undo and Redo change the
+step whose script is open, the editor follows: it shows the new script with
+a note. Changes of yours not applied yet stay - the note says the step
+changed meanwhile: Apply puts yours in its place, Cancel keeps the new one.
+Apply always goes to the step the editor was opened for, also when steps
+were added before it.
+
 ## Pictures of the image
 
 A model sees your cells better than it can read about them: the size of
@@ -7681,7 +7704,8 @@ as it will go, split into its parts.
   the rules, the list of all commands, the task and the parts of the
   manual or of the file schemas that match your words.
 - **From you** - your question, the current project (shortened: the first
-  images of the list, no results), the pictures with their facts, the
+  images of the list, no results), where you are (see
+  [Where you are](#where-you-are)), the pictures with their facts, the
   earlier chat and, in Ask, the names of your library modules.
 
 Click a part to read its text; **Raw request** shows the HTTP request as

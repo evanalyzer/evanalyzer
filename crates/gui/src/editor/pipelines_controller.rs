@@ -74,6 +74,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::{Condvar, Mutex};
 
+mod ai_workspace;
 mod breakpoints;
 mod insert_cursor;
 mod script_draft;
@@ -1269,6 +1270,14 @@ impl PipelinesController {
             let manager = self.clone();
             ui.global::<PipelinesPanelState>()
                 .on_add_command(move |command_id| manager.add_command(command_id));
+            // Where the user is, for the AI assistant's requests.
+            let manager = self.clone();
+            ui.global::<PipelinesPanelState>()
+                .on_ai_workspace(move || manager.ai_workspace().into());
+            // The code editor's Apply: into its step, by the step's id.
+            let manager = self.clone();
+            ui.global::<crate::CodeEditorState>()
+                .on_apply_script(move |text| manager.apply_script_editor(text.to_string()));
             // A click between two steps (or on one): the cursor moves.
             let manager = self.clone();
             ui.global::<PipelinesPanelState>()

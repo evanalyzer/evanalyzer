@@ -270,13 +270,18 @@ export global CodeEditorState {
     // The script the dialog opens with.
     in-out property <string> source;
 
-    // A row opens the editor with a fresh token (`token-counter + 1`); on
-    // Apply the text goes to `result-text` and `result-token` is set to that
-    // token, so only the row that asked applies it (like `browse-file`).
+    // A row opens the editor with a fresh token (`token-counter + 1`): a
+    // row asking while another's script is open is told to apply it first.
     in-out property <int> token-counter: 0;
     in-out property <int> request-token: -1;
-    in-out property <int> result-token: -1;
-    in-out property <string> result-text;
+    // Apply: the text into the step it was opened for, by the step's id
+    // (Rust) - also after the steps were rebuilt or reordered.
+    callback apply-script(string);
+    // The cursor's byte offset in the editor (for the AI assistant).
+    in-out property <int> cursor;
+    // Counted up when Rust replaced `source` while open (the step's script
+    // changed elsewhere): the editor shows it.
+    in-out property <int> load-token;
     // A short message in the editor's head ("Saved as …"); cleared on open.
     in-out property <string> notice;
     // The code's font size in pixels (Ctrl+wheel; a user setting); 0: the
@@ -465,8 +470,7 @@ export global CodeEditorState {
     }
 
     public function apply(text: string) {
-        self.result-text = text;
-        self.result-token = self.request-token;
+        self.apply-script(text);
         self.close();
     }
 

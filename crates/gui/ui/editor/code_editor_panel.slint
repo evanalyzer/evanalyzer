@@ -96,6 +96,7 @@ export component CodeEditorPanel inherits InkPanelSurface {
         root.close-items();
         root.hide-hover();
         let typing = editor.has-focus;
+        root.reloaded = editor.cursor-position-byte-offset != 0;
         editor.text = root.source;
         editor.set-selection-offsets(0, 0);
         // Selecting takes the keys: only while typing here.
@@ -174,6 +175,11 @@ export component CodeEditorPanel inherits InkPanelSurface {
     property <int> items-from;
     property <int> items-to;
     property <int> cursor: editor.cursor-position-byte-offset;
+    // The cursor's byte offset, told out (the AI assistant's context).
+    in-out property <int> cursor-at;
+    // `load-token` put another text in: the cursor that moves with it
+    // keeps the notice saying why.
+    property <bool> reloaded;
     // The cursor's place in the editor, from `cursor-position-changed`.
     property <length> caret-x;
     property <length> caret-y;
@@ -416,8 +422,13 @@ export component CodeEditorPanel inherits InkPanelSurface {
     }
 
     changed cursor => {
+        root.cursor-at = self.cursor;
         root.note = "";
-        root.notice = "";
+        if root.reloaded {
+            root.reloaded = false;
+        } else {
+            root.notice = "";
+        }
         root.doc-card = "";
         root.keys-open = false;
         root.hide-hover();
