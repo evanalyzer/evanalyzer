@@ -557,7 +557,7 @@ export component ProjectSettingsDialog inherits InkDialog {
                             padding-top: 10px;
                             spacing: 12px;
 
-                            if root.searching && !root.section-matches(0) && !root.section-matches(1) && !root.section-matches(2) && !root.section-matches(3) && !root.section-matches(4): VerticalLayout {
+                            if root.searching && !root.section-matches(0) && !root.section-matches(1) && !root.section-matches(2) && !root.section-matches(3) && !root.section-matches(4) && !root.section-matches(5): VerticalLayout {
                                 padding-top: 60px;
                                 spacing: 6px;
                                 Text {
@@ -1350,7 +1350,7 @@ export component ProjectSettingsDialog inherits InkDialog {
                                             }
                                         }
                                         if AiSettingsState.open == i: InkSettingRow {
-                                            control-width: 300px;
+                                            control-width: 100px;
                                             label: c.used-by != "" ? "In use: " + c.used-by : "Not in use";
                                             description: "Ask and Build each choose their model in the AI panel's chip.";
                                             HorizontalLayout {

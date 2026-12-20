@@ -28,7 +28,7 @@ use evanalyzer_app::user::llm::stored_key;
 use evanalyzer_app::user::{
     ClaudeSettings, LlmConnection, LlmConnectionKind, LlmKeys, LlmSettings, OpenAiSettings,
 };
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
@@ -452,7 +452,19 @@ impl AiSettingsController {
             .as_ref()
             .and_then(|id| loaded.working.connections.iter().position(|c| c.id == *id))
             .map_or(-1, |i| i as i32);
-        state.set_connections(ModelRc::new(VecModel::from(rows)));
+        // The same rows: changed in place - a new model would make the open
+        // row's fields anew, and the name being typed would lose its focus
+        // after each key.
+        let shown = state.get_connections();
+        if shown.row_count() == rows.len() {
+            for (i, row) in rows.into_iter().enumerate() {
+                if shown.row_data(i).as_ref() != Some(&row) {
+                    shown.set_row_data(i, row);
+                }
+            }
+        } else {
+            state.set_connections(ModelRc::new(VecModel::from(rows)));
+        }
         state.set_open(open);
     }
 
@@ -762,6 +774,24 @@ mod tests {
         assert_eq!(state.get_claude_key_hint(), "sk-ant-…3f9a");
         assert_eq!(state.get_claude_context(), 1);
         assert_eq!(rows(&state)[0].1, "Anthropic · key set");
+    }
+
+    /// Typing a connection's name changes its row in place: a new model
+    /// would make the open row's fields anew, and the name field would lose
+    /// its focus after every key.
+    #[test]
+    fn typing_a_name_changes_the_rows_in_place() {
+        let (ui, _ui_state, _controller) = controller();
+        let state = ui.global::<AiSettingsState>();
+        state.invoke_load();
+        state.invoke_open_connection(1);
+        let shown = state.get_connections();
+        for name in ["G", "GP", "GPU"] {
+            state.set_edit_name(name.into());
+            state.invoke_name_edited();
+            assert_eq!(shown.row_data(1).unwrap().name, name, "the same model");
+        }
+        assert_eq!(state.get_open(), 1);
     }
 
     /// Two servers side by side: one added from a preset, named and given
