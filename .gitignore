@@ -58,3 +58,5 @@ CLAUDE.local.md
 # 3D reference images (Fiji samples, ...), local only - licences unchecked.
 tests/3D/
 tests/SVI_InSerum
+# Screenshot tool (tools/screenshots): throw-away home, app log, check shots.
+/.cache/
