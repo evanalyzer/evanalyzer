@@ -493,3 +493,92 @@ fn a_text_given_as_the_image_is_marked() {
         1
     );
 }
+
+/// A job replaces a Script step by the commands it records: run on an
+/// image itself, it reports that it wasn't replaced.
+#[test]
+fn a_script_step_left_in_a_pipeline_refuses_to_run() {
+    use crate::image::{Image, ImageSize};
+    use crate::pipeline::pipeline_cache::GlobalPipelineCache;
+    use crate::pipeline::pipeline_context::PipelineContext;
+    let mut ctx = PipelineContext::new_from_image_test(
+        Image::new(
+            ImageSize {
+                width: 2,
+                height: 2,
+            },
+            vec![0.0; 4],
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let err = script("print('hi')")
+        .execute(&mut ctx, &mut GlobalPipelineCache::default())
+        .unwrap_err();
+    match err {
+        InternalErrors::Internal(m) => assert!(m.contains("not replaced"), "{m}"),
+        other => panic!("expected an internal error, got {other}"),
+    }
+    assert_eq!(script("").name(), "Script");
+}
+
+#[test]
+fn more_wrong_param_declarations_are_explained() {
+    let error = |source: &str| {
+        declared_script_params(&format!("import evanalyzer as eva\n{source}")).unwrap_err()
+    };
+    let e = error("a = [1]\nn = eva.param(*a)");
+    assert!(e.contains("no `*` or `**`"), "{e}");
+    let e = error("n = eva.param()");
+    assert!(e.contains("line 2") && e.contains("default"), "{e}");
+    let e = error("n = eva.param(1, name=3)");
+    assert!(e.contains("`name` must be a text"), "{e}");
+    let e = error("n = eva.param_choice('a', 'a')");
+    assert!(e.contains("options must be a list of texts"), "{e}");
+    let e = error("n = eva.param_choice('a', ['a', 1])");
+    assert!(e.contains("options must be a list of texts"), "{e}");
+    let e = error("n = eva.param_choice(1, ['a'])");
+    assert!(e.contains("needs a text default"), "{e}");
+    let e = error("n = eva.param_class('x')");
+    assert!(e.contains("whole-number default (-1: none)"), "{e}");
+    let e = error("n = eva.param_channel(1.5)");
+    assert!(
+        e.contains("channel param needs a whole-number default"),
+        "{e}"
+    );
+}
+
+/// A stored value of another type than the param's is refused, naming the
+/// param's type; fitting ones convert (a whole number is a decimal too).
+#[test]
+fn stored_values_convert_only_to_their_params_type() {
+    use crate::algos::script::script_params::from_param_value;
+    assert_eq!(
+        from_param_value(ParamKind::Decimal, &ParamValue::Int(2)),
+        Ok(ScriptValue::Decimal(2.0))
+    );
+    assert_eq!(
+        from_param_value(ParamKind::Class, &ParamValue::Int(-1)),
+        Ok(ScriptValue::Class(ObjectClass::Unset))
+    );
+    assert_eq!(
+        from_param_value(ParamKind::Channel, &ParamValue::Int(3)),
+        Ok(ScriptValue::Channel(ImageChannelIdx(3)))
+    );
+    for (kind, value, name) in [
+        (ParamKind::Text, ParamValue::Int(1), "text"),
+        (ParamKind::Choice, ParamValue::Bool(true), "choice"),
+        (ParamKind::Bool, ParamValue::Int(1), "bool"),
+        (ParamKind::Decimal, ParamValue::Text("x".into()), "decimal"),
+        (ParamKind::Channel, ParamValue::Int(-2), "channel"),
+        (
+            ParamKind::Class,
+            ParamValue::Text("no class".into()),
+            "class",
+        ),
+        (ParamKind::Number, ParamValue::Float(1.5), "number"),
+    ] {
+        let err = from_param_value(kind, &value).unwrap_err();
+        assert!(err.ends_with(&format!("is no {name}")), "{err}");
+    }
+}

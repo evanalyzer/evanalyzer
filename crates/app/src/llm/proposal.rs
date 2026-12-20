@@ -257,7 +257,7 @@ impl Proposal {
             }
         }
         // Removals not ticked: after the step that was before them.
-        let kept_ids: HashSet<StepId> = answer.steps.iter().map(|s| s.id).collect();
+        let kept_ids = kept_steps(old, answer);
         for (i, step) in old.steps.iter().enumerate() {
             let removed = !kept_ids.contains(&step.id);
             if removed
@@ -309,6 +309,21 @@ fn known_steps(pipeline: &PipelineSettings) -> HashMap<StepId, &PipelineStepSett
     }
     seen.retain(|id, _| *id != StepId::UNASSIGNED && !repeated.contains(id));
     seen
+}
+
+/// The ids of the old steps `answer` keeps: those it has as known steps
+/// (see [`is_known`]) and `old` names (see [`known_steps`]). Every other
+/// old step - also one whose id is repeated - is removed, so it is put
+/// back unless that removal is ticked.
+fn kept_steps(old: &PipelineSettings, answer: &PipelineSettings) -> HashSet<StepId> {
+    let olds = known_steps(old);
+    answer
+        .steps
+        .iter()
+        .enumerate()
+        .filter(|(i, s)| is_known(s, answer, *i) && olds.contains_key(&s.id))
+        .map(|(_, s)| s.id)
+        .collect()
 }
 
 /// Whether step `i` of `answer` is the old step with its id: the first
@@ -365,13 +380,7 @@ fn step_changes(
             )),
         }
     }
-    let kept: HashSet<StepId> = answer
-        .steps
-        .iter()
-        .enumerate()
-        .filter(|(i, s)| is_known(s, answer, *i))
-        .map(|(_, s)| s.id)
-        .collect();
+    let kept = kept_steps(old, answer);
     for step in &old.steps {
         if !kept.contains(&step.id) {
             changes.push((
@@ -559,6 +568,175 @@ mod tests {
                 .iter()
                 .all(|s| marks.get(&(new.id, s.id)) == Some(&Mark::New))
         );
+    }
+
+    /// The classes and the modules each one change: ticked they are the
+    /// answer's, else the project's.
+    #[test]
+    fn classes_and_modules_are_one_change_each() {
+        let before = example();
+        let mut with_module = json(&before);
+        with_module["classification"]["classes"]
+            .as_array_mut()
+            .unwrap()
+            .pop();
+        with_module["modules"] = serde_json::json!([{
+            "key": "MY_MODULE",
+            "meta": {
+                "name": "Mine", "shortDescription": "", "description": "",
+                "creationTime": "2026-12-20T00:00:00Z"
+            },
+            "steps": [],
+            "parameters": []
+        }]);
+        let answer: ProjectSettings = serde_json::from_value(with_module).unwrap();
+        let proposal = Proposal::new(before.clone(), answer.clone());
+        let changes = proposal.changes();
+        let texts: Vec<&str> = changes.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(texts, ["Classes", "Modules"]);
+        assert!(
+            changes
+                .iter()
+                .all(|c| c.kind == ChangeKind::Changed && c.pipeline.is_empty())
+        );
+
+        let (classes_only, marks) = proposal.apply(&[true, false]);
+        assert_eq!(
+            json(&classes_only.classification),
+            json(&answer.classification)
+        );
+        assert_eq!(json(&classes_only.modules), json(&before.modules));
+        assert!(marks.is_empty());
+        let (modules_only, _) = proposal.apply(&[false, true]);
+        assert_eq!(
+            json(&modules_only.classification),
+            json(&before.classification)
+        );
+        assert_eq!(json(&modules_only.modules), json(&answer.modules));
+    }
+
+    /// A pipeline the answer leaves out is a removal: ticked it's gone,
+    /// else it stays in its place - a new pipeline after it.
+    #[test]
+    fn a_removed_pipeline_stays_in_place_unless_ticked() {
+        let before = example();
+        assert!(before.pipelines.len() >= 2);
+        let mut answer = before.clone();
+        let removed = answer.pipelines.remove(0);
+        let mut extra = answer.pipelines[0].clone();
+        extra.id = PipelineId(900);
+        extra.name = "Extra".into();
+        answer.pipelines.push(extra);
+        let proposal = Proposal::new(before.clone(), answer);
+        let changes = proposal.changes();
+        let kinds: Vec<ChangeKind> = changes.iter().map(|c| c.kind).collect();
+        assert_eq!(kinds, [ChangeKind::New, ChangeKind::Removed], "{changes:?}");
+        assert_eq!(
+            changes[1].text,
+            format!("Pipeline \u{201c}{}\u{201d}", removed.name)
+        );
+
+        let (both, _) = proposal.apply(&[true, true]);
+        let names: Vec<&str> = both.pipelines.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, [before.pipelines[1].name.as_str(), "Extra"]);
+
+        let (kept, marks) = proposal.apply(&[true, false]);
+        let names: Vec<&str> = kept.pipelines.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                removed.name.as_str(),
+                before.pipelines[1].name.as_str(),
+                "Extra"
+            ]
+        );
+        // The new pipeline's steps are marked where it now is.
+        let extra = &kept.pipelines[2];
+        assert!(
+            extra
+                .steps
+                .iter()
+                .all(|s| marks.get(&(extra.id, s.id)) == Some(&Mark::New))
+        );
+    }
+
+    /// The pipeline's own settings (its name) are a change of their own.
+    #[test]
+    fn a_renamed_pipeline_is_a_change_of_its_own() {
+        let before = example();
+        let mut answer = before.clone();
+        answer.pipelines[0].name = "Renamed".into();
+        let proposal = Proposal::new(before.clone(), answer);
+        let changes = proposal.changes();
+        assert_eq!(changes.len(), 1, "{changes:?}");
+        assert_eq!(changes[0].kind, ChangeKind::Changed);
+        assert_eq!(changes[0].text, "Pipeline \u{201c}Renamed\u{201d}");
+        assert_eq!(changes[0].pipeline, "Renamed");
+        assert_eq!(proposal.apply(&[true]).0.pipelines[0].name, "Renamed");
+        assert_eq!(
+            proposal.apply(&[false]).0.pipelines[0].name,
+            before.pipelines[0].name
+        );
+    }
+
+    /// A copy of a step that keeps the step's id is a new step, with an id
+    /// of its own when ticked; the step itself is unchanged.
+    #[test]
+    fn a_copied_step_with_the_same_id_is_new() {
+        let before = example();
+        let mut answer = before.clone();
+        let copy = answer.pipelines[0].steps[0].clone();
+        answer.pipelines[0].steps.insert(1, copy);
+        let proposal = Proposal::new(before.clone(), answer);
+        let kinds: Vec<ChangeKind> = proposal.changes().iter().map(|c| c.kind).collect();
+        assert_eq!(kinds, [ChangeKind::New]);
+        let (project, marks) = proposal.apply(&[true]);
+        let steps = &project.pipelines[0].steps;
+        assert_eq!(steps.len(), before.pipelines[0].steps.len() + 1);
+        assert_eq!(steps[0].id, before.pipelines[0].steps[0].id);
+        assert_ne!(steps[1].id, steps[0].id);
+        let pid = project.pipelines[0].id;
+        assert_eq!(marks.get(&(pid, steps[1].id)), Some(&Mark::New));
+        assert_eq!(marks.get(&(pid, steps[0].id)), None);
+    }
+
+    /// A project whose steps repeat an id: an answer the same as the
+    /// project, nothing ticked, must be the project.
+    #[test]
+    fn nothing_ticked_keeps_steps_with_a_repeated_id() {
+        let mut before = example();
+        let steps = &mut before.pipelines[0].steps;
+        steps[1].id = steps[0].id;
+        let proposal = Proposal::new(before.clone(), before.clone());
+        let (project, _) = proposal.apply(&[]);
+        assert_eq!(
+            project.pipelines[0].steps.len(),
+            before.pipelines[0].steps.len()
+        );
+    }
+
+    /// At most two changed settings are named, with their new values.
+    #[test]
+    fn changed_settings_name_two_then_an_ellipsis() {
+        let before = serde_json::json!({
+            "id": 1, "radius": 5, "name": "a", "list": [1], "gone": 1, "nested": { "minSize": 1 }
+        });
+        let after = serde_json::json!({
+            "id": 2, "radius": 50, "name": "b", "list": [2], "gone": null, "nested": { "minSize": 3 }
+        });
+        let mut found = Vec::new();
+        leaves_changed("", &before, &after, &mut found);
+        assert_eq!(
+            found,
+            ["Radius 50", "Name b", "List …", "Gone -", "Min Size 3"]
+        );
+        assert_eq!(changed_settings(&before, &after), "Radius 50 · Name b · …");
+        let one = serde_json::json!({ "radius": 50 });
+        assert_eq!(
+            changed_settings(&serde_json::json!({ "radius": 5 }), &one),
+            "Radius 50"
+        );
+        assert_eq!(words("sub_pixel"), "Sub pixel");
     }
 
     #[test]

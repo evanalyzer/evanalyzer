@@ -1704,5 +1704,87 @@ mod tests {
             assert!(!is_loopback("192.168.1.20:7400"));
             assert!(!is_loopback("localhost:7400"), "not parsed as an address");
         }
+
+        /// A login or resume beyond `limits.max_connections` is refused,
+        /// even with a valid token, and leaves the connection logged out.
+        #[test]
+        fn a_resume_beyond_the_connection_limit_is_told_to_try_again_later() {
+            let dir = tempfile::tempdir().unwrap();
+            let sessions = SessionManagement::with_store(
+                dir.path().join("sessions.json"),
+                fake_worker(dir.path()),
+            )
+            .unwrap();
+            let user = crate::user_management::User {
+                user_id: "id-admin".into(),
+                username: "admin".into(),
+                home: dir.path().to_path_buf(),
+                allowed_dirs: vec![dir.path().to_path_buf()],
+                unix_account: None,
+            };
+            let entry = sessions.open_or_create_session(&user).unwrap();
+            let mut connection = connection(sessions);
+            connection.max_connections = Some(0);
+
+            let resume = format!(
+                r#"{{"cmd":"resume","session_token":"{}"}}"#,
+                entry.session_token
+            );
+            let answer = connection.state_machine(resume.clone());
+            assert!(matches!(answer.response, crate::api::ResponseState::Error));
+            assert!(answer.msg.contains("try again later"), "{}", answer.msg);
+            assert!(connection.worker_port.is_none(), "still logged out");
+            let answer = connection.state_machine(LOGIN.into());
+            assert!(answer.msg.contains("connections open"), "{}", answer.msg);
+
+            // Within the limit the same token gets the session back.
+            connection.max_connections = None;
+            let answer = connection.state_machine(resume);
+            assert!(matches!(
+                answer.response,
+                crate::api::ResponseState::Accepted
+            ));
+            assert_eq!(
+                answer.session_token.as_deref(),
+                Some(entry.session_token.as_str())
+            );
+            assert_eq!(connection.worker_port, Some(entry.port));
+            connection
+                .session_management
+                .close_session(&entry.session_token)
+                .unwrap();
+        }
+
+        /// A client that speaks no WebSocket is dropped; the server goes
+        /// on serving the next one.
+        #[test]
+        fn a_failed_handshake_ends_only_that_connection() {
+            let dir = tempfile::tempdir().unwrap();
+            let (url, addr) = start_server_with(dir.path(), None);
+            let mut raw = TcpStream::connect(addr).unwrap();
+            raw.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            raw.write_all(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+            let mut answer = Vec::new();
+            let _ = raw.read_to_end(&mut answer);
+            let answer = String::from_utf8_lossy(&answer);
+            assert!(!answer.contains("Welcome"), "{answer}");
+
+            let mut client = connect(&url);
+            let reply = ask(&mut client, text(LOGIN));
+            assert_eq!(reply["response"], "Accepted");
+        }
+    }
+
+    /// Names from clients are logged short and with control characters
+    /// escaped, so they can't forge log lines.
+    #[test]
+    fn a_client_s_name_is_logged_short_and_escaped() {
+        assert_eq!(loggable("alice"), "\"alice\"");
+        assert_eq!(loggable("a\nINFO forged"), "\"a\\nINFO forged\"");
+        let long = "x".repeat(100);
+        let shown = loggable(&long);
+        assert_eq!(shown, format!("{:?}…", "x".repeat(64)));
+        assert_eq!(loggable(&"x".repeat(64)), format!("{:?}", "x".repeat(64)));
     }
 }

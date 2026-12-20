@@ -218,6 +218,64 @@ mod tests {
         RemoteBackend::connect(&url, TOKEN).unwrap()
     }
 
+    /// The script trust is kept in the server's user folder: saved through
+    /// the connection, it reads back the same.
+    #[test]
+    fn the_script_trust_is_kept_on_the_server() {
+        let home = tempfile::tempdir().unwrap();
+        let backend = LocalBackend::default().with_home(home.path()).unwrap();
+        let remote = connect(backend);
+        assert!(remote.load_script_trust().unwrap().is_empty());
+        let mut trust = ScriptTrust::default();
+        trust.allow_script(Path::new("/scripts/a.py"), "abc", "2026-12-20");
+        trust.trust_folder(Path::new("/scripts/all"), "2026-12-20");
+        remote.save_script_trust(&trust).unwrap();
+        let back = remote.load_script_trust().unwrap();
+        assert!(back.allows(Path::new("/scripts/a.py"), "abc"));
+        assert!(!back.allows(Path::new("/scripts/a.py"), "other"));
+        assert!(back.allows(Path::new("/scripts/all/b.py"), "any"));
+    }
+
+    /// A file's start, a folder removed and an image's format metadata -
+    /// through the server as on this computer.
+    #[test]
+    fn files_and_format_metadata_come_from_the_server_as_from_here() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("data.bin");
+        std::fs::write(&file, b"abcdef").unwrap();
+        let folder = dir.path().join("gone/deeper");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("x.txt"), "x").unwrap();
+
+        let remote = connect(LocalBackend::default());
+        assert!(remote.is_remote());
+        assert_eq!(remote.files().read_file_start(&file, 3).unwrap(), b"abc");
+        assert_eq!(
+            remote.files().read_file_start(&file, 100).unwrap(),
+            b"abcdef"
+        );
+        remote.files().remove_all(&dir.path().join("gone")).unwrap();
+        assert!(!dir.path().join("gone").exists());
+
+        let tif = PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../core/tests/slice_Z0_C0_T0.tif"
+        ));
+        let here = LocalBackend::default().read_format_metadata(&tif, 0);
+        let there = remote.read_format_metadata(&tif, 0);
+        match (here, there) {
+            (Ok(here), Ok(there)) => assert_eq!(here, there),
+            (Err(_), Err(_)) => {}
+            (here, there) => panic!("here {here:?}, there {there:?}"),
+        }
+        // A file that isn't there: the server's error.
+        assert!(
+            remote
+                .read_format_metadata(&dir.path().join("none.tif"), 0)
+                .is_err()
+        );
+    }
+
     /// A script's table - the object list column by column - is the same
     /// from a server as from the file.
     #[test]

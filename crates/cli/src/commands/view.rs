@@ -634,4 +634,51 @@ mod tests {
             "img0, img1, img2, img3, img4, img5, ... +3 more"
         );
     }
+
+    /// `view --tracks` prints a table, JSON, or that no track matches.
+    #[test]
+    fn run_tracks_prints_a_table_json_or_nothing_matches() {
+        let db = TempResultsDb::seeded();
+        let mut args = view_args(&db.path, false, false);
+        args.tracks.tracks = true;
+        // Without track ids there are no tracks.
+        run(args).unwrap();
+        let source = LocalBackend::default().open_results(&db.path).unwrap();
+        let mut args = view_args(&db.path, false, false);
+        args.tracks.tracks = true;
+        assert!(
+            tracks_table(source.as_ref(), &args)
+                .unwrap()
+                .rows
+                .is_empty()
+        );
+        drop(source);
+
+        duckdb::Connection::open(&db.path)
+            .unwrap()
+            .execute_batch("UPDATE objects SET track_id = object_class_id[1];")
+            .unwrap();
+        for json in [false, true] {
+            let mut args = view_args(&db.path, json, false);
+            args.tracks.tracks = true;
+            run(args).unwrap();
+        }
+        // µm only when every track can be: else px per time point.
+        let source = LocalBackend::default().open_results(&db.path).unwrap();
+        for unit in [
+            crate::args::SpeedUnitKind::UmS,
+            crate::args::SpeedUnitKind::PxFrame,
+        ] {
+            let mut args = view_args(&db.path, false, false);
+            args.tracks.tracks = true;
+            args.tracks.speed_unit = unit;
+            let table = tracks_table(source.as_ref(), &args).unwrap();
+            assert_eq!(table.rows.len(), 2);
+            assert!(
+                table.column_names[7].starts_with("Speed ["),
+                "{:?}",
+                table.column_names
+            );
+        }
+    }
 }

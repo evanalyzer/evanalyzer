@@ -198,3 +198,123 @@ fn missing(command: &str, source: Source) -> InternalErrors {
         Source::Kept(_) => format!("{command}: the image of its step was not kept"),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::image::{Image, ImageContainer, ImageSize, ManagedImage};
+    use std::sync::Arc;
+
+    fn tile(offset_x: usize, offset_y: usize, width: usize, height: usize) -> ImageTile {
+        ImageTile {
+            offset_x,
+            offset_y,
+            width,
+            height,
+        }
+    }
+
+    fn gray(width: usize, height: usize, values: Vec<f32>) -> Arc<ImageContainer> {
+        Arc::new(ImageContainer::F32Gray(ManagedImage {
+            data: Image::new(ImageSize { width, height }, values).unwrap(),
+            tile_offset: Default::default(),
+            plane: None,
+            dimensionality: Default::default(),
+        }))
+    }
+
+    /// Channel 0 of a 4 x 2 image in two 2 x 2 tiles: pixel (x, y) is
+    /// x + 10 y.
+    fn two_tiles() -> GlobalPipelineCache {
+        let mut cache = GlobalPipelineCache::default();
+        cache.add_to_channel_cache(gray(2, 2, vec![0.0, 1.0, 10.0, 11.0]), 0, tile(0, 0, 2, 2));
+        cache.add_to_channel_cache(gray(2, 2, vec![2.0, 3.0, 12.0, 13.0]), 0, tile(2, 0, 2, 2));
+        cache
+    }
+
+    /// A window across both tiles reads each pixel from its tile; outside
+    /// every tile is NaN.
+    #[test]
+    fn a_window_reads_across_tiles_and_nan_outside() {
+        let cache = two_tiles();
+        let window = ChannelWindow::of(&cache, 0, "Test").unwrap();
+        assert_eq!(window.extent, [0, 0, 4, 2]);
+        assert_eq!(
+            window.read(&cache, [1, 0, 4, 2]).unwrap(),
+            vec![1.0, 2.0, 3.0, 11.0, 12.0, 13.0]
+        );
+        let below = window.read(&cache, [3, 1, 5, 3]).unwrap();
+        assert_eq!(below[0], 13.0);
+        assert!(below[1..].iter().all(|v| v.is_nan()), "{below:?}");
+        // An empty window reads nothing.
+        assert!(window.read(&cache, [2, 0, 2, 2]).unwrap().is_empty());
+        assert!(window.tiles_in([2, 0, 2, 2]).is_empty());
+        assert_eq!(window.tiles_in([0, 0, 4, 2]), vec![0, 1]);
+    }
+
+    /// No tile of the channel: an error naming the command and channel.
+    #[test]
+    fn a_missing_channel_is_an_error_naming_the_command() {
+        let cache = two_tiles();
+        let err = ChannelWindow::of(&cache, 3, "Grow regions")
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            err.contains("Grow regions: the image has no channel 3"),
+            "{err}"
+        );
+        let err = ChannelWindow::kept(&cache, KeptImage(1), "Grow regions")
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(err.contains("the image of its step was not kept"), "{err}");
+    }
+
+    /// A kept image is read like a channel; a colour tile as the mean of
+    /// its colours.
+    #[test]
+    fn a_kept_colour_image_reads_as_the_mean_of_its_colours() {
+        let mut cache = GlobalPipelineCache::default();
+        let rgb = Arc::new(ImageContainer::F32Rgb(ManagedImage {
+            data: Image::new(
+                ImageSize {
+                    width: 2,
+                    height: 1,
+                },
+                vec![0.0, 0.3, 0.6, 0.9, 0.9, 0.9],
+            )
+            .unwrap(),
+            tile_offset: Default::default(),
+            plane: None,
+            dimensionality: Default::default(),
+        }));
+        cache
+            .image_cache
+            .insert(CacheAddress::Kept((KeptImage(4), tile(5, 7, 2, 1))), rgb);
+        let window = ChannelWindow::kept(&cache, KeptImage(4), "Test").unwrap();
+        assert_eq!(window.extent, [5, 7, 7, 8]);
+        let values = window.read(&cache, [5, 7, 7, 8]).unwrap();
+        assert!((values[0] - 0.3).abs() < 1e-6, "{values:?}");
+        assert!((values[1] - 0.9).abs() < 1e-6, "{values:?}");
+    }
+
+    /// A tile whose image is shorter than the tile says reads NaN for the
+    /// pixels it lacks; an empty tile covers nothing.
+    #[test]
+    fn a_short_tile_image_leaves_nan_and_an_empty_tile_is_skipped() {
+        let mut cache = GlobalPipelineCache::default();
+        cache.image_cache.insert(
+            CacheAddress::Kept((KeptImage(1), tile(0, 0, 2, 2))),
+            gray(2, 1, vec![5.0, 6.0]),
+        );
+        cache.image_cache.insert(
+            CacheAddress::Kept((KeptImage(1), tile(2, 0, 0, 0))),
+            gray(1, 1, vec![9.0]),
+        );
+        let window = ChannelWindow::kept(&cache, KeptImage(1), "Test").unwrap();
+        let values = window.read(&cache, [0, 0, 2, 2]).unwrap();
+        assert_eq!(&values[..2], &[5.0, 6.0]);
+        assert!(values[2].is_nan() && values[3].is_nan(), "{values:?}");
+    }
+}

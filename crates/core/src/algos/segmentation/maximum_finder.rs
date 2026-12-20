@@ -1427,4 +1427,19 @@ mod intensity_seeding_tests {
             "the two seeded regions must be separated by a watershed line, not merged"
         );
     }
+
+    /// A surface without anything above 0 has no particles, whatever the
+    /// seeds.
+    #[test]
+    fn watershed_segment_from_seeds_on_a_zero_surface_is_empty() {
+        let (width, height) = (5, 3);
+        let mut seeds = vec![false; width * height];
+        seeds[7] = true;
+        for surface in [vec![0.0f32; width * height], vec![-1.0f32; width * height]] {
+            assert_eq!(
+                watershed_segment_from_seeds(&surface, &seeds, width, height),
+                vec![0u8; width * height]
+            );
+        }
+    }
 }

@@ -2218,4 +2218,134 @@ mod tests {
         live.object_state().invoke_marker_remove_at(112.0, 62.0);
         assert!(live.markers().is_empty());
     }
+
+    #[test]
+    fn a_brush_stroke_from_the_window_paints_on_release() {
+        let live = live_controller(true);
+        live.object_state().set_act_tool_state(ToolState::Brush);
+        live.ui.global::<crate::LayoutState>().set_brush_size(4);
+        live.object_state().invoke_brush_stroke(4.0, 10.0, 0);
+        live.object_state().invoke_brush_stroke(12.0, 10.0, 1);
+        assert_eq!(live.object_count(), 0, "nothing before the release");
+        live.object_state().invoke_brush_stroke(12.0, 10.0, 2);
+        crate::helper::ui_thread::drain_ui_queue();
+        assert_eq!(live.object_count(), 1);
+        let bbox = live.ui_state.get_project().get_objects().unwrap()[0].bbox;
+        assert_eq!(bbox, [2, 8, 14, 12], "as wide as the brush");
+
+        // With the eraser it is cut away again.
+        live.object_state().set_act_tool_state(ToolState::Eraser);
+        live.ui.global::<crate::LayoutState>().set_brush_size(20);
+        live.object_state().invoke_brush_stroke(8.0, 10.0, 0);
+        live.object_state().invoke_brush_stroke(8.0, 10.0, 2);
+        crate::helper::ui_thread::drain_ui_queue();
+        assert_eq!(live.object_count(), 0);
+    }
+
+    #[test]
+    fn spots_are_placed_and_removed_from_the_window() {
+        let live = live_controller(true);
+        live.object_state().invoke_spot_placed(3.5, 3.5);
+        live.object_state().invoke_spot_placed(8.5, 8.5);
+        crate::helper::ui_thread::drain_ui_queue();
+        assert_eq!(live.object_count(), 2);
+        live.object_state().invoke_spot_remove_at(3.5, 3.5);
+        crate::helper::ui_thread::drain_ui_queue();
+        assert_eq!(live.object_count(), 1);
+        let left = live.ui_state.get_project().get_objects().unwrap()[0].bbox;
+        assert_eq!(left, [8, 8, 8, 8]);
+        // Nothing there: nothing removed.
+        live.object_state().invoke_spot_remove_at(15.5, 1.5);
+        crate::helper::ui_thread::drain_ui_queue();
+        assert_eq!(live.object_count(), 1);
+    }
+
+    /// Seeds the cache with a 20 x 20 colour image: red 0.8, green 0.4,
+    /// blue 0.2 everywhere.
+    fn seed_rgb_image(viewport_cache: &ViewportCache) {
+        let size = evanalyzer_app::images::ImageSize {
+            width: 20,
+            height: 20,
+        };
+        let channel = |c: i32, value: f32| {
+            let image = Image::<f32, 1>::new(size, vec![value; 400]).unwrap();
+            let container = evanalyzer_app::images::ImageContainer::F32Gray(ManagedImage {
+                data: image,
+                tile_offset: Point2d { x: 0, y: 0 },
+                plane: None,
+                dimensionality: ImageDimensionality::Planar,
+            });
+            crate::editor::view_channel::ViewChannel::wrap(&ImageChannel {
+                image: Arc::new(container),
+                color: [1.0, 1.0, 1.0],
+                is_visible: true,
+                c_stack: c,
+                name: format!("c{c}"),
+                is_rgb: true,
+            })
+        };
+        *viewport_cache.active_high_res_data.write().unwrap() = Some((
+            Arc::new(vec![channel(0, 0.8), channel(1, 0.4), channel(2, 0.2)]),
+            ReadContext {
+                zoom: 1.0,
+                zoomed_w: 20.0,
+                zoomed_h: 20.0,
+                image_w: 20,
+                image_h: 20,
+                full_image_w: 20,
+                full_image_h: 20,
+                bit_depth: 8,
+                ..Default::default()
+            },
+        ));
+    }
+
+    #[test]
+    fn a_color_filters_pick_from_image_takes_clicks_instead_of_selecting() {
+        let live = live_controller(false);
+        live.ui_state
+            .get_project_write()
+            .add_object(&object_with_bbox(1, [0, 0, 19, 19]));
+        let panel = live.ui.global::<PipelinesPanelState>();
+        panel.set_active_pipeline_id(1);
+        panel.invoke_color_pick_toggled(2);
+        assert_eq!(panel.get_color_pick_step(), 2);
+        assert_eq!(panel.get_color_picks(), 0);
+
+        // A grey image: the click is taken, nothing picked, nothing selected.
+        live.object_state().invoke_viewport_clicked(5.0, 5.0);
+        crate::helper::ui_thread::drain_ui_queue();
+        assert_eq!(panel.get_color_picks(), 0);
+        assert_eq!(live.ui_state.get_project().get_selected_object_id(), None);
+
+        // A colour image: each click is a pick.
+        seed_rgb_image(&live.controller.viewport_cache);
+        live.object_state().invoke_viewport_clicked(5.0, 5.0);
+        live.object_state().invoke_viewport_clicked(6.0, 7.0);
+        assert_eq!(panel.get_color_picks(), 2);
+        assert_eq!(
+            live.controller.color_picks.lock().unwrap().1,
+            [[0.8, 0.4, 0.2], [0.8, 0.4, 0.2]]
+        );
+        // Off the image: taken, not picked.
+        live.object_state().invoke_viewport_clicked(25.0, 5.0);
+        assert_eq!(panel.get_color_picks(), 2);
+        assert_eq!(live.ui_state.get_project().get_selected_object_id(), None);
+
+        panel.invoke_color_picks_reset();
+        assert_eq!(panel.get_color_picks(), 0);
+        assert!(live.controller.color_picks.lock().unwrap().1.is_empty());
+
+        // Another pipeline shown: picking stops, the click selects.
+        panel.set_active_pipeline_id(7);
+        live.object_state().invoke_viewport_clicked(5.0, 5.0);
+        crate::helper::ui_thread::drain_ui_queue();
+        assert_eq!(panel.get_color_pick_step(), -1);
+
+        // Toggled off again.
+        panel.invoke_color_pick_toggled(3);
+        assert_eq!(panel.get_color_pick_step(), 3);
+        panel.invoke_color_pick_toggled(3);
+        assert_eq!(panel.get_color_pick_step(), -1);
+    }
 }

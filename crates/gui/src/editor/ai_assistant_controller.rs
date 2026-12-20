@@ -4001,4 +4001,131 @@ mod tests {
         let early = vec![(NOTE, "hello".to_string())];
         assert_eq!(shown_messages(&early, &BTreeSet::new()).len(), 1);
     }
+
+    /// A real PNG of `w` × `h` pixels.
+    fn png_picture(name: &str, w: u32, h: u32) -> ChatPicture {
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(w, h, image::Rgba([10, 20, 30, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        ChatPicture {
+            picture: Some(Picture {
+                name: name.into(),
+                png: Arc::from(png.as_slice()),
+                width: w,
+                height: h,
+                facts: "pixel size unknown".into(),
+            }),
+            ..test_picture(name)
+        }
+    }
+
+    /// What is sent: a part picked shows its text (a picture as one),
+    /// the request as sent shows the provider's form, Copy gets what is
+    /// shown, Save writes all of it.
+    #[test]
+    fn what_is_sent_shows_a_part_picked_the_raw_request_and_saves_it() {
+        let s = setup(&["Otsu.".into()]);
+        let state = s.ui.global::<AiAssistantState>();
+        state.set_mode(1);
+        s.controller
+            .chat
+            .lock()
+            .unwrap()
+            .pictures
+            .push(png_picture("Region 1", 3, 2));
+        state.set_draft("Which threshold?".into());
+        state.invoke_show_sent();
+        drain_ui_queue();
+        // It opens on the picture: shown as one, with its line.
+        assert_eq!(state.get_sent_name(), "Picture 1 · Region 1");
+        assert!(state.get_sent_has_picture());
+        assert!(
+            state.get_sent_picture_line().starts_with("PNG · 3 × 2 px"),
+            "{}",
+            state.get_sent_picture_line()
+        );
+        let size = state.get_sent_picture().size();
+        assert_eq!((size.width, size.height), (3, 2));
+
+        let row = |name: &str| {
+            state
+                .get_sent_yours()
+                .iter()
+                .chain(state.get_sent_ours().iter())
+                .find(|r| r.name == name)
+                .unwrap_or_else(|| panic!("no row {name}"))
+                .index
+        };
+        state.invoke_sent_pick(row("Your question"));
+        drain_ui_queue();
+        assert_eq!(state.get_sent_name(), "Your question");
+        assert!(!state.get_sent_has_picture());
+        assert!(!state.get_sent_left_out());
+        assert!(
+            state.invoke_sent_full_text().contains("Which threshold?"),
+            "{}",
+            state.invoke_sent_full_text()
+        );
+        // A part that isn't there: the one shown stays.
+        state.invoke_sent_pick(10_000);
+        drain_ui_queue();
+        assert_eq!(state.get_sent_name(), "Your question");
+
+        // As sent: this connection (a fake) has no raw request.
+        state.invoke_sent_view(true);
+        drain_ui_queue();
+        assert_eq!(state.get_sent_name(), "The request as sent");
+        assert!(state.get_sent_text().contains("doesn't show its request"));
+        assert_eq!(state.get_sent_not_exact(), "");
+        assert_eq!(state.invoke_sent_full_text(), "");
+        state.invoke_sent_view(false);
+        drain_ui_queue();
+        assert_eq!(state.get_sent_name(), "Your question");
+
+        // One request: any pick is that one.
+        state.invoke_sent_pick_request(7);
+        drain_ui_queue();
+        assert_eq!(state.get_sent_request(), 0);
+
+        // Save as text: everything, in the file picked.
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("sent.txt");
+        state.invoke_sent_save();
+        crate::editor::test_support::choose_file(&s.ui, &target);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !target.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        // Written in a thread: wait until it is complete.
+        let all = state.invoke_sent_all_text();
+        let mut written = String::new();
+        while std::time::Instant::now() < deadline {
+            written = std::fs::read_to_string(&target).unwrap_or_default();
+            if written == all.as_str() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(written, all.as_str());
+        assert!(written.contains("Which threshold?"));
+    }
+
+    /// Nothing put together yet: Copy and Save have nothing.
+    #[test]
+    fn without_a_request_what_is_sent_has_nothing_to_copy_or_save() {
+        let s = setup(&[]);
+        let state = s.ui.global::<AiAssistantState>();
+        assert_eq!(state.invoke_sent_full_text(), "");
+        assert_eq!(state.invoke_sent_all_text(), "");
+        state.invoke_sent_save();
+        drain_ui_queue();
+        assert!(!s.ui.global::<crate::FileBrowserState>().get_visible());
+        // Picks without a request do nothing either.
+        state.invoke_sent_pick(0);
+        state.invoke_sent_pick_request(0);
+        state.invoke_sent_view(true);
+        drain_ui_queue();
+        assert!(s.controller.chat.lock().unwrap().sent.is_none());
+    }
 }

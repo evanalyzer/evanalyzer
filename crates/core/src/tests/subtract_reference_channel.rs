@@ -1069,3 +1069,203 @@ fn auto_saturation_finds_the_brightest_gray_value_of_an_image_as_read() {
     let (a, b) = (clean.value("factor"), saturated.value("factor"));
     assert!((a - b).abs() < 0.01 * a, "a {a:.4} -> {b:.4}");
 }
+
+/// A command subtracting `factor` × reference exactly: nothing removed,
+/// aligned or smoothed first.
+fn exact_command(factor: f32) -> SubtractReferenceChannel {
+    let mut cmd = command();
+    cmd.background = Background::None;
+    cmd.smoothing_sigma = 0.0;
+    cmd.clip_negative = false;
+    cmd.alignment = Alignment::None;
+    cmd.factor = Factor::Fixed { factor };
+    cmd
+}
+
+/// A target read from another channel than the pipeline's image (and of
+/// another size) gets a result image of its own size.
+#[test]
+fn a_target_channel_of_another_size_is_corrected() {
+    let (w, h) = (8usize, 6usize);
+    let target: Vec<f32> = (0..w * h).map(|i| 10.0 + i as f32).collect();
+    let reference: Vec<f32> = (0..w * h).map(|i| (i % 5) as f32).collect();
+    let mut cmd = exact_command(2.0);
+    cmd.target = crate::algos::TargetSource::Channel {
+        channel: ImageChannelIdx(1),
+    };
+    // The pipeline's image is 16 × 16, the channels 8 × 6.
+    let mut ctx = PipelineContext::new_from_image_test(
+        Image::new(
+            ImageSize {
+                width: 16,
+                height: 16,
+            },
+            vec![0.0; 256],
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    ctx.image_meta.nr_of_bits = 32;
+    let tile = ctx.image_meta.image_tile_info;
+    let mut cache = GlobalPipelineCache::default();
+    cache
+        .image_cache
+        .insert(CacheAddress::Channel((1, tile)), gray(w, h, target.clone()));
+    cache.image_cache.insert(
+        CacheAddress::Channel((REFERENCE as i32, tile)),
+        gray(w, h, reference.clone()),
+    );
+    cmd.run(&mut ctx, &mut cache).unwrap();
+    assert_eq!(
+        ctx.image.size(),
+        ImageSize {
+            width: w,
+            height: h
+        }
+    );
+    let expected: Vec<f32> = target
+        .iter()
+        .zip(&reference)
+        .map(|(s, t)| s - 2.0 * t)
+        .collect();
+    assert_eq!(ctx.image.as_f32_slice().unwrap(), &expected[..]);
+}
+
+/// The camera offsets are taken off each channel before the subtraction.
+#[test]
+fn the_camera_offsets_are_taken_off_first() {
+    let target: Vec<f32> = (0..16).map(|i| 100.0 + i as f32).collect();
+    let reference: Vec<f32> = (0..16).map(|i| 50.0 + (i % 3) as f32).collect();
+    let mut cmd = exact_command(1.0);
+    cmd.camera_offset = crate::algos::CameraOffset::Manual {
+        target: 100.0,
+        reference: 50.0,
+    };
+    let run = try_run(
+        &cmd,
+        gray(4, 4, target.clone()),
+        gray(4, 4, reference.clone()),
+    )
+    .unwrap();
+    let expected: Vec<f32> = (0..16).map(|i| i as f32 - (i % 3) as f32).collect();
+    assert_eq!(run.image, expected);
+}
+
+/// Scaled Reference outputs factor × reference instead of the residual.
+#[test]
+fn the_scaled_reference_is_the_reference_times_the_factor() {
+    let reference: Vec<f32> = (0..16).map(|i| i as f32).collect();
+    let mut cmd = exact_command(0.5);
+    cmd.output = OutputImage::ScaledReference;
+    let run = try_run(&cmd, gray(4, 4, vec![7.0; 16]), gray(4, 4, reference)).unwrap();
+    let expected: Vec<f32> = (0..16).map(|i| 0.5 * i as f32).collect();
+    assert_eq!(run.image, expected);
+    assert_eq!(run.value("factor"), 0.5);
+}
+
+/// A fixed shift as large as the tile is refused.
+#[test]
+fn a_shift_larger_than_the_tile_is_refused() {
+    let mut cmd = exact_command(1.0);
+    cmd.alignment = Alignment::Fixed { dx: 0.0, dy: 8.0 };
+    let err = try_run(&cmd, gray(8, 8, vec![1.0; 64]), gray(8, 8, vec![1.0; 64]))
+        .err()
+        .unwrap();
+    assert!(err.to_string().contains("larger than"), "{err}");
+}
+
+/// Colour images are neither targets nor references.
+#[test]
+fn a_colour_target_is_refused() {
+    let rgb = Arc::new(ImageContainer::F32Rgb(ManagedImage {
+        data: Image::new(
+            ImageSize {
+                width: 4,
+                height: 4,
+            },
+            vec![1.0; 48],
+        )
+        .unwrap(),
+        tile_offset: Default::default(),
+        plane: None,
+        dimensionality: Default::default(),
+    }));
+    let err = try_run(&exact_command(1.0), rgb, gray(4, 4, vec![1.0; 16]))
+        .err()
+        .unwrap();
+    assert!(err.to_string().contains("grey images"), "{err}");
+}
+
+/// Rolling Ball takes an even background off both channels: two flat
+/// channels leave nothing.
+#[test]
+fn a_rolling_ball_background_flattens_both_channels() {
+    let mut cmd = exact_command(1.0);
+    cmd.background = Background::RollingBall { radius: 3.0 };
+    let run = try_run(
+        &cmd,
+        gray(16, 16, vec![20.0; 256]),
+        gray(16, 16, vec![5.0; 256]),
+    )
+    .unwrap();
+    assert!(
+        run.image.iter().all(|v| v.abs() < 1e-4),
+        "{:?}",
+        &run.image[..16]
+    );
+}
+
+/// A fitted factor below the smallest allowed one is not believed: the
+/// fallback factor is used (and reported).
+#[test]
+fn a_factor_below_the_smallest_falls_back() {
+    let mut cmd = command();
+    cmd.alignment = Alignment::None;
+    match &mut cmd.factor {
+        Factor::RobustFit {
+            min_value,
+            fallback,
+            ..
+        } => {
+            *min_value = 5.0;
+            *fallback = 0.25;
+        }
+        _ => panic!("the default factor is fitted"),
+    }
+    let result = run(
+        &cmd,
+        &scene(Recipe {
+            shift: (0.0, 0.0),
+            ..Default::default()
+        }),
+    );
+    assert_eq!(result.value("factor"), 0.25f32 as f64);
+    assert_eq!(result.value("fallback_used"), 1.0);
+}
+
+/// Image scope on an image split into tiles still corrects the tile (it
+/// estimates per tile and warns).
+#[test]
+fn image_scope_on_a_tiled_image_corrects_the_tile() {
+    let mut cmd = exact_command(1.0);
+    cmd.estimation_scope = EstimationScope::Image;
+    let size = ImageSize {
+        width: 4,
+        height: 4,
+    };
+    let mut ctx =
+        PipelineContext::new_from_image_test(Image::new(size, vec![0.0; 16]).unwrap()).unwrap();
+    ctx.image = gray(4, 4, vec![3.0; 16]);
+    ctx.image_meta.nr_of_bits = 32;
+    ctx.image_meta.full_image_width = ImageSize {
+        width: 64,
+        height: 64,
+    };
+    let mut cache = GlobalPipelineCache::default();
+    cache.image_cache.insert(
+        CacheAddress::Channel((REFERENCE as i32, ctx.image_meta.image_tile_info)),
+        gray(4, 4, vec![1.0; 16]),
+    );
+    cmd.run(&mut ctx, &mut cache).unwrap();
+    assert_eq!(ctx.image.as_f32_slice().unwrap(), &[2.0f32; 16][..]);
+}

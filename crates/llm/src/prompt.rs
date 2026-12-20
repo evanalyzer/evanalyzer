@@ -1106,4 +1106,101 @@ mod tests {
             );
         }
     }
+
+    /// The project is left out of an Ask where it would take more than a
+    /// third of the budget, with a note why.
+    #[test]
+    fn a_project_too_large_for_the_budget_is_left_out_of_an_ask() {
+        let project = ProjectSettings::default();
+        let shown = serde_json::to_string(&shortened(&project)).unwrap();
+        let note = "(The current project is left out: too large for this model.)";
+
+        let small = build_request(
+            "what does it do?",
+            Some(&project),
+            &[],
+            3 * tokens(&shown) / 2,
+        );
+        let last = ask(&small)
+            .unwrap()
+            .messages
+            .last()
+            .unwrap()
+            .content
+            .clone();
+        assert!(last.contains(note), "{last}");
+
+        let roomy = build_request("what does it do?", Some(&project), &[], 200_000);
+        let last = ask(&roomy)
+            .unwrap()
+            .messages
+            .last()
+            .unwrap()
+            .content
+            .clone();
+        assert!(!last.contains(note), "{last}");
+    }
+
+    /// The context (the image's channels, pixel size) goes with the
+    /// request, under its own heading.
+    #[test]
+    fn the_context_goes_with_the_request() {
+        let mut request = build_request("count nuclei", None, &[], 200_000);
+        request.context = "Channel 0: DAPI";
+        let pieces = request_pieces(&request, None);
+        let (kind, text) = &pieces[0];
+        assert_eq!(*kind, PartKind::Context);
+        assert_eq!(text, "\n\nContext:\nChannel 0: DAPI");
+        let last = ask(&request)
+            .unwrap()
+            .messages
+            .last()
+            .unwrap()
+            .content
+            .clone();
+        assert!(last.contains("Context:\nChannel 0: DAPI"), "{last}");
+    }
+
+    /// Example projects go before the request as a question and its
+    /// answer each.
+    #[test]
+    fn examples_go_as_earlier_questions_and_answers() {
+        let examples = [crate::Example {
+            prompt: "count spots per cell".into(),
+            project: "{\"meta\":{}}".into(),
+        }];
+        let mut request = build_request("count nuclei", None, &[], 200_000);
+        request.examples = &examples;
+        let messages = build_with(&request, &[]).unwrap();
+        let at = messages
+            .iter()
+            .position(|m| m.role == Role::User && m.content == "count spots per cell")
+            .expect("the example's prompt");
+        assert_eq!(messages[at + 1].role, Role::Assistant);
+        assert_eq!(messages[at + 1].content, "{\"meta\":{}}");
+    }
+
+    /// The chosen commands: known ones only, each once, in the answer's
+    /// order, at most as many as asked for.
+    #[test]
+    fn the_chosen_commands_are_the_known_ones_named() {
+        let references = crate::references();
+        let answer = "I'd take WATERSHED, then NOT_A_COMMAND and CELLPOSE - WATERSHED again.";
+        assert_eq!(
+            read_chosen(answer, references, 10),
+            ["WATERSHED", "CELLPOSE"]
+        );
+        assert_eq!(read_chosen(answer, references, 1), ["WATERSHED"]);
+        assert!(read_chosen("nothing here", references, 10).is_empty());
+    }
+
+    #[test]
+    fn a_conversation_names_who_wrote_each_message() {
+        let text = conversation(&[
+            Message::new(Role::System, "rules"),
+            Message::new(Role::User, "q"),
+            Message::new(Role::Assistant, "a"),
+        ]);
+        assert_eq!(text, "System:\nrules\n\nUser:\nq\n\nModel:\na");
+    }
 }

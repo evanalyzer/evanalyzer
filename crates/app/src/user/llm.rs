@@ -756,4 +756,36 @@ mod tests {
         std::fs::write(&path, "{ not json").unwrap();
         assert!(load_llm_keys_from(&path).is_err());
     }
+
+    /// Keys that can't be read (a folder where the file should be) are an
+    /// error, not "no keys".
+    #[test]
+    fn unreadable_keys_are_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("keys.json");
+        std::fs::create_dir_all(&path).unwrap();
+        let err = load_llm_keys_from(&path).unwrap_err();
+        assert!(matches!(err, InternalErrors::Io(_)), "{err:?}");
+        assert!(
+            load_llm_keys_from(&dir.path().join("none.json"))
+                .unwrap()
+                .keys
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_connection_names_its_provider() {
+        let settings = LlmSettings::default();
+        assert_eq!(
+            settings.connection("claude").unwrap().provider(),
+            LlmProvider::Claude
+        );
+        assert_eq!(
+            settings.connection("ollama").unwrap().provider(),
+            LlmProvider::OpenAiCompatible
+        );
+        let server = LlmUse::new(settings.connection("ollama").unwrap(), None);
+        assert!(!server.refusal_fallback(), "only Claude falls back");
+    }
 }

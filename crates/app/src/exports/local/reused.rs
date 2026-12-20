@@ -321,3 +321,52 @@ impl Drop for Scratch {
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::results::ColorSchema;
+
+    #[test]
+    fn heatmap_colours_are_the_results_colour_schemes() {
+        for (colors, schema) in [
+            (HeatmapColors::Excel, ColorSchema::Excel),
+            (HeatmapColors::Viridis, ColorSchema::Viridis),
+            (HeatmapColors::Plasma, ColorSchema::Plasma),
+            (HeatmapColors::Inferno, ColorSchema::Inferno),
+            (HeatmapColors::Cividis, ColorSchema::Cividis),
+            (HeatmapColors::Coolwarm, ColorSchema::Coolwarm),
+            (HeatmapColors::RedBlue, ColorSchema::RedBlue),
+            (HeatmapColors::YlGnBu, ColorSchema::YlGnBu),
+            (HeatmapColors::Haline, ColorSchema::Haline),
+            (HeatmapColors::Algae, ColorSchema::Algae),
+            (HeatmapColors::Thermal, ColorSchema::Thermal),
+        ] {
+            assert!(color_schema(colors) == schema, "{colors:?}");
+        }
+    }
+
+    /// Every file below a folder, sorted, its sub-folders' too; a folder
+    /// that isn't there has none.
+    #[test]
+    fn files_below_a_folder_are_found_in_its_sub_folders_too() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("a/b")).unwrap();
+        std::fs::write(dir.path().join("z.txt"), "").unwrap();
+        std::fs::write(dir.path().join("a/b/c.txt"), "").unwrap();
+        assert_eq!(
+            files_below(dir.path()).unwrap(),
+            [dir.path().join("a/b/c.txt"), dir.path().join("z.txt")]
+        );
+        assert!(files_below(&dir.path().join("none")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn only_global_classes_are_picked() {
+        assert!(classes(&None).is_empty());
+        assert_eq!(
+            classes(&Some(vec![1, 4])),
+            [ObjectClass::Global(1), ObjectClass::Global(4)]
+        );
+    }
+}

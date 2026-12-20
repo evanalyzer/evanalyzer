@@ -895,4 +895,81 @@ mod tests {
         let project = project(json!([{ "id": 1, "name": "a", "tableFormat": 3 }]));
         assert_eq!(errors(&project).len(), 1);
     }
+
+    /// The problems `check_table` finds in a table given as its JSON.
+    fn table_problems(table: serde_json::Value) -> Vec<(Severity, String)> {
+        let table: crate::exports::jobs::TableExport = serde_json::from_value(table).unwrap();
+        let mut found = Vec::new();
+        check_table(&table, &mut |severity, message| {
+            found.push((severity, message))
+        });
+        found
+    }
+
+    /// Options of one kind of table on another are errors; planes on
+    /// tracks and profiles a warning (they span them).
+    #[test]
+    fn a_tables_options_are_for_its_kind_of_rows_only() {
+        let found = table_problems(json!({ "rows": "TRACK", "transposed": true,
+            "timeCourse": {}, "profile": { "key": "k" },
+            "planes": { "t": { "from": 0, "to": 1 } } }));
+        let messages: Vec<&str> = found.iter().map(|(_, m)| m.as_str()).collect();
+        assert!(
+            messages.contains(
+                &"transposed (classes side by side) is for object, image, well or folder rows only"
+            ),
+            "{messages:?}"
+        );
+        assert!(messages.contains(&"time course options are for a table of time points only"));
+        assert!(messages.contains(&"profile options are for a table of profile positions only"));
+        assert!(found.iter().any(|(s, m)| *s == Severity::Warning
+            && m.starts_with("z-planes and time points are for tables")));
+
+        let found = table_problems(json!({ "rows": "OBJECT", "tracks": {} }));
+        assert_eq!(
+            found,
+            [(
+                Severity::Error,
+                "track options are for a table of tracks only".to_string()
+            )]
+        );
+        // Of their own kind: fine.
+        assert!(table_problems(json!({ "rows": "TRACK", "tracks": {} })).is_empty());
+        assert!(table_problems(json!({ "rows": "TIME_POINT", "timeCourse": {} })).is_empty());
+    }
+
+    /// A problem several outputs of one entry share is said once, naming
+    /// them all.
+    #[test]
+    fn a_problem_of_several_outputs_is_said_once() {
+        let project = project(json!([{ "id": 1, "name": "Both", "entries": [
+            { "kind": "DATA", "outputs": ["IMAGES", "GROUPS"], "aggregations": [] }
+        ]}]));
+        let errors = errors(&project);
+        let shared: Vec<&String> = errors
+            .iter()
+            .filter(|m| m.contains("grouped rows need at least one aggregation"))
+            .collect();
+        assert_eq!(shared.len(), 1, "{errors:?}");
+        assert!(
+            shared[0].contains("images") && shared[0].contains(", "),
+            "both outputs named: {}",
+            shared[0]
+        );
+    }
+
+    /// One entry writing a name twice.
+    #[test]
+    fn an_entry_writing_a_name_twice_is_an_error() {
+        let project = project(json!([{ "id": 1, "name": "Twice", "entries": [
+            { "kind": "DATA", "outputs": ["IMAGES", "IMAGES"] }
+        ]}]));
+        assert!(
+            errors(&project)
+                .iter()
+                .any(|m| m.contains("twice - tick each output once")),
+            "{:?}",
+            errors(&project)
+        );
+    }
 }

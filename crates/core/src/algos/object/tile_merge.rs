@@ -1024,4 +1024,15 @@ mod tests {
             "fully interior bbox must not report a touch"
         );
     }
+
+    #[test]
+    fn tile_merge_cites_rosenfeld_and_pfaltz() {
+        let merge = tile_merge(Connectivity::FourConnected);
+        assert_eq!(merge.name(), "Tile Merge");
+        let cites = merge.cite();
+        assert_eq!(cites.len(), 1);
+        assert_eq!(cites[0].cite_key, "rosenfeld1966sequential");
+        assert_eq!(cites[0].year, 1966);
+        assert_eq!(cites[0].doi, Some("10.1145/321356.321357"));
+    }
 }

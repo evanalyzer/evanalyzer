@@ -217,4 +217,53 @@ mod tests {
         );
         assert!(backend.load_script_trust().unwrap().is_empty());
     }
+
+    #[test]
+    fn nothing_trusted_is_listed_as_such() {
+        let home = tempfile::tempdir().unwrap();
+        let backend = backend(home.path());
+        run(TrustSubCommand::List, &backend).unwrap();
+        assert_eq!(
+            list_text(&backend, &ScriptTrust::default()),
+            "Nothing trusted - exports ask before they run a script.\n"
+        );
+        assert_eq!(since(""), "");
+        assert_eq!(since("2026-12-20"), " · since 2026-12-20");
+    }
+
+    #[test]
+    fn a_relative_path_is_taken_from_the_current_folder_here() {
+        let home = tempfile::tempdir().unwrap();
+        let backend = backend(home.path());
+        let path = absolute(&backend, Path::new("scripts/plot.R")).unwrap();
+        assert!(path.is_absolute());
+        assert_eq!(
+            path,
+            std::env::current_dir().unwrap().join("scripts/plot.R")
+        );
+        let given = Path::new("/srv/plot.R");
+        assert_eq!(absolute(&backend, given).unwrap(), given);
+    }
+
+    #[test]
+    fn a_trusted_script_that_is_gone_is_listed_as_missing() {
+        let home = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let backend = backend(home.path());
+        let script = work.path().join("plot.R");
+        std::fs::write(&script, "plot(1)").unwrap();
+        run(
+            TrustSubCommand::Allow(TrustPathArgs {
+                path: script.clone(),
+            }),
+            &backend,
+        )
+        .unwrap();
+        std::fs::remove_file(&script).unwrap();
+
+        let trust = backend.load_script_trust().unwrap();
+        let text = list_text(&backend, &trust);
+        assert!(text.starts_with("Scripts (run while unchanged):"), "{text}");
+        assert!(text.contains("file missing"), "{text}");
+    }
 }

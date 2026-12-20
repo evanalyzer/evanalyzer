@@ -1339,4 +1339,71 @@ mod tests {
         assert_eq!(free_name(&views, "List"), "List 2");
         assert_eq!(free_name(&views, "QC"), "QC");
     }
+
+    #[test]
+    fn view_kinds_chart_kinds_and_image_states_have_keys_both_ways() {
+        for kind in [
+            ResultsViewKind::List,
+            ResultsViewKind::Plate,
+            ResultsViewKind::Charts,
+            ResultsViewKind::Tracks,
+            ResultsViewKind::Paths,
+            ResultsViewKind::Trees,
+        ] {
+            let key = format!("{:?}", kind).to_lowercase();
+            assert_eq!(kind_of_key(&key), Some(kind), "{key}");
+            assert!(!kind_label(kind).is_empty());
+        }
+        assert_eq!(kind_of_key("nope"), None);
+        assert_eq!(
+            rail_mode_of(ResultsViewKind::Plate),
+            ResultsRailMode::Matrix
+        );
+        assert_eq!(rail_mode_of(ResultsViewKind::Trees), ResultsRailMode::Trees);
+        assert_eq!(rail_mode_of(ResultsViewKind::Paths), ResultsRailMode::Paths);
+
+        for kind in [
+            ChartKind::Histogram,
+            ChartKind::Scatter,
+            ChartKind::Boxplot,
+            ChartKind::OverTime,
+            ChartKind::Profile,
+            ChartKind::Bar,
+            ChartKind::Script,
+        ] {
+            assert_eq!(chart_kind_of_key(chart_kind_key(kind)), kind);
+        }
+        assert_eq!(chart_kind_of_key("unknown"), ChartKind::Histogram);
+
+        for state in [ImageState::All, ImageState::Enabled, ImageState::Disabled] {
+            assert_eq!(image_state_of_key(image_state_key(state)), state);
+        }
+        assert_eq!(image_state_of_key("?"), ImageState::All);
+    }
+
+    #[test]
+    fn the_scatters_point_limit_and_aggregations_read_as_the_panel_shows_them() {
+        assert_eq!(points_index(Some(500)), 0);
+        assert_eq!(points_index(Some(10_000)), 2);
+        assert_eq!(points_index(None), 3);
+        assert_eq!(points_index(Some(1234)), 1);
+        let labels: Vec<&str> = [
+            Aggregation::Avg,
+            Aggregation::Min,
+            Aggregation::Max,
+            Aggregation::Stddev,
+            Aggregation::Sum,
+            Aggregation::Median,
+            Aggregation::Skewness,
+        ]
+        .iter()
+        .map(aggregation_label)
+        .collect();
+        assert_eq!(
+            labels,
+            [
+                "Average", "Minimum", "Maximum", "Std Dev", "Sum", "Median", "Skewness"
+            ]
+        );
+    }
 }

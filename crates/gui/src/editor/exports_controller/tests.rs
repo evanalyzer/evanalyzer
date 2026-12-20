@@ -1702,3 +1702,335 @@ fn a_test_run_runs_the_script_on_the_entries_before_it() {
     assert_eq!(editor.get_test_state(), 0);
     assert_eq!(editor.get_test_files().row_count(), 0);
 }
+
+// -- The settings' keys, on the settings themselves ---------------------
+
+fn pickable() -> Pickable {
+    use evanalyzer_cfg::settings::project_settings::{ResultsViewKind, ResultsViews};
+    let mut list = ViewSettings::default();
+    list.list.columns = Some(vec!["count".into(), "area_um2".into()]);
+    let mut views = ResultsViews::default();
+    views.views.push(ResultsView {
+        id: 77,
+        name: "Sizes".into(),
+        kind: ResultsViewKind::List,
+        split: false,
+        settings: serde_json::to_value(&list).unwrap(),
+    });
+    Pickable {
+        views,
+        classes: vec![1, 2, 3],
+        links: vec![(1, 2), (1, 3)],
+        parent_classes: vec![1, 4],
+        profiles: vec![
+            ("line_a".into(), "Line A".into()),
+            ("line_b".into(), "Line B".into()),
+        ],
+    }
+}
+
+fn table() -> TableExport {
+    serde_json::from_value(serde_json::json!({ "rows": "GROUP" })).unwrap()
+}
+
+#[test]
+fn a_tables_links_parents_and_children_are_ticked_by_key() {
+    let p = pickable();
+    let mut t = table();
+    set_table_field(&mut t, "parent:4", "1", &p);
+    set_table_field(&mut t, "parent:1", "1", &p);
+    assert_eq!(t.parents, [1, 4], "sorted");
+    set_table_field(&mut t, "parent:4", "0", &p);
+    assert_eq!(t.parents, [1]);
+    // Not a class id: nothing.
+    set_table_field(&mut t, "parent:x", "1", &p);
+    set_table_field(&mut t, "child:1:x", "1", &p);
+    assert_eq!(t.parents, [1]);
+    assert!(t.children.is_empty());
+
+    set_table_field(&mut t, "parents-all", "", &p);
+    assert_eq!(t.parents, [1, 4]);
+    set_table_field(&mut t, "parents-none", "", &p);
+    assert!(t.parents.is_empty());
+    set_table_field(&mut t, "children-all", "", &p);
+    assert_eq!(t.children, [(1, 2), (1, 3)]);
+    set_table_field(&mut t, "child:1:2", "0", &p);
+    assert_eq!(t.children, [(1, 3)]);
+    set_table_field(&mut t, "children-none", "", &p);
+    assert!(t.children.is_empty());
+
+    set_table_field(&mut t, "child-aggregation:Maximum", "1", &p);
+    set_table_field(&mut t, "child-aggregation:Sum", "1", &p);
+    assert_eq!(
+        t.child_aggregations,
+        [ExportAggregation::Max, ExportAggregation::Sum]
+    );
+    set_table_field(&mut t, "child-aggregation:Maximum", "0", &p);
+    set_table_field(&mut t, "child-aggregation:Nonsense", "1", &p);
+    assert_eq!(t.child_aggregations, [ExportAggregation::Sum]);
+}
+
+#[test]
+fn a_tables_time_course_profile_and_file_settings_are_set_by_key() {
+    let p = pickable();
+    let mut t = table();
+    set_table_field(&mut t, "time-lines", "1", &p);
+    set_table_field(&mut t, "time-layout", "2", &p);
+    set_table_field(&mut t, "time-relative", "1", &p);
+    set_table_field(&mut t, "time-with-parents", "1", &p);
+    let course = t.time_course.clone().unwrap();
+    assert_eq!(course.lines, TIME_LINES[1]);
+    assert_eq!(course.layout, TIME_LAYOUTS[2]);
+    assert!(course.relative && course.with_parents);
+    // Out of range: kept.
+    set_table_field(&mut t, "time-lines", "99", &p);
+    assert_eq!(t.time_course.as_ref().unwrap().lines, TIME_LINES[1]);
+
+    set_table_field(&mut t, "profile-lines", "2", &p);
+    set_table_field(&mut t, "profile-objects", "1", &p);
+    set_table_field(&mut t, "profile-pick", "1", &p);
+    let profile = t.profile.clone().unwrap();
+    assert_eq!(profile.lines, PROFILE_LINES[2]);
+    assert_eq!(profile.content, ProfileContent::Objects);
+    assert_eq!(profile.key, "line_b");
+    set_table_field(&mut t, "profile-objects", "0", &p);
+    set_table_field(&mut t, "profile-pick", "7", &p);
+    set_table_field(&mut t, "profile-lines", "no", &p);
+    let profile = t.profile.clone().unwrap();
+    assert_eq!(profile.content, ProfileContent::Lines);
+    assert_eq!(
+        (profile.key.as_str(), profile.lines),
+        ("line_b", PROFILE_LINES[2])
+    );
+
+    set_table_field(&mut t, "split", "2", &p);
+    set_table_field(&mut t, "split-into", "1", &p);
+    set_table_field(&mut t, "images", "2", &p);
+    set_table_field(&mut t, "format", "1", &p);
+    assert_eq!(t.split, SPLITS[2]);
+    assert_eq!(t.split_into, SplitInto::Sheets);
+    assert_eq!(t.images, ImageScope::LeftOut);
+    assert_eq!(t.format, TableFileFormat::Xlsx);
+    // An unknown key changes nothing.
+    let before = t.clone();
+    set_table_field(&mut t, "no-such-setting", "1", &p);
+    set_table_field(&mut t, "split", "x", &p);
+    assert_eq!(t, before);
+}
+
+#[test]
+fn a_tables_columns_come_from_a_view_and_go_one_by_one() {
+    let p = pickable();
+    let mut t = table();
+    t.columns = None;
+    set_table_field(&mut t, "columns-from-view:Sizes", "", &p);
+    assert_eq!(
+        t.columns.as_deref(),
+        Some(&["count".to_string(), "area_um2".to_string()][..])
+    );
+    // A view that isn't there: kept.
+    set_table_field(&mut t, "columns-from-view:Gone", "", &p);
+    assert_eq!(t.columns.as_ref().unwrap().len(), 2);
+    set_table_field(&mut t, "remove-column:count", "", &p);
+    assert_eq!(t.columns.as_deref(), Some(&["area_um2".to_string()][..]));
+    // The last one gone: the default columns.
+    set_table_field(&mut t, "remove-column:area_um2", "", &p);
+    assert_eq!(t.columns, None);
+    set_table_field(&mut t, "remove-column:area_um2", "", &p);
+    assert_eq!(t.columns, None);
+}
+
+#[test]
+fn a_drawn_images_entry_is_set_by_key() {
+    let p = pickable();
+    let mut entry: ExportEntry =
+        serde_json::from_value(serde_json::json!({ "kind": "DRAWN_IMAGES" })).unwrap();
+    for (key, value) in [
+        ("style", "2"),
+        ("brightness", "1"),
+        ("max-side", "3"),
+        ("images", "1"),
+        ("name", "  drawn "),
+        ("class:2", "0"),
+        ("unknown", "1"),
+        ("style", "9"),
+    ] {
+        set_entry_field(&mut entry, key, value, &p);
+    }
+    let ExportEntry::DrawnImages(drawn) = &entry else {
+        panic!("{entry:?}");
+    };
+    assert_eq!(drawn.style, DrawnStyle::Box);
+    assert_eq!(drawn.brightness, DrawnBrightness::Auto);
+    assert_eq!(drawn.max_side, MAX_SIDES[3]);
+    assert_eq!(drawn.images, ImageScope::Included);
+    assert_eq!(drawn.name, "drawn");
+    assert_eq!(drawn.classes, Some(vec![1, 3]));
+
+    // A newer version's entry: nothing to set.
+    let unknown = serde_json::json!({ "kind": "FROM_THE_FUTURE", "x": 1 });
+    let mut entry: ExportEntry = serde_json::from_value(unknown.clone()).unwrap();
+    for key in ["name", "z-planes", "class:1", "style"] {
+        set_entry_field(&mut entry, key, "1", &p);
+    }
+    assert_eq!(entry, ExportEntry::Unknown(unknown));
+}
+
+#[test]
+fn a_script_entrys_output_and_code_are_set_by_key() {
+    let p = pickable();
+    let mut entry: ExportEntry =
+        serde_json::from_value(serde_json::json!({ "kind": "SCRIPT", "runner": "INTERNAL" }))
+            .unwrap();
+    set_entry_field(&mut entry, "script-output", "  stats  ", &p);
+    set_entry_field(&mut entry, "script-code", "print(1)", &p);
+    // Scripts have no classes, planes or name.
+    set_entry_field(&mut entry, "class:1", "1", &p);
+    set_entry_field(&mut entry, "name", "x", &p);
+    set_entry_field(&mut entry, "z-planes", "1", &p);
+    set_entry_field(&mut entry, "nothing", "1", &p);
+    let ExportEntry::Script(script) = &entry else {
+        panic!("{entry:?}");
+    };
+    assert_eq!(script.output, "stats");
+    assert_eq!(script.code, "print(1)");
+    assert_eq!(script.runner, ScriptRunner::Internal);
+}
+
+#[test]
+fn an_exports_if_exists_is_set_by_index() {
+    let mut export: ExportSettings =
+        serde_json::from_value(serde_json::json!({ "id": 1, "name": "a" })).unwrap();
+    set_export_field(&mut export, "if-exists", "1");
+    assert_eq!(export.output.if_exists, IfExists::Rename);
+    set_export_field(&mut export, "if-exists", "5");
+    assert_eq!(export.output.if_exists, IfExists::Rename);
+    set_export_field(&mut export, "if-exists", "0");
+    assert_eq!(export.output.if_exists, IfExists::Overwrite);
+    set_export_field(&mut export, "after", "1");
+    assert!(export.run_after_analysis);
+    let before = export.clone();
+    set_export_field(&mut export, "nonsense", "1");
+    assert_eq!(export, before);
+}
+
+#[test]
+fn an_exports_aggregation_maps_to_the_results_and_back() {
+    use evanalyzer_app::results::Aggregation;
+    for aggregation in [
+        ExportAggregation::Avg,
+        ExportAggregation::Median,
+        ExportAggregation::Stddev,
+        ExportAggregation::Sum,
+        ExportAggregation::Min,
+        ExportAggregation::Max,
+        ExportAggregation::Skewness,
+    ] {
+        let results = results_aggregation(aggregation).unwrap();
+        assert_eq!(export_aggregation_of(&results), aggregation);
+    }
+    // The quartiles are the time courses' and tracks' only.
+    assert!(results_aggregation(ExportAggregation::Q1).is_none());
+    assert!(results_aggregation(ExportAggregation::Q3).is_none());
+    assert_eq!(
+        export_aggregation_of(&Aggregation::Skewness),
+        ExportAggregation::Skewness
+    );
+}
+
+#[test]
+fn a_heatmaps_and_tracks_settings_are_set_on_a_data_export() {
+    let p = pickable();
+    let mut entry: ExportEntry =
+        serde_json::from_value(serde_json::json!({ "kind": "DATA" })).unwrap();
+    for (key, value) in [
+        ("square", "2"),
+        ("colors", "3"),
+        ("tracks-min-points", " 0 "),
+        ("tracks-from-start", "1"),
+        ("tracks-no-edge", "1"),
+        ("tracks-speed", "2"),
+        ("square", "x"),
+        ("tracks-min-points", "many"),
+    ] {
+        set_entry_field(&mut entry, key, value, &p);
+    }
+    let ExportEntry::Data(data) = &entry else {
+        panic!()
+    };
+    assert_eq!(data.heatmap.square_size, Some(SQUARES[2]));
+    assert_eq!(data.heatmap.colors, COLORS[3]);
+    let tracks = data.tracks.clone().unwrap();
+    assert_eq!(tracks.min_points, 1, "at least one point");
+    assert!(tracks.from_start && tracks.no_edge);
+    assert_eq!(tracks.speed_unit, SPEEDS[2]);
+    // An output that isn't one: nothing.
+    let before = data.outputs.clone();
+    set_entry_field(&mut entry, "output:nonsense", "1", &p);
+    let ExportEntry::Data(data) = &entry else {
+        panic!()
+    };
+    assert_eq!(data.outputs, before);
+}
+
+/// Export this view says what is missing: an analysis, a folder, a saved
+/// project; Choose… picks the folder; Close hides the note after a run.
+#[test]
+fn export_this_view_says_what_is_missing_and_picks_its_folder() {
+    use crate::QuickExportState;
+    let dir = tempfile::tempdir().unwrap();
+    let (ui, ui_state, _controller) = setup(saved_project_with_an_analysis(dir.path()));
+    let quick = ui.global::<QuickExportState>();
+
+    // No analysis open.
+    quick.invoke_open(-1);
+    quick.invoke_export();
+    drain_ui_queue();
+    assert_eq!(
+        quick.get_error(),
+        "Open an analysis first - this view is written from it."
+    );
+    assert!(!quick.get_busy());
+
+    open_the_analysis(&ui, dir.path());
+    quick.invoke_open(-1);
+    quick.set_folder("   ".into());
+    quick.invoke_export();
+    assert_eq!(quick.get_error(), "Choose the folder to write into.");
+
+    // Choose… opens the folder browser; the folder picked is shown.
+    let out = dir.path().join("picked");
+    std::fs::create_dir_all(&out).unwrap();
+    quick.set_folder(dir.path().to_string_lossy().as_ref().into());
+    quick.invoke_choose_folder();
+    crate::editor::test_support::choose_file(&ui, &out);
+    assert_eq!(quick.get_folder(), out.to_string_lossy().as_ref());
+
+    // The project isn't saved (any more).
+    ui_state.get_project_write().tmp_settings.current_project = None;
+    quick.invoke_export();
+    assert_eq!(quick.get_error(), "Save the project first.");
+    assert!(
+        std::fs::read_dir(&out).unwrap().next().is_none(),
+        "nothing written"
+    );
+    // Nothing kept in the project either.
+    assert!(exports(&ui_state).is_empty());
+}
+
+/// The note after a run closes.
+#[test]
+fn the_note_after_a_run_closes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ui, _ui_state, _controller) = setup(saved_project_with_an_analysis(dir.path()));
+    open_the_analysis(&ui, dir.path());
+    let quick = ui.global::<crate::QuickExportState>();
+    let state = ui.global::<ExportsState>();
+    quick.invoke_open(2);
+    quick.invoke_add_to_project();
+    drain_ui_queue();
+    assert!(state.get_after_shown());
+    state.invoke_after_close();
+    drain_ui_queue();
+    assert!(!state.get_after_shown());
+}

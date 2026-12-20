@@ -423,4 +423,117 @@ data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usa
         };
         assert_eq!(text, "Overloaded");
     }
+
+    /// One request to a local server: what it got (head and body) and
+    /// what it answered, an event stream.
+    fn serve_once(body: &str) -> (String, std::thread::JoinHandle<String>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let reply = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let handle = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut head = String::new();
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap();
+                }
+                head.push_str(&line);
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            let mut request_body = vec![0; length];
+            reader.read_exact(&mut request_body).unwrap();
+            reader.get_mut().write_all(reply.as_bytes()).unwrap();
+            head + &String::from_utf8(request_body).unwrap()
+        });
+        (url, handle)
+    }
+
+    #[test]
+    fn completes_against_a_server_with_the_key_in_a_header() {
+        let stream = "event: message_start\n\
+             data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":12}}}\n\n\
+             data: not json\n\
+             data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"hello\"}}\n\
+             data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":3}}\n";
+        let (url, server) = serve_once(stream);
+        let mut config = ClaudeConfig::new("sk-test");
+        config.base_url = url;
+        config.model = "claude-haiku-5-5".into();
+        let backend = Claude::new(config);
+        assert_eq!(backend.name(), "Claude (claude-haiku-5-5)");
+
+        let answer = backend
+            .complete(&[Message::new(Role::User, "hi")], Task::Ask)
+            .unwrap();
+
+        assert_eq!(answer.text, "hello");
+        assert_eq!(answer.tokens.sent, Some(12));
+        assert_eq!(answer.tokens.received, Some(3));
+        let request = server.join().unwrap().to_ascii_lowercase();
+        assert!(request.starts_with("post /v1/messages "), "{request}");
+        assert!(request.contains("x-api-key: sk-test"), "{request}");
+        assert!(
+            request.contains(&format!("anthropic-version: {API_VERSION}").to_ascii_lowercase())
+        );
+        assert!(request.contains(&format!("anthropic-beta: {FALLBACK_BETA}").to_ascii_lowercase()));
+        assert!(
+            request.contains("\"model\":\"claude-haiku-5-5\""),
+            "{request}"
+        );
+    }
+
+    #[test]
+    fn without_the_refusal_fallback_no_beta_header_is_sent() {
+        let stream = "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n";
+        let (url, server) = serve_once(stream);
+        let mut config = ClaudeConfig::new("sk-test");
+        config.base_url = url;
+        config.refusal_fallback = false;
+        let answer = Claude::new(config)
+            .complete(&[Message::new(Role::User, "hi")], Task::Build)
+            .unwrap();
+        assert_eq!(answer.text, "ok");
+        let request = server.join().unwrap().to_ascii_lowercase();
+        assert!(!request.contains("anthropic-beta"), "{request}");
+    }
+
+    #[test]
+    fn the_debug_output_never_shows_the_key() {
+        let backend = Claude::new(ClaudeConfig::new("sk-very-secret"));
+        let shown = format!("{backend:?}");
+        assert!(shown.contains("claude-opus-5-5"), "{shown}");
+        assert!(shown.contains("https://api.anthropic.com"), "{shown}");
+        assert!(!shown.contains("sk-very-secret"), "{shown}");
+    }
+
+    #[test]
+    fn a_stream_that_breaks_off_is_an_error() {
+        struct Broken;
+        impl std::io::Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("reset"))
+            }
+        }
+        let Err(LlmError::Backend(text)) = read_stream(BufReader::new(Broken), &mut |_| true)
+        else {
+            panic!("expected a backend error")
+        };
+        assert!(text.starts_with("stream broke off"), "{text}");
+        // An error event without a message still is one.
+        let bare = "data: {\"type\":\"error\"}\n";
+        let Err(LlmError::Backend(text)) = read_stream(bare.as_bytes(), &mut |_| true) else {
+            panic!("expected a backend error")
+        };
+        assert_eq!(text, "error in the stream");
+    }
 }

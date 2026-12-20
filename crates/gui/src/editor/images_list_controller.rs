@@ -3983,4 +3983,262 @@ mod tests {
         );
         assert_eq!(current, None);
     }
+
+    // -- More callbacks, on a window with a file browser -------------------
+
+    fn controller_on(ui: &AppWindow, ui_state: Arc<UiState>) -> Arc<ImagesListController> {
+        let w = ui.as_weak();
+        let viewport_controller = Arc::new(ViewportController::new(
+            w.clone(),
+            ui_state.clone(),
+            Arc::new(crate::editor::viewport_cache::ViewportCache::new(
+                ui_state.clone(),
+            )),
+        ));
+        let object_list_controller = Arc::new(ObjectListController::new(
+            w.clone(),
+            ui_state.clone(),
+            viewport_controller.clone(),
+        ));
+        let controller = Arc::new(ImagesListController::new(
+            w.clone(),
+            ui_state.clone(),
+            viewport_controller.clone(),
+            Arc::new(HistogramController::new(
+                w.clone(),
+                ui_state.clone(),
+                viewport_controller.clone(),
+            )),
+            Arc::new(ImageMetaController::new(
+                w.clone(),
+                ui_state.clone(),
+                viewport_controller.clone(),
+            )),
+            object_list_controller.clone(),
+            Arc::new(
+                crate::editor::classification_controller::ClassificationController::new(
+                    w.clone(),
+                    ui_state.clone(),
+                    object_list_controller,
+                    viewport_controller,
+                ),
+            ),
+        ));
+        controller.attach_callbacks();
+        controller
+    }
+
+    #[test]
+    fn the_grouping_popover_shows_the_summary_and_opens_the_settings() {
+        let ui = test_ui_window();
+        let mut project = evanalyzer_app::project::ProjectWithRuntime::default();
+        project.images.list = image_list_of(&["A01_01.tif", "A01_02.tif", "B02_01.tif", "x.tif"]);
+        let ui_state = crate::editor::test_support::ui_state_with_window(&ui, project);
+        let _controller = controller_on(&ui, ui_state);
+        let state = ui.global::<ImagesListState>();
+        state.invoke_grouping_shown();
+        crate::helper::ui_thread::drain_ui_queue();
+        assert_eq!(state.get_group_count(), 2);
+        assert_eq!(state.get_ungrouped_count(), 1);
+        assert_eq!(state.get_ungrouped_names(), "x.tif");
+        assert!(state.get_grouping_preview().row_count() >= 2);
+
+        state.invoke_grouping_settings_clicked();
+        assert!(
+            ui.global::<crate::ProjectSettingsState>()
+                .get_focus_grouping()
+        );
+        assert_eq!(
+            ui.global::<GlobalAppState>().get_active_dialog(),
+            DialogType::ProjectSettings
+        );
+    }
+
+    #[test]
+    fn a_group_head_folds_for_the_session_and_a_folder_is_skipped_as_an_undo_step() {
+        let controller = make_controller();
+        let state = controller.app_state.clone();
+        let groups = || {
+            controller
+                .image_controller_state
+                .collapsed_groups
+                .lock()
+                .unwrap()
+                .clone()
+        };
+        controller.toggle_folder(PathBuf::from(format!("{GROUP_HEAD_PREFIX}A1")));
+        assert!(groups().contains("A1"));
+        assert!(!state.is_dirty(), "a group's fold is not saved");
+        assert!(state.get_project().images.collapsed_folders.is_empty());
+        controller.toggle_folder(PathBuf::from(format!("{GROUP_HEAD_PREFIX}A1")));
+        assert!(groups().is_empty());
+
+        let undo_steps = || state.undo_stack.lock().unwrap().len();
+        let before = undo_steps();
+        controller.toggle_folder_skipped(PathBuf::from("Serum"));
+        let skipped = |state: &UiState| {
+            state
+                .get_project()
+                .images
+                .skipped_folders
+                .contains(std::path::Path::new("Serum"))
+        };
+        assert!(skipped(&state));
+        assert!(state.is_dirty());
+        assert_eq!(undo_steps(), before + 1);
+        controller.toggle_folder_skipped(PathBuf::from("Serum"));
+        assert!(!skipped(&state));
+        assert!(state.undo());
+        assert!(skipped(&state), "undone: skipped again");
+    }
+
+    #[test]
+    fn listing_by_groups_is_kept_for_the_list() {
+        let ui = test_ui_window();
+        let mut project = evanalyzer_app::project::ProjectWithRuntime::default();
+        project.images.list = image_list_of(&["A01_01.tif", "B02_01.tif"]);
+        let ui_state = crate::editor::test_support::ui_state_with_window(&ui, project);
+        let controller = controller_on(&ui, ui_state);
+        let by_groups = || {
+            controller
+                .image_controller_state
+                .by_groups
+                .load(std::sync::atomic::Ordering::Relaxed)
+        };
+        ui.global::<ImagesListState>()
+            .invoke_by_groups_changed(true);
+        assert!(by_groups());
+        ui.global::<ImagesListState>()
+            .invoke_by_groups_changed(false);
+        assert!(!by_groups());
+    }
+
+    #[test]
+    fn the_formats_found_once_and_a_format_left_out() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::copy(
+            crate::editor::test_support::grayscale_image_path(),
+            dir.path().join("a.tif"),
+        )
+        .unwrap();
+        let ui = test_ui_window();
+        let mut project = evanalyzer_app::project::ProjectWithRuntime::default();
+        project.images.root = Some(dir.path().to_path_buf());
+        let ui_state = crate::editor::test_support::ui_state_with_window(&ui, project);
+        let controller = controller_on(&ui, ui_state.clone());
+
+        // Before a scan nothing can be left out.
+        controller.toggle_format("tif tiff");
+        assert!(ui_state.get_project().images.skipped_formats.is_none());
+
+        ui.global::<ImagesListState>().invoke_formats_opened();
+        crate::helper::ui_thread::drain_ui_queue();
+        let scan = controller
+            .image_controller_state
+            .folder_scan
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("scanned");
+        assert_eq!(scan.0, dir.path());
+        assert_eq!(scan.1.formats.get("tif"), Some(&1));
+        assert!(scan.1.images.is_empty(), "the images aren't kept");
+
+        // Opened again for the same folder: no new scan.
+        *controller
+            .image_controller_state
+            .folder_scan
+            .lock()
+            .unwrap() = Some((dir.path().to_path_buf(), FolderScan::default()));
+        controller.find_formats_once();
+        crate::helper::ui_thread::drain_ui_queue();
+        assert!(
+            controller
+                .image_controller_state
+                .folder_scan
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .1
+                .formats
+                .is_empty(),
+            "kept as it was"
+        );
+        *controller
+            .image_controller_state
+            .folder_scan
+            .lock()
+            .unwrap() = Some(scan);
+
+        ui.global::<ImagesListState>()
+            .invoke_format_toggled("tif tiff".into());
+        crate::helper::ui_thread::drain_ui_queue();
+        let skipped = ui_state
+            .get_project()
+            .images
+            .skipped_formats
+            .clone()
+            .unwrap();
+        assert!(
+            skipped.contains("tif") && skipped.contains("tiff"),
+            "{skipped:?}"
+        );
+        assert!(ui_state.is_dirty());
+    }
+
+    #[test]
+    fn without_an_image_folder_no_formats_are_looked_for() {
+        let controller = Arc::new(make_controller());
+        controller.find_formats_once();
+        crate::helper::ui_thread::drain_ui_queue();
+        assert!(
+            controller
+                .image_controller_state
+                .folder_scan
+                .lock()
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn choosing_the_image_folder_opens_the_browser_in_the_current_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let images = dir.path().join("images");
+        let other = dir.path().join("other");
+        std::fs::create_dir_all(&images).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let ui = test_ui_window();
+        let mut project = evanalyzer_app::project::ProjectWithRuntime::default();
+        project.images.root = Some(images.clone());
+        let ui_state = crate::editor::test_support::ui_state_with_window(&ui, project);
+        let controller = controller_on(&ui, ui_state.clone());
+        assert_eq!(controller.current_image_root(), images);
+
+        let state = ui.global::<ImagesListState>();
+        state.invoke_new_image_root_folder_clicked();
+        crate::helper::ui_thread::drain_ui_queue();
+        let browser = ui.global::<crate::FileBrowserState>();
+        assert!(browser.get_visible());
+        assert_eq!(
+            std::path::Path::new(browser.get_current_path().as_str()),
+            images
+        );
+        crate::editor::test_support::choose_file(&ui, &other);
+        assert_eq!(ui_state.get_project().images.root.as_deref(), Some(&*other));
+
+        state.invoke_open_images_folder_clicked();
+        crate::helper::ui_thread::drain_ui_queue();
+        assert!(browser.get_visible());
+        assert_eq!(
+            std::path::Path::new(browser.get_current_path().as_str()),
+            other
+        );
+        crate::editor::test_support::choose_file(&ui, &images);
+        assert_eq!(
+            ui_state.get_project().images.root.as_deref(),
+            Some(&*images)
+        );
+    }
 }

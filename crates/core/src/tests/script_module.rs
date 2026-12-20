@@ -535,3 +535,12 @@ fn the_function_list_has_math_and_statistics_after_the_module() {
     let first_other = f.iter().position(|f| f.module != "evanalyzer").unwrap();
     assert!(f[first_other..].iter().all(|f| f.module != "evanalyzer"));
 }
+
+/// `*` multiplies two images by Image Math.
+#[test]
+fn two_images_are_multiplied_by_image_math() {
+    assert_eq!(
+        recorded("a = eva.image()\na * a"),
+        ["store 1", "Multiply 1", "free 1"]
+    );
+}

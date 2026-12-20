@@ -2876,4 +2876,46 @@ mod tests {
             );
         }
     }
+
+    /// Only an existing results database in a run folder of the
+    /// project's `results` folder can be the basis of a run.
+    #[test]
+    fn a_base_results_database_must_be_one_of_the_projects_results() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("project");
+        let refused = |db: &Path| {
+            checked_base_results_dir(&project, db)
+                .unwrap_err()
+                .to_string()
+        };
+        std::fs::create_dir_all(&project).unwrap();
+        let ext = RESULTS_FILE_EXTENSION;
+
+        let e = refused(&project.join("notes.txt"));
+        assert!(e.contains("not a results database"), "{e}");
+        let e = refused(&project.join(format!("missing.{ext}")));
+        assert!(e.contains("it doesn't exist"), "{e}");
+
+        let outside = dir.path().join(format!("other.{ext}"));
+        std::fs::write(&outside, b"").unwrap();
+        let e = refused(&outside);
+        assert!(e.contains("the project has no results"), "{e}");
+
+        let run = project.join("results").join("run 1");
+        std::fs::create_dir_all(&run).unwrap();
+        let e = refused(&outside);
+        assert!(e.contains("it isn't one of this project's results"), "{e}");
+        // Directly in `results` (not in a run's folder): refused too.
+        let loose = project.join("results").join(format!("loose.{ext}"));
+        std::fs::write(&loose, b"").unwrap();
+        let e = refused(&loose);
+        assert!(e.contains("it isn't one of this project's results"), "{e}");
+
+        let db = run.join(format!("run 1.{ext}"));
+        std::fs::write(&db, b"").unwrap();
+        assert_eq!(
+            checked_base_results_dir(&project, &db).unwrap(),
+            run.canonicalize().unwrap()
+        );
+    }
 }

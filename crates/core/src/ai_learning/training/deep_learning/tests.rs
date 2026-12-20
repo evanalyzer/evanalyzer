@@ -455,6 +455,120 @@ fn a_cancelled_job_stops() {
     assert!(matches!(result, Err(InternalErrors::Cancelled)));
 }
 
+/// nn's errors keep their meaning: a cancel stays a cancel, bad input an
+/// invalid argument, the rest a generic error with nn's message.
+#[test]
+fn nn_errors_become_the_matching_internal_errors() {
+    assert!(matches!(
+        nn_error(NnError::Cancelled),
+        InternalErrors::Cancelled
+    ));
+    assert!(matches!(
+        nn_error(NnError::InvalidInput("2 channels".into())),
+        InternalErrors::InvalidArgument(m) if m == "2 channels"
+    ));
+    match nn_error(NnError::UnsupportedArchitecture("resnet".into())) {
+        InternalErrors::Generic(m) => assert_eq!(m, "Unsupported model: resnet"),
+        other => panic!("expected a generic error, got {other}"),
+    }
+}
+
+/// Stats without epochs count none; every held-back outcome is the
+/// panel's.
+#[test]
+fn network_stats_carry_every_held_back_outcome() {
+    let no_epochs = network_stats(
+        TrainStats::Knn {
+            k: 3,
+            n_samples: 10,
+        },
+        HeldBack::Off,
+    );
+    match no_epochs {
+        TrainingStats::Network {
+            epochs_run,
+            total_epochs,
+            final_train_loss,
+            final_val_loss,
+            check,
+        } => {
+            assert_eq!((epochs_run, total_epochs), (0, 0));
+            assert!(final_train_loss.is_nan());
+            assert_eq!(final_val_loss, None);
+            assert_eq!(check, NetworkCheck::Off);
+        }
+        other => panic!("{other:?}"),
+    }
+    let epochs = || TrainStats::Epochs {
+        epochs_run: 4,
+        total_epochs: 10,
+        final_train_loss: 0.5,
+        final_val_loss: Some(0.75),
+        best_val_loss: Some(0.6),
+        best_val_epoch: Some(2),
+    };
+    let check_of = |held_back| match network_stats(epochs(), held_back) {
+        TrainingStats::Network {
+            epochs_run: 4,
+            total_epochs: 10,
+            final_train_loss,
+            final_val_loss: Some(v),
+            check,
+        } if final_train_loss == 0.5 && v == 0.75 => check,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        check_of(HeldBack::TooFewImages { images: 2 }),
+        NetworkCheck::TooFewImages { images: 2 }
+    );
+    assert_eq!(
+        check_of(HeldBack::NoAnnotations { images: 5 }),
+        NetworkCheck::NoAnnotations { images: 5 }
+    );
+    let score = |annotated, found, matched| HeldBackScore {
+        loss: 0.1,
+        annotated,
+        found,
+        matched,
+    };
+    assert_eq!(
+        check_of(HeldBack::Scored {
+            epoch: 3,
+            score: score(10, 9, 8),
+            sets: vec![score(6, 5, 5), score(4, 4, 3)],
+        }),
+        NetworkCheck::Scored {
+            epoch: 3,
+            annotated: 10,
+            found: 9,
+            matched: 8,
+            sets: vec![
+                HeldBackCount {
+                    annotated: 6,
+                    found: 5,
+                    matched: 5
+                },
+                HeldBackCount {
+                    annotated: 4,
+                    found: 4,
+                    matched: 3
+                },
+            ],
+        }
+    );
+}
+
+/// A missing training image is refused, naming its path.
+#[test]
+fn an_unreadable_training_image_is_refused_with_its_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut image = one_image(&dir, vec![spot(4, 4)]);
+    image.path = dir.path().join("missing.tif");
+    let err = image_size(&image).unwrap_err();
+    assert!(matches!(err, InternalErrors::InvalidArgument(_)), "{err}");
+    assert!(err.to_string().contains("missing.tif"), "{err}");
+}
+
 mod from_settings {
     use super::*;
     use evanalyzer_cfg::settings::deep_learning_settings::{

@@ -295,4 +295,27 @@ mod tests {
         assert_eq!(ties, [3]);
         assert_eq!(tie_sum(&ties), 24.0);
     }
+
+    /// Missing values give NaN; the ends of each range give 0 or 1 exactly.
+    #[test]
+    fn the_edges_of_each_function() {
+        // Below 0.5 by reflection: Γ(1/4) and |Γ(-1/2)| = 2√π.
+        assert!(close(lgamma(0.25), 3.625_609_908_221_908_f64.ln(), 1e-13));
+        assert!(close(lgamma(-0.5), (2.0 * PI.sqrt()).ln(), 1e-13));
+        let nan = f64::NAN;
+        assert!(betainc(nan, 1.0, 0.5, 0.5).is_nan());
+        assert_eq!(betainc(2.0, 3.0, 0.0, 1.0), 0.0);
+        assert_eq!(betainc(2.0, 3.0, 1.0, 0.0), 1.0);
+        assert!(gammaincc(1.0, nan).is_nan());
+        assert_eq!(gammaincc(1.0, 0.0), 1.0);
+        assert_eq!(gammaincc(1.0, f64::INFINITY), 0.0);
+        assert!(norm_sf(nan).is_nan());
+        assert!(t_sf(1.0, 0.0).is_nan() && t_sf(nan, 3.0).is_nan());
+        assert_eq!(t_sf(f64::INFINITY, 3.0), 0.0);
+        assert_eq!(t_sf(f64::NEG_INFINITY, 3.0), 1.0);
+        assert!(f_sf(1.0, 0.0, 2.0).is_nan());
+        assert_eq!(f_sf(0.0, 1.0, 2.0), 1.0);
+        assert_eq!(f_sf(f64::INFINITY, 1.0, 2.0), 0.0);
+        assert!(chi2_sf(1.0, 0.0).is_nan() && chi2_sf(nan, 1.0).is_nan());
+    }
 }

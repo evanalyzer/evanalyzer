@@ -594,3 +594,303 @@ fn a_scatter_point_without_a_value_is_not_drawn() {
     let points = |svg: &str| svg.matches("<path transform").count();
     assert_eq!(points(&svg) + 1, points(&all));
 }
+
+/// What a script (pyplot imported as `plt`) prints, then the error it ends
+/// with (`ERR: ...`).
+fn outcome(src: &str) -> String {
+    let m = modules();
+    let src = format!("import matplotlib.pyplot as plt\n{src}");
+    let p = compile(&src, &m).unwrap_or_else(|d| panic!("{d:?}"));
+    let mut h = PlotHost::default();
+    let r = p.run(&mut h, &m, &RunOptions::default());
+    let mut out = h.out;
+    if let Err(e) = r {
+        out.push_str(&format!("ERR: {e}\n"));
+    }
+    out
+}
+
+/// Refusals, argument checks and small answers of the pyplot subset.
+const EDGE_CASES: &[(&str, &str)] = &[
+    (
+        "plt.plot([1, 2], lw='x')",
+        "ERR: line 2: TypeError: linewidth must be a number, not str\n",
+    ),
+    (
+        "import pandas as pd\nplt.plot(pd.DataFrame({'a': [1]}))",
+        "ERR: line 3: TypeError: a DataFrame cannot be plotted directly - pass its columns (df[\"x\"])\n",
+    ),
+    (
+        "plt.plot('abc')",
+        "ERR: line 2: TypeError: plot() needs data: plot(y) or plot(x, y[, fmt])\n",
+    ),
+    (
+        "plt.plot([1, 2], [None, True])\nprint(plt.gca().get_ylim())",
+        "(0.945, 1.0550000000000002)\n",
+    ),
+    (
+        "plt.plot([[1]])",
+        "ERR: line 2: TypeError: cannot plot a value of type 'list'\n",
+    ),
+    (
+        "plt.hist(['a', 'b'])",
+        "ERR: line 2: TypeError: expected numbers, got texts\n",
+    ),
+    (
+        "plt.scatter([1, 2], [1, 2], s=[1, 2, 3])",
+        "ERR: line 2: ValueError: s has 3 values, but there are 2 data points\n",
+    ),
+    (
+        "plt.plot([1, 2], 'rb')",
+        "ERR: line 2: ValueError: 'rb' is not a valid format string\n",
+    ),
+    ("plt.plot()", ""),
+    (
+        "plt.scatter([1, 2], [1, 2], c=[1, 2])",
+        "ERR: line 2: NotImplementedError: Coloured by value (c with numbers, a colormap) is not in the matplotlib subset of internal scripts\n",
+    ),
+    (
+        "plt.hist([[1, 2], [3]])",
+        "ERR: line 2: NotImplementedError: Several datasets in one hist() call is not in the matplotlib subset of internal scripts\n",
+    ),
+    (
+        "plt.hist([1, 2], range=(1, 2, 3))",
+        "ERR: line 2: ValueError: range must be (min, max)\n",
+    ),
+    (
+        "plt.boxplot([1, 2], patch_artist=True)",
+        "ERR: line 2: NotImplementedError: boxplot(patch_artist=True) is not in the matplotlib subset of internal scripts\n",
+    ),
+    (
+        "plt.text(0, 0, 'a', transform=5)",
+        "ERR: line 2: NotImplementedError: This transform is not in the matplotlib subset of internal scripts\n",
+    ),
+    (
+        "plt.legend(['a'], ['b'])",
+        "ERR: line 2: NotImplementedError: legend(handles, labels) is not in the matplotlib subset of internal scripts\n",
+    ),
+    (
+        "plt.legend(loc=(0.5, 0.5))",
+        "ERR: line 2: NotImplementedError: A legend placed by coordinates is not in the matplotlib subset of internal scripts\n",
+    ),
+    (
+        "plt.legend(loc='middle')",
+        "ERR: line 2: ValueError: 'middle' is not a valid value for loc; supported values are 'best', 'upper right', 'upper left', 'lower left', 'lower right', 'right', 'center left', 'center right', 'lower center', 'upper center', 'center'\n",
+    ),
+    (
+        "plt.xscale('symlog')",
+        "ERR: line 2: NotImplementedError: The 'symlog' scale is not in the matplotlib subset of internal scripts\n",
+    ),
+    (
+        "plt.xticks([1, 2], minor=True)",
+        "ERR: line 2: NotImplementedError: Minor ticks is not in the matplotlib subset of internal scripts\n",
+    ),
+    (
+        "plt.grid(True, which='minor')",
+        "ERR: line 2: NotImplementedError: A grid on minor ticks is not in the matplotlib subset of internal scripts\n",
+    ),
+    (
+        "plt.grid(True, axis='z')",
+        "ERR: line 2: ValueError: axis must be 'x', 'y' or 'both', not 'z'\n",
+    ),
+    (
+        "fig, ax = plt.subplots()\nax.nope()",
+        "ERR: line 3: AttributeError: 'Axes' object has no attribute 'nope' (not in the matplotlib subset of internal scripts)\n",
+    ),
+    (
+        "fig, ax = plt.subplots()\nax.set_xticklabels(['a'])",
+        "ERR: line 3: NotImplementedError: set_xticklabels without set_xticks (labels on automatic ticks) is not in the matplotlib subset of internal scripts\n",
+    ),
+    (
+        "fig, ax = plt.subplots()\nax.axis('tight')",
+        "ERR: line 3: NotImplementedError: axis('tight') is not in the matplotlib subset of internal scripts\n",
+    ),
+    (
+        "fig, ax = plt.subplots()\nax.set(xscale='log', yscale='linear', title='t')\nprint(ax.get_xscale() if False else 'ok')",
+        "ok\n",
+    ),
+    (
+        "fig, axs = plt.subplots(2, 2)\nprint(repr(axs))",
+        "array([[<Axes: >, <Axes: >],\n       [<Axes: >, <Axes: >]], dtype=object)\n",
+    ),
+    (
+        "fig = plt.figure()\nfig.add_subplot(1, 2)",
+        "ERR: line 3: ValueError: subplot takes (nrows, ncols, index) or a three-digit number\n",
+    ),
+    (
+        "fig = plt.figure()\nfig.add_axes([0, 0, 1])",
+        "ERR: line 3: ValueError: add_axes needs [left, bottom, width, height]\n",
+    ),
+    (
+        "fig = plt.figure()\nfig.nope()",
+        "ERR: line 3: AttributeError: 'Figure' object has no attribute 'nope' (not in the matplotlib subset of internal scripts)\n",
+    ),
+    (
+        "plt.rcParams.update(5)",
+        "ERR: line 2: TypeError: rcParams.update() takes a dict\n",
+    ),
+    (
+        "plt.rcParams.nope()",
+        "ERR: line 2: AttributeError: 'RcParams' object has no attribute 'nope' (not in the matplotlib subset of internal scripts)\n",
+    ),
+    (
+        "plt.rcParams['font.family'] = 'Arial'",
+        "ERR: line 2: NotImplementedError: A font other than DejaVu Sans is not in the matplotlib subset of internal scripts\n",
+    ),
+    (
+        "plt.rcParams['figure.autolayout'] = True",
+        "ERR: line 2: NotImplementedError: figure.autolayout (call tight_layout()) is not in the matplotlib subset of internal scripts\n",
+    ),
+    (
+        "plt.rcParams['no.such.key'] = 1",
+        "ERR: line 2: KeyError: \"'no.such.key' is not a matplotlib setting of internal scripts (known: font.size, font.family, figure.figsize, figure.dpi, savefig.dpi, lines.linewidth, lines.markersize, axes.grid, axes.titlesize, axes.labelsize, xtick.labelsize, ytick.labelsize, legend.fontsize, axes.spines.top, axes.spines.right, figure.autolayout)\"\n",
+    ),
+    (
+        "print(type(plt.rcParams).__name__)\nplt.rcParams['figure.autolayout'] = False\nprint('ok')",
+        "RcParams\nok\n",
+    ),
+    (
+        "plt.plot([1, 2])\nprint(plt.xlim(), plt.ylim())",
+        "(-0.05, 1.05) (0.95, 2.05)\n",
+    ),
+    (
+        "plt.subplots(2, 2, sharex='maybe')",
+        "ERR: line 2: ValueError: sharex/sharey must be True, False, 'all', 'none', 'row' or 'col', not 'maybe'\n",
+    ),
+    (
+        "plt.subplots(2, 2, sharex=1.5)",
+        "ERR: line 2: TypeError: sharex/sharey must be a bool or a text, not float\n",
+    ),
+    (
+        "fig = plt.figure()\nplt.close(fig)\nplt.figure(3)\nplt.close(3)\nplt.close('all')\nprint('ok')",
+        "ok\n",
+    ),
+    (
+        "plt.close(1.5)",
+        "ERR: line 2: TypeError: close() takes a figure, its number or 'all'\n",
+    ),
+    (
+        "plt.figure(figsize=(1, 2, 3))",
+        "ERR: line 2: ValueError: figsize must be (width, height) in inches\n",
+    ),
+    ("plt.plot([1])\nplt.savefig('a.SVG')\nprint('ok')", "ok\n"),
+    (
+        "plt.plot([1])\nplt.savefig('a.svg', bbox_inches='loose')",
+        "ERR: line 3: ValueError: bbox_inches must be None or 'tight' in internal scripts, not 'loose'\n",
+    ),
+    (
+        "plt.plot([1])\nplt.savefig('a.png', dpi='figure')\nprint('ok')",
+        "ok\n",
+    ),
+    (
+        "plt.figure(figsize=(1000, 1000))\nplt.plot([1])\nplt.savefig('a.png', dpi=1000)",
+        "ERR: line 4: ValueError: 1000000 × 1000000 pixels is too large a picture: lower the dpi or the size\n",
+    ),
+    (
+        "plt.plot([1])\nplt.savefig('a.svg')\nplt.savefig('b')\nprint('ok')",
+        "ok\n",
+    ),
+    ("plt.bar(['a', 'b'], [1, 2], color=['red'])", ""),
+];
+
+#[test]
+fn pyplot_edge_cases_and_refusals() {
+    let bad: Vec<String> = EDGE_CASES
+        .iter()
+        .filter_map(|(src, want)| {
+            let got = outcome(src);
+            (got != *want).then(|| format!("{src}\n  want {want:?}\n  got  {got:?}"))
+        })
+        .collect();
+    assert!(bad.is_empty(), "{} differ:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// Colours, log axes without positive data, single values, offsets,
+/// reversed limits and legend labels as matplotlib lays them out.
+const MODEL_CASES: &[(&str, &str)] = &[
+    (
+        "fig, ax = plt.subplots()\nax.plot([1, 2], color='#f00a', ls='-.')\nax.plot([1, 2], color='#00ff00')\nax.plot([1, 2], 'y')\nax.plot([1, 2], color=[0, 0.5, 0])\nax.set_title('T', fontsize=20)\nfigdump.dump(fig)",
+        "figure 6.4x4.8 dpi=100 axes=1\naxes 0\n  pos 0.125 0.110 0.775 0.770\n  title 'T'\n  xlabel '' ylabel ''\n  xlim -0.05 1.05 linear\n  ylim 0.95 2.05 linear\n  xticks 0:'0.0' 0.2:'0.2' 0.4:'0.4' 0.6:'0.6' 0.8:'0.8' 1:'1.0'\n  yticks 1:'1.0' 1.2:'1.2' 1.4:'1.4' 1.6:'1.6' 1.8:'1.8' 2:'2.0'\n  line color=#ff0000 ls=-. marker=None lw=1.5 label=None x=[0, 1] y=[1, 2]\n  line color=#00ff00 ls=- marker=None lw=1.5 label=None x=[0, 1] y=[1, 2]\n  line color=#bfbf00 ls=- marker=None lw=1.5 label=None x=[0, 1] y=[1, 2]\n  line color=#008000 ls=- marker=None lw=1.5 label=None x=[0, 1] y=[1, 2]\n",
+    ),
+    (
+        "plt.plot([1, 2], color=(1.5, 0, 0))",
+        "ERR: line 3: ValueError: (1.5, 0, 0) is not a valid color value.\n",
+    ),
+    (
+        "plt.plot([1, 2], color=5)",
+        "ERR: line 3: ValueError: 5 is not a valid color value.\n",
+    ),
+    (
+        "plt.plot([1, 2], color=['a', 1])",
+        "ERR: line 3: ValueError: ['a', 1] is not a valid color value.\n",
+    ),
+    (
+        "plt.plot([1, 2], color='#12345')",
+        "ERR: line 3: ValueError: '#12345' is not a valid color value.\n",
+    ),
+    (
+        "fig, ax = plt.subplots()\nax.set_yscale('log')\nax.plot([1, 2], [-1, 0])\nfigdump.dump(fig)",
+        "figure 6.4x4.8 dpi=100 axes=1\naxes 0\n  pos 0.125 0.110 0.775 0.770\n  title ''\n  xlabel '' ylabel ''\n  xlim 0.95 2.05 linear\n  ylim 1 10 log\n  xticks 1:'1.0' 1.2:'1.2' 1.4:'1.4' 1.6:'1.6' 1.8:'1.8' 2:'2.0'\n  yticks 1:'$\\\\mathdefault{10^{0}}$' 10:'$\\\\mathdefault{10^{1}}$'\n  line color=#1f77b4 ls=- marker=None lw=1.5 label=None x=[1, 2] y=[-1, 0]\n",
+    ),
+    (
+        "fig, ax = plt.subplots()\nax.set_xscale('log')\nax.plot([5, 5], [1, 2])\nfigdump.dump(fig)",
+        "figure 6.4x4.8 dpi=100 axes=1\naxes 0\n  pos 0.125 0.110 0.775 0.770\n  title ''\n  xlabel '' ylabel ''\n  xlim 0.397164 62.9463 log\n  ylim 0.95 2.05 linear\n  xticks 1:'$\\\\mathdefault{10^{0}}$' 10:'$\\\\mathdefault{10^{1}}$'\n  yticks 1:'1.0' 1.2:'1.2' 1.4:'1.4' 1.6:'1.6' 1.8:'1.8' 2:'2.0'\n  line color=#1f77b4 ls=- marker=None lw=1.5 label=None x=[5, 5] y=[1, 2]\n",
+    ),
+    (
+        "fig, ax = plt.subplots()\nax.plot([1, 2], [1e9 + 1, 1e9 + 2])\nfigdump.dump(fig)",
+        "figure 6.4x4.8 dpi=100 axes=1\naxes 0\n  pos 0.125 0.110 0.775 0.770\n  title ''\n  xlabel '' ylabel ''\n  xlim 0.95 2.05 linear\n  ylim 1e+09 1e+09 linear\n  xticks 1:'1.0' 1.2:'1.2' 1.4:'1.4' 1.6:'1.6' 1.8:'1.8' 2:'2.0'\n  yticks 1e+09:'1.0' 1e+09:'1.2' 1e+09:'1.4' 1e+09:'1.6' 1e+09:'1.8' 1e+09:'2.0'\n  line color=#1f77b4 ls=- marker=None lw=1.5 label=None x=[1, 2] y=[1e+09, 1e+09]\n",
+    ),
+    (
+        "fig, ax = plt.subplots()\nax.plot([1, 2], [3, 3])\nax.set_xlim(5, 1)\nfigdump.dump(fig)",
+        "figure 6.4x4.8 dpi=100 axes=1\naxes 0\n  pos 0.125 0.110 0.775 0.770\n  title ''\n  xlabel '' ylabel ''\n  xlim 5 1 linear\n  ylim 2.835 3.165 linear\n  xticks 1:'1.0' 1.5:'1.5' 2:'2.0' 2.5:'2.5' 3:'3.0' 3.5:'3.5' 4:'4.0' 4.5:'4.5' 5:'5.0'\n  yticks 2.85:'2.85' 2.9:'2.90' 2.95:'2.95' 3:'3.00' 3.05:'3.05' 3.1:'3.10' 3.15:'3.15'\n  line color=#1f77b4 ls=- marker=None lw=1.5 label=None x=[1, 2] y=[3, 3]\n",
+    ),
+    (
+        "fig, ax = plt.subplots()\nax.plot([0, 0], [0, 0])\nfigdump.dump(fig)",
+        "figure 6.4x4.8 dpi=100 axes=1\naxes 0\n  pos 0.125 0.110 0.775 0.770\n  title ''\n  xlabel '' ylabel ''\n  xlim -0.055 0.055 linear\n  ylim -0.055 0.055 linear\n  xticks -0.04:'−0.04' -0.02:'−0.02' 0:'0.00' 0.02:'0.02' 0.04:'0.04'\n  yticks -0.04:'−0.04' -0.02:'−0.02' 0:'0.00' 0.02:'0.02' 0.04:'0.04'\n  line color=#1f77b4 ls=- marker=None lw=1.5 label=None x=[0, 0] y=[0, 0]\n",
+    ),
+    (
+        "fig, ax = plt.subplots()\nax.plot([1, 2], [-1e-9, -2e-9])\nfigdump.dump(fig)",
+        "figure 6.4x4.8 dpi=100 axes=1\naxes 0\n  pos 0.125 0.110 0.775 0.770\n  title ''\n  xlabel '' ylabel ''\n  xlim 0.95 2.05 linear\n  ylim -2.05e-09 -9.5e-10 linear\n  xticks 1:'1.0' 1.2:'1.2' 1.4:'1.4' 1.6:'1.6' 1.8:'1.8' 2:'2.0'\n  yticks -2e-09:'−2.0' -1.8e-09:'−1.8' -1.6e-09:'−1.6' -1.4e-09:'−1.4' -1.2e-09:'−1.2' -1e-09:'−1.0'\n  line color=#1f77b4 ls=- marker=None lw=1.5 label=None x=[1, 2] y=[-1e-09, -2e-09]\n",
+    ),
+    (
+        "fig, ax = plt.subplots()\nax.fill_between([1, 2], [1, 2])\nax.bar([1], [2], edgecolor='k', linewidth=0)\nax.plot([1, 2], label='l')\nax.legend(['A', 'B', 'C'])\nfigdump.dump(fig)",
+        "figure 6.4x4.8 dpi=100 axes=1\naxes 0\n  pos 0.125 0.110 0.775 0.770\n  title ''\n  xlabel '' ylabel ''\n  xlim -0.1 2.1 linear\n  ylim 0 2.1 linear\n  xticks 0:'0.00' 0.25:'0.25' 0.5:'0.50' 0.75:'0.75' 1:'1.00' 1.25:'1.25' 1.5:'1.50' 1.75:'1.75' 2:'2.00'\n  yticks 0:'0.00' 0.25:'0.25' 0.5:'0.50' 0.75:'0.75' 1:'1.00' 1.25:'1.25' 1.5:'1.50' 1.75:'1.75' 2:'2.00'\n  line color=#1f77b4 ls=- marker=None lw=1.5 label='l' x=[0, 1] y=[1, 2]\n  rect color=#ff7f0e x=0.6 y=0 w=0.8 h=2\n  fill color=#1f77b4 label=None n=7\n  legend 'A':patch 'B':patch 'C':line\n",
+    ),
+    (
+        "fig, ax = plt.subplots()\nax.plot([1, 2])\nax.set_xticks([1, 2], ['a', 'b'])\nax.tick_params(labelsize=4)\nfigdump.dump(fig)",
+        "figure 6.4x4.8 dpi=100 axes=1\naxes 0\n  pos 0.125 0.110 0.775 0.770\n  title ''\n  xlabel '' ylabel ''\n  xlim -0.05 1.05 linear\n  ylim 0.95 2.05 linear\n  xticks 1:'a'\n  yticks 1:'1.0' 1.2:'1.2' 1.4:'1.4' 1.6:'1.6' 1.8:'1.8' 2:'2.0'\n  line color=#1f77b4 ls=- marker=None lw=1.5 label=None x=[0, 1] y=[1, 2]\n",
+    ),
+];
+
+#[test]
+fn figure_models_of_edge_cases() {
+    let bad: Vec<String> = MODEL_CASES
+        .iter()
+        .filter_map(|(src, want)| {
+            let got = outcome(&format!("import figdump\n{src}"));
+            (got != *want).then(|| format!("{src}\n  want {want:?}\n  got  {got:?}"))
+        })
+        .collect();
+    assert!(bad.is_empty(), "{} differ:\n{}", bad.len(), bad.join("\n"));
+}
+
+#[test]
+fn a_tight_bbox_crops_the_saved_figure() {
+    let h = run_host(
+        "fig, ax = plt.subplots()\nax.plot([1, 2])\nax.set_xticks([1, 2])\n\
+         ax.set_xticklabels(['a', 'b'])\nfig.suptitle('S')\nax.set_xlabel('xl', fontsize=5)\n\
+         fig.savefig('full.svg')\nfig.savefig('o.svg', bbox_inches='tight')\n",
+    );
+    let width = |name: &str| {
+        let svg = String::from_utf8(h.files[name].clone()).unwrap();
+        let w = svg.split("width=\"").nth(1).unwrap();
+        w[..w.find("pt\"").unwrap()].parse::<f64>().unwrap()
+    };
+    // 6.4 inches at 72 points; cropped to the drawn parts and 0.1 inch.
+    assert_eq!(width("full.svg"), 460.8);
+    assert!(
+        (width("o.svg") - 394.423).abs() < 1e-3,
+        "{}",
+        width("o.svg")
+    );
+}

@@ -737,4 +737,65 @@ data: [DONE]
             "LLM backend error: 404 model 'x' not found"
         );
     }
+
+    /// "What is sent" shows the request to the chat endpoint, pictures as
+    /// placeholders.
+    #[test]
+    fn the_shown_request_goes_to_the_chat_endpoint() {
+        let backend = OpenAiCompatible::new(OpenAiConfig::local("http://host:1/v1", "m"));
+        let shown = backend
+            .shown_request(&[Message::new(Role::User, "count nuclei")], Task::Ask)
+            .unwrap();
+        assert!(
+            shown.contains("http://host:1/v1/chat/completions"),
+            "{shown}"
+        );
+        assert!(shown.contains("count nuclei"), "{shown}");
+    }
+
+    #[test]
+    fn an_earlier_answer_goes_as_the_assistant_s() {
+        let body = request_body(
+            &OpenAiConfig::local("http://x/v1", "m"),
+            &[
+                Message::new(Role::User, "q"),
+                Message::new(Role::Assistant, "a"),
+            ],
+            Task::Ask,
+        );
+        assert_eq!(body["messages"][1]["role"], "assistant");
+        assert_eq!(body["messages"][1]["content"], "a");
+    }
+
+    /// Unreadable chunks are skipped; an answer that isn't streamed can
+    /// still be stopped.
+    #[test]
+    fn broken_chunks_are_skipped_and_a_whole_answer_can_be_stopped() {
+        let stream = "data: {broken\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n";
+        let reply = read_stream(stream.as_bytes(), &mut |_| true).unwrap();
+        assert_eq!(reply.text, "ok");
+
+        let whole = r#"{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"hi"}}]}"#;
+        assert!(matches!(
+            read_stream(whole.as_bytes(), &mut |_| false),
+            Err(LlmError::Stopped)
+        ));
+        assert_eq!(
+            read_stream(whole.as_bytes(), &mut |_| true).unwrap().text,
+            "hi"
+        );
+    }
+
+    /// A `<` could still become `<think>`: nothing is told until it can't.
+    #[test]
+    fn a_possible_think_start_waits() {
+        let mut content = Content::default();
+        assert!(matches!(content.push("<th"), Piece::Text("")));
+        assert_eq!(content.text(), "<th", "ended there: the text as it came");
+        assert!(matches!(
+            content.push("e answer"),
+            Piece::Text("<the answer")
+        ));
+        assert_eq!(content.text(), "<the answer");
+    }
 }

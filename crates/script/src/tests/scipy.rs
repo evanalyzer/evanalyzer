@@ -185,3 +185,130 @@ fn scipy_conformance_scripts_print_what_scipy_prints() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// What a script prints, then the error it ends with (`ERR: ...`).
+fn outcome(src: &str) -> String {
+    let m = modules();
+    let p = compile(src, &m).unwrap_or_else(|d| panic!("{d:?}"));
+    let mut h = OutHost::default();
+    let r = p.run(&mut h, &m, &RunOptions::default());
+    let mut out = h.out;
+    if let Err(e) = r {
+        out.push_str(&format!("ERR: {e}\n"));
+    }
+    out
+}
+
+/// Missing values, too small or unequal samples, one-sided tests and the
+/// result tuple's indexing - SciPy's results (NaN where SciPy gives NaN),
+/// errors in the subset's words.
+const STATS_CASES: &[(&str, &str)] = &[
+    (
+        "from scipy import stats\nr = stats.ttest_ind([1, 2, 3], [4, 5, 7])\nprint(len(r), r[-1] == r.pvalue, list(r) == [r.statistic, r.pvalue])\nr['a']",
+        "2 True True\nERR: line 4: TypeError: tuple indices must be integers or slices\n",
+    ),
+    (
+        "from scipy import stats\nr = stats.ttest_ind([1, 2, 3], [4, 5, 7])\nr[2]",
+        "ERR: line 3: IndexError: tuple index out of range\n",
+    ),
+    (
+        "from scipy import stats\nstats.ttest_ind([1, 2], [3, 4], nan_policy='skip')",
+        "ERR: line 2: ValueError: nan_policy must be one of {'propagate', 'omit', 'raise'}\n",
+    ),
+    (
+        "from scipy import stats\nstats.mannwhitneyu([1, 2], [3, 4], method='permutation')",
+        "ERR: line 2: ValueError: method must be 'auto', 'exact' or 'asymptotic' (permutation methods are not supported internally)\n",
+    ),
+    (
+        "from scipy import stats\nstats.ttest_ind([1, 'a'], [3, 4])",
+        "ERR: line 2: TypeError: 'a' must contain numbers, not str\n",
+    ),
+    (
+        "from scipy import stats\nprint(stats.ttest_ind([1, None, 3], [3, 4, 5]).pvalue)",
+        "nan\n",
+    ),
+    (
+        "from scipy import stats\nstats.ttest_rel([1, 2, 3], [1, 2])",
+        "ERR: line 2: ValueError: ttest_rel: the samples must have the same length (3 and 2)\n",
+    ),
+    (
+        "from scipy import stats\nr = stats.ttest_rel([1, 2, float('nan')], [2, 3, 5])\nprint(r.statistic, r.pvalue, r.df)\nr = stats.ttest_rel([1, 2, float('nan'), 4], [2, 3, 5, 7], nan_policy='omit')\nprint(round(r.statistic, 6), r.df)",
+        "nan nan nan\n-2.5 2.0\n",
+    ),
+    (
+        "from scipy import stats\nstats.ttest_rel([1, float('nan')], [2, 3], nan_policy='raise')",
+        "ERR: line 2: ValueError: The input contains nan values\n",
+    ),
+    (
+        "from scipy import stats\nr = stats.mannwhitneyu([1, float('nan')], [3, 4])\nprint(r.statistic, r.pvalue)\nstats.mannwhitneyu([], [3, 4])",
+        "nan nan\nERR: line 4: ValueError: `x` and `y` must be of nonzero size.\n",
+    ),
+    (
+        "from scipy import stats\nr = stats.wilcoxon([1, float('nan'), 3])\nprint(r.statistic, r.pvalue)\nr = stats.wilcoxon([1, 2, 3], [1, float('nan'), 2])\nprint(r.statistic, r.pvalue)",
+        "nan nan\nnan nan\n",
+    ),
+    (
+        "from scipy import stats\nr = stats.f_oneway([1, float('nan')], [3, 4])\nprint(r.statistic, r.pvalue)\nr = stats.kruskal([1, float('nan')], [3, 4])\nprint(r.statistic, r.pvalue)",
+        "nan nan\nnan nan\n",
+    ),
+    (
+        "from scipy import stats\nstats.f_oneway([1, 2, 3])",
+        "ERR: line 2: ValueError: f_oneway needs at least two samples, got 1\n",
+    ),
+    (
+        "from scipy import stats\nstats.f_oneway([], [1, 2])",
+        "ERR: line 2: ValueError: f_oneway needs at least 1 values in each sample\n",
+    ),
+    (
+        "from scipy import stats\nr = stats.spearmanr([1, float('nan'), 3], [1, 2, 3])\nprint(r.statistic, r.pvalue)\nstats.spearmanr([1], [2])",
+        "nan nan\nERR: line 4: ValueError: spearmanr needs at least 2 values in each sample\n",
+    ),
+    (
+        "from scipy import stats\nstats.pearsonr([1, 2, 3], [1, 2])",
+        "ERR: line 2: ValueError: `x` and `y` must have the same length (3 and 2)\n",
+    ),
+    (
+        "from scipy import stats\nstats.pearsonr([1], [1])",
+        "ERR: line 2: ValueError: pearsonr: `x` and `y` must have length at least 2.\n",
+    ),
+    (
+        "from scipy import stats\nr = stats.pearsonr([1, 2, 3], [1, 1, 1])\nprint(r.statistic, r.pvalue)\nr = stats.pearsonr([1, 2], [3, 5])\nprint(r.statistic, r.pvalue)\nr = stats.pearsonr([1, 2, 3, 4], [1, 3, 2, 4], alternative='less')\nprint(round(r.statistic, 6), round(r.pvalue, 6))",
+        "nan nan\n1.0 1.0\n0.8 0.9\n",
+    ),
+    (
+        "from scipy import stats\nstats.linregress([1, 1, 1], [1, 2, 3])",
+        "ERR: line 2: ValueError: Cannot calculate a linear regression if all x values are identical\n",
+    ),
+    (
+        "from scipy import stats\nr = stats.linregress([1, 2], [3, 5])\nprint(r.slope, r.intercept, r.rvalue, r.pvalue, r.stderr, r.intercept_stderr)\nr = stats.linregress([1, 2], [3, 3])\nprint(r.slope, r.intercept, r.rvalue, r.pvalue)",
+        "2.0 1.0 1.0 0.0 0.0 0.0\n0.0 3.0 0.0 1.0\n",
+    ),
+    (
+        "from scipy import stats\nstats.mannwhitneyu([1, 1, 2], [2, 3, 4], method='exact')",
+        "ERR: line 2: ValueError: method='exact' with tied values is not supported internally\n",
+    ),
+    (
+        "from scipy import stats\nr = stats.mannwhitneyu([1, 2, 3], [4, 5, 6], alternative='less')\nprint(r.statistic, r.pvalue)\nr = stats.mannwhitneyu([1, 2, 3], [4, 5, 6], alternative='greater', method='asymptotic')\nprint(r.statistic, round(r.pvalue, 6))",
+        "0.0 0.05\n0.0 0.985452\n",
+    ),
+    (
+        "from scipy import stats\nr = stats.wilcoxon([1, 2, 3, -4, 5], alternative='less')\nprint(r.statistic, r.pvalue)\nr = stats.wilcoxon([1, 2, 2, -4, 5], alternative='greater')\nprint(r.statistic, round(r.pvalue, 6))\nr = stats.wilcoxon([1, 2, 2, -4, 5], method='asymptotic', correction=True)\nprint(r.statistic, round(r.pvalue, 6))",
+        "11.0 0.84375\n11.0 0.21875\n4.0 0.416366\n",
+    ),
+    (
+        "from scipy import stats\nr = stats.ttest_ind([1, 2, 3], [4, 5, 7], alternative='greater')\nprint(round(r.pvalue, 6))\nr = stats.ttest_ind([1, 2, 3], [4, 5, 7], alternative='less')\nprint(round(r.pvalue, 6))\nr = stats.ttest_ind([1, 2, 3], [4, 5, 7], equal_var=False)\nprint(round(r.pvalue, 6))\n",
+        "0.982945\n0.017055\n0.041915\n",
+    ),
+];
+
+#[test]
+fn edge_cases_give_scipys_results_or_refuse() {
+    let bad: Vec<String> = STATS_CASES
+        .iter()
+        .filter_map(|(src, want)| {
+            let got = outcome(src);
+            (got != *want).then(|| format!("{src}\n  want {want:?}\n  got  {got:?}"))
+        })
+        .collect();
+    assert!(bad.is_empty(), "{} differ:\n{}", bad.len(), bad.join("\n"));
+}

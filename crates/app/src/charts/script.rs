@@ -771,4 +771,47 @@ mod tests {
         let code = "while True:\n    pass\n";
         assert_eq!(run_on(code, "OBJECTS", true).outcome, Outcome::Cancelled);
     }
+
+    /// A warning goes to the log with its line; making a folder is
+    /// refused like saving; the table is a file to `os.path`.
+    #[test]
+    fn a_chart_script_warns_sees_its_table_and_makes_no_folders() {
+        let run = run_on(
+            "import warnings\nimport os\nwarnings.warn('few rows')\nprint(os.path.isfile('chart.csv'))",
+            "OBJECTS",
+            false,
+        );
+        assert_eq!(run.outcome, Outcome::Done, "{}", run.log);
+        assert!(
+            run.log.contains("line 3: UserWarning: few rows"),
+            "{}",
+            run.log
+        );
+        assert!(run.log.contains("True"), "{}", run.log);
+        let run = run_on("import os\nos.makedirs('out')", "OBJECTS", false);
+        assert!(failed(&run).contains("saves no files"), "{}", failed(&run));
+    }
+
+    /// Several columns like the one asked for: all of them named.
+    #[test]
+    fn a_hint_names_every_related_column() {
+        let columns = vec![
+            "area_px_avg".to_string(),
+            "area_px_max".to_string(),
+            "circularity_avg".to_string(),
+        ];
+        assert_eq!(
+            column_hint("KeyError: 'area_px'", &columns).unwrap(),
+            "This table has area_px_avg, area_px_max."
+        );
+        assert_eq!(
+            column_hint("KeyError: 'circularity'", &columns).unwrap(),
+            "In this table the column is called circularity_avg."
+        );
+        assert_eq!(
+            column_hint("KeyError: 'perimeter'", &columns).unwrap(),
+            "The table has the columns area_px_avg, area_px_max, circularity_avg."
+        );
+        assert_eq!(column_hint("KeyError: 'area_px_avg'", &columns), None);
+    }
 }

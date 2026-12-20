@@ -2315,3 +2315,477 @@ fn a_script_chart_saved_as_export_writes_its_table_and_its_pictures() {
     // 6.4 inches at 300 dpi.
     assert_eq!(u32::from_be_bytes(png[16..20].try_into().unwrap()), 1920);
 }
+
+/// The sheet names of a workbook.
+fn sheet_names(path: &Path) -> Vec<String> {
+    use calamine::Reader;
+    let book: calamine::Xlsx<_> = calamine::open_workbook(path).expect("a workbook");
+    book.sheet_names()
+}
+
+fn profile_results(dir: &Path) -> LocalResults {
+    let path = dir.join("results.evadb");
+    crate::results::local::test_support::seed_profile_db(&path);
+    LocalResults::open(path, LocalFileSystem::default()).unwrap()
+}
+
+/// [`profile_results`] with the measurements' class names (A, B) set - as
+/// an analysis writes them.
+fn named_profile_results(dir: &Path) -> LocalResults {
+    let path = dir.join("results.evadb");
+    crate::results::local::test_support::seed_profile_db(&path);
+    {
+        let conn = duckdb::Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "UPDATE measurements SET object_class_name = \
+             CASE WHEN image_rel_path = 'B01_1.tif' THEN 'B' ELSE 'A' END;",
+        )
+        .unwrap();
+    }
+    LocalResults::open(path, LocalFileSystem::default()).unwrap()
+}
+
+/// A wide time course as a workbook: a sheet per value, a column per
+/// line; a statistic a time course has no (skewness) and a missing column
+/// are noted.
+#[test]
+fn a_wide_time_course_workbook_has_a_sheet_per_value() {
+    let dir = tempfile::tempdir().unwrap();
+    let results = timed_results(dir.path());
+    let run_ = run_of(
+        dir.path(),
+        json!({ "id": 1, "name": "Course", "entries": [
+            { "kind": "DATA", "outputs": ["TIME_COURSE"], "columns": ["area_px", "measurement:gone"],
+              "aggregations": ["AVG", "SKEWNESS"], "images": "ALL", "format": "XLSX",
+              "timeCourse": { "layout": "WIDE" } }
+        ]}),
+    );
+    let report = run(&results, &run_);
+    assert!(report.all_written(), "{report:?}");
+    let notes = &report.entries[0].notes;
+    assert!(notes.iter().any(|n| n.contains("no skewness")), "{notes:?}");
+    assert!(
+        notes.iter().any(|n| n.contains("measurement:gone")),
+        "{notes:?}"
+    );
+    assert_eq!(
+        report.entries[0].files,
+        [PathBuf::from("time_course_wide.xlsx")]
+    );
+    let path = dir.path().join("time_course_wide.xlsx");
+    assert_eq!(sheet_names(&path), ["area_px_avg"]);
+    let rows = sheet(&path, "area_px_avg");
+    assert_eq!(rows[0], ["t", "time_s", "classa"]);
+    assert_eq!(rows[1][0], "0");
+    assert_eq!(rows[1][2], "150");
+    assert_eq!(rows[2][2], "300");
+    assert_eq!(rows[3][2], "", "nothing found at time point 2");
+}
+
+/// Lines per group: the long table has the group before the class, the
+/// wide one a column per group and class.
+#[test]
+fn a_time_course_per_group_names_the_group() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("results.evadb");
+    seed_db(
+        &path,
+        &[
+            ObjectSpec::new("A01_1.tif", "ClassA", 1, 100),
+            ObjectSpec::new("B02_1.tif", "ClassA", 1, 200),
+            ObjectSpec::new("A01_1.tif", "ClassA", 1, 300).at_plane(0, 1),
+        ],
+    );
+    let results = LocalResults::open(path, LocalFileSystem::default()).unwrap();
+    let run_ = run_of(
+        dir.path(),
+        json!({ "id": 1, "name": "Course", "entries": [
+            { "kind": "DATA", "outputs": ["TIME_COURSE"], "columns": ["area_px"], "images": "ALL",
+              "timeCourse": { "lines": "GROUP", "layout": "BOTH" } }
+        ]}),
+    );
+    let report = run(&results, &run_);
+    assert!(report.all_written(), "{report:?}");
+    let long = lines(&dir.path().join("time_course.csv"));
+    assert!(
+        long[0].starts_with("group,class,t,time_s,n_images"),
+        "{long:?}"
+    );
+    assert_eq!(
+        long[1..],
+        [
+            "A01,ClassA,0,,1,1,0,100",
+            "B02,ClassA,0,,1,1,0,200",
+            "A01,ClassA,1,,1,1,0,300"
+        ]
+    );
+    let wide = lines(&dir.path().join("time_course_wide_area_px_avg.csv"));
+    assert_eq!(
+        wide,
+        ["t,time_s,a01_classa,b02_classa", "0,,100,200", "1,,300,"]
+    );
+}
+
+/// A profile per image, and as a workbook with the About sheet naming the
+/// measurement.
+#[test]
+fn a_profile_per_image_and_as_a_workbook() {
+    let dir = tempfile::tempdir().unwrap();
+    let results = profile_results(dir.path());
+    let run_ = run_of(
+        dir.path(),
+        json!({ "id": 1, "name": "Sholl", "entries": [
+            { "kind": "DATA", "outputs": ["PROFILE"], "images": "ALL",
+              "profile": { "key": "sholl_01/intersections", "lines": "IMAGE" } },
+            { "kind": "DATA", "outputs": ["PROFILE"], "images": "ALL", "name": "book",
+              "format": "XLSX", "profile": { "key": "sholl_01/intersections", "lines": "ALL" } }
+        ]}),
+    );
+    let report = run(&results, &run_);
+    assert!(report.all_written(), "{report:?}");
+    let per_image = lines(&dir.path().join("profile.csv"));
+    assert_eq!(
+        per_image[0],
+        "image,position,n_objects,mean,sd,median,q1,q3"
+    );
+    // A01_1 at radius 10: values 2 and 4; B01_1 at radius 10: 1.
+    assert!(
+        per_image.iter().any(|l| l.starts_with("A01_1.tif,10,2,3,")),
+        "{per_image:?}"
+    );
+    assert!(
+        per_image.iter().any(|l| l.starts_with("B01_1.tif,10,1,1,")),
+        "{per_image:?}"
+    );
+
+    let book = dir.path().join("book_profile.xlsx");
+    let names = sheet_names(&book);
+    assert_eq!(names.last().map(String::as_str), Some("About"), "{names:?}");
+    let about = sheet(&book, "About");
+    assert_eq!(about[0], ["column", "label", "unit"]);
+    assert!(
+        about
+            .iter()
+            .any(|row| row[0] == "profile" && row[1].contains("sholl_01/intersections")),
+        "{about:?}"
+    );
+    let data = sheet(&book, &names[0]);
+    assert_eq!(
+        data[0],
+        ["position", "n_objects", "mean", "sd", "median", "q1", "q3"]
+    );
+    // All objects one line: radius 10 has three objects (2, 4 and 1).
+    assert!(
+        data.iter().any(|row| row[0] == "10" && row[1] == "3"),
+        "{data:?}"
+    );
+}
+
+/// A profile per group has the group as its first column.
+#[test]
+fn a_profile_per_group_names_the_group() {
+    let dir = tempfile::tempdir().unwrap();
+    let results = profile_results(dir.path());
+    let run_ = run_of(
+        dir.path(),
+        json!({ "id": 1, "name": "Sholl", "entries": [
+            { "kind": "DATA", "outputs": ["PROFILE"], "images": "ALL",
+              "profile": { "key": "sholl_01/intersections", "lines": "GROUP" } }
+        ]}),
+    );
+    let report = run(&results, &run_);
+    assert!(report.all_written(), "{report:?}");
+    let lines_ = lines(&dir.path().join("profile.csv"));
+    assert_eq!(lines_[0], "group,position,n_objects,mean,sd,median,q1,q3");
+    assert!(lines_.len() > 1, "{lines_:?}");
+}
+
+/// Each object's profile values only of the classes picked.
+#[test]
+fn a_profiles_objects_are_only_of_the_classes_picked() {
+    let dir = tempfile::tempdir().unwrap();
+    let results = named_profile_results(dir.path());
+    let run_ = run_of(
+        dir.path(),
+        json!({ "id": 1, "name": "Sholl", "entries": [
+            { "kind": "DATA", "outputs": ["PROFILE"], "images": "ALL", "classes": [2],
+              "profile": { "key": "sholl_01/intersections", "content": "OBJECTS" } }
+        ]}),
+    );
+    let report = run(&results, &run_);
+    assert!(report.all_written(), "{report:?}");
+    let each = lines(&dir.path().join("profile.csv"));
+    assert_eq!(each[0], "image,class,object_id,position,value");
+    assert_eq!(each.len(), 2, "class B's one value only: {each:?}");
+    assert!(each[1].starts_with("B01_1.tif,B,"), "{each:?}");
+    assert!(each[1].ends_with(",10,1"), "{each:?}");
+}
+
+/// The measurements of profiles get a position column; the classes
+/// picked filter the object rows; a workbook gets the About sheet.
+#[test]
+fn a_measurement_workbook_of_profiles_has_positions_and_the_classes_picked() {
+    let dir = tempfile::tempdir().unwrap();
+    let results = named_profile_results(dir.path());
+    let run_ = run_of(
+        dir.path(),
+        json!({ "id": 1, "name": "M", "entries": [
+            { "kind": "DATA", "outputs": ["MEASUREMENTS"], "images": "ALL", "classes": [1],
+              "format": "XLSX" }
+        ]}),
+    );
+    let report = run(&results, &run_);
+    assert!(report.all_written(), "{report:?}");
+    let book = dir.path().join("measurements.xlsx");
+    let names = sheet_names(&book);
+    assert_eq!(names.last().map(String::as_str), Some("About"), "{names:?}");
+    let data = sheet(&book, &names[0]);
+    assert_eq!(data[0].last().map(String::as_str), Some("position"));
+    let class_col = data[0].iter().position(|h| h == "class").unwrap();
+    assert_eq!(data.len(), 1 + 5, "class A's five values: {data:?}");
+    assert!(
+        data[1..].iter().all(|row| row[class_col] == "A"),
+        "{data:?}"
+    );
+    let about = sheet(&book, "About");
+    assert!(about.iter().any(|row| row[0] == "position"), "{about:?}");
+}
+
+/// Results of a nucleus with two spot partners, one without, and the
+/// two spots.
+fn coloc_results(dir: &Path) -> LocalResults {
+    let path = dir.join("results.evadb");
+    seed_db(
+        &path,
+        &[
+            ObjectSpec::new("img.tif", "Nucleus", 1, 10).with_coloc(
+                r#"{"2":["00000000-0000-0000-0000-000000000001","00000000-0000-0000-0000-000000000002"]}"#,
+            ),
+            ObjectSpec::new("img.tif", "Spot", 2, 3),
+            ObjectSpec::new("img.tif", "Spot", 2, 4),
+            ObjectSpec::new("img.tif", "Nucleus", 1, 20),
+        ],
+    );
+    LocalResults::open(path, LocalFileSystem::default()).unwrap()
+}
+
+fn coloc_pairs_lines(dir: &Path) -> Vec<String> {
+    let results = coloc_results(dir);
+    let run_ = run_of(
+        dir,
+        json!({ "id": 1, "name": "Pairs", "entries": [
+            { "kind": "DATA", "outputs": ["COLOC_PAIRS"],
+              "columns": ["area_px", "n_colocalized_class_Spot"], "classes": [1] }
+        ]}),
+    );
+    let report = run(&results, &run_);
+    assert!(report.all_written(), "{report:?}");
+    lines(&dir.join(&report.entries[0].files[0]))
+}
+
+/// Colocalization pairs: a row per object and partner, the partner's id
+/// and values after the object's own; an object without partners once,
+/// with "-" for the partner.
+#[test]
+fn coloc_pairs_have_a_row_per_partner() {
+    let dir = tempfile::tempdir().unwrap();
+    let lines = coloc_pairs_lines(dir.path());
+    assert!(
+        lines[0].starts_with("image,class,object_id,area_px,coloc_with_spot"),
+        "{lines:?}"
+    );
+    assert_eq!(
+        lines[1..],
+        [
+            "img.tif,Nucleus,00000000-0000-0000-0000-000000000000,10,2,00000000-0000-0000-0000-000000000001,3",
+            "img.tif,Nucleus,00000000-0000-0000-0000-000000000000,10,2,00000000-0000-0000-0000-000000000002,4",
+            "img.tif,Nucleus,00000000-0000-0000-0000-000000000003,20,0,-,-",
+        ]
+    );
+}
+
+/// The partner's cells (its id and values) need a header of their own,
+/// else a CSV reader misplaces them.
+#[test]
+fn coloc_pairs_header_names_every_cell() {
+    let dir = tempfile::tempdir().unwrap();
+    let lines = coloc_pairs_lines(dir.path());
+    assert_eq!(
+        lines[0],
+        "image,class,object_id,area_px,coloc_with_spot,spot_partner_object_id,spot_partner_area_px",
+        "{lines:?}"
+    );
+    let width = lines[0].split(',').count();
+    for line in &lines[1..] {
+        assert_eq!(line.split(',').count(), width, "{lines:?}");
+    }
+}
+
+/// Results without any object (no plane has one): the image table is still
+/// written - on the first plane, its header alone.
+#[test]
+fn images_without_any_objects_are_still_listed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("results.evadb");
+    seed_db(
+        &path,
+        &[
+            ObjectSpec::new("a.tif", "Cell", 1, 10),
+            ObjectSpec::new("b.tif", "Cell", 1, 20),
+        ],
+    );
+    {
+        let conn = duckdb::Connection::open(&path).unwrap();
+        conn.execute_batch("DELETE FROM objects;").unwrap();
+    }
+    let results = LocalResults::open(path, LocalFileSystem::default()).unwrap();
+    let run_ = run_of(
+        dir.path(),
+        json!({ "id": 1, "name": "Empty", "entries": [
+            { "kind": "DATA", "outputs": ["IMAGES"], "columns": ["count"], "emptyClasses": true }
+        ]}),
+    );
+    let report = run(&results, &run_);
+    assert!(report.all_written(), "{report:?}");
+    let lines = lines(&dir.path().join("images.csv"));
+    assert_eq!(lines, ["image,class,count,marker,note"], "nothing to list");
+}
+
+/// A file per well: images the well pattern doesn't fit go into `_`.
+#[test]
+fn images_outside_every_well_go_into_their_own_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("results.evadb");
+    seed_db(
+        &path,
+        &[
+            ObjectSpec::new("A01_1.tif", "Cell", 1, 1),
+            ObjectSpec::new("overview.tif", "Cell", 1, 2),
+        ],
+    );
+    let results = LocalResults::open(path, LocalFileSystem::default()).unwrap();
+    let run_ = run_of(
+        dir.path(),
+        json!({ "id": 1, "name": "Wells", "entries": [
+            { "kind": "DATA", "outputs": ["OBJECTS"], "split": "GROUP" }
+        ]}),
+    );
+    let report = run(&results, &run_);
+    assert!(report.all_written(), "{report:?}");
+    let mut files = report.entries[0].files.clone();
+    files.sort();
+    assert_eq!(
+        files,
+        [
+            PathBuf::from("objects_A01.csv"),
+            PathBuf::from("objects__.csv")
+        ]
+    );
+    let outside = lines(&dir.path().join("objects__.csv"));
+    assert_eq!(outside.len(), 2, "{outside:?}");
+    assert!(outside[1].starts_with("overview.tif,"), "{outside:?}");
+}
+
+/// The well grid of a plate layout, its colours and a column the results
+/// haven't noted; the well list under its own name.
+#[test]
+fn a_well_grid_and_list_are_workbooks_and_missing_columns_noted() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("results.evadb");
+    seed_db(
+        &path,
+        &[
+            ObjectSpec::new("A01_1.tif", "Cell", 1, 1),
+            ObjectSpec::new("A01_2.tif", "Cell", 1, 3),
+        ],
+    );
+    let results = LocalResults::open(path, LocalFileSystem::default()).unwrap();
+    let run_ = run_of(
+        dir.path(),
+        json!({ "id": 1, "name": "Wells", "entries": [
+            { "kind": "DATA", "outputs": ["WELL_GRID", "WELL_LIST"], "heatmap": { "colors": "PLASMA" },
+              "columns": ["area_px", "measurement:gone"], "images": "ALL" }
+        ]}),
+    );
+    let report = run(&results, &run_);
+    assert!(report.all_written(), "{report:?}");
+    let entry = &report.entries[0];
+    assert!(
+        entry.notes.iter().any(|n| n.contains("measurement:gone")),
+        "{entry:?}"
+    );
+    assert_eq!(entry.files.len(), 2, "{entry:?}");
+    for file in &entry.files {
+        assert_eq!(file.extension().unwrap(), "xlsx");
+        assert!(sheet_names(&dir.path().join(file)).len() >= 1);
+    }
+    let list = entry
+        .files
+        .iter()
+        .find(|f| f.to_string_lossy().contains("list"))
+        .unwrap_or_else(|| panic!("a well list in {:?}", entry.files));
+    let rows = sheet(&dir.path().join(list), "Well");
+    assert_eq!(rows[0][..3], ["Well", "Field", "Image"]);
+    assert_eq!(rows.len(), 3, "a row per field: {rows:?}");
+}
+
+/// Filled objects, boxes and automatic brightness all draw a PNG per image.
+#[test]
+fn drawn_images_in_each_style() {
+    let image = "multi-channel-4D-series.ome.tif";
+    for (style, brightness) in [("FILLED", "AUTO"), ("BOX", "VIEWER"), ("OUTLINE", "AUTO")] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("results.evadb");
+        seed_db(&path, &[ObjectSpec::new(image, "Cell", 1, 50)]);
+        let results = LocalResults::open(path, LocalFileSystem::default()).unwrap();
+        let mut run_ = run_of(
+            dir.path(),
+            json!({ "id": 1, "name": "Drawn", "entries": [
+                { "kind": "DRAWN_IMAGES", "maxSide": 64, "style": style, "brightness": brightness,
+                  "classes": [1] }
+            ] }),
+        );
+        run_.drawing = Some(crate::results::DrawnImages {
+            image_root: Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests"),
+            max_side: 2048,
+            ..Default::default()
+        });
+        let report = run(&results, &run_);
+        assert!(report.all_written(), "{style}: {report:?}");
+        let [file] = report.entries[0].files.as_slice() else {
+            panic!("{style}: {report:?}");
+        };
+        let png = std::fs::read(dir.path().join(file)).unwrap();
+        assert!(png.starts_with(b"\x89PNG"), "{style}");
+    }
+}
+
+/// The raw tables as Parquet: the objects, and the measurements where
+/// the results have some; cancelled before: nothing written.
+#[test]
+fn parquet_has_the_objects_and_the_measurements() {
+    let dir = tempfile::tempdir().unwrap();
+    let results = profile_results(dir.path());
+    let out = dir.path().join("parquet");
+    std::fs::create_dir_all(&out).unwrap();
+    let mut steps = Vec::new();
+    results
+        .export_parquet(&out, &AtomicBool::new(false), &mut |m, current, total| {
+            steps.push((m.to_string(), current, total))
+        })
+        .unwrap();
+    for file in ["objects.parquet", "measurements.parquet"] {
+        let bytes = std::fs::read(out.join(file)).unwrap();
+        assert!(bytes.starts_with(b"PAR1"), "{file} is Parquet");
+    }
+    assert_eq!(steps.last().map(|s| (s.1, s.2)), Some((1, 1)));
+
+    let again = dir.path().join("cancelled");
+    std::fs::create_dir_all(&again).unwrap();
+    let result = results.export_parquet(&again, &AtomicBool::new(true), &mut |_, _, _| {});
+    assert!(
+        matches!(result, Err(InternalErrors::Cancelled)),
+        "{result:?}"
+    );
+    assert_eq!(std::fs::read_dir(&again).unwrap().count(), 0);
+}

@@ -17,7 +17,8 @@ use super::Output;
 use crate::exports::jobs::{TableExport, TableRows};
 use crate::exports::naming;
 use crate::exports::types::EntryReport;
-use crate::results::present::{channel_ending, label_with_channel};
+use crate::results::local::{class_display_label, coloc_detail_parts};
+use crate::results::present::{channel_ending, class_part, label_with_channel};
 use crate::results::view_settings::resolve_columns;
 use crate::results::{
     Aggregation, Cell, CellValue, Column, GroupedByImageFilter, Grouping, ImageSet, ListFilter,
@@ -896,10 +897,12 @@ impl Plan {
             return self.write_part_transposed(results, part, sink, cancel);
         }
         let values = self.value_columns();
+        let partners = self.partner_columns();
         let header: Vec<Out> = self
             .leading_header()
             .into_iter()
             .chain(values.iter().filter(|v| v.keep).map(ValueColumn::header))
+            .chain(partners.iter().map(ValueColumn::header))
             .chain(self.review_header())
             .map(Out::Text)
             .collect();
@@ -964,9 +967,13 @@ impl Plan {
                             );
                         }
                     }
-                    // Coloc details: the partners' values after the columns.
-                    for cell in row.iter().skip(layout.extras_from) {
-                        line.push(value(cell, 1.0));
+                    // Coloc details: the partners' values after the columns,
+                    // in their units like the object's own.
+                    for (i, partner) in partners.iter().enumerate() {
+                        line.push(
+                            row.get(layout.extras_from + i)
+                                .map_or(Out::Empty, |cell| value(cell, partner.factor)),
+                        );
                     }
                     if self.reviews.is_some()
                         && let Some(Out::Text(path)) = line.first()
@@ -1104,6 +1111,43 @@ impl Plan {
         }
     }
 
+    /// The cells a coloc-pairs table has after the value columns: per
+    /// class of a coloc column and measurement, the partner's value (see
+    /// [`coloc_detail_parts`], which the object list follows).
+    fn partner_columns(&self) -> Vec<ValueColumn> {
+        if self.rows != TableRows::ColocPair {
+            return Vec::new();
+        }
+        let mut sorted = self.list_columns();
+        sorted.sort();
+        let (classes, metrics) = coloc_detail_parts(&sorted);
+        if metrics.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for class in &classes {
+            let part = class_part(class, &self.db_classes);
+            let class_label = class_display_label(*class, &self.db_classes);
+            for metric in &metrics {
+                let (name, factor) = column_name(metric, self.unit, &self.db_classes);
+                let label = label_with_channel(
+                    metric.display_label(&self.db_classes),
+                    metric,
+                    &self.channels,
+                );
+                out.push(ValueColumn {
+                    name: format!("{part}_partner_{name}"),
+                    ending: self.ending(metric),
+                    label: format!("{class_label} partner: {label}"),
+                    unit: unit_label(metric, self.unit),
+                    factor,
+                    keep: true,
+                });
+            }
+        }
+        out
+    }
+
     /// The object list's columns: the class and the id first (the image is
     /// the row's location), then the values - the query returns them in
     /// `Column`'s order, which is why the class and id are asked for in a
@@ -1193,6 +1237,9 @@ impl Plan {
             }
         } else {
             for column in self.value_columns().into_iter().filter(|v| v.keep) {
+                rows.push([column.header(), column.label, column.unit]);
+            }
+            for column in self.partner_columns() {
                 rows.push([column.header(), column.label, column.unit]);
             }
         }

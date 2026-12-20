@@ -889,4 +889,23 @@ mod tests {
         let diameter = value(&row, "mean_diameter");
         assert!((2.9..=3.6).contains(&diameter), "{diameter}");
     }
+
+    /// Without the skeletons' class nothing is measured: an error.
+    #[test]
+    fn unset_skeletons_are_refused() {
+        let cmd = MeasureObjectSkeleton {
+            id: "skeleton".into(),
+            objects: ObjectClass::Unset,
+            diameter_from: ObjectClass::Unset,
+        };
+        assert!(cmd.measures());
+        assert!(matches!(cmd.execution_scope(), ExecutionScope::WholeImage));
+        let mut ctx =
+            PipelineContext::without_image(std::path::PathBuf::new(), PipelineImageMeta::default())
+                .unwrap();
+        let err = cmd
+            .execute(&mut ctx, &mut GlobalPipelineCache::default())
+            .unwrap_err();
+        assert!(err.to_string().contains("choose the skeletons"), "{err}");
+    }
 }

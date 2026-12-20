@@ -229,4 +229,41 @@ mod tests {
         assert!(parse_gpu_slots("auto").is_err());
         assert_eq!(AiDeviceOptions::default().gpu_slots, DEFAULT_GPU_SLOTS);
     }
+
+    #[test]
+    fn the_device_choice_is_the_engines() {
+        assert_eq!(
+            device_selection(&AiDeviceSelection::Auto),
+            DeviceSelection::Auto
+        );
+        assert_eq!(
+            device_selection(&AiDeviceSelection::Cpu),
+            DeviceSelection::Cpu
+        );
+        assert_eq!(
+            device_selection(&AiDeviceSelection::Gpus(vec![1, 0])),
+            DeviceSelection::Gpus(vec![1, 0])
+        );
+    }
+
+    /// A model file of the right kind whose contents don't fit: nn's own
+    /// message; an error that isn't about the file: nn's message too.
+    #[test]
+    fn a_run_error_on_a_fitting_file_is_nns_message() {
+        use evanalyzer_nn::NnError;
+        use evanalyzer_nn::model::spotnet::SpotNetModel;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("spots.safetensors");
+        std::fs::write(&path, evanalyzer_nn::test_support::spotnet_file(1)).unwrap();
+        let err = run_error::<SpotNetModel>(&path, NnError::InvalidModelFile("tensor x".into()));
+        assert!(
+            matches!(&err, InternalErrors::Generic(m) if m == "Invalid model file: tensor x"),
+            "{err}"
+        );
+        let err = run_error::<SpotNetModel>(&path, NnError::InvalidInput("3 channels".into()));
+        assert!(
+            matches!(&err, InternalErrors::Generic(m) if m == "Invalid input: 3 channels"),
+            "{err}"
+        );
+    }
 }

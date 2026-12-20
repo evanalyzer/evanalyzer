@@ -92,19 +92,23 @@ impl ClassificationController {
             let manager = self.clone();
             ui.global::<ObjectListState>()
                 .on_object_replace_class(move |object_id, class_id| {
-                    // A change of its own on the undo stack; only manual
-                    // annotations change (pipeline objects are read-only).
+                    // Only manual annotations change (pipeline objects are
+                    // read-only); nothing to change, no undo step.
+                    if class_id < 0 {
+                        return;
+                    }
+                    let target = {
+                        let project = manager.app_state.get_project();
+                        resolve_object_id(&project, object_id)
+                            .filter(|id| project.is_manual_object(id.clone()))
+                    };
+                    let Some(id) = target else {
+                        return;
+                    };
+                    // A change of its own on the undo stack.
                     manager.app_state.begin_undo_step();
                     let mut project = manager.app_state.get_project_write();
-                    if let Some(id) = resolve_object_id(&project, object_id)
-                        .filter(|id| project.is_manual_object(id.clone()))
-                    {
-                        // let class_id = project.get_selected_object_class();
-                        if class_id >= 0 {
-                            let class_id = ObjectClass::Global(class_id as u32);
-                            project.replace_classes_of_object(id, class_id);
-                        }
-                    }
+                    project.replace_classes_of_object(id, ObjectClass::Global(class_id as u32));
                     drop(project);
                     manager.app_state.mark_dirty();
                     manager
@@ -1350,5 +1354,124 @@ mod tests {
         // The preview object (not touched by delete_object, which only ever
         // operates on the manual list) must be unaffected.
         assert_eq!(project.get_preview_objects().len(), 1);
+    }
+
+    fn live_with_one_image() -> (AppWindow, Arc<UiState>, Arc<ClassificationController>) {
+        let ui = crate::editor::test_support::test_ui_window();
+        let ui_state = crate::editor::test_support::ui_state_with_window(
+            &ui,
+            crate::editor::test_support::project_with_one_image(),
+        );
+        let viewport_controller = Arc::new(ViewportController::new(
+            ui.as_weak(),
+            ui_state.clone(),
+            Arc::new(crate::editor::viewport_cache::ViewportCache::new(
+                ui_state.clone(),
+            )),
+        ));
+        let object_list_controller = Arc::new(ObjectListController::new(
+            ui.as_weak(),
+            ui_state.clone(),
+            viewport_controller.clone(),
+        ));
+        let controller = Arc::new(ClassificationController::new(
+            ui.as_weak(),
+            ui_state.clone(),
+            object_list_controller,
+            viewport_controller,
+        ));
+        controller.attach_callbacks();
+        (ui, ui_state, controller)
+    }
+
+    fn class_names(ui_state: &UiState) -> Vec<String> {
+        ui_state
+            .get_project()
+            .classification
+            .classes()
+            .iter()
+            .map(|c| c.name.clone())
+            .collect()
+    }
+
+    #[test]
+    fn auto_add_replaces_or_merges_with_a_class_per_channel_and_delete_all_empties() {
+        let (ui, ui_state, _controller) = live_with_one_image();
+        let state = ui.global::<ClassificationState>();
+        ui_state
+            .get_project_write()
+            .classification
+            .add_class(Class {
+                id: 9,
+                name: "Old".into(),
+                ..Default::default()
+            });
+
+        state.invoke_class_auto_add_and_merge();
+        let merged = class_names(&ui_state);
+        assert!(merged.contains(&"Old".to_string()), "{merged:?}");
+        assert!(merged.len() >= 3, "a class per channel added: {merged:?}");
+
+        state.invoke_class_auto_add_and_replace();
+        let replaced = class_names(&ui_state);
+        assert!(!replaced.contains(&"Old".to_string()), "{replaced:?}");
+        assert_eq!(replaced.len(), merged.len() - 1);
+
+        state.invoke_class_delete_all();
+        assert_eq!(
+            class_names(&ui_state),
+            ["Background"],
+            "only the background stays"
+        );
+        assert_eq!(
+            ui_state.get_project().get_selected_object_class(),
+            ObjectClass::Unset
+        );
+    }
+
+    #[test]
+    fn replacing_a_manual_objects_class_is_an_undo_step() {
+        use evanalyzer_cfg::core_types::ObjectId;
+        use evanalyzer_cfg::settings::object_settings::ObjectMetricSettings;
+        let (ui, ui_state, _controller) = live_with_one_image();
+        {
+            let mut project = ui_state.get_project_write();
+            project.classification.add_class(Class {
+                id: 3,
+                name: "Cell".into(),
+                ..Default::default()
+            });
+            project.add_object(&ObjectMetricSettings {
+                id: ObjectId(1),
+                object_class: [ObjectClass::Global(7)].into(),
+                ..Default::default()
+            });
+        }
+        let classes = |ui_state: &UiState| {
+            ui_state.get_project().get_objects().unwrap()[0]
+                .object_class
+                .clone()
+        };
+        let steps = ui_state.undo_stack.lock().unwrap().len();
+        // Row 1 is the first manual object.
+        ui.global::<crate::ObjectListState>()
+            .invoke_object_replace_class(1, 3);
+        crate::helper::ui_thread::drain_ui_queue();
+        assert_eq!(classes(&ui_state), [ObjectClass::Global(3)].into());
+        assert!(ui_state.is_dirty());
+        assert_eq!(ui_state.undo_stack.lock().unwrap().len(), steps + 1);
+        assert!(ui_state.undo());
+        assert_eq!(classes(&ui_state), [ObjectClass::Global(7)].into());
+
+        // No class picked (-1), or no such object: the classes stay, and
+        // no empty undo step is added.
+        let steps = ui_state.undo_stack.lock().unwrap().len();
+        ui.global::<crate::ObjectListState>()
+            .invoke_object_replace_class(1, -1);
+        ui.global::<crate::ObjectListState>()
+            .invoke_object_replace_class(99, 3);
+        crate::helper::ui_thread::drain_ui_queue();
+        assert_eq!(classes(&ui_state), [ObjectClass::Global(7)].into());
+        assert_eq!(ui_state.undo_stack.lock().unwrap().len(), steps);
     }
 }

@@ -389,3 +389,47 @@ fn a_setting_behind_two_choices_is_a_known_keyword() {
         "{problems:?}"
     );
 }
+
+/// Tabs and carriage returns are escaped too.
+#[test]
+fn tabs_and_carriage_returns_are_escaped() {
+    assert_eq!(python_text("a\tb\r"), "\"a\\tb\\r\"");
+}
+
+/// A Script step with problems is copied as written (without its import
+/// line), with a warning naming the first problem's line.
+#[test]
+fn a_script_step_with_problems_is_copied_as_written_with_a_warning() {
+    let script = PipelineCommand::Script(ScriptSettings {
+        source: "import evanalyzer as eva\nrounds = eva.param(\n".into(),
+        values: Default::default(),
+    });
+    let out = blocks_to_python(&[step(script)], &[]);
+    assert_eq!(out.warnings.len(), 1, "{:?}", out.warnings);
+    assert!(
+        out.warnings[0]
+            .starts_with("a Script step has problems, its code is copied as written: line"),
+        "{:?}",
+        out.warnings
+    );
+    assert!(out.text.contains("rounds = eva.param("), "{}", out.text);
+    assert_eq!(
+        out.text.matches("import evanalyzer as eva").count(),
+        1,
+        "{}",
+        out.text
+    );
+}
+
+/// A step's settings must be plain values: no `*`/`**`.
+#[test]
+fn a_step_with_unpacked_settings_is_refused() {
+    let p = python_to_blocks("import evanalyzer as eva\neva.gaussian_blur(**{'sigma': 2})\n")
+        .unwrap_err();
+    assert_eq!(p.line, 2, "{p}");
+    assert!(p.message.contains("no `*` or `**`"), "{p}");
+    // A setting that is computed (not a plain value).
+    let p =
+        python_to_blocks("import evanalyzer as eva\neva.gaussian_blur(sigma=1 + 1)\n").unwrap_err();
+    assert_eq!(p.line, 2, "{p}");
+}

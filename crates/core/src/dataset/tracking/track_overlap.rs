@@ -291,4 +291,151 @@ mod tests {
         assert_eq!(got[2].1, [1]);
         assert_eq!(got[3].1, [1]);
     }
+
+    fn command() -> TrackOverlap {
+        TrackOverlap {
+            object_class: ObjectClass::Global(1),
+            min_overlap: 0.3,
+            max_gap_frames: 1,
+            merging: false,
+            splitting: false,
+            merge_split_amount: MergeSplitAmount::Area,
+            channel: ImageChannelIdx(0),
+        }
+    }
+
+    #[test]
+    fn a_minimum_overlap_outside_0_to_1_is_refused() {
+        let exporter = crate::MemoryExporter::default();
+        for min_overlap in [0.0, -0.2, 1.01, f32::NAN] {
+            use crate::PipelineResultExporter;
+            let mut ctx = DatasetContext {
+                store: exporter.dataset_store().unwrap(),
+                progress: None,
+                cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            };
+            let mut tracker = command();
+            tracker.min_overlap = min_overlap;
+            let err = tracker.execute(&mut ctx).unwrap_err();
+            assert!(
+                matches!(err, InternalErrors::InvalidArgument(_)),
+                "{min_overlap}: {err}"
+            );
+            assert!(err.to_string().contains("minimum overlap"), "{err}");
+        }
+    }
+
+    #[test]
+    fn the_command_cites_jaqaman_and_jonker() {
+        let tracker = command();
+        assert_eq!(tracker.name(), "Track Overlap");
+        let keys: Vec<_> = tracker.cite().iter().map(|c| c.cite_key).collect();
+        assert_eq!(keys, [JAQAMAN_2008.cite_key, JONKER_1987.cite_key]);
+    }
+
+    /// Without a mask the box counts; empty masks overlap nothing (no
+    /// division by 0).
+    #[test]
+    fn boxes_count_without_a_mask_and_empty_masks_never_link() {
+        let mut a = cell(1, 0, [0, 0, 3, 1]);
+        let mut b = cell(2, 1, [2, 0, 5, 1]);
+        a.mask = None;
+        b.mask = None;
+        assert_eq!(area(&a), 8.0);
+        assert_eq!(intersection(&a, &b), 4);
+        let linker = Overlap { min_overlap: 0.3 };
+        // IoU 4 / 12.
+        let cost = linker.cost(&(), &a, 1, &b, false).unwrap();
+        assert!((cost - (1.0 - 4.0 / 12.0)).abs() < 1e-12, "{cost}");
+        // The smaller one is half inside the other.
+        assert_eq!(linker.pair_cost(&a, &b), Some(0.5));
+        assert!((linker.max_cost(false) - 0.7).abs() < 1e-12);
+        // Boxes apart: nothing shared.
+        let far = cell(3, 1, [10, 10, 11, 11]);
+        assert_eq!(intersection(&a, &far), 0);
+
+        let mut empty_a = cell(4, 0, [0, 0, 1, 1]);
+        let mut empty_b = cell(5, 1, [0, 0, 1, 1]);
+        empty_a.mask.as_mut().unwrap().fill(false);
+        empty_b.mask.as_mut().unwrap().fill(false);
+        assert_eq!(linker.cost(&(), &empty_a, 1, &empty_b, false), None);
+        assert_eq!(linker.pair_cost(&empty_a, &empty_b), None);
+    }
+
+    /// The search reaches from the centroid to the box's farthest corner.
+    #[test]
+    fn the_search_radius_is_the_farthest_corner_of_the_box() {
+        let linker = Overlap { min_overlap: 0.3 };
+        let object = cell(1, 0, [0, 0, 3, 1]); // centroid (1.5, 0.5)
+        let ((cx, cy), radius) = linker.search(&(), &object, 0, false);
+        assert_eq!((cx, cy), (1.5, 0.5));
+        let expected = 2.5f64.hypot(1.5);
+        assert!((radius - expected).abs() < 1e-12, "{radius}");
+        assert_eq!(linker.pair_radius(&object), radius);
+    }
+
+    fn stored_cell(id: u128, t: i32, bbox: [u32; 4]) -> crate::object::Object {
+        use crate::object::{Object, ObjectInit};
+        use evanalyzer_cfg::core_types::ImagePlane;
+        let [x0, y0, x1, y1] = bbox;
+        let len = ((x1 - x0 + 1) * (y1 - y0 + 1)) as usize;
+        Object::new(ObjectInit {
+            id: ObjectId(id),
+            object_class: crate::object::ObjectClasses::from([ObjectClass::Global(1)]),
+            area: len,
+            bbox,
+            mask_data: bitvec![u64, Lsb0; 1; len],
+            plane: ImagePlane { z: 0, c: 0, t },
+            ..Default::default()
+        })
+    }
+
+    /// The whole command on a results database: a slowly moving cell is
+    /// one track, a cell far away another.
+    #[test]
+    fn the_command_tracks_the_stored_objects_by_overlap() {
+        use crate::pipeline::pipeline_cache::GlobalPipelineCache;
+        use crate::storage::stored_object::ObjectFilter;
+        use crate::{DuckDbExporter, PipelineResultExporter};
+        let dir = tempfile::tempdir().unwrap();
+        let exporter = DuckDbExporter::new(
+            dir.path().join("results.evadb"),
+            Default::default(),
+            &Default::default(),
+        )
+        .unwrap();
+        let mut cache = GlobalPipelineCache {
+            image_rel_path: "a.tif".into(),
+            ..Default::default()
+        };
+        cache.image_meta.nr_of_bits = 8;
+        for object in [
+            stored_cell(1, 0, [0, 0, 9, 9]),
+            stored_cell(2, 1, [1, 0, 10, 9]),
+            stored_cell(3, 2, [2, 0, 11, 9]),
+            stored_cell(4, 0, [40, 40, 49, 49]),
+        ] {
+            cache.object_cache.insert(object.id.clone(), object);
+        }
+        exporter.export(&cache).unwrap();
+        let store = exporter.dataset_store().unwrap();
+        let mut ctx = DatasetContext {
+            store,
+            progress: None,
+            cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        };
+        command().execute(&mut ctx).unwrap();
+        let mut tracks: Vec<_> = store
+            .get_objects(&ObjectFilter::default())
+            .unwrap()
+            .into_iter()
+            .map(|o| (o.id.0, o.track_id))
+            .collect();
+        tracks.sort();
+        let moving = tracks[0].1;
+        assert!(moving.is_some(), "{tracks:?}");
+        assert_eq!(tracks[1].1, moving, "{tracks:?}");
+        assert_eq!(tracks[2].1, moving, "{tracks:?}");
+        assert!(tracks[3].1.is_some() && tracks[3].1 != moving, "{tracks:?}");
+    }
 }

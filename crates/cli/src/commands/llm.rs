@@ -596,4 +596,92 @@ mod tests {
             "nuclei per well"
         );
     }
+
+    /// `--print-prompt` shows the chat without asking anyone: no key, no
+    /// server, and a Build needs no `--out` for it.
+    #[test]
+    fn print_prompt_shows_the_chat_without_asking() {
+        let dir = tempfile::tempdir().unwrap();
+        // Nobody listens there: a request would fail.
+        user_with_local_backend(dir.path(), "http://127.0.0.1:9/v1");
+        let backend = LocalBackend::default();
+        let mut project = ProjectSettings::default();
+        project.meta.description = "nuclei per well".into();
+        let project_path = dir.path().join("p.evaproj");
+        std::fs::write(&project_path, serde_json::to_string(&project).unwrap()).unwrap();
+
+        for task in ["ask", "build"] {
+            let mut args = run_args("count nuclei");
+            args.print_prompt = true;
+            args.project = Some(project_path.clone());
+            args.examples = vec![project_path.clone()];
+            args.context = "Channel 0: DAPI".into();
+            let command = match task {
+                "ask" => LlmSubCommand::Ask(args),
+                _ => LlmSubCommand::Build(args),
+            };
+            run(command, &backend, dir.path()).unwrap();
+        }
+        assert_eq!(
+            std::fs::read_dir(dir.path()).unwrap().count(),
+            2,
+            "only the settings and the project: nothing written"
+        );
+    }
+
+    #[test]
+    fn list_and_models_run_from_the_user_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        run(LlmSubCommand::List, &LocalBackend::default(), dir.path()).unwrap();
+        // A server that isn't there: its address in the error.
+        let err = run(
+            LlmSubCommand::Models(LlmModelsArgs {
+                connection: Some("ollama".into()),
+                url: Some("http://127.0.0.1:9/v1".into()),
+            }),
+            &LocalBackend::default(),
+            dir.path(),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("127.0.0.1:9"), "{err}");
+    }
+
+    #[test]
+    fn removing_a_key_that_is_not_there_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let remove = LlmKeyArgs {
+            connection: "claude".into(),
+            remove: true,
+        };
+        let err = set_key(&remove, "".as_bytes(), dir.path()).unwrap_err();
+        assert!(err.to_string().contains("no key stored for"), "{err}");
+        assert!(!llm_keys_file_in(dir.path()).exists(), "nothing written");
+    }
+
+    #[test]
+    fn a_build_with_a_project_that_is_not_there_fails_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut args = run_args("x");
+        args.project = Some(dir.path().join("missing.evaproj"));
+        args.out = Some(dir.path().join("out.evaproj"));
+        assert!(
+            run(
+                LlmSubCommand::Build(args),
+                &LocalBackend::default(),
+                dir.path()
+            )
+            .is_err()
+        );
+        let mut args = run_args("x");
+        args.examples = vec![dir.path().join("missing.evaproj")];
+        args.print_prompt = true;
+        assert!(
+            run(
+                LlmSubCommand::Ask(args),
+                &LocalBackend::default(),
+                dir.path()
+            )
+            .is_err()
+        );
+    }
 }

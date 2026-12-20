@@ -367,4 +367,88 @@ mod tests {
             "{error}"
         );
     }
+
+    fn reference_ctx_and_cache(
+        reference: ImageContainer,
+    ) -> (PipelineContext, GlobalPipelineCache) {
+        let ctx = gray_ctx(16, 12);
+        let mut cache = GlobalPipelineCache::default();
+        let tile = ctx.image_meta.image_tile_info;
+        cache
+            .image_cache
+            .insert(CacheAddress::Channel((2, tile)), Arc::new(reference));
+        (ctx, cache)
+    }
+
+    /// The reference must be a grey image of the tile's size; the model
+    /// isn't even loaded otherwise.
+    #[test]
+    fn a_reference_of_another_kind_or_size_is_refused() {
+        let reference = SpotReference::Channel {
+            channel: ImageChannelIdx(2),
+        };
+        // No model file: the reference is checked first.
+        let cmd = spotnet(PathBuf::from("/no/model.safetensors"), 0.5, reference);
+
+        let labels = ImageContainer::U32(ManagedImage {
+            data: KorniaImage::new(
+                ImageSize {
+                    width: 16,
+                    height: 12,
+                },
+                vec![0u32; 16 * 12],
+            )
+            .unwrap(),
+            tile_offset: Default::default(),
+            plane: None,
+            dimensionality: Default::default(),
+        });
+        let (mut ctx, mut cache) = reference_ctx_and_cache(labels);
+        let error = cmd.execute(&mut ctx, &mut cache).unwrap_err().to_string();
+        assert!(
+            error.contains("reference channel 2 must be a grey image"),
+            "{error}"
+        );
+
+        let smaller = ImageContainer::F32Gray(ManagedImage {
+            data: KorniaImage::new(
+                ImageSize {
+                    width: 8,
+                    height: 12,
+                },
+                vec![0.0; 8 * 12],
+            )
+            .unwrap(),
+            tile_offset: Default::default(),
+            plane: None,
+            dimensionality: Default::default(),
+        });
+        let (mut ctx, mut cache) = reference_ctx_and_cache(smaller);
+        let error = cmd.execute(&mut ctx, &mut cache).unwrap_err().to_string();
+        assert!(
+            error.contains(
+                "the image (16 x 12) and the reference channel 2 (8 x 12) differ in size"
+            ),
+            "{error}"
+        );
+    }
+
+    /// The two-channel input costs 8 bytes per pixel more.
+    #[test]
+    fn a_reference_adds_its_input_to_the_ram_per_pixel() {
+        let without = spotnet(PathBuf::new(), 0.5, SpotReference::None);
+        let with = spotnet(
+            PathBuf::new(),
+            0.5,
+            SpotReference::Channel {
+                channel: ImageChannelIdx(1),
+            },
+        );
+        assert_eq!(
+            with.ram_per_tile_pixel() - without.ram_per_tile_pixel(),
+            8.0
+        );
+        assert_eq!(without.name(), "Spotnet");
+        assert!(matches!(without.execution_scope(), ExecutionScope::Tile));
+    }
 }

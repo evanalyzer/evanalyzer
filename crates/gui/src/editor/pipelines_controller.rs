@@ -16020,6 +16020,130 @@ pub(crate) mod tests {
             Some(&ParamValue::Int(5))
         );
     }
+
+    // -- More of attach_callbacks -------------------------------------------
+
+    fn pipeline_ids(ui: &AppWindow) -> Vec<i32> {
+        ui.global::<PipelinesPanelState>()
+            .get_pipelines()
+            .iter()
+            .map(|p| p.id)
+            .collect()
+    }
+
+    #[test]
+    fn a_pipeline_moves_to_a_place_in_the_order() {
+        let (ui, ui_state, _controller) = selected(vec![]);
+        add_pipeline(&ui_state, 2);
+        add_pipeline(&ui_state, 3);
+        let panel = ui.global::<PipelinesPanelState>();
+        panel.invoke_move_pipeline_to(3, 0);
+        drain_ui_queue();
+        let order: Vec<u32> = ui_state
+            .get_project()
+            .pipelines
+            .iter()
+            .map(|p| p.id.0)
+            .collect();
+        assert_eq!(order, [3, 1, 2]);
+        assert_eq!(pipeline_ids(&ui), [3, 1, 2]);
+        assert!(ui_state.is_dirty());
+        // To the bottom (past the end: the last place).
+        panel.invoke_move_pipeline_to(3, 99);
+        drain_ui_queue();
+        assert_eq!(pipeline_ids(&ui), [1, 2, 3]);
+        // A pipeline that isn't there: nothing.
+        panel.invoke_move_pipeline_to(42, 0);
+        drain_ui_queue();
+        assert_eq!(pipeline_ids(&ui), [1, 2, 3]);
+    }
+
+    #[test]
+    fn the_previous_and_next_pipeline_are_selected_and_stop_at_the_ends() {
+        let (ui, ui_state, controller) = selected(vec![]);
+        add_pipeline(&ui_state, 2);
+        controller.sync_pipelines_to_slint();
+        drain_ui_queue();
+        let panel = ui.global::<PipelinesPanelState>();
+        assert_eq!(panel.get_active_pipeline_id(), 1);
+        panel.invoke_switch_pipeline(1);
+        drain_ui_queue();
+        assert_eq!(panel.get_active_pipeline_id(), 2);
+        assert_eq!(panel.get_active_pipeline_name(), "Pipeline 2");
+        // Past the last one: stays.
+        panel.invoke_switch_pipeline(1);
+        drain_ui_queue();
+        assert_eq!(panel.get_active_pipeline_id(), 2);
+        panel.invoke_switch_pipeline(-1);
+        drain_ui_queue();
+        assert_eq!(panel.get_active_pipeline_id(), 1);
+        panel.invoke_switch_pipeline(-1);
+        drain_ui_queue();
+        assert_eq!(panel.get_active_pipeline_id(), 1);
+    }
+
+    #[test]
+    fn the_editing_bar_names_a_pipelines_memory_and_scratchpad_source() {
+        use evanalyzer_cfg::core_types::MemoryId;
+        let ui = test_ui_window();
+        let (ui_state, controller) = make_controller(ui.as_weak());
+        add_pipeline_with(&ui_state, 1, ImageAddress::Scratchpad, vec![]);
+        add_pipeline_with(
+            &ui_state,
+            2,
+            ImageAddress::Memory(MemoryId::PipelineContext(4)),
+            vec![],
+        );
+        add_pipeline_with(
+            &ui_state,
+            3,
+            ImageAddress::Memory(MemoryId::ModuleContext(2)),
+            vec![],
+        );
+        controller.attach_callbacks();
+        controller.sync_pipelines_to_slint();
+        let panel = ui.global::<PipelinesPanelState>();
+        for (id, shown) in [(1, "Scratchpad"), (2, "Shared[4]"), (3, "Module[2]")] {
+            controller.sync_steps_of_selected_pipeline_to_slint(PipelineId(id), false);
+            drain_ui_queue();
+            assert_eq!(panel.get_active_pipeline_image_source(), shown, "{id}");
+        }
+    }
+
+    #[test]
+    fn a_modules_parameter_values_read_as_text() {
+        assert_eq!(param_value_display(&ParamValue::Bool(true)), "on");
+        assert_eq!(param_value_display(&ParamValue::Bool(false)), "off");
+        assert_eq!(param_value_display(&ParamValue::Int(-3)), "-3");
+        assert_eq!(param_value_display(&ParamValue::Float(0.5)), "0.5");
+        assert_eq!(param_value_display(&ParamValue::Text("abc".into())), "abc");
+        assert_eq!(
+            param_value_display(&ParamValue::List(vec![
+                ParamValue::Int(1),
+                ParamValue::Text("x".into()),
+                ParamValue::Bool(true),
+            ])),
+            "1, x, on"
+        );
+        assert_eq!(param_value_display(&ParamValue::List(vec![])), "");
+    }
+
+    #[test]
+    fn every_command_category_has_a_short_name() {
+        let all = [
+            (CommandCategory::Preprocess, "Preprocess"),
+            (CommandCategory::Segment, "Segment"),
+            (CommandCategory::InstanceSegmentation, "Instance Seg."),
+            (CommandCategory::Extract, "Extract"),
+            (CommandCategory::Object, "Object"),
+            (CommandCategory::Measure, "Measure"),
+            (CommandCategory::Dataset, "Dataset"),
+            (CommandCategory::Utility, "Utility"),
+        ];
+        for (category, name) in all {
+            assert_eq!(category_name(category), name);
+        }
+    }
 }
 
 /// How an analysis ended, for the "ended while away" notice.

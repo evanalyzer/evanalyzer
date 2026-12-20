@@ -529,4 +529,62 @@ mod tests {
             AuthenticationStatus::PasswordWrong
         ));
     }
+
+    #[test]
+    fn comment_lines_in_the_shadow_file_are_skipped() {
+        let f = fixture(
+            &format!("# alice:{SHA512_HASH}:comment\nalice:{SHA512_HASH}:19000:0:99999:7:::\n"),
+            "alice:x:1000:1000:Alice:/home/alice:/bin/bash\n",
+        );
+        assert!(matches!(
+            login(&f, "alice", "correct horse"),
+            AuthenticationStatus::Authenticated(_)
+        ));
+        // A name that only appears commented out is unknown.
+        let f = fixture(
+            &format!("#alice:{SHA512_HASH}:19000:0:99999:7:::\n"),
+            "alice:x:1000:1000:Alice:/home/alice:/bin/bash\n",
+        );
+        assert!(matches!(
+            login(&f, "alice", "correct horse"),
+            AuthenticationStatus::PasswordWrong
+        ));
+    }
+
+    #[test]
+    fn an_unreadable_passwd_file_rejects_a_correct_password() {
+        let f = standard();
+        std::fs::remove_file(&f.users.passwd_file).unwrap();
+        assert!(matches!(
+            login(&f, "alice", "correct horse"),
+            AuthenticationStatus::PasswordWrong
+        ));
+    }
+
+    #[test]
+    fn a_passwd_entry_with_a_broken_uid_is_no_entry() {
+        let f = fixture(
+            &format!("alice:{SHA512_HASH}:19000:0:99999:7:::\n"),
+            "alice:x:not-a-number:1000:Alice:/home/alice:/bin/bash\n",
+        );
+        assert!(matches!(
+            login(&f, "alice", "correct horse"),
+            AuthenticationStatus::PasswordWrong
+        ));
+        assert!(
+            passwd_entry_by_name(&f.users.passwd_file, "alice")
+                .unwrap()
+                .is_none()
+        );
+        // Lines with too few fields are skipped, the next one counts.
+        let f = fixture(
+            "",
+            "alice:x:1000\nalice:x:1000:1001:Alice:/home/alice:/bin/bash\n",
+        );
+        let entry = passwd_entry_by_name(&f.users.passwd_file, "alice")
+            .unwrap()
+            .unwrap();
+        assert_eq!((entry.uid, entry.gid), (1000, 1001));
+        assert_eq!(entry.home, PathBuf::from("/home/alice"));
+    }
 }

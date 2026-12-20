@@ -1607,4 +1607,70 @@ mod tests {
             .collect();
         assert_eq!(boxes, vec![[1, 1, 1, 1], [5, 5, 5, 5], [19, 19, 19, 19]]);
     }
+
+    /// A multipolygon's rings, all its polygons'; a point and multipoint
+    /// their points; other or broken geometries none.
+    #[test]
+    fn geometries_are_read_as_rings_or_points() {
+        let square = |o: f64| json!([[o, o], [o + 1.0, o], [o + 1.0, o + 1.0], [o, o]]);
+        let multi = json!({ "type": "MultiPolygon",
+            "coordinates": [[square(0.0)], [square(5.0), square(6.0)]] });
+        match read_geometry(&multi) {
+            Some(Geometry::Rings(rings)) => assert_eq!(rings.len(), 3),
+            other => panic!("{:?}", other.is_some()),
+        }
+        let point = json!({ "type": "Point", "coordinates": [2.5, 3.5] });
+        match read_geometry(&point) {
+            Some(Geometry::Points(points)) => assert_eq!(points, [[2.5, 3.5]]),
+            other => panic!("{:?}", other.is_some()),
+        }
+        let points = json!({ "type": "MultiPoint", "coordinates": [[1, 2], [3, 4]] });
+        match read_geometry(&points) {
+            Some(Geometry::Points(points)) => assert_eq!(points, [[1.0, 2.0], [3.0, 4.0]]),
+            other => panic!("{:?}", other.is_some()),
+        }
+        for broken in [
+            json!({ "type": "LineString", "coordinates": [[0, 0], [1, 1]] }),
+            json!({ "type": "MultiPolygon", "coordinates": [[[["x", 0]]]] }),
+            json!({ "type": "MultiPolygon", "coordinates": 3 }),
+            json!({ "type": "Point", "coordinates": [1] }),
+            json!({ "type": "Polygon" }),
+        ] {
+            assert!(read_geometry(&broken).is_none(), "{broken}");
+        }
+    }
+
+    /// A feature's classes: its `classes` list, else its classification's
+    /// name; the colour as RGB numbers or one number.
+    #[test]
+    fn a_features_classes_and_colour() {
+        let (names, color) = feature_classes(&json!({
+            "classes": ["Nucleus", 3, "Cell"],
+            "classification": { "name": "Other", "color": 0x1FF8000 }
+        }));
+        assert_eq!(names, ["Nucleus", "Cell"]);
+        assert_eq!(color, Some(0xFF8000));
+        let (names, color) = feature_classes(&json!({
+            "classification": { "name": "Other", "color": [300, 16, 1] }
+        }));
+        assert_eq!(names, ["Other"]);
+        assert_eq!(color, Some(0xFF1001));
+        let (names, color) = feature_classes(&json!({
+            "classification": { "color": "red" }
+        }));
+        assert!(names.is_empty());
+        assert_eq!(color, None);
+        assert_eq!(feature_classes(&Value::Null), (Vec::new(), None));
+    }
+
+    #[test]
+    fn a_point_is_a_pixel_inside_the_image() {
+        let (mask, bbox) = point_to_mask([2.7, 3.1], 10, 10).unwrap();
+        assert_eq!(bbox, [2, 3, 2, 3]);
+        assert_eq!(mask.len(), 1);
+        assert!(point_to_mask([10.0, 1.0], 10, 10).is_none());
+        assert!(point_to_mask([-0.5, 1.0], 10, 10).is_none());
+        assert!(point_to_mask([f64::NAN, 1.0], 0, 0).is_none());
+        assert!(point_to_mask([1e6, 1e6], 0, 0).is_some(), "size unknown");
+    }
 }

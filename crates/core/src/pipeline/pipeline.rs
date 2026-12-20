@@ -1035,4 +1035,76 @@ mod tests {
             result.image
         );
     }
+
+    fn run_from(start_image: ImageAddress) -> Result<PipelineResult, InternalErrors> {
+        let size = ImageSize {
+            width: 2,
+            height: 2,
+        };
+        let cache = GlobalPipelineCache {
+            image_meta: default_image_meta(size),
+            ..Default::default()
+        };
+        Pipeline::new(PipelineId(3), CorePipelineSettings { start_image }).run_commands(
+            PathBuf::default(),
+            Some(crate::ImageTile {
+                offset_x: 0,
+                offset_y: 0,
+                width: 2,
+                height: 2,
+            }),
+            cache,
+            false,
+        )
+    }
+
+    /// A start image that isn't there: a cache miss saying which one and
+    /// what to do about it.
+    #[test]
+    fn a_missing_start_image_says_which_one() {
+        let message = |start| match run_from(start) {
+            Err(InternalErrors::CacheMiss(m)) => m,
+            Err(other) => panic!("expected a cache miss, got {other}"),
+            Ok(_) => panic!("expected a cache miss"),
+        };
+        let m = message(ImageAddress::Channel(4));
+        assert!(
+            m.contains("pipeline Pipeline(3) reads image channel 4"),
+            "{m}"
+        );
+        for slot in [MemoryId::PipelineContext(2), MemoryId::ProjectCache(2)] {
+            let m = message(ImageAddress::Memory(slot));
+            assert!(m.contains("shared memory slot 2"), "{m}");
+            assert!(m.contains("Image Cache"), "{m}");
+        }
+        // The scratch pad always gives a blank image of the tile.
+        let blank = run_from(ImageAddress::Scratchpad).expect("a blank start image");
+        assert_eq!(blank.image.as_f32_slice().unwrap(), &[0.0f32; 4][..]);
+        // A pipeline doesn't start inside a module.
+        assert!(matches!(
+            run_from(ImageAddress::Memory(MemoryId::ModuleContext(1))),
+            Err(InternalErrors::InvalidArgument(_))
+        ));
+    }
+
+    /// A script's command errors carry the script's line; a step's (line
+    /// 0) and a cancel stay as they are.
+    #[test]
+    fn errors_get_the_scripts_line() {
+        assert!(matches!(
+            at_line(InternalErrors::Cancelled, 7),
+            InternalErrors::Cancelled
+        ));
+        assert!(matches!(
+            at_line(InternalErrors::Internal("x".into()), 0),
+            InternalErrors::Internal(m) if m == "x"
+        ));
+        match at_line(InternalErrors::InvalidArgument("bad".into()), 12) {
+            InternalErrors::Generic(m) => {
+                assert!(m.starts_with("line 12: "), "{m}");
+                assert!(m.contains("bad"), "{m}");
+            }
+            other => panic!("{other}"),
+        }
+    }
 }

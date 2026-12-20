@@ -739,4 +739,25 @@ mod tests {
         assert!(registry.list().is_empty());
         assert!(registry.get(&entry.id).is_none());
     }
+
+    /// How long ago, as a message says it.
+    #[test]
+    fn ago_says_minutes_then_hours() {
+        use std::time::{Duration, SystemTime};
+        let now = SystemTime::now();
+        assert_eq!(ago(now), "just now");
+        assert_eq!(ago(now - Duration::from_secs(5 * 60 + 10)), "5 min ago");
+        assert_eq!(ago(now - Duration::from_secs(119 * 60 + 10)), "119 min ago");
+        assert_eq!(ago(now - Duration::from_secs(3 * 3600 + 10)), "3 h ago");
+        // In the future (a clock set back): just now.
+        assert_eq!(ago(now + Duration::from_secs(600)), "just now");
+    }
+
+    #[test]
+    fn job_ids_are_short_and_differ() {
+        let (a, b) = (new_id().unwrap(), new_id().unwrap());
+        assert_eq!(a.len(), 16);
+        assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(a, b);
+    }
 }

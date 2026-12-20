@@ -12741,4 +12741,473 @@ pub(crate) mod tests {
         assert_eq!(s.get_track_selected(), 1, "still selected");
         assert_eq!(s.get_track_card().id, "#11");
     }
+
+    // -- List and chart controls on a real database ------------------------
+
+    #[test]
+    fn the_lists_image_state_filter_resets_the_page() {
+        let (_dir, ui, controller) = controller_with_open_database();
+        drain_ui_queue();
+        let state = ui.global::<ResultsState>();
+        *controller.list_page.lock().unwrap() = 3;
+        for (key, expected) in [
+            ("disabled", ImageState::Disabled),
+            ("enabled", ImageState::Enabled),
+            ("anything else", ImageState::All),
+        ] {
+            state.invoke_list_image_state_selected(key.into());
+            drain_ui_queue();
+            assert_eq!(
+                controller.list_filter.lock().unwrap().image_state,
+                expected,
+                "{key}"
+            );
+            assert_eq!(*controller.list_page.lock().unwrap(), 0);
+        }
+    }
+
+    #[test]
+    fn a_click_on_a_column_head_sorts_up_then_down_then_not() {
+        let (_dir, ui, controller) = controller_with_open_database();
+        let state = ui.global::<ResultsState>();
+        state.invoke_list_group_by_selected("objects".into());
+        drain_ui_queue();
+        let heads = controller.list_head_sorts.lock().unwrap().clone();
+        let index = heads
+            .iter()
+            .position(Option::is_some)
+            .expect("a sortable column");
+        let (column, aggregation) = heads[index].clone().unwrap();
+
+        state.invoke_list_sort_clicked(index as i32);
+        drain_ui_queue();
+        let sort = controller.list_filter.lock().unwrap().sort.clone().unwrap();
+        assert_eq!((&sort.column, &sort.aggregation), (&column, &aggregation));
+        assert!(!sort.descending);
+
+        state.invoke_list_sort_clicked(index as i32);
+        drain_ui_queue();
+        let sort = controller.list_filter.lock().unwrap().sort.clone().unwrap();
+        assert!(sort.descending);
+
+        state.invoke_list_sort_clicked(index as i32);
+        drain_ui_queue();
+        assert!(controller.list_filter.lock().unwrap().sort.is_none());
+
+        // A head that sorts nothing (or isn't there): no change.
+        state.invoke_list_sort_clicked(10_000);
+        drain_ui_queue();
+        assert!(controller.list_filter.lock().unwrap().sort.is_none());
+    }
+
+    #[test]
+    fn all_or_none_of_the_children_and_linked_objects_and_their_aggregations() {
+        let (_dir, ui, controller) = controller_with_open_database();
+        drain_ui_queue();
+        let state = ui.global::<ResultsState>();
+        let links = controller.available_links();
+
+        state.invoke_list_children_select_all(true);
+        drain_ui_queue();
+        assert_eq!(controller.list_filter.lock().unwrap().children, links);
+        state.invoke_list_children_select_all(false);
+        assert!(controller.list_filter.lock().unwrap().children.is_empty());
+
+        state.invoke_list_parent_select_all(true);
+        drain_ui_queue();
+        let mut parents: Vec<ObjectClass> = links.iter().map(|(p, _)| *p).collect();
+        parents.dedup();
+        assert_eq!(controller.list_filter.lock().unwrap().parents, parents);
+        state.invoke_list_parent_select_all(false);
+        assert!(controller.list_filter.lock().unwrap().parents.is_empty());
+
+        controller
+            .list_filter
+            .lock()
+            .unwrap()
+            .child_aggregations
+            .clear();
+        state.invoke_list_child_aggregation_selected("Sum".into(), true);
+        state.invoke_list_child_aggregation_selected("Maximum".into(), true);
+        drain_ui_queue();
+        let mut expected = vec![Aggregation::Sum, Aggregation::Max];
+        expected.sort();
+        assert_eq!(
+            controller.list_filter.lock().unwrap().child_aggregations,
+            expected
+        );
+        state.invoke_list_child_aggregation_selected("Sum".into(), false);
+        state.invoke_list_child_aggregation_selected("no such".into(), true);
+        drain_ui_queue();
+        assert_eq!(
+            controller.list_filter.lock().unwrap().child_aggregations,
+            [Aggregation::Max]
+        );
+    }
+
+    #[test]
+    fn the_selected_images_note_marker_and_reason_are_the_results_own() {
+        let (_dir, ui, controller) = controller_with_open_database();
+        drain_ui_queue();
+        let state = ui.global::<ResultsState>();
+        let image = |name: &str| {
+            controller
+                .images
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|i| i.name == name)
+                .cloned()
+                .unwrap()
+        };
+        assert!(!image("A1_01.tif").disabled);
+
+        // No image selected: nothing.
+        state.set_active_well("".into());
+        state.invoke_review_note_edited("lost".into());
+        assert_eq!(image("A1_01.tif").note, "");
+
+        state.set_active_well("A1_01.tif".into());
+        state.invoke_review_note_edited("blurry corner".into());
+        state.invoke_review_marker_picked(1);
+        drain_ui_queue();
+        let a1 = image("A1_01.tif");
+        assert_eq!(a1.note, "blurry corner");
+        assert_eq!(a1.marker, ImageMarker::from_number(1));
+        assert!(a1.marker.is_some());
+
+        // A reason only for an image left out.
+        state.invoke_review_reason_picked(0);
+        drain_ui_queue();
+        assert_eq!(image("A1_01.tif").disabled_reason, None);
+        controller
+            .images
+            .lock()
+            .unwrap()
+            .iter_mut()
+            .find(|i| i.name == "A1_01.tif")
+            .unwrap()
+            .disabled = true;
+        state.invoke_review_reason_picked(1);
+        drain_ui_queue();
+        assert_eq!(
+            image("A1_01.tif").disabled_reason.as_deref(),
+            Some(LeaveOutReason::ALL[1].text())
+        );
+        // Out of the list: no reason.
+        state.invoke_review_reason_picked(-1);
+        drain_ui_queue();
+        assert_eq!(image("A1_01.tif").disabled_reason, None);
+        // The other images keep theirs.
+        assert_eq!(image("A2_01.tif").note, "");
+    }
+
+    #[test]
+    fn leaving_out_an_image_of_the_well_card_shows_at_once_and_reaches_the_database() {
+        let (_dir, ui, controller) = controller_with_open_database();
+        drain_ui_queue();
+        let state = ui.global::<ResultsState>();
+        state.invoke_rail_mode_selected(ResultsRailMode::Matrix);
+        drain_ui_queue();
+        state.invoke_plate_cell_clicked("A1".into());
+        drain_ui_queue();
+        assert_eq!(state.get_active_well(), "A1");
+        let summary_before = state.get_analysis_summary();
+
+        state.invoke_toggle_image_disabled("A1_02.tif".into(), true);
+        let disabled = |name: &str| {
+            controller
+                .images
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|i| i.name == name)
+                .unwrap()
+                .disabled
+        };
+        assert!(disabled("A1_02.tif"));
+        assert!(!disabled("A1_01.tif"));
+        assert_ne!(state.get_analysis_summary(), summary_before);
+        drain_ui_queue();
+        // The card stays open on the well, with its images from the database.
+        assert_eq!(state.get_active_well(), "A1");
+        let images: Vec<MatrixCell> = state.get_active_well_images().iter().collect();
+        let a1_02 = images.iter().find(|i| i.key == "A1_02.tif");
+        if let Some(cell) = a1_02 {
+            assert!(cell.disabled, "{images:?}");
+        }
+        let db_disabled = controller
+            .result_generator
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .get_images()
+            .unwrap()
+            .into_iter()
+            .find(|i| i.name == "A1_02.tif")
+            .unwrap()
+            .disabled;
+        assert!(db_disabled, "the database knows it too");
+
+        // An image these results don't have: nothing.
+        state.invoke_toggle_image_disabled("nope.tif".into(), true);
+        drain_ui_queue();
+        assert!(!disabled("A1_01.tif"));
+    }
+
+    #[test]
+    fn the_histograms_settings_and_the_boxplots_grouping_reach_the_chart_filter() {
+        let (_dir, ui, controller) = controller_with_open_database();
+        drain_ui_queue();
+        let state = ui.global::<ResultsState>();
+        state.set_chart_bins(1000);
+        state.set_chart_log_counts(true);
+        state.set_chart_full_range(true);
+        state.set_chart_points_index(3);
+        state.invoke_chart_display_changed();
+        drain_ui_queue();
+        {
+            let f = controller.chart_filter.lock().unwrap();
+            assert_eq!(f.bins, 200, "clamped");
+            assert!(f.log_counts && f.full_range);
+            assert_eq!(f.max_points, None, "all points");
+        }
+        state.set_chart_bins(1);
+        state.set_chart_points_index(0);
+        state.invoke_chart_display_changed();
+        drain_ui_queue();
+        {
+            let f = controller.chart_filter.lock().unwrap();
+            assert_eq!(f.bins, 5);
+            assert_eq!(f.max_points, Some(500));
+        }
+
+        for (index, group) in [
+            (1, BoxplotGroup::Image),
+            (2, BoxplotGroup::Group),
+            (3, BoxplotGroup::WellRow),
+            (4, BoxplotGroup::WellColumn),
+            (0, BoxplotGroup::Class),
+            (9, BoxplotGroup::Class),
+        ] {
+            state.invoke_chart_group_selected(index);
+            drain_ui_queue();
+            assert_eq!(controller.chart_filter.lock().unwrap().group_by, group);
+        }
+
+        // No profiles in these results: none picked.
+        controller.chart_filter.lock().unwrap().profile_key = "old".into();
+        state.invoke_chart_profile_selected(0);
+        drain_ui_queue();
+        assert_eq!(controller.chart_filter.lock().unwrap().profile_key, "");
+    }
+
+    // -- The column panel on a real database -------------------------------
+
+    #[test]
+    fn an_intensity_row_or_column_shows_all_its_values_then_none() {
+        let (_dir, ui, controller) = controller_with_open_database();
+        drain_ui_queue();
+        let state = ui.global::<ResultsState>();
+        let available = controller.available_columns.lock().unwrap().clone();
+        let shown = || controller.list_filter.lock().unwrap().columns.clone();
+        for by_channel in [true, false] {
+            let line = column_panel::intensity_line(&available, 0, by_channel);
+            assert!(!line.is_empty(), "the database has channel 0's intensities");
+            if by_channel {
+                state.invoke_list_intensity_row(0);
+            } else {
+                state.invoke_list_intensity_column(0);
+            }
+            drain_ui_queue();
+            assert!(line.iter().all(|c| shown().contains(c)), "{by_channel}");
+            if by_channel {
+                state.invoke_list_intensity_row(0);
+            } else {
+                state.invoke_list_intensity_column(0);
+            }
+            drain_ui_queue();
+            assert!(line.iter().all(|c| !shown().contains(c)), "{by_channel}");
+        }
+        // No such line: nothing changes.
+        let before = shown();
+        state.invoke_list_intensity_row(99);
+        state.invoke_list_intensity_column(-1);
+        drain_ui_queue();
+        assert_eq!(shown(), before);
+    }
+
+    #[test]
+    fn a_column_preset_sets_the_lists_columns() {
+        let (_dir, ui, controller) = controller_with_open_database();
+        drain_ui_queue();
+        let state = ui.global::<ResultsState>();
+        let sets = || {
+            let available = controller.available_columns.lock().unwrap().clone();
+            let raw = controller.raw_columns.lock().unwrap().clone();
+            column_panel::presets(&available, &raw)
+        };
+        let shape = sets().into_iter().find(|s| s.key == "shape").unwrap();
+        state.invoke_list_columns_preset("shape".into());
+        drain_ui_queue();
+        assert_eq!(
+            controller.list_filter.lock().unwrap().columns,
+            shape.columns
+        );
+
+        // Coloc: without partners chosen, every class overlapping is one.
+        controller.coloc_settings.lock().unwrap().partners.clear();
+        state.invoke_list_columns_preset("coloc".into());
+        drain_ui_queue();
+        assert!(
+            !controller
+                .coloc_settings
+                .lock()
+                .unwrap()
+                .partners
+                .is_empty()
+        );
+        let coloc = sets().into_iter().find(|s| s.key == "coloc").unwrap();
+        assert_eq!(
+            controller.list_filter.lock().unwrap().columns,
+            coloc.columns
+        );
+
+        // A preset that isn't one: the columns stay.
+        state.invoke_list_columns_preset("nonsense".into());
+        drain_ui_queue();
+        assert_eq!(
+            controller.list_filter.lock().unwrap().columns,
+            coloc.columns
+        );
+    }
+
+    #[test]
+    fn the_plates_value_is_picked_and_the_pickers_filter_and_fold() {
+        let (_dir, ui, controller) = controller_with_open_database();
+        drain_ui_queue();
+        let state = ui.global::<ResultsState>();
+        state.invoke_rail_mode_selected(ResultsRailMode::Matrix);
+        drain_ui_queue();
+        state.invoke_matrix_value_picked("area_px".into());
+        drain_ui_queue();
+        assert_eq!(
+            controller
+                .matrix_filter
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .column,
+            Column::AreaSizePx
+        );
+        assert!(
+            state
+                .get_matrix_column_summary()
+                .to_lowercase()
+                .contains("area"),
+            "{}",
+            state.get_matrix_column_summary()
+        );
+        // An unknown key: the value stays.
+        state.invoke_matrix_value_picked("no-such-column".into());
+        drain_ui_queue();
+        assert_eq!(
+            controller
+                .matrix_filter
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .column,
+            Column::AreaSizePx
+        );
+
+        state.invoke_matrix_columns_filter_changed("circ".into());
+        assert_eq!(*controller.matrix_column_filter.lock().unwrap(), "circ");
+        state.invoke_chart_columns_filter_changed("area".into());
+        assert_eq!(*controller.chart_column_filter.lock().unwrap(), "area");
+        state.invoke_chart_value_slot_changed(1);
+        assert!(*controller.chart_value_y.lock().unwrap());
+        state.invoke_chart_value_slot_changed(0);
+        assert!(!*controller.chart_value_y.lock().unwrap());
+        state.invoke_chart_columns_section_toggled("Shape".into(), false);
+        state.invoke_matrix_columns_section_toggled("Intensity".into(), true);
+        let open = controller.column_sections_open.lock().unwrap().clone();
+        assert_eq!(open.get("Shape"), Some(&false));
+        assert_eq!(open.get("Intensity"), Some(&true));
+    }
+
+    #[test]
+    fn new_views_of_every_kind_get_their_names() {
+        use evanalyzer_cfg::settings::project_settings::ResultsViewKind;
+        let o = opened();
+        let s = o.state();
+        for (key, name, kind) in [
+            ("tracks", "Tracks 2", ResultsViewKind::Tracks),
+            ("paths", "Paths", ResultsViewKind::Paths),
+            ("trees", "Trees", ResultsViewKind::Trees),
+            ("plate", "Plate 2", ResultsViewKind::Plate),
+            ("charts", "Charts 2", ResultsViewKind::Charts),
+        ] {
+            s.invoke_view_new(key.into());
+            drain_ui_queue();
+            let view = active_view(&o);
+            assert_eq!((view.name.as_str(), view.kind), (name, kind), "{key}");
+        }
+        let count = o
+            .controller
+            ._app_state
+            .get_project()
+            .results_views
+            .views
+            .len();
+        s.invoke_view_new("no such kind".into());
+        drain_ui_queue();
+        assert_eq!(
+            o.controller
+                ._app_state
+                .get_project()
+                .results_views
+                .views
+                .len(),
+            count
+        );
+    }
+
+    #[test]
+    fn the_first_view_of_a_kind_is_shown_or_made() {
+        use evanalyzer_cfg::settings::project_settings::ResultsViewKind;
+        let o = opened();
+        let views = || {
+            o.controller
+                ._app_state
+                .get_project()
+                .results_views
+                .views
+                .len()
+        };
+        let before = views();
+        o.controller._app_state.clear_dirty();
+
+        // None of the kind: one is made.
+        o.controller.activate_first_view_of(ResultsViewKind::Trees);
+        drain_ui_queue();
+        assert_eq!(views(), before + 1);
+        assert_eq!(active_view(&o).kind, ResultsViewKind::Trees);
+        assert_eq!(active_view(&o).name, "Trees");
+        assert!(o.controller._app_state.is_dirty());
+        // Already shown: nothing.
+        o.controller.activate_first_view_of(ResultsViewKind::Trees);
+        assert_eq!(views(), before + 1);
+
+        // One there: shown, none made.
+        o.controller._app_state.clear_dirty();
+        o.controller.activate_first_view_of(ResultsViewKind::List);
+        drain_ui_queue();
+        assert_eq!(views(), before + 1);
+        assert_eq!(active_view(&o).name, "List");
+        assert!(!o.controller._app_state.is_dirty());
+    }
 }

@@ -1126,4 +1126,55 @@ Tables of every object, also after a Blur.
         // The same text every time: a provider's cache needs it so.
         assert_eq!(text, every_command(crate::references()));
     }
+
+    /// References that are no project schema add no commands.
+    #[test]
+    fn without_a_project_schema_there_is_no_catalog_and_no_settings() {
+        let broken = [Reference {
+            name: "broken.json",
+            text: "{ not json",
+        }];
+        assert_eq!(catalog(&broken), "");
+        assert_eq!(every_command(&broken), "");
+        let no_defs = [Reference {
+            name: "other.json",
+            text: "{\"title\": \"x\"}",
+        }];
+        assert_eq!(catalog(&no_defs), "");
+        assert_eq!(every_command(&no_defs), "");
+        let no_pipelines = [Reference {
+            name: "other.schema.json",
+            text: "{\"properties\": {\"x\": {}}, \"$defs\": {\"A\": {\"type\": \"object\"}}}",
+        }];
+        assert_eq!(every_command(&no_pipelines), "");
+    }
+
+    #[test]
+    fn a_linked_heading_is_its_label() {
+        assert_eq!(
+            heading("  [Watershed](commands/watershed.md) "),
+            "Watershed"
+        );
+        assert_eq!(heading("Watershed"), "Watershed");
+        assert_eq!(heading("[not a link"), "[not a link");
+    }
+
+    #[test]
+    fn a_cut_never_splits_a_character() {
+        let text = "aµb";
+        assert_eq!(floor_char(text, 2), 1, "inside µ: before it");
+        assert_eq!(floor_char(text, 1), 1);
+        assert_eq!(floor_char(text, 3), 3);
+    }
+
+    #[test]
+    fn an_empty_section_is_no_chunk() {
+        let mut out = Vec::new();
+        push_section("guide.md", "Empty", "  \n\n ", &mut out);
+        assert!(out.is_empty());
+        push_section("guide.md", "Full", "Some text.", &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].title, "Full");
+        assert_eq!(out[0].text, "Some text.");
+    }
 }

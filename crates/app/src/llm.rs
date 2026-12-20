@@ -291,4 +291,48 @@ mod tests {
         server(&mut settings).max_tokens = Some(2_000);
         assert_eq!(budget(settings.connection("ollama").unwrap()).answer, 2_000);
     }
+
+    /// With its key Claude is set up (nothing is sent before a request):
+    /// the model of the task's choice.
+    #[test]
+    fn claude_with_a_key_is_the_task_s_model() {
+        let mut settings = LlmSettings::default();
+        settings.set_choice(Task::Build, Some(LlmChoice::of("claude")));
+        let mut keys = LlmKeys::default();
+        keys.keys.insert("claude".into(), "sk-test".into());
+        let claude = generator(&settings, None, None, Task::Build, &keys).unwrap();
+        assert_eq!(claude.name(), "Claude (claude-opus-5-5)");
+        let other = generator(
+            &settings,
+            Some("claude"),
+            Some("claude-haiku-5-5"),
+            Task::Build,
+            &keys,
+        )
+        .unwrap();
+        assert_eq!(other.name(), "Claude (claude-haiku-5-5)");
+        // An empty key is no key.
+        keys.keys.insert("claude".into(), String::new());
+        assert!(generator(&settings, None, None, Task::Build, &keys).is_err());
+    }
+
+    /// None named: the one Build asks, else Ask's, else the first; without
+    /// any connection an error that says where to add one.
+    #[test]
+    fn the_connection_meant_without_a_name() {
+        let mut settings = LlmSettings::default();
+        let first = settings.connections[0].id.clone();
+        assert_eq!(connection(&settings, None).unwrap().id, first);
+        settings.set_choice(Task::Ask, Some(LlmChoice::of("ollama")));
+        assert_eq!(connection(&settings, None).unwrap().id, "ollama");
+        settings.set_choice(Task::Build, Some(LlmChoice::of("claude")));
+        assert_eq!(connection(&settings, None).unwrap().id, "claude");
+
+        let empty = LlmSettings {
+            connections: Vec::new(),
+            ..LlmSettings::default()
+        };
+        let err = connection(&empty, None).unwrap_err();
+        assert!(err.to_string().contains("no AI connection set up"), "{err}");
+    }
 }

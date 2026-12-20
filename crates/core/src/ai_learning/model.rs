@@ -239,4 +239,44 @@ mod tests {
         std::fs::write(&path, b"{ not valid json").unwrap();
         assert!(load_from_file(&path).is_err());
     }
+
+    /// A file of another version is refused, saying whether it is older or
+    /// newer: it can't be read as this one.
+    #[test]
+    fn load_from_file_refuses_another_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let saved = serde_json::to_value(sample_saved_classifier()).unwrap();
+        for (version, which) in [
+            (CURRENT_SAVED_CLASSIFIER_VERSION - 1, "an older"),
+            (CURRENT_SAVED_CLASSIFIER_VERSION + 1, "a newer"),
+        ] {
+            let mut file = saved.clone();
+            file["version"] = serde_json::json!(version);
+            let path = dir.path().join(format!("v{version}.evamodel"));
+            std::fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+            match load_from_file(&path) {
+                Err(InternalErrors::InvalidArgument(m)) => {
+                    assert!(m.contains(which), "{m}");
+                    assert!(m.contains("train it again"), "{m}");
+                }
+                other => panic!("version {version}: {:?}", other.map(|c| c.version)),
+            }
+        }
+    }
+
+    #[test]
+    fn nn_errors_keep_cancel_and_bad_input_apart() {
+        assert!(matches!(
+            nn_error(NnError::Cancelled),
+            InternalErrors::Cancelled
+        ));
+        assert!(matches!(
+            nn_error(NnError::InvalidInput("no rows".into())),
+            InternalErrors::InvalidArgument(m) if m == "no rows"
+        ));
+        assert!(matches!(
+            nn_error(NnError::InvalidModelFile("bad".into())),
+            InternalErrors::Internal(m) if m == "Invalid model file: bad"
+        ));
+    }
 }

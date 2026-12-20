@@ -4047,4 +4047,89 @@ mod tests {
             ));
         }
     }
+
+    /// The object table's shape switches, a brightness row and a column
+    /// toggle all at once; a pixel size column goes (not the last one).
+    #[test]
+    fn shape_switches_brightness_rows_and_columns_and_sizes_toggle_together() {
+        let ui = test_ui_window();
+        let ui_state = ui_state_with_window(&ui, labeled_project());
+        let controller = make_controller_with_ui(ui.as_weak(), ui_state.clone());
+        controller.attach_callbacks();
+        let s = ui.global::<AiLearningState>();
+        let channel = |name: &str, idx: i32| crate::ChannelInfo {
+            name: name.into(),
+            active: true,
+            idx,
+            color: slint::Color::from_rgb_u8(0, 0, 255),
+            emission_wave_length: 461.0,
+            wavelength_overridden: false,
+        };
+        ui.global::<ChannelState>()
+            .set_channels(ModelRc::new(VecModel::from(vec![
+                channel("DAPI", 0),
+                channel("FITC", 1),
+            ])));
+        s.invoke_open_requested();
+        drain_ui_queue();
+        let features = || {
+            let f = controller.features.lock().unwrap();
+            (f.object.clone(), f.object_preset, f.pixel.sizes.clone())
+        };
+
+        let (object, _, _) = features();
+        s.invoke_toggle_shape_metric(0);
+        drain_ui_queue();
+        let (after, preset, _) = features();
+        assert_eq!(after.shape[0], !object.shape[0]);
+        assert_eq!(preset, None, "edited: no preset chosen");
+        // Out of the table: nothing.
+        s.invoke_toggle_shape_metric(10_000);
+        assert_eq!(features().0.shape, after.shape);
+
+        // A row: all on, then all off.
+        s.invoke_toggle_brightness_row(6);
+        drain_ui_queue();
+        let row = features().0.brightness[6].clone();
+        assert!(!row.is_empty());
+        let first = row[0];
+        assert!(row.iter().all(|on| *on == first));
+        s.invoke_toggle_brightness_row(6);
+        drain_ui_queue();
+        assert!(features().0.brightness[6].iter().all(|on| *on != first));
+        s.invoke_toggle_brightness_row(10_000);
+
+        // A column: every row's cell of the channel.
+        let dapi: Vec<bool> = features().0.brightness.iter().map(|r| r[0]).collect();
+        s.invoke_toggle_brightness_column(1);
+        drain_ui_queue();
+        let column: Vec<bool> = features().0.brightness.iter().map(|r| r[1]).collect();
+        let on = column[0];
+        assert!(column.iter().all(|c| *c == on), "{column:?}");
+        s.invoke_toggle_brightness_column(1);
+        drain_ui_queue();
+        assert!(features().0.brightness.iter().all(|r| r[1] != on));
+        // The other channel's column is left alone by both clicks.
+        assert_eq!(
+            features()
+                .0
+                .brightness
+                .iter()
+                .map(|r| r[0])
+                .collect::<Vec<_>>(),
+            dapi
+        );
+
+        // Sizes: one goes, the last one stays.
+        let sizes = features().2;
+        assert!(sizes.len() > 1, "{sizes:?}");
+        s.invoke_remove_feature_size(0);
+        drain_ui_queue();
+        assert_eq!(features().2, sizes[1..]);
+        for _ in 0..sizes.len() {
+            s.invoke_remove_feature_size(0);
+        }
+        drain_ui_queue();
+        assert_eq!(features().2.len(), 1);
+    }
 }

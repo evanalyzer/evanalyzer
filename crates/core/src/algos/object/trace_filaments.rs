@@ -964,4 +964,37 @@ mod tests {
         assert_eq!(a, b);
         assert_eq!(a.len(), 3);
     }
+
+    /// Somata, tips and the output class must all be chosen.
+    #[test]
+    fn an_unset_class_is_refused() {
+        let changes: [fn(&mut TraceFilaments); 3] = [
+            |c| c.seeds = ObjectClass::Unset,
+            |c| c.targets = ObjectClass::Unset,
+            |c| c.output_class = ObjectClass::Unset,
+        ];
+        for change in changes {
+            let mut cmd = command();
+            change(&mut cmd);
+            let mut cache = GlobalPipelineCache::default();
+            let mut ctx =
+                PipelineContext::without_image(std::path::PathBuf::new(), Default::default())
+                    .unwrap();
+            let err = cmd.execute(&mut ctx, &mut cache).unwrap_err();
+            assert!(err.to_string().contains("choose the somata"), "{err}");
+        }
+    }
+
+    /// The channel to trace on must be loaded.
+    #[test]
+    fn a_missing_channel_is_refused_with_its_number() {
+        let mut cache = cache_with(|_, _| 0.5, vec![soma(1, 30, 30, 5), tip(2, 90, 30)]);
+        let mut cmd = command();
+        cmd.channel = ImageChannelIdx(3);
+        let mut ctx =
+            PipelineContext::without_image(std::path::PathBuf::new(), Default::default()).unwrap();
+        let err = cmd.execute(&mut ctx, &mut cache).unwrap_err();
+        assert!(matches!(err, InternalErrors::InvalidArgument(_)), "{err}");
+        assert!(err.to_string().contains("no channel 3"), "{err}");
+    }
 }

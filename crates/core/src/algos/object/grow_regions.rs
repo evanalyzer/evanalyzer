@@ -2201,4 +2201,58 @@ mod tests {
         };
         assert!(cites(&command));
     }
+
+    /// Seeds and output class must be chosen.
+    #[test]
+    fn unset_seeds_or_output_class_are_refused() {
+        for unset_seeds in [true, false] {
+            let mut cmd = command();
+            if unset_seeds {
+                cmd.seeds = ObjectClass::Unset;
+            } else {
+                cmd.output_class = ObjectClass::Unset;
+            }
+            let err = cmd
+                .execute(&mut ctx(), &mut GlobalPipelineCache::default())
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("choose the seeds' class and the output class"),
+                "{err}"
+            );
+        }
+    }
+
+    /// The papers follow the settings: the h-dome only for a tolerance in
+    /// intensity order, Hampel for the noise rule, Lindeberg for smoothing.
+    #[test]
+    fn the_citations_follow_the_settings() {
+        let keys =
+            |cmd: &GrowRegions| -> Vec<&str> { cmd.cite().iter().map(|c| c.cite_key).collect() };
+        let mut cmd = command();
+        assert_eq!(keys(&cmd), ["adams1994seeded", "vincent1991watersheds"]);
+        cmd.stop = StopRule::Tolerance {
+            tolerance: 5.0,
+            unit: PixelUnits::Bit,
+        };
+        assert_eq!(
+            keys(&cmd),
+            [
+                "adams1994seeded",
+                "vincent1991watersheds",
+                "vincent1993morphological"
+            ]
+        );
+        cmd.order = GrowthOrder::Similarity;
+        assert_eq!(keys(&cmd), ["adams1994seeded"]);
+        cmd.stop = StopRule::Noise { noise_factor: 3.0 };
+        assert_eq!(keys(&cmd), ["adams1994seeded", "hampel1974influence"]);
+        cmd.smoothing = Smoothing::Gaussian {
+            sigma: 1.0,
+            unit: SizeUnits::Pixels,
+        };
+        let with_smoothing = keys(&cmd);
+        assert_eq!(with_smoothing.len(), 3);
+        assert_eq!(with_smoothing[1], LINDEBERG_1998.cite_key);
+    }
 }

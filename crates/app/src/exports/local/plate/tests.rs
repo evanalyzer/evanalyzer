@@ -616,3 +616,316 @@ fn plate_grids_get_a_tab_per_z_plane() {
     let z1 = workbook.worksheet_range("Z1 ClassA").unwrap();
     assert_eq!(data_f64(z1.get_value((2, 1))), 30.0, "A1 on z-plane 1");
 }
+
+fn string_at(range: &calamine::Range<calamine::Data>, row: u32, col: u32) -> String {
+    match range.get_value((row, col)) {
+        Some(calamine::Data::String(s)) => s.clone(),
+        other => panic!("expected a text cell at ({row}, {col}), got {other:?}"),
+    }
+}
+
+/// Results with several time points and z-planes: the flat lists get a
+/// "T" and a "Z" key column before the well, one row per plane.
+#[test]
+fn flat_lists_get_t_and_z_columns_when_the_results_have_several_planes() {
+    let (database, out_dir) = open(&[
+        ObjectSpec::new("A1_01.tif", "ClassA", 1, 10),
+        ObjectSpec::new("A1_01.tif", "ClassA", 1, 30).at_plane(1, 1),
+    ]);
+    PlateExport {
+        output_dir: out_dir.clone(),
+        columns: vec![Column::AreaSizePx],
+        aggregations: vec![Aggregation::Avg],
+        with_plate_view_list: true,
+        with_well_view_list: true,
+        ..Default::default()
+    }
+    .write(&local(&database), &no_cancel())
+    .expect("flat list export");
+
+    let mut plate_wb: calamine::Xlsx<_> =
+        calamine::open_workbook(out_dir.join("plate_list.xlsx")).expect("open plate_list.xlsx");
+    let plate = plate_wb.worksheet_range("Plate").expect("Plate sheet");
+    assert_eq!(string_at(&plate, 0, 0), "T");
+    assert_eq!(string_at(&plate, 0, 1), "Z");
+    assert_eq!(string_at(&plate, 0, 2), "Well");
+    // Only the planes with objects: (t0, z0) and (t1, z1).
+    assert_eq!(string_at(&plate, 1, 0), "0");
+    assert_eq!(string_at(&plate, 1, 1), "0");
+    assert_eq!(string_at(&plate, 1, 2), "A1");
+    assert_eq!(data_f64(plate.get_value((1, 3))), 10.0);
+    assert_eq!(string_at(&plate, 2, 0), "1");
+    assert_eq!(string_at(&plate, 2, 1), "1");
+    assert_eq!(data_f64(plate.get_value((2, 3))), 30.0);
+
+    let mut well_wb: calamine::Xlsx<_> =
+        calamine::open_workbook(out_dir.join("well_list.xlsx")).expect("open well_list.xlsx");
+    let well = well_wb.worksheet_range("Well").expect("Well sheet");
+    let header: Vec<String> = (0..5).map(|col| string_at(&well, 0, col)).collect();
+    assert_eq!(header, ["T", "Z", "Well", "Field", "Image"]);
+    assert_eq!(string_at(&well, 2, 0), "1");
+    assert_eq!(data_f64(well.get_value((2, 5))), 30.0);
+}
+
+/// Only some planes chosen and none of them has objects: the first chosen
+/// plane is still exported (its tab named after it).
+#[test]
+fn a_chosen_range_without_objects_still_exports_its_first_plane() {
+    let (database, out_dir) = open(&[
+        ObjectSpec::new("A1_01.tif", "ClassA", 1, 10),
+        ObjectSpec::new("A1_01.tif", "ClassA", 1, 30).at_plane(0, 1),
+    ]);
+    PlateExport {
+        output_dir: out_dir.clone(),
+        t_stacks: Some(Range { start: 5, end: 7 }),
+        columns: vec![Column::AreaSizePx],
+        aggregations: vec![Aggregation::Avg],
+        with_plate_view_heatmap: true,
+        ..Default::default()
+    }
+    .write(&local(&database), &no_cancel())
+    .expect("plate export");
+    let workbook: calamine::Xlsx<_> =
+        calamine::open_workbook(out_dir.join("plate.xlsx")).expect("open plate.xlsx");
+    assert_eq!(workbook.sheet_names(), ["T5 ClassA"]);
+}
+
+/// A cancelled export stops with `Cancelled` and writes no document.
+#[test]
+fn a_cancelled_plate_export_stops_without_writing() {
+    let (database, out_dir) = open(&[ObjectSpec::new("A1_01.tif", "ClassA", 1, 10)]);
+    for export in [
+        PlateExport {
+            with_plate_view_heatmap: true,
+            ..Default::default()
+        },
+        PlateExport {
+            with_plate_view_list: true,
+            ..Default::default()
+        },
+        PlateExport {
+            with_heatmap: true,
+            ..Default::default()
+        },
+    ] {
+        let result = PlateExport {
+            output_dir: out_dir.clone(),
+            columns: vec![Column::AreaSizePx],
+            aggregations: vec![Aggregation::Avg],
+            ..export
+        }
+        .write(&local(&database), &AtomicBool::new(true));
+        assert!(
+            matches!(result, Err(InternalErrors::Cancelled)),
+            "{:?}",
+            result.err()
+        );
+    }
+    assert!(!out_dir.join("plate.xlsx").exists());
+    assert!(!out_dir.join("plate_list.xlsx").exists());
+}
+
+/// The output folder can't be made (a file is in its way): an I/O error
+/// naming the folder.
+#[test]
+fn an_output_folder_that_cannot_be_created_is_an_io_error() {
+    let (database, out_dir) = open(&[ObjectSpec::new("A1_01.tif", "ClassA", 1, 10)]);
+    let blocker = out_dir.with_file_name("blocker");
+    std::fs::write(&blocker, b"a file").unwrap();
+    let result = PlateExport {
+        output_dir: blocker.join("out"),
+        columns: vec![Column::AreaSizePx],
+        aggregations: vec![Aggregation::Avg],
+        with_plate_view_heatmap: true,
+        ..Default::default()
+    }
+    .write(&local(&database), &no_cancel());
+    match result {
+        Err(InternalErrors::Io(text)) => assert!(text.contains("Could not create"), "{text}"),
+        other => panic!("expected an I/O error, got {:?}", other.err()),
+    }
+}
+
+fn cell(value: CellValue) -> Cell {
+    plain_cell(value)
+}
+
+#[test]
+fn cell_format_grays_out_and_strikes_a_disabled_cell_over_its_color() {
+    let disabled = Cell {
+        disabled: true,
+        bg_color: 0x112233,
+        ..cell(CellValue::Float(1.0))
+    };
+    let expected = Format::new()
+        .set_font_size(EXPORT_FONT_SIZE)
+        .set_background_color(Color::RGB(EMPTY_CELL_BG))
+        .set_font_strikethrough();
+    assert_eq!(cell_format(&disabled, None), expected);
+}
+
+#[test]
+fn cell_format_paints_its_own_color_then_empty_then_alternating() {
+    let colored = Cell {
+        bg_color: 0x112233,
+        alternating_color: true,
+        ..cell(CellValue::Float(1.0))
+    };
+    assert_eq!(
+        cell_format(&colored, None),
+        Format::new()
+            .set_font_size(EXPORT_FONT_SIZE)
+            .set_background_color(Color::RGB(0x112233))
+    );
+    let empty_well = Cell {
+        search_key: Some(("A1".into(), "a.tif".into())),
+        ..cell(CellValue::Empty)
+    };
+    assert_eq!(
+        cell_format(&empty_well, None),
+        Format::new()
+            .set_font_size(EXPORT_FONT_SIZE)
+            .set_background_color(Color::RGB(EMPTY_CELL_BG))
+    );
+    let alternating = Cell {
+        alternating_color: true,
+        ..cell(CellValue::Integer(3))
+    };
+    assert_eq!(
+        cell_format(&alternating, None),
+        Format::new()
+            .set_font_size(EXPORT_FONT_SIZE)
+            .set_background_color(Color::RGB(ALTERNATING_ROW_BG))
+    );
+    assert_eq!(
+        cell_format(&cell(CellValue::Integer(3)), None),
+        Format::new().set_font_size(EXPORT_FONT_SIZE)
+    );
+}
+
+#[test]
+fn cell_format_marks_a_failed_cell_and_centres_a_grid_cell() {
+    let expected_failed = Format::new()
+        .set_font_size(EXPORT_FONT_SIZE)
+        .set_font_color(Color::RGB(FAILED_FONT_COLOR))
+        .set_italic();
+    for failed in [
+        Cell {
+            failed: true,
+            ..cell(CellValue::Float(1.0))
+        },
+        Cell {
+            any_failed: true,
+            ..cell(CellValue::Float(1.0))
+        },
+    ] {
+        assert_eq!(cell_format(&failed, None), expected_failed);
+    }
+    assert_eq!(
+        cell_format(&cell(CellValue::Float(1.0)), Some("0.00")),
+        Format::new()
+            .set_font_size(EXPORT_FONT_SIZE)
+            .set_num_format("0.00")
+            .set_align(FormatAlign::Center)
+            .set_align(FormatAlign::VerticalCenter)
+    );
+}
+
+/// Each value type lands typed in the sheet: text as text, numbers as
+/// numbers, an empty well as "-", a position without a well blank.
+#[test]
+fn write_cell_writes_each_value_typed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cells.xlsx");
+    let mut workbook = Workbook::new();
+    let sheet = workbook.add_worksheet();
+    sheet.set_name("Cells").unwrap();
+    let cells = [
+        cell(CellValue::String("text".into())),
+        cell(CellValue::Class(("Nuclei".into(), 0xFF0000))),
+        cell(CellValue::Float(2.5)),
+        cell(CellValue::Integer(7)),
+        Cell {
+            search_key: Some(("A1".into(), "a.tif".into())),
+            ..cell(CellValue::Empty)
+        },
+        cell(CellValue::Empty),
+    ];
+    for (col, c) in cells.iter().enumerate() {
+        write_cell(sheet, 0, col as u16, c, None).unwrap();
+    }
+    workbook.save(&path).unwrap();
+
+    let mut read: calamine::Xlsx<_> = calamine::open_workbook(&path).unwrap();
+    let range = read.worksheet_range("Cells").unwrap();
+    assert_eq!(string_at(&range, 0, 0), "text");
+    assert_eq!(string_at(&range, 0, 1), "Nuclei");
+    assert_eq!(data_f64(range.get_value((0, 2))), 2.5);
+    assert_eq!(data_f64(range.get_value((0, 3))), 7.0);
+    assert_eq!(string_at(&range, 0, 4), "-");
+    assert!(matches!(
+        range.get_value((0, 5)),
+        None | Some(calamine::Data::Empty)
+    ));
+}
+
+#[test]
+fn aggregations_have_readable_labels() {
+    let labels: Vec<&str> = [
+        Aggregation::Avg,
+        Aggregation::Min,
+        Aggregation::Max,
+        Aggregation::Stddev,
+        Aggregation::Sum,
+        Aggregation::Median,
+        Aggregation::Skewness,
+    ]
+    .iter()
+    .map(aggregation_label)
+    .collect();
+    assert_eq!(
+        labels,
+        [
+            "Average", "Minimum", "Maximum", "Std Dev", "Sum", "Median", "Skewness"
+        ]
+    );
+}
+
+#[test]
+fn file_name_components_keep_only_safe_characters() {
+    assert_eq!(
+        sanitize_filename_component("A1 / x.tif-ok_2"),
+        "A1___x_tif-ok_2"
+    );
+    assert_eq!(image_stub("folder/sub/image.ome.tif"), "image.ome");
+}
+
+#[test]
+fn cell_numbers_and_texts_are_read_from_floats_integers_and_strings() {
+    assert_eq!(cell_to_f64(&cell(CellValue::Float(1.5))), Some(1.5));
+    assert_eq!(cell_to_f64(&cell(CellValue::Integer(4))), Some(4.0));
+    assert_eq!(cell_to_f64(&cell(CellValue::String("4".into()))), None);
+    assert_eq!(cell_text(&cell(CellValue::Empty)), "");
+    assert_eq!(cell_text(&cell(CellValue::String("a".into()))), "a");
+    assert_eq!(cell_text(&cell(CellValue::Class(("C".into(), 1)))), "C");
+    assert_eq!(cell_text(&cell(CellValue::Integer(-3))), "-3");
+    assert_eq!(cell_text(&cell(CellValue::Float(0.5))), "0.5");
+}
+
+/// Sheet names are made valid for Excel: no forbidden characters, never
+/// empty, at most 31 characters and unique - a numbered suffix that
+/// still fits.
+#[test]
+fn sheet_names_are_valid_and_unique() {
+    let mut namer = SheetNamer::new();
+    assert_eq!(namer.unique("a/b:c"), "a_b_c");
+    assert_eq!(namer.unique("   "), "Sheet");
+    assert_eq!(namer.unique(""), "Sheet (2)");
+    assert_eq!(namer.unique("Sheet"), "Sheet (3)");
+    let long = "x".repeat(40);
+    let first = namer.unique(&long);
+    assert_eq!(first, "x".repeat(31));
+    let second = namer.unique(&long);
+    assert_eq!(second, format!("{} (2)", "x".repeat(27)));
+    assert_eq!(second.chars().count(), 31);
+}

@@ -1147,4 +1147,13 @@ mod tests {
             &recent.get("a+", IGNORECASE).unwrap()
         ));
     }
+
+    #[test]
+    fn python_replacements_become_rust_ones() {
+        assert_eq!(repl_to_rust(r"\1-\12"), "${1}-${12}");
+        assert_eq!(repl_to_rust(r"\g<name>\g<2>"), "${name}${2}");
+        assert_eq!(repl_to_rust(r"$5 \n\t\\"), "$$5 \n\t\\");
+        assert_eq!(repl_to_rust(r"\q\"), "\\q\\");
+        assert_eq!(repl_to_rust(r"\gx"), "\\gx");
+    }
 }

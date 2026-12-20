@@ -3118,4 +3118,69 @@ mod tests {
             );
         }
     }
+
+    /// The grown box's moments, summed pixel by pixel.
+    fn box_moments(bbox: [u32; 4]) -> [u64; 5] {
+        let mut m = [0u64; 5];
+        for y in bbox[1] as u64..=bbox[3] as u64 {
+            for x in bbox[0] as u64..=bbox[2] as u64 {
+                m[0] += x;
+                m[1] += y;
+                m[2] += x * x;
+                m[3] += y * y;
+                m[4] += x * y;
+            }
+        }
+        m
+    }
+
+    /// The box grown by the margin, filled; its moments in closed form are
+    /// those of its pixels. Clipped at the image: it touches the edge.
+    #[test]
+    fn bounding_box_geometry_grows_fills_and_clips_the_box() {
+        let image = ImageSize {
+            width: 10,
+            height: 8,
+        };
+        let inside = square_object_at(3, 3, 2).bounding_box_geometry(1, image);
+        assert_eq!(inside.bbox, [2, 2, 5, 5]);
+        assert_eq!(inside.area, 16);
+        assert_eq!(inside.mask_data.count_ones(), 16);
+        assert!(!inside.touches_edge);
+        assert_eq!(
+            [
+                inside.sum_x,
+                inside.sum_y,
+                inside.sum_x2,
+                inside.sum_y2,
+                inside.sum_xy
+            ],
+            box_moments([2, 2, 5, 5])
+        );
+
+        let clipped = square_object_at(1, 4, 2).bounding_box_geometry(5, image);
+        assert_eq!(clipped.bbox, [0, 0, 7, 7]);
+        assert_eq!(clipped.area, 64);
+        assert!(clipped.touches_edge);
+        assert_eq!(
+            [
+                clipped.sum_x,
+                clipped.sum_y,
+                clipped.sum_x2,
+                clipped.sum_y2,
+                clipped.sum_xy
+            ],
+            box_moments([0, 0, 7, 7])
+        );
+
+        let none = square_object_at(0, 0, 1).bounding_box_geometry(
+            0,
+            ImageSize {
+                width: 0,
+                height: 0,
+            },
+        );
+        assert!(none.touches_edge);
+        assert_eq!(none.area, 0);
+    }
 }

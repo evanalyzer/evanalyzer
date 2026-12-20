@@ -761,4 +761,29 @@ mod tests {
         assert!(names.contains(&"script_reference.md"), "{names:?}");
         assert!(references().iter().all(|r| !r.text.is_empty()));
     }
+
+    #[test]
+    fn a_text_completion_knows_no_tokens() {
+        let completion = Completion::text("hello");
+        assert_eq!(completion.text, "hello");
+        assert_eq!(completion.tokens, Tokens::default());
+    }
+
+    #[test]
+    fn a_picture_s_debug_output_has_its_size_not_its_bytes() {
+        let picture = Picture {
+            name: "Region 1".into(),
+            png: std::sync::Arc::from(&[7u8; 40][..]),
+            width: 300,
+            height: 200,
+            facts: String::new(),
+        };
+        let shown = format!("{picture:?}");
+        assert!(shown.contains("Region 1"), "{shown}");
+        assert!(shown.contains("width: 300"), "{shown}");
+        assert!(shown.contains("height: 200"), "{shown}");
+        assert!(shown.contains("png: 40"), "{shown}");
+        assert!(!shown.contains("[7, 7"), "{shown}");
+        assert_eq!(picture.tokens(), 80);
+    }
 }
