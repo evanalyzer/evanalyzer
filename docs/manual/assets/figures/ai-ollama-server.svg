@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="330" viewBox="0 0 720 330" role="img" aria-labelledby="t d">
+  <title id="t">EVAnalyzer asks a model on a GPU server through an SSH tunnel</title>
+  <desc id="d">On your computer EVAnalyzer sends the AI assistant's requests to localhost:11434. An SSH tunnel carries them, encrypted, to the GPU server, where Ollama listens on 127.0.0.1:11434 and runs the model in the GPU's memory. Images and the analysis stay on your computer.</desc>
+  <style>
+    .bg { fill: #f7f8fa; stroke: #d8dce1; stroke-width: 1; }
+    .group { fill: none; stroke: #9ca3af; stroke-width: 1; stroke-dasharray: 5 4; }
+    .box { fill: #ffffff; stroke-width: 2; }
+    .lbl-sm { font: 11px sans-serif; fill: #4b5563; }
+    .lbl-mono { font: 11px monospace; fill: #4b5563; }
+    .lbl-bold { font: 13px sans-serif; font-weight: 600; fill: #1f2937; }
+    .lbl-group { font: 12px sans-serif; font-weight: 600; fill: #6b7280; }
+    .arrow { fill: none; stroke: #4b5563; stroke-width: 1.6; marker-end: url(#head); }
+    .tunnel { fill: #eef2ff; stroke: #6366f1; stroke-width: 1.2; }
+  </style>
+  <defs>
+    <marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#4b5563"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" x="0.5" y="0.5" width="719" height="329" rx="10"/>
+  <text class="lbl-bold" x="360" y="28" text-anchor="middle">A model on a GPU server, asked from your computer</text>
+
+  <!-- Your computer -->
+  <rect class="group" x="16" y="48" width="220" height="236" rx="8"/>
+  <text class="lbl-group" x="30" y="68">Your computer (laptop, no big GPU)</text>
+
+  <rect class="box" x="32" y="86" width="188" height="96" rx="6" stroke="#2563eb"/>
+  <text class="lbl-bold" x="126" y="108" text-anchor="middle">EVAnalyzer</text>
+  <text class="lbl-sm" x="126" y="126" text-anchor="middle">AI assistant · connection</text>
+  <text class="lbl-sm" x="126" y="140" text-anchor="middle">“GPU server”, server address</text>
+  <text class="lbl-mono" x="126" y="160" text-anchor="middle">http://localhost:11434/v1</text>
+
+  <text class="lbl-sm" x="126" y="212" text-anchor="middle">Images, pipelines and the</text>
+  <text class="lbl-sm" x="126" y="227" text-anchor="middle">analysis stay here. Only the request</text>
+  <text class="lbl-sm" x="126" y="242" text-anchor="middle">goes: question, parts of the manual,</text>
+  <text class="lbl-sm" x="126" y="257" text-anchor="middle">the project, pictures you add</text>
+
+  <!-- The tunnel -->
+  <rect class="tunnel" x="250" y="112" width="214" height="44" rx="22"/>
+  <text class="lbl-bold" x="357" y="131" text-anchor="middle">SSH tunnel</text>
+  <text class="lbl-sm" x="357" y="147" text-anchor="middle">encrypted, your SSH login</text>
+  <path class="arrow" d="M220 134 L248 134"/>
+  <path class="arrow" d="M464 134 L494 134"/>
+  <text class="lbl-mono" x="357" y="186" text-anchor="middle">ssh -N -L 11434:localhost:11434</text>
+  <text class="lbl-mono" x="357" y="202" text-anchor="middle">you@gpu-server</text>
+  <text class="lbl-sm" x="357" y="222" text-anchor="middle">(runs on your computer)</text>
+
+  <!-- GPU server -->
+  <rect class="group" x="480" y="48" width="224" height="236" rx="8"/>
+  <text class="lbl-group" x="494" y="68">GPU server (institute, cloud)</text>
+
+  <rect class="box" x="496" y="86" width="192" height="96" rx="6" stroke="#ea580c"/>
+  <text class="lbl-bold" x="592" y="108" text-anchor="middle">ollama serve</text>
+  <text class="lbl-mono" x="592" y="126" text-anchor="middle">127.0.0.1:11434</text>
+  <text class="lbl-mono" x="592" y="144" text-anchor="middle">OLLAMA_CONTEXT_LENGTH</text>
+  <text class="lbl-mono" x="592" y="160" text-anchor="middle">=32768</text>
+
+  <rect class="box" x="496" y="200" width="192" height="68" rx="6" stroke="#16a34a"/>
+  <text class="lbl-bold" x="592" y="222" text-anchor="middle">GPU, 24-80 GB</text>
+  <text class="lbl-sm" x="592" y="240" text-anchor="middle">holds the model and its context,</text>
+  <text class="lbl-sm" x="592" y="255" text-anchor="middle">e.g. qwen3.6:27b, gpt-oss:120b</text>
+  <path class="arrow" d="M592 182 L592 198"/>
+
+  <text class="lbl-sm" x="360" y="312" text-anchor="middle">Ollama has no login: keep it on 127.0.0.1 and reach it through the tunnel (or a VPN), never open to the internet.</text>
+</svg>

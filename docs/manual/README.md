@@ -19,7 +19,8 @@ anything else is decided elsewhere:
                         (guide/pipelines.md → /guide/pipelines/)
 assets/figures/         drawn figures (SVG), cmd-<command>.svg for each
                         command's page
-assets/screenshots/     screenshots of the app (PNG)
+assets/screenshots/     screenshots of the app (lossless WebP), taken by
+                        tools/screenshots/take.py
 ```
 
 The website copies the folder (without this README and the LICENSE) into

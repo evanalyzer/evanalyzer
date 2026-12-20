@@ -66,6 +66,17 @@ The folders and scripts [exports](/guide/exports/#trusted-scripts) may run witho
 
 **Revoke** next to an entry, **Remove missing** (scripts whose file is gone) and **Revoke all** take the trust back. Revoking takes effect when you press **Apply**. The list is kept in `trust.json`, not in `settings.json` - see below. On the command line, [`cli export trust`](/cli/cli/#export-trust) manages the same list.
 
+### AI assistant
+
+Who answers the [AI assistant](/guide/ai-assistant/): Claude, an
+[open model with Ollama](/guide/ai-ollama/), ChatGPT or another server.
+Each connection is a row; a click opens its fields (name, API key or server
+address, model, context size), **Add connection** adds one from a preset.
+Ask and Build choose their model in the AI panel; a row says which of them
+asks it. The connections are this computer's, also when you work on a
+server - the AI is asked from here. All fields are described under
+[Settings of the AI assistant](/guide/ai-assistant/#settings).
+
 ## Colors
 
 The color scheme - **Light**, **Dark** or **Dim** - is picked under **EVA › View › Colors**, not here. See [Colors](/guide/workspace/#colors).
@@ -84,11 +95,12 @@ Your settings and templates are in one folder in your home folder:
 evanalyzer/
 ├── settings.json      settings for this computer, incl. the servers you trust
 ├── trust.json         the folders and scripts exports may run without asking
+├── llm_keys.json      the AI assistant's API keys - only your account can read it
 ├── templates/         your project templates and modules
 ├── cache/gpu/         the GPU's tuning results and compiled kernels for AI models
 └── logs/crash.log     details of crashes - also when an analysis runs out of memory (how much, and in which step) - for bug reports
 ```
 
-Copy this folder to take your settings, templates and modules to another computer. When you [work on a server](/remote/remote-control/), the same folder is in your home folder on the server.
+Copy this folder to take your settings, templates and modules to another computer - without `llm_keys.json`: set the keys there again. When you [work on a server](/remote/remote-control/), the same folder is in your home folder on the server.
 
 Project settings are not in this folder - they are saved in the project file (`.evaproj`).

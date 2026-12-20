@@ -19,7 +19,7 @@ The tracks it makes are shown in [Results › Tracks](/guide/results/#tracks): a
 | Parameter | Description |
 | --- | --- |
 | **Object Class** | The object class to track. |
-| **Unit** | Unit of the distances: **nm** (default) or **px**. |
+| **Unit** | Unit of the distances: **nm** (default), **µm** or **px** - see [Sizes](/guide/pipelines/#size-units). |
 | **Max Distance** | How far an object may move from one frame to the next - also the farthest a merge or split partner may be. Default 10000. |
 | **Max Gap Frames** | How many frames in a row an object may be missing and its track still continue. 0: no gap closing. Default 2, range 0-100. |
 | **Max Gap Distance** | How far an object may move while it is missing. Default 15000. |

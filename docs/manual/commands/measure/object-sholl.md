@@ -22,7 +22,7 @@ In a project file it is `MEASURE_OBJECT_SHOLL`.
 | **Ring Step**    | The distance between two circles (0.1 to 100000, default 10).                                                                                       |
 | **First Radius** | The radius of the first circle (default 0: one step).                                                                                               |
 | **Last Radius**  | The radius of the last circle (default 0: up to the farthest skeleton pixel). Set it to compare neurons at the same radii.                          |
-| **Unit**         | Unit of the radii and the step: **px** (default) or **nm**. Without a pixel size, nm are taken as pixels.                                           |
+| **Unit**         | Unit of the radii and the step: **px** (default), **nm** or **µm**. In nm or µm the image needs a [pixel size](/guide/pipelines/#size-units).                                           |
 
 ## Measurements
 
@@ -37,7 +37,7 @@ A profile and five values per skeleton:
 | **Mean intersections**           | count | The mean crossings of the circles from the first up to the enclosing radius.                        |
 | **Sholl regression coefficient** | -     | $k$ of the semi-log method: how fast the crossings per area fall with the radius (see below).      |
 
-The radii are in pixels, also when **Unit** is nm. A skeleton that crosses no circle has 0 max and mean intersections and no other summary value.
+The radii are in pixels, also when **Unit** is nm or µm. A skeleton that crosses no circle has 0 max and mean intersections and no other summary value.
 
 ### The profile
 

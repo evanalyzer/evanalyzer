@@ -25,7 +25,7 @@ In a project file it is `TRACE_FILAMENTS`.
 | **Max Width**         | With **Follow Fibres**: the widest fibres to follow (0.5 to 1000, default 6).                                                                                                  |
 | **Max Reach**         | How far from its soma a tip may be (1 to 100000, default 300). It sets the search window: the soma's bounding box grown by this on every side.                                 |
 | **Min Branch Length** | Side branches shorter than this are removed (0 to 100000, default 5).                                                                                                          |
-| **Unit**              | Unit of the widths, the reach and the branch length: **px** (default) or **nm**. Without a pixel size, nm are taken as pixels.                                                |
+| **Unit**              | Unit of the widths, the reach and the branch length: **px** (default), **nm** or **µm**. In nm or µm the image needs a [pixel size](/guide/pipelines/#size-units).                                                |
 
 ## Output
 

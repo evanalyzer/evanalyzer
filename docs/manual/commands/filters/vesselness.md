@@ -21,7 +21,7 @@ It is a preprocessing step: its result replaces the image for the steps after it
 | **Min Width**        | The width of the thinnest lines to find (0.5 to 1000, default 2).                                                                                                                 |
 | **Max Width**        | The width of the widest lines to find (0.5 to 1000, default 6).                                                                                                                   |
 | **Width Steps**      | How many widths from the thinnest to the widest are tried, spaced evenly on a log scale (1 to 10, default 3). More: a steadier response over the widths, but slower.               |
-| **Width Unit**       | Unit of the widths: **px** (default) or **nm**.                                                                                                                                   |
+| **Width Unit**       | Unit of the widths: **px** (default), **nm** or **µm** - see [Sizes](/guide/pipelines/#size-units).                                                                                                                                   |
 | **Polarity**         | **Bright** lines on a dark background (fluorescence, default) or **Dark** lines on a bright one (brightfield).                                                                    |
 | **Blob Suppression** | Advanced. How strongly blobs are suppressed (Frangi's $\beta$, 0.05 to 5, default 0.5). Lower suppresses more, so only clearly elongated structures stay.                         |
 | **Noise Level**      | Advanced. Structures much weaker than this count as noise (Frangi's $c$, on the 0-1 scale of the image's second derivatives, default 0). 0: automatic, half the strongest structure. |
@@ -36,7 +36,7 @@ $$
 \sigma = \frac{w}{\sqrt{6}}
 $$
 
-the scale at which the response to a bar of that width peaks (a bar of width $w$ has the spread $w / \sqrt{12}$, and the response to a line of spread $s$ peaks at $\sigma = \sqrt{2}\, s$). The **Width Steps** widths are spaced evenly on a log scale from **Min Width** to **Max Width**; with one step only **Min Width** is used. The defaults (2 to 6 px, 3 steps) give the widths 2, 3.46 and 6 px. Widths in nm are divided by the pixel size (the mean of its x and y size); without a pixel size they are taken as pixels.
+the scale at which the response to a bar of that width peaks (a bar of width $w$ has the spread $w / \sqrt{12}$, and the response to a line of spread $s$ peaks at $\sigma = \sqrt{2}\, s$). The **Width Steps** widths are spaced evenly on a log scale from **Min Width** to **Max Width**; with one step only **Min Width** is used. The defaults (2 to 6 px, 3 steps) give the widths 2, 3.46 and 6 px. Widths in nm or µm are divided by the pixel size (the mean of its x and y size).
 
 ### Vesselness at one scale
 

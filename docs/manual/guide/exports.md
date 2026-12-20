@@ -169,6 +169,7 @@ Under the entries:
 - **A file already there** - **Overwrite** it, or **Keep, new _2** (writes `name_2.csv`, `name_3.csv`, …).
 - **Lengths in** - **µm** (default) or **nm**: the unit of lengths, areas and volumes in the tables, also in their column names (`area_um2`, `area_nm2`).
 - **Prefix of every file (optional)** - put in front of every file name: `{prefix}_{name}`, e.g. `exp1_images.csv`.
+- **Channel names in column headers** <span class="evx-new">NEW</span> - intensity columns end with their channel's name: `intensity_mean_gray_ch0.dapi` instead of `intensity_mean_gray_ch0`, in every table of the export (see [Table format 2](#table-format-2)).
 - **Run after analysis** - the same as the chip in the list.
 
 The files are named for what they hold: `objects.csv`, `images.csv`, `groups.csv`, `folders.csv`, `coloc_pairs.csv`, `measurements.csv`, `tracks.csv`, `time_course.csv`, `profile.csv`, `plate.xlsx`, `well.xlsx`, `well_list.xlsx`, `heatmap_<image>.xlsx`, and `drawn_images_<image>.png`. With **One file per**, the part is added: `images_A01.csv`, `objects_img_03.csv`. An image is named by its file name without the extension - with its folders added where two images share a name (`A1_img`, `B1_img`). With several Z planes or time points, `_z0002` and `_t0013` are added. In every name, characters other than letters, digits, `-` and `_` become `_`.
@@ -195,7 +196,7 @@ An export with **After analysis** on runs as the last step of every analysis, in
 - a **List** as a table, as its rows show (a row per object, image, group, folder or coloc pair),
 - a **Plate** as a plate heatmap,
 - **Tracks** and **Paths** as a table of tracks,
-- a chart as the table behind it - **Over time** as a time course, **Profile** as a profile, a histogram, boxplot, bar chart or scatter as its values,
+- a chart as the table behind it - **Over time** as a time course, **Profile** as a profile, a histogram, boxplot, bar chart or scatter as its values, a [Script chart](/guide/results/#script-chart) as the table its code reads,
 - **Trees** as the measurements of the traced neurons.
 
 The dialog **Export this view** names the view and what it shows (_"a row per image · 22 columns · 3 classes · mean"_), and has:
@@ -207,7 +208,9 @@ The dialog **Export this view** names the view and what it shows (_"a row per im
 
 **Export** writes them. A file of the same name already there stays; the new one gets `_2`. Then it says what it wrote (_"Written: images.csv"_), with **Open exported folder** and **Done**.
 
-**Add to project exports** - in the dialog, or after **Export** - keeps the view as a new export of the project, named like the view. Nothing is written then. A view's own menu (right-click its tab) has **Save as export…**, which does the same and opens the new export in the Exports tab. Later changes to the view don't change the export.
+**Add to project exports** - in the dialog, or after **Export** - keeps the view as a new export of the project, named like the view. Nothing is written then. A view's own menu (right-click its tab, or **⋯** next to the shown view's name) has **Save as export…**, which does the same and opens the new export in the Exports tab. Later changes to the view don't change the export.
+
+A [Script chart](/guide/results/#script-chart) kept as export becomes two entries: a data export `chart` that writes the table its code reads (`chart_objects.csv`, `chart_images.csv`, …), and a script that runs in the app with the chart's code, writing the figures into `chart/` (`chart.png`, `chart_2.png`, … at 300 dpi). In the code, `"chart.csv"` becomes that table and `plt.show()` saves the figures. A prefix set later for the export changes the table's file name - change the script's `read_csv` too.
 
 ![The Export this view dialog from Results: format, folder, prefix, and the buttons Add to project exports and Export](../assets/screenshots/screenshot-exports-this-view.webp)
 
@@ -248,6 +251,11 @@ Object rows have no `count` column (it would be 1 in every row).
 **Column names** are made for scripts: lower case, only `a-z`, `0-9` and `_`.
 
 - Lengths, areas and volumes carry the unit picked under **Lengths in**: `area_um2`, `perimeter_um`, `feret_diameter_um` (`area_nm2`, … with nm). Pixel values end in `_px`, intensities in `_gray` (`intensity_mean_gray_ch1`).
+- Intensities say the channel's number, from 0: `intensity_mean_gray_ch0`. Its name is in the **About** sheet of a workbook. With **Channel names in column headers**, the name follows at the very end, after a dot: `intensity_mean_gray_ch0.dapi`, `intensity_mean_gray_ch0_avg.dapi`. Only the number is fixed - the name is the images' (or the project's) and can differ between runs of the same pipeline. It is left out where the images of a run name the channel differently, where it has none, and for results from before the run recorded the names. No other column name has a dot, so a script for several runs cuts the names there first, before it combines their tables:
+
+  ```python
+  df.columns = [c.split(".")[0] for c in df.columns]
+  ```
 - Grouped rows add the aggregation: `area_um2_avg`, `area_um2_median`. The count of objects is `count`.
 - Coloc columns are named by their classes: `coloc_with_nucleus`, `coloc_at_least_nucleus_spot_objects`, `coloc_exactly_nucleus_spot_partners`, `coloc_with_no_class_objects`.
 - Children and linked objects by their class ids: `children_1_2_count`, `children_1_2_max_area_um2`, `parent_1_id`, `parent_1_area_um2`.

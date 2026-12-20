@@ -142,6 +142,12 @@ An analysis no longer locks the window. While it runs, **Run** in the top bar tu
 
 Every run starts with the steps locked: the steps panel says **Steps are locked while the analysis runs.**, the settings can't be changed and no preview runs, so the analysis has the computer's memory to itself. **Unlock** in that strip lets you edit and preview anyway - _"The run uses a snapshot. Edits apply to the next run."_ - and **Lock** locks them again. When the analysis ends - finished, stopped or failed - the steps unlock by themselves and, with **Auto preview** on, the image shown is previewed again. Switching to another project asks first.
 
+Closing the window, opening another project or disconnecting while an analysis runs asks first (**Analysis running**), and **Back** leaves everything as it is:
+
+- **Closing EVAnalyzer** - an analysis on this computer stops with the window (**Stop analysis and close**). One on a [server](/remote/remote-control/) can go on without it: **Keep running on server** (EVAnalyzer shows it again the next time you connect) or **Cancel analysis**.
+- **Disconnecting from a server** - **Keep running and disconnect** or **Cancel analysis**.
+- **Opening another project** - **Keep running**: the analysis goes on with the settings it started with and writes its results into its own project's folder; or **Stop analysis**.
+
 When the analysis has [exports](/guide/exports/#after-every-analysis) set to run after analysis, they are its last step: the progress then says **Exporting**, and **Stop** stops them. Only one runs at a time - no export starts while an analysis runs, and no analysis while an export runs.
 
 When it is done, **Analysis finished · 48 images** appears under the top bar, with **Open results** - and with exports, what they wrote (**Open in Exports** on a problem).

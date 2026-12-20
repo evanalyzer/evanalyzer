@@ -18,6 +18,16 @@ Each image is one line: its name, ✎ when it has hand-drawn objects, a grey bra
 
 Size and channels are in [Image info](#image-info). Type into **Search files and notes… (Ctrl F)** to filter by file name or note. Click a row to show the image - it is also the image the [live preview](/guide/pipelines/#live-preview) runs on.
 
+### When the images have moved
+
+A project keeps its image folder and the images' paths in it. When it opens and the images aren't found there - the folder was moved or renamed, the project was copied to another computer, or a drive isn't connected - **Images missing** says so, names the folder it looked in and asks: _"Search for them there, or select the folder they're in now?"_
+
+- **Search** - pick the folder the images are in now. The project keeps its list of images, their notes and markers and everything else; only the folder changes. If they aren't there either, the dialog asks again.
+- **Select folder** - pick an image folder as with a click on the folder line: the list is read anew from it.
+- **Cancel** - the project stays open without its images.
+
+Connect the drive first if that was the reason, then open the project again - nothing needs to change.
+
 <a id="plate"></a>
 
 ### Folders or groups

@@ -20,7 +20,7 @@ A common use case is approximating cell boundaries from known nucleus positions 
 | **Mask filter classes** | Additional classes used to refine the clipping mask |
 | **Output class** | Object class assigned to the constructed Voronoi cells |
 | **Max radius** | Maximum radius of a Voronoi cell (disabled if –1) |
-| **Unit** | Size unit for max radius: *px* (default) or *nm*. An image without a pixel size then stops with an error - enter the size under **Calibration** in [Image info](/guide/images/#image-info), or use px |
+| **Unit** | Size unit for max radius: *px* (default), *nm* or *µm*. An image without a pixel size then stops with an error - enter the size under **Calibration** in [Image info](/guide/images/#image-info), or use px |
 | **Exclude areas at edges** | Discard Voronoi cells that touch the image border |
 | **Exclude areas without centre** | Discard cells that do not contain a seed point after masking |
 

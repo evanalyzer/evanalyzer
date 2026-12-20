@@ -34,12 +34,12 @@ To divide the whole image (or a mask) among seeds, with no stop level - cells ar
 | **Growth Channel** | The image the regions grow through. **Pipeline Step** (default): the pipeline's image as it is at this step, e.g. after a background subtraction. **Image Channel**: an image channel as it was read (the raw spot or nucleus stain), picked below. **Memory**: a memory slot as it is at this step, stored earlier by [Image Cache](/commands/math/image-cache/), picked below. |
 | **Smoothing** | Smooths the growth image before growing (noisy images): **None** (default) or **Gaussian**. The growth order, stop level, background and noise then come from the smoothed pixels. |
 | **Sigma** | With **Gaussian**: the standard deviation of the Gaussian. Noise smaller than σ no longer stops or splits a region. As a guide, 1-2 px for noisy spots, at most about a quarter of the smallest object's radius (larger blurs the outlines). Default 1, range 0.1-100. |
-| **Unit** | With **Gaussian**: unit of **Sigma**, **px** (default) or **nm**. |
+| **Unit** | With **Gaussian**: unit of **Sigma**, **px** (default), **nm** or **µm**. |
 | **Objects Are** | **Bright** (default): objects brighter than their background (fluorescence). **Dark**: objects darker than their background (brightfield, stains) - everything below then counts the other way round. |
 | **Order** | Which neighbouring pixel joins a region next - see [Order](#order). **Intensity** (default) or **Similarity**. |
 | **Stop** | Which pixels may join a region - see [Stop](#stop). **Relative** (default), **Tolerance**, **Threshold** or **Noise**, each with its own value below it. |
 | **Max Distance** | How far a region reaches at most from its seed (from the nearest seed pixel). Also where the background is measured: a little more than the largest object's radius. Default 10, range 1-1000. |
-| **Distance Unit** | Unit of **Max Distance**: **px** (default) or **nm**. |
+| **Distance Unit** | Unit of **Max Distance**: **px** (default), **nm** or **µm** - see [Sizes](/guide/pipelines/#size-units). |
 | **When Regions Meet** | What happens where regions of different seeds meet - see [When regions meet](#when-regions-meet). **Separate** (default), **Overlap** or **Merge**. |
 | **Mask** | Regions only grow into pixels of objects of this class (e.g. the thresholded cells). Unset: everywhere. |
 | **Output Class** | The class the grown regions get. |

@@ -922,10 +922,15 @@ The commands are grouped by what they work on:
 | [`results export`](#results-export) | Export a results database to CSV, XLSX, or Parquet |
 | [`export list`, `view`, `run`](#export) | List, show and run the project's [exports](/guide/exports/) |
 | [`export trust`](#export-trust) | The folders and scripts exports may run without asking |
+| [`script check`](#script-check) | Find the problems of a Python script without running it |
 | [`jobs list`](#jobs-list-and-jobs-attach) | List the analyses on the `--remote` server: the running one and recently finished ones |
 | [`jobs attach`](#jobs-list-and-jobs-attach) | Follow an analysis on the `--remote` server again, e.g. after the connection dropped |
 | [`train classifier`](#train-classifier) | Train a pixel or object classifier from the images marked for training |
 | [`train network`](#train-network) | Train a deep-learning network (SpotNet) from the images marked for training |
+| [`llm build`, `ask`](/guide/ai-assistant/#command-line) | Build or change a project, or answer a question, with the [AI assistant](/guide/ai-assistant/)'s model |
+| [`llm list`, `models`](/guide/ai-assistant/#command-line) | The AI assistant's connections, and the models a server offers |
+| [`llm set-key`](/guide/ai-assistant/#api-keys) | Set or remove a connection's API key, read from the input |
+| [`server`, `worker`, `hash-password`](/remote/remote-control/#command-line-options) | Not under `cli`: run EVAnalyzer as a server others connect to (`evanalyzer server`) - see [Remote Control](/remote/remote-control/) |
 
 Every command and group has a help: `-h` prints one line per option, `--help` adds the details:
 
@@ -954,7 +959,7 @@ These work in every mode - the GUI, every `cli` command and `server` - also afte
 
 ## Running on a Server
 
-Every command can also run on another machine - for example a GPU workstation that holds the images. Add the [remote options](/remote/remote-control/#client-options):
+Every command can also run on another machine - for example a GPU workstation that holds the images. Add the [remote options](/remote/remote-control/#client-options) (`--remote`, `--user`, `--password`, `--remote-fingerprint`, `--remote-token`, `--no-tls-verification`):
 
 ```sh
 ./evanalyzer cli --remote wss://server-name:7400 --user alice --remote-fingerprint <SHA256> \
@@ -1275,6 +1280,7 @@ Without other options, it writes a row per object with every column the results 
 | `--db <path>`  | Results database to export (required)     |
 | `--out <path>` | Output file path (required). Files a table needs besides it - e.g. a wide time course per value - go next to it, named `<out name>_<part>` |
 | `--length-unit <um\|nm>` | The unit of lengths, areas and volumes, also in the column names (`area_um2`, `area_nm2`). Default `um` |
+| `--channel-names` | End the intensity columns with their channel's name: `intensity_mean_gray_ch0.dapi` instead of `intensity_mean_gray_ch0`, where the run recorded one name for the channel - see [column names](/guide/exports/#table-format-2) |
 | _filter args_  | See [Filter Arguments](#filter-arguments) |
 | _group args_   | See [Group Arguments](#group-arguments)   |
 | `--tracks`     | A row per track instead of per object - see [Tracks](#tracks) |
@@ -1594,7 +1600,7 @@ The paths in `images.list` are relative to `images.root`. A project with an abso
 # Commands Overview
 Source: /commands/overview/
 
-> All 70 pipeline commands grouped by category.
+> All 74 pipeline commands grouped by category.
 
 Pipeline commands are the building blocks of an analysis. Each command takes either an image or a set of objects as input and produces either a processed image or an updated set of objects as output.
 
@@ -2239,11 +2245,11 @@ The values are stored per track. [Results › Tracks](/guide/results/#tracks) sh
 | **ID** | The step's ID, unique in the project. Its values' names in the results start with it (e.g. `motion_01`). |
 | **Objects** | The tracked objects measured. A tracking step for this class must come before. |
 | **Min Step** | Steps shorter than this are joined with the next ones before the turning angle is taken - jitter of the centre isn't turning. The path and the speeds use every step. Default 1, range 0-100000. |
-| **Unit** | Unit of **Min Step**: **px** (default) or **nm**. |
+| **Unit** | Unit of **Min Step**: **px** (default), **nm** or **µm** - see [Sizes](/guide/pipelines/#size-units). |
 | **Average Over** | The average path (for VAP, STR, WOB, ALH, BCF): each position is the mean of the positions this many before and after it. Default 2, range 0-100. |
 | **Drift Reference** | Objects that don't move by themselves (e.g. immotile cells, beads), tracked too: their median step is the image's drift and is taken away first - see [Drift correction](#drift-correction). Unset (default): no drift correction. |
 
-Without **Objects** the step stops with an error: Measure Track Motion: choose the tracked objects. **Min Step** in nm needs the pixel size of the image; without it the step stops with an error.
+Without **Objects** the step stops with an error: Measure Track Motion: choose the tracked objects. **Min Step** in nm or µm needs the pixel size of the image; without it the step stops with an error.
 
 ## Measurements
 
@@ -2361,7 +2367,7 @@ The tracks it makes are shown in [Results › Tracks](/guide/results/#tracks): a
 | Parameter | Description |
 | --- | --- |
 | **Object Class** | The object class to track. |
-| **Unit** | Unit of the distances: **nm** (default) or **px**. |
+| **Unit** | Unit of the distances: **nm** (default), **µm** or **px** - see [Sizes](/guide/pipelines/#size-units). |
 | **Initial Max Distance** | How far a new track's second object may be from its first - the fastest an object moves per frame. Default 15000. |
 | **Max Distance** | How far an object may be from where its track predicts it - also the farthest a merge or split partner may be. Default 5000. |
 | **Max Gap Frames** | How many frames in a row an object may be missing and its track still continue. 0: no gap closing. Default 2, range 0-100. |
@@ -2435,7 +2441,7 @@ Figure: The command picker filtered to Dataset: Track Kalman, Track LAP, Track N
 | Parameter | Description |
 | --- | --- |
 | **Object Class** | The object class to track. |
-| **Unit** | Unit of the distances: **nm** (default) or **px**. |
+| **Unit** | Unit of the distances: **nm** (default), **µm** or **px** - see [Sizes](/guide/pipelines/#size-units). |
 | **Max Distance** | How far an object may move from one frame to the next - also the farthest a merge or split partner may be. Default 10000. |
 | **Max Gap Frames** | How many frames in a row an object may be missing and its track still continue. 0: no gap closing. Default 2, range 0-100. |
 | **Max Gap Distance** | How far an object may move while it is missing. Default 15000. |
@@ -2505,7 +2511,7 @@ The tracks it makes are shown in [Results › Tracks](/guide/results/#tracks): a
 | Parameter        | Description                                                                                      |
 | ---------------- | ------------------------------------------------------------------------------------------------ |
 | **Object Class** | The object class to track.                                                                       |
-| **Unit**         | Unit of **Max Distance**: **nm** or **px**.                                                      |
+| **Unit**         | Unit of **Max Distance**: **nm**, **µm** or **px** - see [Sizes](/guide/pipelines/#size-units).                                                      |
 | **Max Distance** | How far an object may move from one frame to the next. Farther apart, it starts a new track.     |
 
 ## How it works
@@ -2618,7 +2624,7 @@ Use it to flatten an uneven background and reduce noise in one step, before a th
 | --- | --- |
 | **Sigma Small** | σ of the narrower Gaussian: details finer than about this are smoothed away (noise). 0: no smoothing. Default 1, range 0-10000. |
 | **Sigma Large** | σ of the wider Gaussian, subtracted: structures coarser than about this are removed (uneven background). Must be larger than **Sigma Small**; 0: nothing removed. Default 15, range 0-10000. |
-| **Unit** | Unit of both σ: **px** (default) or **nm**. Without a pixel size, nm are taken as pixels. |
+| **Unit** | Unit of both σ: **px** (default), **nm** or **µm**. In nm or µm the image needs a [pixel size](/guide/pipelines/#size-units). |
 
 Choose **Sigma Large** a little larger than the largest object, so the objects are not removed with the background.
 
@@ -2906,7 +2912,7 @@ As [Laplacian of Gaussian](/commands/filters/laplacian-of-gaussian/): to find sm
 | Parameter | Description |
 | --- | --- |
 | **Sigma** | The scale σ of the spots to enhance - the narrower Gaussian; the wider one is 1.6 σ. As a guide, σ ≈ spot radius / √2 (1.4 for spots of 4 px radius). Smaller details count as noise, larger ones as background. Default 1.5, range 0.1-1000. |
-| **Unit** | Unit of **Sigma**: **px** (default) or **nm**. Without a pixel size, nm are taken as pixels. |
+| **Unit** | Unit of **Sigma**: **px** (default), **nm** or **µm**. In nm or µm the image needs a [pixel size](/guide/pipelines/#size-units). |
 
 ## How it works
 
@@ -3209,7 +3215,7 @@ Use it to find small, round spots (vesicles, foci, particles) of about one size,
 | Parameter | Description |
 | --- | --- |
 | **Sigma** | The scale σ of the spots to enhance. A Gaussian spot of standard deviation σ responds most. As a guide, σ ≈ spot radius / √2 (1.4 for spots of 4 px radius). Smaller details count as noise, larger ones as background. Default 1.5, range 0.1-1000. |
-| **Unit** | Unit of **Sigma**: **px** (default) or **nm**. Without a pixel size, nm are taken as pixels. |
+| **Unit** | Unit of **Sigma**: **px** (default), **nm** or **µm**. In nm or µm the image needs a [pixel size](/guide/pipelines/#size-units). |
 
 ## How it works
 
@@ -3420,7 +3426,7 @@ It is a preprocessing step: its result replaces the image for the steps after it
 | **Min Width**        | The width of the thinnest lines to find (0.5 to 1000, default 2).                                                                                                                 |
 | **Max Width**        | The width of the widest lines to find (0.5 to 1000, default 6).                                                                                                                   |
 | **Width Steps**      | How many widths from the thinnest to the widest are tried, spaced evenly on a log scale (1 to 10, default 3). More: a steadier response over the widths, but slower.               |
-| **Width Unit**       | Unit of the widths: **px** (default) or **nm**.                                                                                                                                   |
+| **Width Unit**       | Unit of the widths: **px** (default), **nm** or **µm** - see [Sizes](/guide/pipelines/#size-units).                                                                                                                                   |
 | **Polarity**         | **Bright** lines on a dark background (fluorescence, default) or **Dark** lines on a bright one (brightfield).                                                                    |
 | **Blob Suppression** | Advanced. How strongly blobs are suppressed (Frangi's $\beta$, 0.05 to 5, default 0.5). Lower suppresses more, so only clearly elongated structures stay.                         |
 | **Noise Level**      | Advanced. Structures much weaker than this count as noise (Frangi's $c$, on the 0-1 scale of the image's second derivatives, default 0). 0: automatic, half the strongest structure. |
@@ -3435,7 +3441,7 @@ $$
 \sigma = \frac{w}{\sqrt{6}}
 $$
 
-the scale at which the response to a bar of that width peaks (a bar of width $w$ has the spread $w / \sqrt{12}$, and the response to a line of spread $s$ peaks at $\sigma = \sqrt{2}\, s$). The **Width Steps** widths are spaced evenly on a log scale from **Min Width** to **Max Width**; with one step only **Min Width** is used. The defaults (2 to 6 px, 3 steps) give the widths 2, 3.46 and 6 px. Widths in nm are divided by the pixel size (the mean of its x and y size); without a pixel size they are taken as pixels.
+the scale at which the response to a bar of that width peaks (a bar of width $w$ has the spread $w / \sqrt{12}$, and the response to a line of spread $s$ peaks at $\sigma = \sqrt{2}\, s$). The **Width Steps** widths are spaced evenly on a log scale from **Min Width** to **Max Width**; with one step only **Min Width** is used. The defaults (2 to 6 px, 3 steps) give the widths 2, 3.46 and 6 px. Widths in nm or µm are divided by the pixel size (the mean of its x and y size).
 
 ### Vesselness at one scale
 
@@ -4759,7 +4765,7 @@ In a project file it is `MEASURE_OBJECT_SHOLL`.
 | **Ring Step**    | The distance between two circles (0.1 to 100000, default 10).                                                                                       |
 | **First Radius** | The radius of the first circle (default 0: one step).                                                                                               |
 | **Last Radius**  | The radius of the last circle (default 0: up to the farthest skeleton pixel). Set it to compare neurons at the same radii.                          |
-| **Unit**         | Unit of the radii and the step: **px** (default) or **nm**. Without a pixel size, nm are taken as pixels.                                           |
+| **Unit**         | Unit of the radii and the step: **px** (default), **nm** or **µm**. In nm or µm the image needs a [pixel size](/guide/pipelines/#size-units).                                           |
 
 ## Measurements
 
@@ -4774,7 +4780,7 @@ A profile and five values per skeleton:
 | **Mean intersections**           | count | The mean crossings of the circles from the first up to the enclosing radius.                        |
 | **Sholl regression coefficient** | -     | $k$ of the semi-log method: how fast the crossings per area fall with the radius (see below).      |
 
-The radii are in pixels, also when **Unit** is nm. A skeleton that crosses no circle has 0 max and mean intersections and no other summary value.
+The radii are in pixels, also when **Unit** is nm or µm. A skeleton that crosses no circle has 0 max and mean intersections and no other summary value.
 
 ### The profile
 
@@ -5300,10 +5306,10 @@ All shape-based criteria accept the field's maximum representable value as "no l
 Shape criteria that depend on physical size (**Min Size / Max Size**, Feret) use a single **Size unit** shared by both:
 
 - **Pixels (px)** - absolute pixel count (default)
-- **Nanometres (nm)** - converted using the pixel size of the image. An image without a pixel size then stops with an error - enter the size under **Calibration** in [Image info](/guide/images/#image-info), or use px.
+- **Nanometres (nm)** or **micrometres (µm)** - converted using the pixel size of the image (an area in nm² or µm²). An image without a pixel size then stops with an error - enter the size under **Calibration** in [Image info](/guide/images/#image-info), or use px.
 
 Note: Feret limits in older projects
-**Min Feret / Max Feret** used to be compared in pixels, whatever the unit. They now follow the **Size unit**: check these limits in projects that use **nm**.
+**Min Feret / Max Feret** used to be compared in pixels, whatever the unit. They now follow the **Size unit**: check these limits in projects that use **nm** or **µm**.
 
 ## Intensity Criteria
 
@@ -5420,7 +5426,7 @@ Until version 4 of the project file this command was called **Colocalization**; 
 | **All combinations**                           | Also record the partners of objects that don't overlap an object of every class - see [All combinations](#all-combinations). Off by default.                     |
 | **But not**                                    | Objects that also overlap an object of one of these classes are left out entirely - see [But not](#but-not).                                                     |
 | **By at least**                                | How much two objects must overlap (an area), in **Size Unit**. `0` (default): any overlap.                                                                               |
-| **Size Unit**                                  | Unit of **By at least**: **px** (default), **nm** or **%** - see [Minimum overlap](#minimum-overlap).                                                            |
+| **Size Unit**                                  | Unit of **By at least**: **px** (default), **nm**, **µm** or **%** - see [Minimum overlap](#minimum-overlap).                                                            |
 | **Partners**                                   | Which overlapping objects count as partners - see [Partners](#partners).                                                                                          |
 | **Overlap regions as**                         | Optional: the overlap region of each colocalizing group becomes a new object with this class.                                                                    |
 | **Mark objects of**                            | Optional: only the colocalizing objects of this class get the class set under **As**. Unset: the colocalizing objects of every class.                            |
@@ -5446,7 +5452,7 @@ Each object is checked on its own, so the partner links go both ways: a ch1 spot
 | Size Unit | Two objects are partners when …                                                   |
 | --------- | --------------------------------------------------------------------------------- |
 | **px**    | they share at least this many pixels                                              |
-| **nm**    | their overlap area is at least this large in physical units (uses the pixel size) |
+| **nm**, **µm** | their overlap area is at least this large in nm² or µm² (uses the pixel size) |
 | **%**     | the overlap covers at least this percentage of the **smaller** of the two objects |
 
 **%** makes the threshold independent of object size: a spot lying completely inside a cell overlaps it by 100 %, whatever the size of the cell. For example, with 50 %, a 100 px spot that overlaps a 400 px cell by 50 px colocalizes (50 % of the spot), even though the overlap is only 12.5 % of the cell. The same threshold applies to [But not](#but-not).
@@ -5565,12 +5571,12 @@ To divide the whole image (or a mask) among seeds, with no stop level - cells ar
 | **Growth Channel** | The image the regions grow through. **Pipeline Step** (default): the pipeline's image as it is at this step, e.g. after a background subtraction. **Image Channel**: an image channel as it was read (the raw spot or nucleus stain), picked below. **Memory**: a memory slot as it is at this step, stored earlier by [Image Cache](/commands/math/image-cache/), picked below. |
 | **Smoothing** | Smooths the growth image before growing (noisy images): **None** (default) or **Gaussian**. The growth order, stop level, background and noise then come from the smoothed pixels. |
 | **Sigma** | With **Gaussian**: the standard deviation of the Gaussian. Noise smaller than σ no longer stops or splits a region. As a guide, 1-2 px for noisy spots, at most about a quarter of the smallest object's radius (larger blurs the outlines). Default 1, range 0.1-100. |
-| **Unit** | With **Gaussian**: unit of **Sigma**, **px** (default) or **nm**. |
+| **Unit** | With **Gaussian**: unit of **Sigma**, **px** (default), **nm** or **µm**. |
 | **Objects Are** | **Bright** (default): objects brighter than their background (fluorescence). **Dark**: objects darker than their background (brightfield, stains) - everything below then counts the other way round. |
 | **Order** | Which neighbouring pixel joins a region next - see [Order](#order). **Intensity** (default) or **Similarity**. |
 | **Stop** | Which pixels may join a region - see [Stop](#stop). **Relative** (default), **Tolerance**, **Threshold** or **Noise**, each with its own value below it. |
 | **Max Distance** | How far a region reaches at most from its seed (from the nearest seed pixel). Also where the background is measured: a little more than the largest object's radius. Default 10, range 1-1000. |
-| **Distance Unit** | Unit of **Max Distance**: **px** (default) or **nm**. |
+| **Distance Unit** | Unit of **Max Distance**: **px** (default), **nm** or **µm** - see [Sizes](/guide/pipelines/#size-units). |
 | **When Regions Meet** | What happens where regions of different seeds meet - see [When regions meet](#when-regions-meet). **Separate** (default), **Overlap** or **Merge**. |
 | **Mask** | Regions only grow into pixels of objects of this class (e.g. the thresholded cells). Unset: everywhere. |
 | **Output Class** | The class the grown regions get. |
@@ -5900,7 +5906,7 @@ The input objects stay as they are. The skeletons and points are new objects wit
 | **Branch Point Class** | The class the branch points get, one 1-pixel object each. Unset (default): none are created.                                             |
 | **End Point Class**    | The class the end points get, one 1-pixel object each. Unset (default): none are created.                                                 |
 | **Min Branch Length**  | Side branches shorter than this, from their end point to the branch point, are removed (0 to 100000, default 5). 0: none are removed.     |
-| **Length Unit**        | Unit of **Min Branch Length**: **px** (default) or **nm**.                                                                                |
+| **Length Unit**        | Unit of **Min Branch Length**: **px** (default), **nm** or **µm** - see [Sizes](/guide/pipelines/#size-units).                                                                                |
 
 Without an **Input Class** or a **Skeleton Class** the step does nothing.
 
@@ -5926,7 +5932,7 @@ Thinning can leave 4-connected staircases on diagonal lines. Their corner pixels
 
 From each end point the line is followed to the first pixel with three or more neighbours. Its length counts 1 px per step to a 4-neighbour and $\sqrt{2}$ per diagonal step. A spur shorter than **Min Branch Length** is removed. If every arm of a branch point is such a short spur, the longest one stays. A line with an end point at both ends is never pruned, nor is a spur that runs into a loop. After removing spurs, steps 1 and 2 run again (so no stub stays where a spur was attached), and pruning repeats until nothing changes.
 
-**Min Branch Length** in nm is divided by the pixel size (the mean of its x and y size); without a pixel size it is taken as pixels.
+**Min Branch Length** in nm or µm is divided by the pixel size (the mean of its x and y size).
 
 ### 4. Points
 
@@ -5973,7 +5979,7 @@ In a project file it is `TRACE_FILAMENTS`.
 | **Max Width**         | With **Follow Fibres**: the widest fibres to follow (0.5 to 1000, default 6).                                                                                                  |
 | **Max Reach**         | How far from its soma a tip may be (1 to 100000, default 300). It sets the search window: the soma's bounding box grown by this on every side.                                 |
 | **Min Branch Length** | Side branches shorter than this are removed (0 to 100000, default 5).                                                                                                          |
-| **Unit**              | Unit of the widths, the reach and the branch length: **px** (default) or **nm**. Without a pixel size, nm are taken as pixels.                                                |
+| **Unit**              | Unit of the widths, the reach and the branch length: **px** (default), **nm** or **µm**. In nm or µm the image needs a [pixel size](/guide/pipelines/#size-units).                                                |
 
 ## Output
 
@@ -6055,7 +6061,7 @@ Figure: The same nucleus reshaped by four different functions: scale/expand, sna
 | **Split** <span class="evx-new">NEW</span> | Cuts the object into equal parts side by side - see [Split](#split) |
 | **Span** <span class="evx-new">NEW</span> | Draws the area from the object to the nearest objects of another class on both sides - see [Span](#span) |
 
-`Snap area`, `Min circle`, `Draw circle`, `Expand`, `Expand Without Overlap`, `Shrink`, `Bounding Box` and `Span` express their size in a configurable **Unit**: **nm** (the default, uses the pixel size) or **px**.
+`Snap area`, `Min circle`, `Draw circle`, `Expand`, `Expand Without Overlap`, `Shrink`, `Bounding Box` and `Span` express their size in a configurable **Unit**: **nm** (the default, uses the pixel size), **µm** or **px**.
 
 ## Expand Without Overlap
 
@@ -6064,7 +6070,7 @@ Figure: The same nucleus reshaped by four different functions: scale/expand, sna
 - Every pixel that belongs to none of the input objects and lies within **Margin** of one (straight-line distance to its nearest object pixel) goes to the **nearest** object.
 - Where two objects grow towards each other, they meet halfway and don't overlap. A pixel exactly as far from two objects goes to one of them, the same one as in CellProfiler.
 - With a large **Margin**, the objects grow until they touch - every pixel in reach goes to its nearest object, much like [Voronoi](/commands/object/voronoi/), but measured from the object's outline instead of its centre.
-- In **nm**, the margin is converted to pixels with the mean of the x and y pixel size and may be fractional: 2.5 px also reaches the diagonal neighbour 2 px across and 1 px down.
+- In **nm** or **µm**, the margin is converted to pixels with the mean of the x and y pixel size and may be fractional: 2.5 px also reaches the diagonal neighbour 2 px across and 1 px down.
 
 Only the input objects block each other. Objects of other classes are ignored - the grown objects may cover them.
 
@@ -6138,7 +6144,7 @@ Figure: Every pixel is assigned to whichever seed's centre point it's closest to
 | **Mask filter classes** | Additional classes used to refine the clipping mask |
 | **Output class** | Object class assigned to the constructed Voronoi cells |
 | **Max radius** | Maximum radius of a Voronoi cell (disabled if –1) |
-| **Unit** | Size unit for max radius: *px* (default) or *nm*. An image without a pixel size then stops with an error - enter the size under **Calibration** in [Image info](/guide/images/#image-info), or use px |
+| **Unit** | Size unit for max radius: *px* (default), *nm* or *µm*. An image without a pixel size then stops with an error - enter the size under **Calibration** in [Image info](/guide/images/#image-info), or use px |
 | **Exclude areas at edges** | Discard Voronoi cells that touch the image border |
 | **Exclude areas without centre** | Discard cells that do not contain a seed point after masking |
 
@@ -6229,7 +6235,7 @@ One-pixel objects are hard to see when zoomed out: wherever a one-pixel object i
 | Parameter | Description |
 | --- | --- |
 | **Radius** | A pixel is a maximum only if no pixel within this radius is brighter. About half the spot diameter: smaller finds several maxima per spot, larger merges neighbouring spots into one. Default 2, range 1-1000. |
-| **Radius Unit** | Unit of **Radius**: **px** (default) or **nm**. |
+| **Radius Unit** | Unit of **Radius**: **px** (default), **nm** or **µm** - see [Sizes](/guide/pipelines/#size-units). |
 | **Cutoff** | How the quality cut-off is chosen: **Manual** (default), **Otsu** or **Noise** - see [Cutoff](#cutoff). |
 | **Noise Factor** | With **Noise**: how many times the noise a maximum must lie above the background. 3 keeps few noise peaks, 5 hardly any; lower finds fainter spots and more noise. Default 3, range 0-100. |
 | **Min Quality** | Maxima with a quality at or below this value are dropped. With **Otsu** and **Noise**: the lowest cut-off. Default 0. |
@@ -6240,7 +6246,7 @@ One-pixel objects are hard to see when zoomed out: wherever a one-pixel object i
 
 ## How it works
 
-1. **Peaks:** a pixel is a peak if no pixel within **Radius** is brighter - all pixels with $dx^2 + dy^2 \le r^2$. With **nm**, $r$ is **Radius** divided by the mean pixel size of x and y; without a pixel size, nm are taken as pixels. $r$ is at least 1, so the four direct neighbours always count.
+1. **Peaks:** a pixel is a peak if no pixel within **Radius** is brighter - all pixels with $dx^2 + dy^2 \le r^2$. With **nm** or **µm**, $r$ is **Radius** divided by the mean pixel size of x and y. $r$ is at least 1, so the four direct neighbours always count.
 2. **Plateaus:** neighbouring pixels of equal value (8-connected) form a plateau. It is a maximum only if every pixel of it is a peak, and the pixel nearest the plateau's centre stands for it. A flat region with no darker pixel next to it - a background of 0, a flat image - is never a maximum.
 3. **Equal maxima:** of two equal maxima within the radius, the one found first (row by row) is kept. With **Inside Segmentation**, a maximum on a pixel outside the segmentation is dropped here.
 4. **Edges:** with **Exclude At Edges**, maxima closer than $r$ to the image border are dropped.
@@ -6917,6 +6923,17 @@ In the [command palette](/guide/workspace/#command-palette), `↑` / `↓` choos
 
 See [Split with the image](/guide/results/#split-with-the-image).
 
+## AI assistant
+
+| Shortcut      | Action                                                  |
+| ------------- | ------------------------------------------------------- |
+| `Enter`       | Send the question                                       |
+| `Shift+Enter` | A new line in the question                              |
+| `Enter`       | While picking a picture: add the rectangle drawn        |
+| `Escape`      | While picking a picture: leave without one              |
+
+See [AI Assistant](/guide/ai-assistant/).
+
 ## Dialogs
 
 | Shortcut | Action                |
@@ -7513,7 +7530,7 @@ For everyday images (e.g. 2048 x 2048 px microscope images) an ordinary laptop i
 - **Everyday images** - single images up to ~4096 x 4096 px, batches of hundreds to thousands, classic analyses (threshold, objects, measurements, colocalization).
 - **Large batches** - 10,000+ images or millions of objects.
 - **Whole slides** - slide scans of several gigapixels.
-- **AI models** - [Cellpose](/commands/ai-segmentation/cellpose/), [StarDist](/commands/ai-segmentation/stardist/), [U-Net](/commands/ai-segmentation/unet/).
+- **AI models** - [Cellpose](/commands/ai-segmentation/cellpose/), [StarDist](/commands/ai-segmentation/stardist/), [U-Net](/commands/ai-segmentation/unet/), [SpotNet](/commands/ai-segmentation/spotnet/).
 
 |                   | Everyday images   | Large batches           | Whole slides                           | AI models                                                              |
 | ----------------- | ----------------- | ----------------------- | -------------------------------------- | ---------------------------------------------------------------------- |
@@ -7528,7 +7545,7 @@ EVAnalyzer adapts to weaker computers by itself: it picks threads and cache size
 
 Every analysis writes how much RAM it needs at least to its log (_"This job needs at least … of RAM (this computer: …)"_) and warns if that is more than the computer has - smaller images, fewer channels or a smaller AI model need less. The command picker shows each step's RAM too.
 
-To keep the computer usable during a long analysis, limit the cores and RAM EVAnalyzer may use under `Settings > Performance`, or on the command line with `--max-threads N` / `--max-ram MB`.
+To keep the computer usable during a long analysis, limit the cores and RAM EVAnalyzer may use under `Settings > Viewport > Most CPU cores` and `Most RAM`, or on the command line with `--max-threads N` / `--max-ram MB`.
 
 ## Operating Systems
 
@@ -7550,6 +7567,17 @@ There is one package per operating system and processor - the same package runs 
 - **GPU memory** - an image the GPU has no room for is run on the CPU instead; the GPU stays in use for the others. The first model run on a GPU takes longer (about 28 s more for Cellpose-SAM), as EVAnalyzer tunes the model for that GPU once and keeps the result.
 
 To see whether AI runs on the GPU, open **EVA › About › System**. The **GPU** row names the GPU AI runs on, or says why it runs on the CPU: _None found_, _Only discrete GPUs are used - AI runs on the CPU_ or _Not in the AI devices - AI runs on the CPU_ (the GPU was left out with `--ai-devices`). See [Checking the GPU](/getting-started/installation/#checking-the-gpu) and [Where AI models run](/ai/overview/#where-ai-models-run).
+
+## AI assistant
+
+The [AI assistant](/guide/ai-assistant/) needs no hardware of its own when
+it asks Claude or another cloud service - only an internet connection. An
+open model with Ollama needs a GPU with enough memory for it: 8 GB for
+questions with a small model, 16 to 80 GB to build pipelines well. Run it
+on a GPU server and connect to it rather than on a laptop - see
+[Open Models with Ollama](/guide/ai-ollama/). The GPU for the AI assistant
+and the one for AI models in the pipeline are independent; Ollama doesn't
+need Vulkan.
 
 Note: Good to know
 
@@ -7628,7 +7656,9 @@ one of two kinds of provider:
 | `claude` | Anthropic's Claude API | needed |
 | `openAiCompatible` | any server with OpenAI's chat completions API: a local one - llama.cpp (`llama-server`), Ollama, vLLM, LM Studio - or OpenAI | only if the server asks for one |
 
-Models from Hugging Face run through one of the local servers.
+Models from Hugging Face run through one of the local servers. How to set
+up an open model with Ollama - best on a GPU server you connect to - and
+which model fits which GPU: [Open Models with Ollama](/guide/ai-ollama/).
 
 ## Where you are
 
@@ -7758,7 +7788,8 @@ Context length setting of the Ollama app; llama.cpp: `llama-server -c
 16384`. When the server read much less than was sent, the panel shows a red
 warning under the answer ("The server read only 2.0k of about 10.9k
 tokens"): raise the server's context length, or lower `contextSize` to what
-the server reads.
+the server reads. See [Open Models with Ollama](/guide/ai-ollama/#on-a-gpu-server)
+for a server set up for it.
 
 ## Settings
 
@@ -7793,7 +7824,7 @@ field left out has the default shown:
 }
 ```
 
-Settings › AI assistant › Connections lists them: a row opens its fields
+Settings › AI assistant lists them: a row opens its fields
 in place, "Add connection" offers Claude, Ollama, llama.cpp, LM Studio,
 vLLM, OpenAI, OpenRouter or any other server.
 
@@ -7808,8 +7839,8 @@ vLLM, OpenAI, OpenRouter or any other server.
 - `build` - what a Build asks, the Build tab's chip, the same fields, e.g.
   `{ "connection": "claude", "model": "claude-opus-5-5", "effort": "high" }`;
   left out (the default), or its connection removed, Build is off.
-  Settings › AI assistant › Connections marks each connection with the
-  tasks that ask it. The command line's `llm ask` and `llm build` use
+  Settings › AI assistant marks each connection with the tasks that ask
+  it. The command line's `llm ask` and `llm build` use
   these too, unless `--connection` names another.
 - `earlierTurns` - the most earlier turns of the chat sent with a request
   (default 3, `0`: none); fewer when they'd take more than a quarter of it
@@ -7888,6 +7919,202 @@ Check the result with `evanalyzer cli project validate <out>`.
 With `--remote`, projects are read from and written to the server, but the
 model is asked from this computer, with the settings and keys of this
 computer's user folder.
+
+# Open Models with Ollama
+Source: /guide/ai-ollama/
+
+> Run the AI assistant on an open model with Ollama - on a GPU server you connect to, or on your own computer - and which model fits which GPU.
+
+The [AI assistant](/guide/ai-assistant/) can ask an open model instead of
+Claude: free of charge, and the questions never leave your institute.
+[Ollama](https://ollama.com) runs such models and speaks the API EVAnalyzer
+talks to, on Windows, macOS and Linux.
+
+An open model needs a graphics card (GPU) with enough memory for the model
+and the text it reads. A laptop or an office PC has too little for a model
+that builds pipelines well: it answers slowly, cuts long requests and makes
+more mistakes. So the recommended setup is **Ollama on a GPU server** -
+a workstation of your group, the institute's GPU cluster or a rented cloud
+GPU - and EVAnalyzer on your computer connecting to it. Your images,
+pipelines and analyses stay on your computer; only the request goes to the
+server.
+
+Figure: EVAnalyzer on your computer sends the AI assistant's requests to localhost:11434; an SSH tunnel carries them encrypted to the GPU server, where Ollama listens on 127.0.0.1:11434 and runs the model in the GPU's memory
+
+## Which model
+
+What a model needs depends on what you ask it:
+
+- **Ask** - a question about EVAnalyzer or image processing. A small model
+  does, with a context of 16k tokens.
+- **Build** - a whole pipeline as a project file. It needs 32k tokens or
+  more, and a model that writes long, exact JSON. Small models often
+  forget settings or invent them; here a big model makes the difference.
+- **Pictures** - a picture of the image with the question (see
+  [Pictures of the image](/guide/ai-assistant/#pictures-of-the-image)).
+  Only a model that reads pictures can use them.
+
+Starting points by graphics memory (Ollama's library, December 2026):
+
+| GPU memory | Model | Good for |
+|---|---|---|
+| 8 GB (laptop) | `qwen3:8b` (the default), `qwen3.5:9b` (reads pictures) | Ask, 16k context. Build only for simple pipelines |
+| 16 GB | `gpt-oss:20b` | Ask and Build, 32k context. No pictures |
+| 24 GB | `qwen3.6:27b` | Ask, Build and pictures, 32k context |
+| 48 GB | `qwen3.6:35b` | Ask, Build and pictures, 64k context |
+| 80 GB | `gpt-oss:120b` | the best builds, 64k context. No pictures - add a second connection with `qwen3.6:27b` for those |
+
+Figure: Download sizes: qwen3:8b 5.2 GB, qwen3.5:9b 6.6 GB, gemma4:12b 7.7 GB, gpt-oss:20b 14 GB, qwen3.6:27b 18 GB, gemma4:31b 19 GB, qwen3.6:35b 23 GB, gpt-oss:120b 65 GB, against GPU memories of 8, 16, 24, 48 and 80 GB
+
+The model must fit into the GPU's memory together with its context - a 32k
+context takes about 1 to 5 GB more, depending on the model. If it doesn't
+fit, Ollama runs part of it on the CPU, which is many times slower.
+`ollama ps` on the server shows it: `100% GPU` is right.
+
+New models come out every few months. Any model of the
+[Ollama library](https://ollama.com/library) works; prefer one marked
+*tools* and *thinking* (it writes the project file more reliably) and, for
+pictures, *vision*. Try a new one with a few of your own questions before
+you rely on it.
+
+## On a GPU server
+
+The steps for a Linux server; you need an account on it that may install
+software, or someone who does it for you.
+
+**1. Install Ollama** on the server:
+
+```sh
+curl -fsSL https://ollama.com/install.sh | sh
+```
+
+It runs as the service `ollama` and listens only on the server itself
+(`127.0.0.1:11434`) - no one else can reach it yet.
+
+**2. Give it a large enough context.** Ollama reads only 4k tokens by
+default when the GPU has less than 24 GB, and cuts everything beyond that
+without telling anyone. Set the context for the service:
+
+```sh
+sudo systemctl edit ollama.service
+```
+
+and add:
+
+```ini
+[Service]
+Environment="OLLAMA_CONTEXT_LENGTH=32768"
+Environment="OLLAMA_FLASH_ATTENTION=1"
+Environment="OLLAMA_KV_CACHE_TYPE=q8_0"
+```
+
+`OLLAMA_KV_CACHE_TYPE=q8_0` halves the memory the context takes (it needs
+flash attention). Use `65536` for a 64k context. Then restart it:
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl restart ollama
+```
+
+**3. Download the model** and check that it runs on the GPU with the full
+context:
+
+```sh
+ollama pull qwen3.6:27b
+ollama run qwen3.6:27b "Hello"
+ollama ps        # CONTEXT 32768, PROCESSOR 100% GPU
+```
+
+**4. Connect your computer** through an SSH tunnel. On your computer -
+Linux, macOS, or Windows in PowerShell:
+
+```sh
+ssh -N -L 11434:localhost:11434 you@gpu-server
+```
+
+While this runs, `localhost:11434` on your computer is the server's Ollama,
+encrypted and only for you. Leave the window open while you work. If an
+Ollama runs on your computer too, it already has port 11434: take another
+one, `-L 11435:localhost:11434`, and the address
+`http://localhost:11435/v1` below.
+
+**5. Add the connection in EVAnalyzer.** **EVA › Settings… › AI assistant ›
+Add connection › Ollama**:
+
+Figure: Settings › AI assistant: the connections Claude and Ollama, and the Add connection menu with Claude, Ollama, llama.cpp, LM Studio, vLLM, OpenAI, OpenRouter and Other server
+
+Give it a name ("GPU server"), keep the address `http://localhost:11434/v1`,
+pick the model under **Models** - the list comes from the server, so an
+empty list means the tunnel or Ollama isn't running - and set **Context
+size** to what you set on the server. **Apply**.
+
+Figure: The connection "GPU server" opened: its name, the server address http://localhost:11434/v1, the model qwen3:8b with the Models list of the server open (gemma4:latest, qwen3:8b), Context size 32k, JSON only on
+
+**6. Choose it in the AI panel.** The chip under the prompt lists the
+models of all connections; Ask and Build each keep their own. Ask with a
+small model and Build with the big one: add a second connection with the
+same address and the other model.
+
+Figure: The AI panel's model chip open: Claude's Opus 5.5, Sonnet 5.5 and Haiku 5.5, the GPU server's qwen3:8b ticked, Manual only and AI settings…
+
+### Without a tunnel
+
+Ollama can also listen on the network (`OLLAMA_HOST=0.0.0.0:11434` in the
+service, as in step 2) and EVAnalyzer connect to
+`http://gpu-server:11434/v1`. Ollama has no login: everyone who reaches the
+port can use the GPU. Do this only inside a network you trust or a VPN,
+never open to the internet. When a reverse proxy in front of it asks for a
+key, put the key into the connection's **API key**; EVAnalyzer sends it as
+`Authorization: Bearer`.
+
+### Several people, one server
+
+Ollama answers one request at a time per model and queues the others.
+`OLLAMA_NUM_PARALLEL=2` answers two at once, but each takes its own
+context: twice the memory. Unless the GPU has room to spare, keep one and
+let the queue do its work.
+
+## On your own computer
+
+Without a server, Ollama runs on your computer: the installer is on
+[ollama.com](https://ollama.com/download). The connection **Ollama** is
+already set up in EVAnalyzer, with `qwen3:8b`; download it once:
+
+```sh
+ollama pull qwen3:8b
+```
+
+Then raise the context: in the Ollama app's settings, **Context length**
+to 16k or 32k; or, started by hand, `OLLAMA_CONTEXT_LENGTH=16384 ollama
+serve`. With the 4k default, the panel shows a red warning under the
+answer:
+
+Figure: An Ask answered by qwen3:8b on an 8 GB laptop GPU: the answer, then "1 request · 2.0k in · 540 out · 39.0 s" and the red warning "The server read only 2.0k of about 6.2k tokens: it cut the request…"
+
+Here a laptop GPU with 8 GB read only a third of the request, so the model
+missed most of the manual pages it was sent, and it took 39 seconds. That is
+fine to try the assistant, and for questions. For pipelines, use a server.
+
+Without a GPU, Ollama runs on the CPU: it works, but an answer takes
+minutes.
+
+## When the answers are poor
+
+- **A red warning "The server read only …"** - the server's context is
+  smaller than the connection's **Context size**: raise it on the server
+  (step 2), or lower the connection's to match.
+- **Very slow** - `ollama ps` shows part of the model on the CPU: take a
+  smaller model or a smaller context.
+- **Build fails three times** - the model can't write the project: take a
+  bigger one; check that **JSON only** is on.
+- **Empty Models list** - the server isn't reachable: is the tunnel
+  running, is Ollama running (`ollama ps` on the server)?
+- **Pictures are ignored** - the model doesn't read pictures; take one
+  marked *vision*.
+
+**What is sent** (the list with a magnifier next to the prompt) shows how
+large a request is before it goes; see
+[How much the model reads](/guide/ai-assistant/#how-much-the-model-reads).
 
 # Classes & Objects
 Source: /guide/classification/
@@ -8222,6 +8449,7 @@ Under the entries:
 - **A file already there** - **Overwrite** it, or **Keep, new _2** (writes `name_2.csv`, `name_3.csv`, …).
 - **Lengths in** - **µm** (default) or **nm**: the unit of lengths, areas and volumes in the tables, also in their column names (`area_um2`, `area_nm2`).
 - **Prefix of every file (optional)** - put in front of every file name: `{prefix}_{name}`, e.g. `exp1_images.csv`.
+- **Channel names in column headers** <span class="evx-new">NEW</span> - intensity columns end with their channel's name: `intensity_mean_gray_ch0.dapi` instead of `intensity_mean_gray_ch0`, in every table of the export (see [Table format 2](#table-format-2)).
 - **Run after analysis** - the same as the chip in the list.
 
 The files are named for what they hold: `objects.csv`, `images.csv`, `groups.csv`, `folders.csv`, `coloc_pairs.csv`, `measurements.csv`, `tracks.csv`, `time_course.csv`, `profile.csv`, `plate.xlsx`, `well.xlsx`, `well_list.xlsx`, `heatmap_<image>.xlsx`, and `drawn_images_<image>.png`. With **One file per**, the part is added: `images_A01.csv`, `objects_img_03.csv`. An image is named by its file name without the extension - with its folders added where two images share a name (`A1_img`, `B1_img`). With several Z planes or time points, `_z0002` and `_t0013` are added. In every name, characters other than letters, digits, `-` and `_` become `_`.
@@ -8248,7 +8476,7 @@ An export with **After analysis** on runs as the last step of every analysis, in
 - a **List** as a table, as its rows show (a row per object, image, group, folder or coloc pair),
 - a **Plate** as a plate heatmap,
 - **Tracks** and **Paths** as a table of tracks,
-- a chart as the table behind it - **Over time** as a time course, **Profile** as a profile, a histogram, boxplot, bar chart or scatter as its values,
+- a chart as the table behind it - **Over time** as a time course, **Profile** as a profile, a histogram, boxplot, bar chart or scatter as its values, a [Script chart](/guide/results/#script-chart) as the table its code reads,
 - **Trees** as the measurements of the traced neurons.
 
 The dialog **Export this view** names the view and what it shows (_"a row per image · 22 columns · 3 classes · mean"_), and has:
@@ -8260,7 +8488,9 @@ The dialog **Export this view** names the view and what it shows (_"a row per im
 
 **Export** writes them. A file of the same name already there stays; the new one gets `_2`. Then it says what it wrote (_"Written: images.csv"_), with **Open exported folder** and **Done**.
 
-**Add to project exports** - in the dialog, or after **Export** - keeps the view as a new export of the project, named like the view. Nothing is written then. A view's own menu (right-click its tab) has **Save as export…**, which does the same and opens the new export in the Exports tab. Later changes to the view don't change the export.
+**Add to project exports** - in the dialog, or after **Export** - keeps the view as a new export of the project, named like the view. Nothing is written then. A view's own menu (right-click its tab, or **⋯** next to the shown view's name) has **Save as export…**, which does the same and opens the new export in the Exports tab. Later changes to the view don't change the export.
+
+A [Script chart](/guide/results/#script-chart) kept as export becomes two entries: a data export `chart` that writes the table its code reads (`chart_objects.csv`, `chart_images.csv`, …), and a script that runs in the app with the chart's code, writing the figures into `chart/` (`chart.png`, `chart_2.png`, … at 300 dpi). In the code, `"chart.csv"` becomes that table and `plt.show()` saves the figures. A prefix set later for the export changes the table's file name - change the script's `read_csv` too.
 
 Figure: The Export this view dialog from Results: format, folder, prefix, and the buttons Add to project exports and Export
 
@@ -8301,6 +8531,11 @@ Object rows have no `count` column (it would be 1 in every row).
 **Column names** are made for scripts: lower case, only `a-z`, `0-9` and `_`.
 
 - Lengths, areas and volumes carry the unit picked under **Lengths in**: `area_um2`, `perimeter_um`, `feret_diameter_um` (`area_nm2`, … with nm). Pixel values end in `_px`, intensities in `_gray` (`intensity_mean_gray_ch1`).
+- Intensities say the channel's number, from 0: `intensity_mean_gray_ch0`. Its name is in the **About** sheet of a workbook. With **Channel names in column headers**, the name follows at the very end, after a dot: `intensity_mean_gray_ch0.dapi`, `intensity_mean_gray_ch0_avg.dapi`. Only the number is fixed - the name is the images' (or the project's) and can differ between runs of the same pipeline. It is left out where the images of a run name the channel differently, where it has none, and for results from before the run recorded the names. No other column name has a dot, so a script for several runs cuts the names there first, before it combines their tables:
+
+  ```python
+  df.columns = [c.split(".")[0] for c in df.columns]
+  ```
 - Grouped rows add the aggregation: `area_um2_avg`, `area_um2_median`. The count of objects is `count`.
 - Coloc columns are named by their classes: `coloc_with_nucleus`, `coloc_at_least_nucleus_spot_objects`, `coloc_exactly_nucleus_spot_partners`, `coloc_with_no_class_objects`.
 - Children and linked objects by their class ids: `children_1_2_count`, `children_1_2_max_area_um2`, `parent_1_id`, `parent_1_area_um2`.
@@ -8362,6 +8597,16 @@ Each image is one line: its name, ✎ when it has hand-drawn objects, a grey bra
 - **new** (a faint ring) - not looked at yet.
 
 Size and channels are in [Image info](#image-info). Type into **Search files and notes… (Ctrl F)** to filter by file name or note. Click a row to show the image - it is also the image the [live preview](/guide/pipelines/#live-preview) runs on.
+
+### When the images have moved
+
+A project keeps its image folder and the images' paths in it. When it opens and the images aren't found there - the folder was moved or renamed, the project was copied to another computer, or a drive isn't connected - **Images missing** says so, names the folder it looked in and asks: _"Search for them there, or select the folder they're in now?"_
+
+- **Search** - pick the folder the images are in now. The project keeps its list of images, their notes and markers and everything else; only the folder changes. If they aren't there either, the dialog asks again.
+- **Select folder** - pick an image folder as with a click on the folder line: the list is read anew from it.
+- **Cancel** - the project stays open without its images.
+
+Connect the drive first if that was the reason, then open the project again - nothing needs to change.
 
 <a id="plate"></a>
 
@@ -8916,11 +9161,15 @@ A blue dot and line between two steps is the **cursor**: every new step goes the
 
 Removing the step the cursor follows moves it up one step.
 
+Figure: The steps panel: the cursor - a blue dot and line - after step 3 Blur, and under the pointer between steps 5 and 6 the light line with + Add step here
+
 ### Step settings
 
 A step's settings open right in the panel (click its line), or in the **step settings** dialog next to the panel (**⤢**, `Enter`, or **Settings** in its ⋯). The dialog - _"Threshold · step 4 · settings"_ - has the step's note, a search over all its settings, the step's description, its settings and, folded below them, **Advanced**.
 
 **Number fields** can be typed into, or changed without typing: drag sideways over the number (one step per 4 pixels), `Ctrl` + mouse wheel, `↑` / `↓`, or the **−** / **+** buttons beside it (not on the small fields).
+
+<a id="size-units"></a>**Sizes** - a radius, a distance, a smallest area - have their unit beside them: **nm**, **µm** or **px** (in a script `"nm"`, `"um"`, `"px"`). Switching the unit keeps the number typed: 5 px becomes 5 µm, not the same size in µm. The range of the field follows the unit. A size in nm or µm needs the image's [pixel size](/guide/images/#pixel-size): on an image without one the step stops before it runs, with _"ClassifyObjects: "Min Size" is in nm, but the image has no pixel size - give it in pixels, or enter the pixel size in the image info"_. Only 0 and "no limit" need no pixel size.
 
 Figure: Threshold · step 4 · settings next to the steps panel: Add a note, the search, the description, the setting rows and Advanced folded below them
 
@@ -9171,7 +9420,7 @@ The **List** view shows the results as a table. The default columns are **Image*
 The panel has three parts:
 
 - **Columns** - **Find a column - area, mean, coloc…** searches all of them. **START FROM** sets a starting set of columns: **Basic** (image, class, area, circularity), **Shape** (area and every shape value), **Intensity** (the mean of every channel) or **Coloc** (overlap with each class). Below, the columns in foldable sections - **GENERAL**, **GEOMETRY**, **SHAPE**, the measurements, … -, each titled with how many are ticked (_"SHAPE · 1 of 12"_). While you search, every section is open.
-  - **Intensity** is a grid: a row per channel (**Ch 0**, **Ch 1**, …), a column per value - **Mean**, **Sum**, **Min**, **Max**, **SD**, **Med**, **Q1**, **Q3**, **MAD**. Click a cell for one value; a click on a channel or a value ticks its whole row or column.
+  - **Intensity** is a grid: a row per channel, named by its number and the name the images give it (**0 · DAPI**, **1 · GFP**, …; **Ch 0** where the images name it differently or not at all - a long name shows whole on hover), a column per value - **Mean**, **Sum**, **Min**, **Max**, **SD**, **Med**, **Q1**, **Q3**, **MAD**. Click a cell for one value; a click on a channel or a value ticks its whole row or column.
   - **Centroid X** and **Centroid Y** <span class="evx-new">NEW</span>, each in px and nm - where the object lies in the image, from its top left corner.
   - **Measurements** <span class="evx-new">NEW</span> - the values of the pipeline's [measurement steps](/guide/pipelines/#measurement-steps), named _step ID · measurement_ (e.g. **coloc_01 · Pearson**). A measurement of the whole image shows the image's value in every row of that image. A measurement that points to another object - the nearest neighbour, the parent - has a second column **… · object**; click its cell to see that object.
   - The coloc columns ([Coloc columns](#coloc-columns)), and the **CHILDREN** and **LINKED OBJECTS** lists of [Parents and children](#parents-and-children).
@@ -9266,7 +9515,7 @@ To leave several images out at once, tick their rows (the box at the start of ea
 
 ## Charts
 
-The **Charts** view plots the results instead of listing them. Pick the chart under **Chart** in the view bar: **Histogram**, **Boxplot**, **Bar**, **Scatter**, **Over time** or - when the analysis has profile measurements - [**Profile**](#profiles). The charts are drawn with axes and a legend.
+The **Charts** view plots the results instead of listing them. Pick the chart under **Chart** in the view bar: **Histogram**, **Boxplot**, **Bar**, **Scatter**, **Over time**, - when the analysis has profile measurements - [**Profile**](#profiles), or [**Script**](#script-chart): a chart your own Python code draws. The charts are drawn with axes and a legend.
 
 The panel's parts depend on the chart:
 
@@ -9293,6 +9542,54 @@ Figure: Charts: results histogram
 Figure: Charts: results scatter
 
 Figure: Charts: results boxplot
+
+### Script chart
+
+<span class="evx-new">NEW</span> **Script** draws whatever chart you write in Python - a violin plot, a chart per well, a statistics test in the title - on the values you tick. The code is the [Python subset](/scripting/language/#python-in-short) of the [export scripts](/guide/exports/#scripts-that-run-in-the-app), with `pandas` and `matplotlib.pyplot`.
+
+The panel chooses the table the code gets:
+
+- **Values** - tick the values to take, in the List's column picker; several at once.
+- **Class** - tick the classes.
+- **Rows** - **A ROW PER** **Object** (_"Each object one row with the ticked values."_), **Image**, **Group** or **Folder** (_"Each row the count of its objects and the mean of each ticked value."_).
+
+The code reads this table as `chart.csv` and shows its figures with `plt.show()`:
+
+```python
+import matplotlib.pyplot as plt
+import pandas as pd
+
+df = pd.read_csv("chart.csv")
+value = "area_px"
+
+# One histogram per class, all over the same range.
+limits = (df[value].min(), df[value].max())
+fig, ax = plt.subplots()
+for name, rows in df.groupby("class"):
+    ax.hist(rows[value].dropna(), bins=50, range=limits, alpha=0.6, label=str(name))
+ax.set_xlabel(value)
+ax.legend()
+plt.show()
+```
+
+A row per object has the columns `image`, `class` and the values ticked (`object_id` only when **Object ID** is ticked); a row per image, group or folder has the count and the mean of each value (`area_px_avg`). No file is written for `chart.csv` - the table is handed to the code directly.
+
+The view shows the chart the code drew, under it **chart.csv** - the first rows of the table and its size (_"41093 rows · 2.19 MiB"_) - and **Output**, what the code printed.
+
+Figure: Charts › Script: the Area [px] ticked under Values, a box plot of the area per class drawn by the code beside it, chart.csv with its first rows under the chart **Code** in the view bar puts the code **Beside** or **Below** the chart, or **Hidden**. The code editor completes the members of `pandas`, `numpy` and `matplotlib` and, inside `df["…"]`, the table's column names; **Examples** gives a **Histogram**, a **Scatter** or a **Box plot** for the values ticked. An error shows its line and, where it can, what may help (_"The table has object_id only if “Object ID” is ticked."_).
+
+The code runs only while the chart is shown, by itself after a pause in typing. A run that took a second or more waits for **Draw** (`Ctrl+Enter`); **Stop** ends one. The line under the code says how it went (_"Drawn in 0.3 s"_). A table that needs a lot of memory is asked about first (_"This is a lot of data: …"_ - **Load and draw**); fewer values, fewer classes or a row per image need less. The values and classes ticked and the code are kept in the view.
+
+**Files of your own.** The code may read files below the project folder, e.g. a `layout.csv` with the treatment of each well: `pd.read_csv("layout.csv")`. It reads nothing else, writes no file and has no network. On a [server](/remote/remote-control/), the table and the project's files come from the server, and the code runs on your computer.
+
+**Save chart…** saves:
+
+- **PNG** or **SVG** - the figures as on screen, at the size the code gives them (_"plt.subplots(figsize=(6, 4)), in inches"_), a PNG at **150**, **300** or **600 dpi**; several figures are numbered `chart`, `chart_2`, …,
+- **Script + data** - a new folder with `chart.py`, its table `chart.csv` and the project's files it reads. Started in that folder, it runs unchanged in Python with pandas and matplotlib - to go on with it in your own Python.
+
+Figure: Save the chart with Script + data: "A new folder with chart.py, its table chart.csv and the project's files it reads. Started in that folder, it runs in Python with pandas and matplotlib."
+
+To draw the chart after every analysis, keep it as an export: the view's **⋯ › Save as export…**, or **Add to project exports** in [Export this view](/guide/exports/#export-this-view). The export writes the table and then runs the code, which saves the figures as `chart/chart.png`, `chart_2.png`, … at 300 dpi. Other scripts of the export can read the same table.
 
 ### Profiles
 
@@ -9572,6 +9869,17 @@ The folders and scripts [exports](/guide/exports/#trusted-scripts) may run witho
 
 **Revoke** next to an entry, **Remove missing** (scripts whose file is gone) and **Revoke all** take the trust back. Revoking takes effect when you press **Apply**. The list is kept in `trust.json`, not in `settings.json` - see below. On the command line, [`cli export trust`](/cli/cli/#export-trust) manages the same list.
 
+### AI assistant
+
+Who answers the [AI assistant](/guide/ai-assistant/): Claude, an
+[open model with Ollama](/guide/ai-ollama/), ChatGPT or another server.
+Each connection is a row; a click opens its fields (name, API key or server
+address, model, context size), **Add connection** adds one from a preset.
+Ask and Build choose their model in the AI panel; a row says which of them
+asks it. The connections are this computer's, also when you work on a
+server - the AI is asked from here. All fields are described under
+[Settings of the AI assistant](/guide/ai-assistant/#settings).
+
 ## Colors
 
 The color scheme - **Light**, **Dark** or **Dim** - is picked under **EVA › View › Colors**, not here. See [Colors](/guide/workspace/#colors).
@@ -9590,12 +9898,13 @@ Your settings and templates are in one folder in your home folder:
 evanalyzer/
 ├── settings.json      settings for this computer, incl. the servers you trust
 ├── trust.json         the folders and scripts exports may run without asking
+├── llm_keys.json      the AI assistant's API keys - only your account can read it
 ├── templates/         your project templates and modules
 ├── cache/gpu/         the GPU's tuning results and compiled kernels for AI models
 └── logs/crash.log     details of crashes - also when an analysis runs out of memory (how much, and in which step) - for bug reports
 ```
 
-Copy this folder to take your settings, templates and modules to another computer. When you [work on a server](/remote/remote-control/), the same folder is in your home folder on the server.
+Copy this folder to take your settings, templates and modules to another computer - without `llm_keys.json`: set the keys there again. When you [work on a server](/remote/remote-control/), the same folder is in your home folder on the server.
 
 Project settings are not in this folder - they are saved in the project file (`.evaproj`).
 
@@ -9742,6 +10051,12 @@ Figure: Light, Dark and Dim: colors dim
 An analysis no longer locks the window. While it runs, **Run** in the top bar turns into its progress - **Analyzing ▬ 12 / 48 · ~2 s** and **Stop** - and the bottom bar names the image in work - the one started first, with the number of others running beside it (_"Analyzing · A03_01.tif (+3) · image 12 / 48"_). You can keep looking at images meanwhile.
 
 Every run starts with the steps locked: the steps panel says **Steps are locked while the analysis runs.**, the settings can't be changed and no preview runs, so the analysis has the computer's memory to itself. **Unlock** in that strip lets you edit and preview anyway - _"The run uses a snapshot. Edits apply to the next run."_ - and **Lock** locks them again. When the analysis ends - finished, stopped or failed - the steps unlock by themselves and, with **Auto preview** on, the image shown is previewed again. Switching to another project asks first.
+
+Closing the window, opening another project or disconnecting while an analysis runs asks first (**Analysis running**), and **Back** leaves everything as it is:
+
+- **Closing EVAnalyzer** - an analysis on this computer stops with the window (**Stop analysis and close**). One on a [server](/remote/remote-control/) can go on without it: **Keep running on server** (EVAnalyzer shows it again the next time you connect) or **Cancel analysis**.
+- **Disconnecting from a server** - **Keep running and disconnect** or **Cancel analysis**.
+- **Opening another project** - **Keep running**: the analysis goes on with the settings it started with and writes its results into its own project's folder; or **Stop analysis**.
 
 When the analysis has [exports](/guide/exports/#after-every-analysis) set to run after analysis, they are its last step: the progress then says **Exporting**, and **Stop** stops them. Only one runs at a time - no export starts while an analysis runs, and no analysis while an export runs.
 
@@ -10423,6 +10738,8 @@ Click the code on a Script step's card to open the editor at that line. It takes
 Figure: The script editor: the head with the number of commands, the code with line numbers and the coloured stripe, the status row with Preview, Cancel and Apply
 
 The code you type is a **draft**. **Apply** writes it to the step, **Cancel** closes the editor and leaves the step as it was. The draft is kept while you look at another tab, and `Esc` doesn't close the editor, so a stray key can't lose your work.
+
+**Run** in the top bar while the draft has changes not applied asks how to run: _"The script has changes not applied"_ - **Apply and run** applies the draft first, **Run without them** runs the step as it was applied (the draft stays open). While the draft has a problem (_"The script has a problem - not applied"_), **Apply and run** is greyed out.
 
 ## Preview of the draft
 

@@ -70,7 +70,9 @@ one of two kinds of provider:
 | `claude` | Anthropic's Claude API | needed |
 | `openAiCompatible` | any server with OpenAI's chat completions API: a local one - llama.cpp (`llama-server`), Ollama, vLLM, LM Studio - or OpenAI | only if the server asks for one |
 
-Models from Hugging Face run through one of the local servers.
+Models from Hugging Face run through one of the local servers. How to set
+up an open model with Ollama - best on a GPU server you connect to - and
+which model fits which GPU: [Open Models with Ollama](/guide/ai-ollama/).
 
 ## Where you are
 
@@ -200,7 +202,8 @@ Context length setting of the Ollama app; llama.cpp: `llama-server -c
 16384`. When the server read much less than was sent, the panel shows a red
 warning under the answer ("The server read only 2.0k of about 10.9k
 tokens"): raise the server's context length, or lower `contextSize` to what
-the server reads.
+the server reads. See [Open Models with Ollama](/guide/ai-ollama/#on-a-gpu-server)
+for a server set up for it.
 
 ## Settings
 
@@ -235,7 +238,7 @@ field left out has the default shown:
 }
 ```
 
-Settings › AI assistant › Connections lists them: a row opens its fields
+Settings › AI assistant lists them: a row opens its fields
 in place, "Add connection" offers Claude, Ollama, llama.cpp, LM Studio,
 vLLM, OpenAI, OpenRouter or any other server.
 
@@ -250,8 +253,8 @@ vLLM, OpenAI, OpenRouter or any other server.
 - `build` - what a Build asks, the Build tab's chip, the same fields, e.g.
   `{ "connection": "claude", "model": "claude-opus-5-5", "effort": "high" }`;
   left out (the default), or its connection removed, Build is off.
-  Settings › AI assistant › Connections marks each connection with the
-  tasks that ask it. The command line's `llm ask` and `llm build` use
+  Settings › AI assistant marks each connection with the tasks that ask
+  it. The command line's `llm ask` and `llm build` use
   these too, unless `--connection` names another.
 - `earlierTurns` - the most earlier turns of the chat sent with a request
   (default 3, `0`: none); fewer when they'd take more than a quarter of it

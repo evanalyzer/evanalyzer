@@ -9,6 +9,8 @@ Click the code on a Script step's card to open the editor at that line. It takes
 
 The code you type is a **draft**. **Apply** writes it to the step, **Cancel** closes the editor and leaves the step as it was. The draft is kept while you look at another tab, and `Esc` doesn't close the editor, so a stray key can't lose your work.
 
+**Run** in the top bar while the draft has changes not applied asks how to run: _"The script has changes not applied"_ - **Apply and run** applies the draft first, **Run without them** runs the step as it was applied (the draft stays open). While the draft has a problem (_"The script has a problem - not applied"_), **Apply and run** is greyed out.
+
 ## Preview of the draft
 
 With **Auto preview** on, the preview runs the draft shortly after you stop typing. `Ctrl+Enter` or **Preview** runs it at once. While the script has a problem, nothing runs. The project isn't changed before **Apply**.

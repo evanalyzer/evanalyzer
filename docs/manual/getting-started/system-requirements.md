@@ -10,7 +10,7 @@ For everyday images (e.g. 2048 x 2048 px microscope images) an ordinary laptop i
 - **Everyday images** - single images up to ~4096 x 4096 px, batches of hundreds to thousands, classic analyses (threshold, objects, measurements, colocalization).
 - **Large batches** - 10,000+ images or millions of objects.
 - **Whole slides** - slide scans of several gigapixels.
-- **AI models** - [Cellpose](/commands/ai-segmentation/cellpose/), [StarDist](/commands/ai-segmentation/stardist/), [U-Net](/commands/ai-segmentation/unet/).
+- **AI models** - [Cellpose](/commands/ai-segmentation/cellpose/), [StarDist](/commands/ai-segmentation/stardist/), [U-Net](/commands/ai-segmentation/unet/), [SpotNet](/commands/ai-segmentation/spotnet/).
 
 |                   | Everyday images   | Large batches           | Whole slides                           | AI models                                                              |
 | ----------------- | ----------------- | ----------------------- | -------------------------------------- | ---------------------------------------------------------------------- |
@@ -25,7 +25,7 @@ EVAnalyzer adapts to weaker computers by itself: it picks threads and cache size
 
 Every analysis writes how much RAM it needs at least to its log (_"This job needs at least … of RAM (this computer: …)"_) and warns if that is more than the computer has - smaller images, fewer channels or a smaller AI model need less. The command picker shows each step's RAM too.
 
-To keep the computer usable during a long analysis, limit the cores and RAM EVAnalyzer may use under `Settings > Performance`, or on the command line with `--max-threads N` / `--max-ram MB`.
+To keep the computer usable during a long analysis, limit the cores and RAM EVAnalyzer may use under `Settings > Viewport > Most CPU cores` and `Most RAM`, or on the command line with `--max-threads N` / `--max-ram MB`.
 
 ## Operating Systems
 
@@ -47,6 +47,17 @@ There is one package per operating system and processor - the same package runs 
 - **GPU memory** - an image the GPU has no room for is run on the CPU instead; the GPU stays in use for the others. The first model run on a GPU takes longer (about 28 s more for Cellpose-SAM), as EVAnalyzer tunes the model for that GPU once and keeps the result.
 
 To see whether AI runs on the GPU, open **EVA › About › System**. The **GPU** row names the GPU AI runs on, or says why it runs on the CPU: _None found_, _Only discrete GPUs are used - AI runs on the CPU_ or _Not in the AI devices - AI runs on the CPU_ (the GPU was left out with `--ai-devices`). See [Checking the GPU](/getting-started/installation/#checking-the-gpu) and [Where AI models run](/ai/overview/#where-ai-models-run).
+
+## AI assistant
+
+The [AI assistant](/guide/ai-assistant/) needs no hardware of its own when
+it asks Claude or another cloud service - only an internet connection. An
+open model with Ollama needs a GPU with enough memory for it: 8 GB for
+questions with a small model, 16 to 80 GB to build pipelines well. Run it
+on a GPU server and connect to it rather than on a laptop - see
+[Open Models with Ollama](/guide/ai-ollama/). The GPU for the AI assistant
+and the one for AI models in the pipeline are independent; Ollama doesn't
+need Vulkan.
 
 :::note[Good to know]
 

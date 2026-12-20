@@ -25,7 +25,7 @@ The input objects stay as they are. The skeletons and points are new objects wit
 | **Branch Point Class** | The class the branch points get, one 1-pixel object each. Unset (default): none are created.                                             |
 | **End Point Class**    | The class the end points get, one 1-pixel object each. Unset (default): none are created.                                                 |
 | **Min Branch Length**  | Side branches shorter than this, from their end point to the branch point, are removed (0 to 100000, default 5). 0: none are removed.     |
-| **Length Unit**        | Unit of **Min Branch Length**: **px** (default) or **nm**.                                                                                |
+| **Length Unit**        | Unit of **Min Branch Length**: **px** (default), **nm** or **µm** - see [Sizes](/guide/pipelines/#size-units).                                                                                |
 
 Without an **Input Class** or a **Skeleton Class** the step does nothing.
 
@@ -51,7 +51,7 @@ Thinning can leave 4-connected staircases on diagonal lines. Their corner pixels
 
 From each end point the line is followed to the first pixel with three or more neighbours. Its length counts 1 px per step to a 4-neighbour and $\sqrt{2}$ per diagonal step. A spur shorter than **Min Branch Length** is removed. If every arm of a branch point is such a short spur, the longest one stays. A line with an end point at both ends is never pruned, nor is a spur that runs into a loop. After removing spurs, steps 1 and 2 run again (so no stub stays where a spur was attached), and pruning repeats until nothing changes.
 
-**Min Branch Length** in nm is divided by the pixel size (the mean of its x and y size); without a pixel size it is taken as pixels.
+**Min Branch Length** in nm or µm is divided by the pixel size (the mean of its x and y size).
 
 ### 4. Points
 

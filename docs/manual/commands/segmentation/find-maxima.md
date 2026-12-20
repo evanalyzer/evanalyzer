@@ -23,7 +23,7 @@ One-pixel objects are hard to see when zoomed out: wherever a one-pixel object i
 | Parameter | Description |
 | --- | --- |
 | **Radius** | A pixel is a maximum only if no pixel within this radius is brighter. About half the spot diameter: smaller finds several maxima per spot, larger merges neighbouring spots into one. Default 2, range 1-1000. |
-| **Radius Unit** | Unit of **Radius**: **px** (default) or **nm**. |
+| **Radius Unit** | Unit of **Radius**: **px** (default), **nm** or **µm** - see [Sizes](/guide/pipelines/#size-units). |
 | **Cutoff** | How the quality cut-off is chosen: **Manual** (default), **Otsu** or **Noise** - see [Cutoff](#cutoff). |
 | **Noise Factor** | With **Noise**: how many times the noise a maximum must lie above the background. 3 keeps few noise peaks, 5 hardly any; lower finds fainter spots and more noise. Default 3, range 0-100. |
 | **Min Quality** | Maxima with a quality at or below this value are dropped. With **Otsu** and **Noise**: the lowest cut-off. Default 0. |
@@ -34,7 +34,7 @@ One-pixel objects are hard to see when zoomed out: wherever a one-pixel object i
 
 ## How it works
 
-1. **Peaks:** a pixel is a peak if no pixel within **Radius** is brighter - all pixels with $dx^2 + dy^2 \le r^2$. With **nm**, $r$ is **Radius** divided by the mean pixel size of x and y; without a pixel size, nm are taken as pixels. $r$ is at least 1, so the four direct neighbours always count.
+1. **Peaks:** a pixel is a peak if no pixel within **Radius** is brighter - all pixels with $dx^2 + dy^2 \le r^2$. With **nm** or **µm**, $r$ is **Radius** divided by the mean pixel size of x and y. $r$ is at least 1, so the four direct neighbours always count.
 2. **Plateaus:** neighbouring pixels of equal value (8-connected) form a plateau. It is a maximum only if every pixel of it is a peak, and the pixel nearest the plateau's centre stands for it. A flat region with no darker pixel next to it - a background of 0, a flat image - is never a maximum.
 3. **Equal maxima:** of two equal maxima within the radius, the one found first (row by row) is kept. With **Inside Segmentation**, a maximum on a pixel outside the segmentation is dropped here.
 4. **Edges:** with **Exclude At Edges**, maxima closer than $r$ to the image border are dropped.

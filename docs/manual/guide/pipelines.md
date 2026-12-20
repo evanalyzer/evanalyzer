@@ -163,11 +163,15 @@ A blue dot and line between two steps is the **cursor**: every new step goes the
 
 Removing the step the cursor follows moves it up one step.
 
+![The steps panel: the cursor - a blue dot and line - after step 3 Blur, and under the pointer between steps 5 and 6 the light line with + Add step here](../assets/screenshots/screenshot-pipeline-cursor.webp)
+
 ### Step settings
 
 A step's settings open right in the panel (click its line), or in the **step settings** dialog next to the panel (**⤢**, `Enter`, or **Settings** in its ⋯). The dialog - _"Threshold · step 4 · settings"_ - has the step's note, a search over all its settings, the step's description, its settings and, folded below them, **Advanced**.
 
 **Number fields** can be typed into, or changed without typing: drag sideways over the number (one step per 4 pixels), `Ctrl` + mouse wheel, `↑` / `↓`, or the **−** / **+** buttons beside it (not on the small fields).
+
+<a id="size-units"></a>**Sizes** - a radius, a distance, a smallest area - have their unit beside them: **nm**, **µm** or **px** (in a script `"nm"`, `"um"`, `"px"`). Switching the unit keeps the number typed: 5 px becomes 5 µm, not the same size in µm. The range of the field follows the unit. A size in nm or µm needs the image's [pixel size](/guide/images/#pixel-size): on an image without one the step stops before it runs, with _"ClassifyObjects: "Min Size" is in nm, but the image has no pixel size - give it in pixels, or enter the pixel size in the image info"_. Only 0 and "no limit" need no pixel size.
 
 ![Threshold · step 4 · settings next to the steps panel: Add a note, the search, the description, the setting rows and Advanced folded below them](../assets/screenshots/screenshot-step-settings.webp)
 

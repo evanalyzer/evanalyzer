@@ -23,7 +23,7 @@ As [Laplacian of Gaussian](/commands/filters/laplacian-of-gaussian/): to find sm
 | Parameter | Description |
 | --- | --- |
 | **Sigma** | The scale σ of the spots to enhance - the narrower Gaussian; the wider one is 1.6 σ. As a guide, σ ≈ spot radius / √2 (1.4 for spots of 4 px radius). Smaller details count as noise, larger ones as background. Default 1.5, range 0.1-1000. |
-| **Unit** | Unit of **Sigma**: **px** (default) or **nm**. Without a pixel size, nm are taken as pixels. |
+| **Unit** | Unit of **Sigma**: **px** (default), **nm** or **µm**. In nm or µm the image needs a [pixel size](/guide/pipelines/#size-units). |
 
 ## How it works
 

@@ -1,6 +1,6 @@
 ---
 title: Commands Overview
-description: All 70 pipeline commands grouped by category.
+description: All 74 pipeline commands grouped by category.
 ---
 
 Pipeline commands are the building blocks of an analysis. Each command takes either an image or a set of objects as input and produces either a processed image or an updated set of objects as output.

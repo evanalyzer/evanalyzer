@@ -22,7 +22,7 @@ Until version 4 of the project file this command was called **Colocalization**; 
 | **All combinations**                           | Also record the partners of objects that don't overlap an object of every class - see [All combinations](#all-combinations). Off by default.                     |
 | **But not**                                    | Objects that also overlap an object of one of these classes are left out entirely - see [But not](#but-not).                                                     |
 | **By at least**                                | How much two objects must overlap (an area), in **Size Unit**. `0` (default): any overlap.                                                                               |
-| **Size Unit**                                  | Unit of **By at least**: **px** (default), **nm** or **%** - see [Minimum overlap](#minimum-overlap).                                                            |
+| **Size Unit**                                  | Unit of **By at least**: **px** (default), **nm**, **µm** or **%** - see [Minimum overlap](#minimum-overlap).                                                            |
 | **Partners**                                   | Which overlapping objects count as partners - see [Partners](#partners).                                                                                          |
 | **Overlap regions as**                         | Optional: the overlap region of each colocalizing group becomes a new object with this class.                                                                    |
 | **Mark objects of**                            | Optional: only the colocalizing objects of this class get the class set under **As**. Unset: the colocalizing objects of every class.                            |
@@ -48,7 +48,7 @@ Each object is checked on its own, so the partner links go both ways: a ch1 spot
 | Size Unit | Two objects are partners when …                                                   |
 | --------- | --------------------------------------------------------------------------------- |
 | **px**    | they share at least this many pixels                                              |
-| **nm**    | their overlap area is at least this large in physical units (uses the pixel size) |
+| **nm**, **µm** | their overlap area is at least this large in nm² or µm² (uses the pixel size) |
 | **%**     | the overlap covers at least this percentage of the **smaller** of the two objects |
 
 **%** makes the threshold independent of object size: a spot lying completely inside a cell overlaps it by 100 %, whatever the size of the cell. For example, with 50 %, a 100 px spot that overlaps a 400 px cell by 50 px colocalizes (50 % of the spot), even though the overlap is only 12.5 % of the cell. The same threshold applies to [But not](#but-not).

@@ -24,7 +24,7 @@ Use it to flatten an uneven background and reduce noise in one step, before a th
 | --- | --- |
 | **Sigma Small** | σ of the narrower Gaussian: details finer than about this are smoothed away (noise). 0: no smoothing. Default 1, range 0-10000. |
 | **Sigma Large** | σ of the wider Gaussian, subtracted: structures coarser than about this are removed (uneven background). Must be larger than **Sigma Small**; 0: nothing removed. Default 15, range 0-10000. |
-| **Unit** | Unit of both σ: **px** (default) or **nm**. Without a pixel size, nm are taken as pixels. |
+| **Unit** | Unit of both σ: **px** (default), **nm** or **µm**. In nm or µm the image needs a [pixel size](/guide/pipelines/#size-units). |
 
 Choose **Sigma Large** a little larger than the largest object, so the objects are not removed with the background.
 

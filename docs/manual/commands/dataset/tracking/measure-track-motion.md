@@ -23,11 +23,11 @@ The values are stored per track. [Results › Tracks](/guide/results/#tracks) sh
 | **ID** | The step's ID, unique in the project. Its values' names in the results start with it (e.g. `motion_01`). |
 | **Objects** | The tracked objects measured. A tracking step for this class must come before. |
 | **Min Step** | Steps shorter than this are joined with the next ones before the turning angle is taken - jitter of the centre isn't turning. The path and the speeds use every step. Default 1, range 0-100000. |
-| **Unit** | Unit of **Min Step**: **px** (default) or **nm**. |
+| **Unit** | Unit of **Min Step**: **px** (default), **nm** or **µm** - see [Sizes](/guide/pipelines/#size-units). |
 | **Average Over** | The average path (for VAP, STR, WOB, ALH, BCF): each position is the mean of the positions this many before and after it. Default 2, range 0-100. |
 | **Drift Reference** | Objects that don't move by themselves (e.g. immotile cells, beads), tracked too: their median step is the image's drift and is taken away first - see [Drift correction](#drift-correction). Unset (default): no drift correction. |
 
-Without **Objects** the step stops with an error: Measure Track Motion: choose the tracked objects. **Min Step** in nm needs the pixel size of the image; without it the step stops with an error.
+Without **Objects** the step stops with an error: Measure Track Motion: choose the tracked objects. **Min Step** in nm or µm needs the pixel size of the image; without it the step stops with an error.
 
 ## Measurements
 

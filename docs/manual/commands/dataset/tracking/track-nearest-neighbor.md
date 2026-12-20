@@ -19,7 +19,7 @@ The tracks it makes are shown in [Results › Tracks](/guide/results/#tracks): a
 | Parameter        | Description                                                                                      |
 | ---------------- | ------------------------------------------------------------------------------------------------ |
 | **Object Class** | The object class to track.                                                                       |
-| **Unit**         | Unit of **Max Distance**: **nm** or **px**.                                                      |
+| **Unit**         | Unit of **Max Distance**: **nm**, **µm** or **px** - see [Sizes](/guide/pipelines/#size-units).                                                      |
 | **Max Distance** | How far an object may move from one frame to the next. Farther apart, it starts a new track.     |
 
 ## How it works

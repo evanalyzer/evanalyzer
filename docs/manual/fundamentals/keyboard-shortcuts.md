@@ -140,6 +140,17 @@ In the [command palette](/guide/workspace/#command-palette), `↑` / `↓` choos
 
 See [Split with the image](/guide/results/#split-with-the-image).
 
+## AI assistant
+
+| Shortcut      | Action                                                  |
+| ------------- | ------------------------------------------------------- |
+| `Enter`       | Send the question                                       |
+| `Shift+Enter` | A new line in the question                              |
+| `Enter`       | While picking a picture: add the rectangle drawn        |
+| `Escape`      | While picking a picture: leave without one              |
+
+See [AI Assistant](/guide/ai-assistant/).
+
 ## Dialogs
 
 | Shortcut | Action                |

@@ -33,10 +33,15 @@ The commands are grouped by what they work on:
 | [`results export`](#results-export) | Export a results database to CSV, XLSX, or Parquet |
 | [`export list`, `view`, `run`](#export) | List, show and run the project's [exports](/guide/exports/) |
 | [`export trust`](#export-trust) | The folders and scripts exports may run without asking |
+| [`script check`](#script-check) | Find the problems of a Python script without running it |
 | [`jobs list`](#jobs-list-and-jobs-attach) | List the analyses on the `--remote` server: the running one and recently finished ones |
 | [`jobs attach`](#jobs-list-and-jobs-attach) | Follow an analysis on the `--remote` server again, e.g. after the connection dropped |
 | [`train classifier`](#train-classifier) | Train a pixel or object classifier from the images marked for training |
 | [`train network`](#train-network) | Train a deep-learning network (SpotNet) from the images marked for training |
+| [`llm build`, `ask`](/guide/ai-assistant/#command-line) | Build or change a project, or answer a question, with the [AI assistant](/guide/ai-assistant/)'s model |
+| [`llm list`, `models`](/guide/ai-assistant/#command-line) | The AI assistant's connections, and the models a server offers |
+| [`llm set-key`](/guide/ai-assistant/#api-keys) | Set or remove a connection's API key, read from the input |
+| [`server`, `worker`, `hash-password`](/remote/remote-control/#command-line-options) | Not under `cli`: run EVAnalyzer as a server others connect to (`evanalyzer server`) - see [Remote Control](/remote/remote-control/) |
 
 Every command and group has a help: `-h` prints one line per option, `--help` adds the details:
 
@@ -65,7 +70,7 @@ These work in every mode - the GUI, every `cli` command and `server` - also afte
 
 ## Running on a Server
 
-Every command can also run on another machine - for example a GPU workstation that holds the images. Add the [remote options](/remote/remote-control/#client-options):
+Every command can also run on another machine - for example a GPU workstation that holds the images. Add the [remote options](/remote/remote-control/#client-options) (`--remote`, `--user`, `--password`, `--remote-fingerprint`, `--remote-token`, `--no-tls-verification`):
 
 ```sh
 ./evanalyzer cli --remote wss://server-name:7400 --user alice --remote-fingerprint <SHA256> \
@@ -386,6 +391,7 @@ Without other options, it writes a row per object with every column the results 
 | `--db <path>`  | Results database to export (required)     |
 | `--out <path>` | Output file path (required). Files a table needs besides it - e.g. a wide time course per value - go next to it, named `<out name>_<part>` |
 | `--length-unit <um\|nm>` | The unit of lengths, areas and volumes, also in the column names (`area_um2`, `area_nm2`). Default `um` |
+| `--channel-names` | End the intensity columns with their channel's name: `intensity_mean_gray_ch0.dapi` instead of `intensity_mean_gray_ch0`, where the run recorded one name for the channel - see [column names](/guide/exports/#table-format-2) |
 | _filter args_  | See [Filter Arguments](#filter-arguments) |
 | _group args_   | See [Group Arguments](#group-arguments)   |
 | `--tracks`     | A row per track instead of per object - see [Tracks](#tracks) |

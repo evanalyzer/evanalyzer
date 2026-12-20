@@ -32,7 +32,7 @@ The **Object Transform** command applies a geometric transform to every object c
 | **Split** <span class="evx-new">NEW</span> | Cuts the object into equal parts side by side - see [Split](#split) |
 | **Span** <span class="evx-new">NEW</span> | Draws the area from the object to the nearest objects of another class on both sides - see [Span](#span) |
 
-`Snap area`, `Min circle`, `Draw circle`, `Expand`, `Expand Without Overlap`, `Shrink`, `Bounding Box` and `Span` express their size in a configurable **Unit**: **nm** (the default, uses the pixel size) or **px**.
+`Snap area`, `Min circle`, `Draw circle`, `Expand`, `Expand Without Overlap`, `Shrink`, `Bounding Box` and `Span` express their size in a configurable **Unit**: **nm** (the default, uses the pixel size), **µm** or **px**.
 
 ## Expand Without Overlap
 
@@ -41,7 +41,7 @@ The **Object Transform** command applies a geometric transform to every object c
 - Every pixel that belongs to none of the input objects and lies within **Margin** of one (straight-line distance to its nearest object pixel) goes to the **nearest** object.
 - Where two objects grow towards each other, they meet halfway and don't overlap. A pixel exactly as far from two objects goes to one of them, the same one as in CellProfiler.
 - With a large **Margin**, the objects grow until they touch - every pixel in reach goes to its nearest object, much like [Voronoi](/commands/object/voronoi/), but measured from the object's outline instead of its centre.
-- In **nm**, the margin is converted to pixels with the mean of the x and y pixel size and may be fractional: 2.5 px also reaches the diagonal neighbour 2 px across and 1 px down.
+- In **nm** or **µm**, the margin is converted to pixels with the mean of the x and y pixel size and may be fractional: 2.5 px also reaches the diagonal neighbour 2 px across and 1 px down.
 
 Only the input objects block each other. Objects of other classes are ignored - the grown objects may cover them.
 

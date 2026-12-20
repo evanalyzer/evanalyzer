@@ -89,7 +89,7 @@ The **List** view shows the results as a table. The default columns are **Image*
 The panel has three parts:
 
 - **Columns** - **Find a column - area, mean, coloc…** searches all of them. **START FROM** sets a starting set of columns: **Basic** (image, class, area, circularity), **Shape** (area and every shape value), **Intensity** (the mean of every channel) or **Coloc** (overlap with each class). Below, the columns in foldable sections - **GENERAL**, **GEOMETRY**, **SHAPE**, the measurements, … -, each titled with how many are ticked (_"SHAPE · 1 of 12"_). While you search, every section is open.
-  - **Intensity** is a grid: a row per channel (**Ch 0**, **Ch 1**, …), a column per value - **Mean**, **Sum**, **Min**, **Max**, **SD**, **Med**, **Q1**, **Q3**, **MAD**. Click a cell for one value; a click on a channel or a value ticks its whole row or column.
+  - **Intensity** is a grid: a row per channel, named by its number and the name the images give it (**0 · DAPI**, **1 · GFP**, …; **Ch 0** where the images name it differently or not at all - a long name shows whole on hover), a column per value - **Mean**, **Sum**, **Min**, **Max**, **SD**, **Med**, **Q1**, **Q3**, **MAD**. Click a cell for one value; a click on a channel or a value ticks its whole row or column.
   - **Centroid X** and **Centroid Y** <span class="evx-new">NEW</span>, each in px and nm - where the object lies in the image, from its top left corner.
   - **Measurements** <span class="evx-new">NEW</span> - the values of the pipeline's [measurement steps](/guide/pipelines/#measurement-steps), named _step ID · measurement_ (e.g. **coloc_01 · Pearson**). A measurement of the whole image shows the image's value in every row of that image. A measurement that points to another object - the nearest neighbour, the parent - has a second column **… · object**; click its cell to see that object.
   - The coloc columns ([Coloc columns](#coloc-columns)), and the **CHILDREN** and **LINKED OBJECTS** lists of [Parents and children](#parents-and-children).
@@ -184,7 +184,7 @@ To leave several images out at once, tick their rows (the box at the start of ea
 
 ## Charts
 
-The **Charts** view plots the results instead of listing them. Pick the chart under **Chart** in the view bar: **Histogram**, **Boxplot**, **Bar**, **Scatter**, **Over time** or - when the analysis has profile measurements - [**Profile**](#profiles). The charts are drawn with axes and a legend.
+The **Charts** view plots the results instead of listing them. Pick the chart under **Chart** in the view bar: **Histogram**, **Boxplot**, **Bar**, **Scatter**, **Over time**, - when the analysis has profile measurements - [**Profile**](#profiles), or [**Script**](#script-chart): a chart your own Python code draws. The charts are drawn with axes and a legend.
 
 The panel's parts depend on the chart:
 
@@ -211,6 +211,54 @@ The charts:
 ![Charts: results scatter](../assets/screenshots/screenshot-results-scatter.webp)
 
 ![Charts: results boxplot](../assets/screenshots/screenshot-results-boxplot.webp)
+
+### Script chart
+
+<span class="evx-new">NEW</span> **Script** draws whatever chart you write in Python - a violin plot, a chart per well, a statistics test in the title - on the values you tick. The code is the [Python subset](/scripting/language/#python-in-short) of the [export scripts](/guide/exports/#scripts-that-run-in-the-app), with `pandas` and `matplotlib.pyplot`.
+
+The panel chooses the table the code gets:
+
+- **Values** - tick the values to take, in the List's column picker; several at once.
+- **Class** - tick the classes.
+- **Rows** - **A ROW PER** **Object** (_"Each object one row with the ticked values."_), **Image**, **Group** or **Folder** (_"Each row the count of its objects and the mean of each ticked value."_).
+
+The code reads this table as `chart.csv` and shows its figures with `plt.show()`:
+
+```python
+import matplotlib.pyplot as plt
+import pandas as pd
+
+df = pd.read_csv("chart.csv")
+value = "area_px"
+
+# One histogram per class, all over the same range.
+limits = (df[value].min(), df[value].max())
+fig, ax = plt.subplots()
+for name, rows in df.groupby("class"):
+    ax.hist(rows[value].dropna(), bins=50, range=limits, alpha=0.6, label=str(name))
+ax.set_xlabel(value)
+ax.legend()
+plt.show()
+```
+
+A row per object has the columns `image`, `class` and the values ticked (`object_id` only when **Object ID** is ticked); a row per image, group or folder has the count and the mean of each value (`area_px_avg`). No file is written for `chart.csv` - the table is handed to the code directly.
+
+The view shows the chart the code drew, under it **chart.csv** - the first rows of the table and its size (_"41093 rows · 2.19 MiB"_) - and **Output**, what the code printed.
+
+![Charts › Script: the Area [px] ticked under Values, a box plot of the area per class drawn by the code beside it, chart.csv with its first rows under the chart](../assets/screenshots/screenshot-results-script.webp) **Code** in the view bar puts the code **Beside** or **Below** the chart, or **Hidden**. The code editor completes the members of `pandas`, `numpy` and `matplotlib` and, inside `df["…"]`, the table's column names; **Examples** gives a **Histogram**, a **Scatter** or a **Box plot** for the values ticked. An error shows its line and, where it can, what may help (_"The table has object_id only if “Object ID” is ticked."_).
+
+The code runs only while the chart is shown, by itself after a pause in typing. A run that took a second or more waits for **Draw** (`Ctrl+Enter`); **Stop** ends one. The line under the code says how it went (_"Drawn in 0.3 s"_). A table that needs a lot of memory is asked about first (_"This is a lot of data: …"_ - **Load and draw**); fewer values, fewer classes or a row per image need less. The values and classes ticked and the code are kept in the view.
+
+**Files of your own.** The code may read files below the project folder, e.g. a `layout.csv` with the treatment of each well: `pd.read_csv("layout.csv")`. It reads nothing else, writes no file and has no network. On a [server](/remote/remote-control/), the table and the project's files come from the server, and the code runs on your computer.
+
+**Save chart…** saves:
+
+- **PNG** or **SVG** - the figures as on screen, at the size the code gives them (_"plt.subplots(figsize=(6, 4)), in inches"_), a PNG at **150**, **300** or **600 dpi**; several figures are numbered `chart`, `chart_2`, …,
+- **Script + data** - a new folder with `chart.py`, its table `chart.csv` and the project's files it reads. Started in that folder, it runs unchanged in Python with pandas and matplotlib - to go on with it in your own Python.
+
+![Save the chart with Script + data: "A new folder with chart.py, its table chart.csv and the project's files it reads. Started in that folder, it runs in Python with pandas and matplotlib."](../assets/screenshots/screenshot-results-script-save.webp)
+
+To draw the chart after every analysis, keep it as an export: the view's **⋯ › Save as export…**, or **Add to project exports** in [Export this view](/guide/exports/#export-this-view). The export writes the table and then runs the code, which saves the figures as `chart/chart.png`, `chart_2.png`, … at 300 dpi. Other scripts of the export can read the same table.
 
 ### Profiles
 
