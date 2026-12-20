@@ -600,7 +600,7 @@ pub fn all_command_meta() -> Vec<CommandMeta> {
             name: "EnhanceContrast",
             category: CommandCategory::Preprocess,
             categories: &[CommandCategory::Preprocess],
-            summary: "Configuration for contrast enhancement and histogram manipulation.",
+            summary: "Stretches or equalizes the histogram of an image to use its full intensity range.",
             description: "This algorithm can perform linear contrast stretching, normalization,\nor histogram equalization to improve the dynamic range of an image.",
         },
         CommandMeta {
@@ -616,8 +616,8 @@ pub fn all_command_meta() -> Vec<CommandMeta> {
             name: "ExtractObjects",
             category: CommandCategory::Extract,
             categories: &[CommandCategory::Extract],
-            summary: "Represents a bounded object extracted from a labeled image.",
-            description: "A command to extract spatial statistics and bounding boxes from labeled objects.",
+            summary: "Turns the labels of a segmentation into objects, each with its outline, bounding box and object class.",
+            description: "",
         },
         CommandMeta {
             id: 17,
@@ -696,7 +696,7 @@ pub fn all_command_meta() -> Vec<CommandMeta> {
             name: "IntensityTransformation",
             category: CommandCategory::Preprocess,
             categories: &[CommandCategory::Preprocess],
-            summary: "Configuration for adjusting image contrast and brightness.",
+            summary: "Changes the contrast and brightness of an image.",
             description: "This transformation applies a linear mapping to pixel values.\nIn manual mode, the output is typically calculated as:\n`output = input * contrast + brightness`.",
         },
         CommandMeta {
@@ -704,7 +704,7 @@ pub fn all_command_meta() -> Vec<CommandMeta> {
             name: "Laplacian",
             category: CommandCategory::Preprocess,
             categories: &[CommandCategory::Preprocess],
-            summary: "Configuration for the Laplacian edge detection filter.",
+            summary: "Highlights edges and fine details with the Laplacian filter.",
             description: "The Laplacian is a second-order derivative operator used to find regions of\nrapid intensity change. It is particularly effective for detecting edges\nand fine details, though it is highly sensitive to noise.",
         },
         CommandMeta {
@@ -899,8 +899,8 @@ pub fn all_command_meta() -> Vec<CommandMeta> {
             name: "Relate Objects",
             category: CommandCategory::Object,
             categories: &[CommandCategory::Object],
-            summary: "Links objects to the objects they belong to: each child (e.g.",
-            description: "a spot) gets at most one parent of each parent class (e.g. its cell).\n\nThe results then give per parent the number of its children and the\nmean, median, ... of their measurements, and the parent's values next to\neach child. A child already linked to a parent of one of these classes\nis linked anew - or unlinked when no parent matches.",
+            summary: "Links objects to the objects they belong to: each child (e.g. a spot) gets at most one parent of each parent class (e.g. its cell).",
+            description: "The results then give per parent the number of its children and the\nmean, median, ... of their measurements, and the parent's values next to\neach child. A child already linked to a parent of one of these classes\nis linked anew - or unlinked when no parent matches.",
         },
         CommandMeta {
             id: 52,

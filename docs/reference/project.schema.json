@@ -1339,7 +1339,7 @@
       }
     },
     "EnhanceContrastSettings": {
-      "description": "Configuration for contrast enhancement and histogram manipulation.\n\nThis algorithm can perform linear contrast stretching, normalization,\nor histogram equalization to improve the dynamic range of an image.",
+      "description": "Stretches or equalizes the histogram of an image to use its full intensity range.\n\nThis algorithm can perform linear contrast stretching, normalization,\nor histogram equalization to improve the dynamic range of an image.",
       "type": "object",
       "properties": {
         "equalizeHistogram": {
@@ -1577,7 +1577,7 @@
       ]
     },
     "ExtractObjectsSettings": {
-      "description": "Represents a bounded object extracted from a labeled image.\nA command to extract spatial statistics and bounding boxes from labeled objects.",
+      "description": "Turns the labels of a segmentation into objects, each with its outline, bounding box and\nobject class.",
       "type": "object",
       "properties": {
         "classMapping": {
@@ -2867,7 +2867,7 @@
       ]
     },
     "IntensityTransformationSettings": {
-      "description": "Configuration for adjusting image contrast and brightness.\n\nThis transformation applies a linear mapping to pixel values.\nIn manual mode, the output is typically calculated as:\n`output = input * contrast + brightness`.",
+      "description": "Changes the contrast and brightness of an image.\n\nThis transformation applies a linear mapping to pixel values.\nIn manual mode, the output is typically calculated as:\n`output = input * contrast + brightness`.",
       "type": "object",
       "properties": {
         "brightness": {
@@ -2911,7 +2911,7 @@
       }
     },
     "LaplacianSettings": {
-      "description": "Configuration for the Laplacian edge detection filter.\n\nThe Laplacian is a second-order derivative operator used to find regions of\nrapid intensity change. It is particularly effective for detecting edges\nand fine details, though it is highly sensitive to noise.",
+      "description": "Highlights edges and fine details with the Laplacian filter.\n\nThe Laplacian is a second-order derivative operator used to find regions of\nrapid intensity change. It is particularly effective for detecting edges\nand fine details, though it is highly sensitive to noise.",
       "type": "object",
       "properties": {
         "kernelSize": {

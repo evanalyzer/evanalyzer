@@ -2027,7 +2027,8 @@ fn doc_to_help(doc_comments: &[String]) -> Vec<String> {
 fn split_first_sentence(text: &str) -> (&str, &str) {
     for (i, _) in text.match_indices(". ") {
         let word_start = text[..i].rfind(' ').map_or(0, |s| s + 1);
-        let word = &text[word_start..i];
+        // `(e.g. a spot)`: the abbreviation, not the bracket before it.
+        let word = text[word_start..i].trim_start_matches(['(', '[', '"', '\'']);
         if matches!(word, "e.g" | "i.e" | "etc" | "vs" | "approx")
             || word.chars().all(|c| c.is_ascii_digit())
         {

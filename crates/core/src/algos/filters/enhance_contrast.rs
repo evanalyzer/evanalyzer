@@ -15,7 +15,7 @@ use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors};
 use macros::CommandsMeta;
 use std::sync::Arc;
 
-/// Configuration for contrast enhancement and histogram manipulation.
+/// Stretches or equalizes the histogram of an image to use its full intensity range.
 ///
 /// This algorithm can perform linear contrast stretching, normalization,
 /// or histogram equalization to improve the dynamic range of an image.

@@ -29,8 +29,8 @@ use indexmap::IndexMap;
 use macros::CommandsMeta;
 use std::sync::Arc;
 
-/// Represents a bounded object extracted from a labeled image.
-/// A command to extract spatial statistics and bounding boxes from labeled objects.
+/// Turns the labels of a segmentation into objects, each with its outline, bounding box and
+/// object class.
 #[derive(CommandsMeta)]
 #[cmdsmeta(category = "extract", next = "object")]
 pub struct ExtractObjects {

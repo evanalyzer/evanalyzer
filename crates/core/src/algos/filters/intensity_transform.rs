@@ -26,7 +26,7 @@ pub enum IntensityTransformMode {
     /// Parameters are provided explicitly by the user.
     Manual,
 }
-/// Configuration for adjusting image contrast and brightness.
+/// Changes the contrast and brightness of an image.
 ///
 /// This transformation applies a linear mapping to pixel values.
 /// In manual mode, the output is typically calculated as:

@@ -2353,7 +2353,7 @@ pub struct EdgeDetectionSobelSettings {
     pub kernel_size: usize,
 }
 
-/// Configuration for contrast enhancement and histogram manipulation.
+/// Stretches or equalizes the histogram of an image to use its full intensity range.
 ///
 /// This algorithm can perform linear contrast stretching, normalization,
 /// or histogram equalization to improve the dynamic range of an image.
@@ -2545,7 +2545,7 @@ pub struct ImageMathSettings {
     pub swap_operands: bool,
 }
 
-/// Configuration for adjusting image contrast and brightness.
+/// Changes the contrast and brightness of an image.
 ///
 /// This transformation applies a linear mapping to pixel values.
 /// In manual mode, the output is typically calculated as:
@@ -2567,7 +2567,7 @@ pub struct IntensityTransformationSettings {
     pub brightness: f32,
 }
 
-/// Configuration for the Laplacian edge detection filter.
+/// Highlights edges and fine details with the Laplacian filter.
 ///
 /// The Laplacian is a second-order derivative operator used to find regions of
 /// rapid intensity change. It is particularly effective for detecting edges
@@ -3764,8 +3764,8 @@ fn _serde_default_extractobjects_max_objects_before_fail() -> i32 {
 fn _serde_default_extractobjects_class_mapping() -> Vec<ExtractClassMappingSettings> {
     vec![]
 }
-/// Represents a bounded object extracted from a labeled image.
-/// A command to extract spatial statistics and bounding boxes from labeled objects.
+/// Turns the labels of a segmentation into objects, each with its outline, bounding box and
+/// object class.
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone)]
 #[serde(default)]
 #[serde(rename_all = "camelCase")]
