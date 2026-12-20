@@ -1464,7 +1464,7 @@ export component AiAssistantPanel inherits VerticalLayout {
                     if !root.model.off: InkIconButton {
                         y: (parent.height - self.height) / 2;
                         size: 28px;
-                        icon: InkIcons.preview;
+                        icon: InkIcons.sent;
                         label: "What is sent";
                         enabled: AiAssistantState.draft != "" && !AiAssistantState.busy;
                         disabled-reason: AiAssistantState.busy ? "While the model answers" : "Type a question first";

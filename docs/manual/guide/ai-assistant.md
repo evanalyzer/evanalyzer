@@ -114,8 +114,8 @@ a text-only model rejects the request or ignores the picture.
 
 ## What is sent
 
-Before you press Send you can see everything the model gets. The eye
-button next to the camera (or **Show what is sent** in the pictures
+Before you press Send you can see everything the model gets. The list
+with a magnifier next to the region button (or **Show what is sent** in the pictures
 question) opens **What is sent** for the question you typed: each request
 as it will go, split into its parts.
 
