@@ -14,7 +14,9 @@
 
 pub mod proposal;
 
-use crate::user::llm::{LlmConnection, LlmConnectionKind, LlmKeys, LlmSettings, stored_key};
+use crate::user::llm::{
+    LlmConnection, LlmConnectionKind, LlmKeys, LlmSettings, LlmUse, stored_key,
+};
 use evanalyzer_cfg::core_types::InternalErrors;
 use evanalyzer_llm::backends::claude::{Claude, ClaudeConfig, MAX_TOKENS};
 use evanalyzer_llm::backends::openai::{OpenAiCompatible, OpenAiConfig};
@@ -25,7 +27,8 @@ pub use evanalyzer_llm::{
 };
 use std::time::Duration;
 
-/// The connection `name_or_id` (default: the active one) of `settings`.
+/// The connection `name_or_id` names in `settings`; none named: the one
+/// Build asks, else Ask's, else the first.
 pub fn connection<'s>(
     settings: &'s LlmSettings,
     name_or_id: Option<&str>,
@@ -42,24 +45,78 @@ pub fn connection<'s>(
                 known.join(", ")
             ))
         }),
-        None => settings.active_connection().ok_or_else(|| {
-            InternalErrors::InvalidArgument(
-                "no AI connection set up - add one in Settings › AI assistant".into(),
-            )
-        }),
+        None => [Task::Build, Task::Ask]
+            .into_iter()
+            .find_map(|task| {
+                let id = settings.connection_for(task)?.connection.id;
+                settings.connection(&id)
+            })
+            .or_else(|| settings.connections.first())
+            .ok_or_else(|| {
+                InternalErrors::InvalidArgument(
+                    "no AI connection set up - add one in Settings › AI assistant".into(),
+                )
+            }),
     }
 }
 
-/// The generator of the connection `name_or_id` (default: the active
-/// one), with `model` instead of the saved one if given and its key from
-/// `keys`.
+/// The connection `name_or_id` as `task` asks it: with `task`'s model and
+/// level if its choice is that connection, else its defaults; `model`
+/// instead, if given. None named: the one `task` asks - an error if it asks
+/// none (an Ask the manual, Build off).
+pub fn connection_use(
+    settings: &LlmSettings,
+    name_or_id: Option<&str>,
+    model: Option<&str>,
+    task: Task,
+) -> Result<LlmUse, InternalErrors> {
+    let used = match name_or_id {
+        Some(_) => {
+            let named = connection(settings, name_or_id)?;
+            settings
+                .connection_for(task)
+                .filter(|u| u.id == named.id)
+                .unwrap_or_else(|| LlmUse::new(named, None))
+        }
+        None => settings.connection_for(task).ok_or_else(|| {
+            InternalErrors::InvalidArgument(
+                match task {
+                    Task::Ask => "Ask only searches the manual - choose a model in the AI panel's chip, or name a connection with --connection",
+                    Task::Build => "Build is off - choose a model in the AI panel's chip, or name a connection with --connection",
+                }
+                .into(),
+            )
+        })?,
+    };
+    Ok(match model {
+        Some(model) => LlmUse {
+            model: model.to_owned(),
+            ..used
+        },
+        None => used,
+    })
+}
+
+/// The generator of the connection `name_or_id` (see [`connection_use`]),
+/// with its key from `keys`.
 pub fn generator(
     settings: &LlmSettings,
     name_or_id: Option<&str>,
     model: Option<&str>,
+    task: Task,
     keys: &LlmKeys,
 ) -> Result<Box<dyn PipelineGenerator>, InternalErrors> {
-    let connection = connection(settings, name_or_id)?;
+    connection_generator(&connection_use(settings, name_or_id, model, task)?, keys)
+}
+
+/// The generator of `used` as it is, with its key from `keys`. A model
+/// without the refusal fallback (Haiku) is asked without it, else the API
+/// refuses the request.
+pub fn connection_generator(
+    used: &LlmUse,
+    keys: &LlmKeys,
+) -> Result<Box<dyn PipelineGenerator>, InternalErrors> {
+    let connection = &used.connection;
     let key = stored_key(keys, &connection.id);
     Ok(match &connection.kind {
         LlmConnectionKind::Claude(s) => {
@@ -71,17 +128,20 @@ pub fn generator(
             })?;
             Box::new(Claude::new(ClaudeConfig {
                 api_key: key.to_owned(),
-                model: model.unwrap_or(&s.model).to_owned(),
+                model: used.model.clone(),
                 base_url: s.base_url.trim_end_matches('/').to_owned(),
                 max_tokens: s.max_tokens.unwrap_or(MAX_TOKENS),
-                effort: s.effort.clone(),
-                refusal_fallback: s.refusal_fallback,
+                effort: used
+                    .effort
+                    .clone()
+                    .unwrap_or_else(crate::user::llm::default_claude_effort),
+                refusal_fallback: used.refusal_fallback(),
                 timeout: Duration::from_secs(s.timeout_secs),
             }))
         }
         LlmConnectionKind::OpenAiCompatible(s) => Box::new(OpenAiCompatible::new(OpenAiConfig {
             base_url: s.base_url.trim_end_matches('/').to_owned(),
-            model: model.unwrap_or(&s.model).to_owned(),
+            model: used.model.clone(),
             api_key: key.map(str::to_owned),
             json_mode: s.json_mode,
             max_tokens: s.max_tokens,
@@ -90,7 +150,7 @@ pub fn generator(
     })
 }
 
-/// The models the connection `name_or_id` (default: the active one)
+/// The models the connection `name_or_id` (default: see [`connection`])
 /// offers, sorted by name: an OpenAI-compatible server is asked
 /// (`base_url` instead of its saved address if given), with its key.
 pub fn server_models(
@@ -135,7 +195,7 @@ pub fn budget(connection: &LlmConnection) -> Budget {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::user::llm::OpenAiSettings;
+    use crate::user::llm::{LlmChoice, OpenAiSettings};
 
     fn server(settings: &mut LlmSettings) -> &mut OpenAiSettings {
         match &mut settings.connection_mut("ollama").unwrap().kind {
@@ -158,16 +218,59 @@ mod tests {
 
     #[test]
     fn claude_needs_a_key_a_local_server_does_not() {
-        let settings = LlmSettings::default();
+        let mut settings = LlmSettings::default();
         let none = LlmKeys::default();
-        let err = generator(&settings, None, None, &none).err().unwrap();
+        let err = generator(&settings, None, None, Task::Build, &none)
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("Build is off"), "{err}");
+        settings.set_choice(Task::Build, Some(LlmChoice::of("claude")));
+        let err = generator(&settings, None, None, Task::Build, &none)
+            .err()
+            .unwrap();
         assert!(err.to_string().contains("set-key claude"), "{err}");
-        let local = generator(&settings, Some("Ollama"), Some("phi4"), &none).unwrap();
+        let local = generator(&settings, Some("Ollama"), Some("phi4"), Task::Build, &none).unwrap();
         assert_eq!(local.name(), "phi4 (http://localhost:11434/v1)");
-        let err = generator(&settings, Some("ChatGPT"), None, &none)
+        let err = generator(&settings, Some("ChatGPT"), None, Task::Build, &none)
             .err()
             .unwrap();
         assert!(err.to_string().contains("Claude, Ollama"), "{err}");
+    }
+
+    /// The task's choice when it is the connection named, else that
+    /// connection's defaults; a model given replaces either; Haiku goes
+    /// without the refusal fallback.
+    #[test]
+    fn a_connection_is_used_with_the_task_s_choice() {
+        let mut settings = LlmSettings::default();
+        let err = connection_use(&settings, None, None, Task::Ask).unwrap_err();
+        assert!(
+            err.to_string().contains("only searches the manual"),
+            "{err}"
+        );
+        settings.set_choice(
+            Task::Ask,
+            Some(LlmChoice {
+                connection: "claude".into(),
+                model: Some("claude-sonnet-5-5".into()),
+                effort: Some("low".into()),
+            }),
+        );
+        settings.set_choice(Task::Build, Some(LlmChoice::of("claude")));
+        let ask = connection_use(&settings, None, None, Task::Ask).unwrap();
+        assert_eq!(
+            (ask.model.as_str(), ask.effort.as_deref()),
+            ("claude-sonnet-5-5", Some("low"))
+        );
+        let named = connection_use(&settings, Some("Claude"), None, Task::Ask).unwrap();
+        assert_eq!(named, ask);
+        let build = connection_use(&settings, None, None, Task::Build).unwrap();
+        assert_eq!(build.model, "claude-opus-5-5");
+        let haiku = connection_use(&settings, None, Some("claude-haiku-5-5"), Task::Ask).unwrap();
+        assert_eq!(haiku.effort.as_deref(), Some("low"));
+        assert!(!haiku.refusal_fallback() && build.refusal_fallback());
+        let other = connection_use(&settings, Some("ollama"), None, Task::Ask).unwrap();
+        assert_eq!(other.model, "qwen3:8b");
     }
 
     #[test]

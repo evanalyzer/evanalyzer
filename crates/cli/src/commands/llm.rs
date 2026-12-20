@@ -18,7 +18,7 @@
 
 use crate::args::{LlmKeyArgs, LlmModelsArgs, LlmRunArgs, LlmSubCommand};
 use evanalyzer_app::backend::Backend;
-use evanalyzer_app::llm::{budget, connection, generator, server_models};
+use evanalyzer_app::llm::{budget, connection, connection_use, generator, server_models};
 use evanalyzer_app::project::{ProjectWithRuntime, load_project};
 use evanalyzer_app::user::folder::{llm_keys_file_in, settings_file_in};
 use evanalyzer_app::user::llm::{load_llm_keys_from, save_llm_keys_to, stored_key};
@@ -106,7 +106,9 @@ fn run_task(
         context: &args.context,
         pictures: &[],
         modules: "",
-        budget: budget(connection(&settings, args.connection.as_deref())?),
+        budget: budget(
+            &connection_use(&settings, args.connection.as_deref(), None, task)?.connection,
+        ),
     };
 
     if args.print_prompt {
@@ -132,6 +134,7 @@ fn run_task(
         &settings,
         args.connection.as_deref(),
         args.model.as_deref(),
+        task,
         &keys,
     )?;
     eprintln!("Asking {} ...", generator.name());
@@ -260,7 +263,10 @@ fn save_result(
 fn models_text(args: &LlmModelsArgs, user_folder: &Path) -> Result<String, InternalErrors> {
     let settings = llm_settings(user_folder);
     let keys = load_llm_keys_from(&llm_keys_file_in(user_folder))?;
-    let saved = connection(&settings, args.connection.as_deref())?.model();
+    let saved = connection(&settings, args.connection.as_deref())?
+        .own_model()
+        .unwrap_or_default()
+        .to_owned();
     let models = server_models(
         &settings,
         args.connection.as_deref(),
@@ -279,12 +285,11 @@ fn models_text(args: &LlmModelsArgs, user_folder: &Path) -> Result<String, Inter
     Ok(text)
 }
 
-/// Every connection: name, id, model, address, key - the one in use
-/// marked.
+/// Every connection: name, id, model, address, key, and which task asks
+/// it; then what Ask and Build ask.
 fn list_text(user_folder: &Path) -> Result<String, InternalErrors> {
     let settings = llm_settings(user_folder);
     let keys = load_llm_keys_from(&llm_keys_file_in(user_folder))?;
-    let active = settings.active_connection().map(|c| c.id.clone());
     let mut text = String::new();
     for c in &settings.connections {
         let has_key = stored_key(&keys, &c.id).is_some();
@@ -293,18 +298,33 @@ fn list_text(user_folder: &Path) -> Result<String, InternalErrors> {
             (LlmConnectionKind::Claude(_), false) => "NO KEY",
             (LlmConnectionKind::OpenAiCompatible(_), false) => "no key",
         };
-        let mark = if active.as_deref() == Some(c.id.as_str()) {
-            "*"
+        let used = settings.used_by(&c.id);
+        let used = if used.is_empty() {
+            String::new()
         } else {
-            " "
+            format!("  [{used}]")
         };
         text.push_str(&format!(
-            "{mark} {:<14} {:<14} {:<24} {}  ({key})\n",
+            "{:<14} {:<14} {:<24} {}  ({key}){used}\n",
             c.name,
             format!("({})", c.id),
-            c.model(),
+            c.own_model().unwrap_or("-"),
             c.base_url()
         ));
+    }
+    for (task, name, none) in [
+        (Task::Ask, "Ask", "the manual only"),
+        (Task::Build, "Build", "off"),
+    ] {
+        let asked = settings.connection_for(task).map_or(none.to_string(), |u| {
+            let effort = u
+                .effort
+                .as_deref()
+                .map(|e| format!(" · {e}"))
+                .unwrap_or_default();
+            format!("{} · {}{effort}", u.name, u.model)
+        });
+        text.push_str(&format!("{name}: {asked}\n"));
     }
     Ok(text)
 }
@@ -349,7 +369,9 @@ mod tests {
     use super::*;
     use evanalyzer_app::backend::local::LocalBackend;
     use evanalyzer_app::user::AppSettings;
-    use evanalyzer_app::user::llm::{LLM_KEYS_VERSION, LlmKeys, OpenAiSettings};
+    use evanalyzer_app::user::llm::{
+        AskChoice, LLM_KEYS_VERSION, LlmChoice, LlmKeys, OpenAiSettings,
+    };
     use evanalyzer_app::user::settings::save_app_settings_to;
     use std::io::{Read, Write};
     use std::net::TcpListener;
@@ -370,7 +392,8 @@ mod tests {
     /// A user folder with a local server at `url` as the connection in use.
     fn user_with_local_backend(folder: &Path, url: &str) {
         let mut settings = AppSettings::default();
-        settings.llm.active = "ollama".into();
+        settings.llm.ask = AskChoice::Model(LlmChoice::of("ollama"));
+        settings.llm.build = Some(LlmChoice::of("ollama"));
         settings.llm.connection_mut("ollama").unwrap().kind =
             LlmConnectionKind::OpenAiCompatible(OpenAiSettings {
                 base_url: url.into(),
@@ -524,8 +547,15 @@ mod tests {
         assert_eq!(stored_key(&keys, "claude"), Some("sk-abc"));
 
         let list = list_text(dir.path()).unwrap();
-        assert!(list.contains("* Claude"), "{list}");
-        assert!(list.contains("  Ollama         (ollama)"), "{list}");
+        assert!(list.contains("Claude         (claude)"), "{list}");
+        assert!(
+            list.contains("Ollama         (ollama)       qwen3:8b"),
+            "{list}"
+        );
+        assert!(
+            list.contains("Ask: the manual only\nBuild: off\n"),
+            "{list}"
+        );
         assert!(list.contains("key set"), "{list}");
         assert!(!list.contains("sk-abc"), "{list}");
 

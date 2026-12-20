@@ -2059,7 +2059,7 @@ mod ui_state_tests {
     fn saving_another_preference_keeps_ai_settings_and_servers() {
         let ui_state = test_ui_state();
         let mut llm = ui_state.llm_settings();
-        llm.active = "ollama".into();
+        llm.build = Some(evanalyzer_app::user::LlmChoice::of("ollama"));
         llm.connections[1].name = "Lab GPU".into();
         ui_state.save_llm_settings(llm.clone());
         let server = evanalyzer_app::user::RecentServer {

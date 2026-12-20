@@ -17,7 +17,8 @@ export struct AiConnectionRow {
     // "Anthropic · Opus 5.5 · key set", "local · qwen3:8b".
     line: string,
     claude: bool,
-    in-use: bool,
+    // The tasks that ask it: "Ask · Build", "Build" ("" none).
+    used-by: string,
 }
 
 export global AiSettingsState {
@@ -26,21 +27,14 @@ export global AiSettingsState {
     // Claude's or a server's.
     in property <[AiConnectionRow]> connections;
     in property <int> open: -1;
-    // Off: no model is asked - Ask only searches the manual (Apply saves
-    // it).
-    in-out property <bool> enabled: true;
     in-out property <string> edit-name;
     // What "Add connection" offers: Claude, Ollama, ..., with a line
     // each (where it runs).
     in property <[string]> presets;
     in property <[string]> preset-details;
 
-    // Claude: the models offered ("Claude Opus 5.5", ...) and the one
-    // picked; how hard it thinks (0 Low, 1 Medium, 2 High, 3 Max).
-    in property <[string]> claude-models;
-    in-out property <int> claude-model;
-    in-out property <int> claude-effort;
-    // Most tokens of one request (0 32k, 1 64k, 2 128k, 3 200k; -1 another
+    // Claude (its model and thinking level are Build's and Ask's, picked
+    // in the AI panel's chips): most tokens of one request (0 32k, 1 64k, 2 128k, 3 200k; -1 another
     // value set in the settings file).
     in-out property <int> claude-context;
     // The stored key as "sk-ant-…3f9a" ("": none).
@@ -79,8 +73,6 @@ export global AiSettingsState {
     callback load();
     // A connection's row clicked: it opens (the open one closes).
     callback open-connection(int);
-    // Asked from now on (Apply saves it).
-    callback use-connection(int);
     callback remove-connection(int);
     // A preset of "Add connection" picked: a new connection, open.
     callback add-connection(int);
@@ -100,6 +92,20 @@ export global AiSettingsState {
 }
 
 // A table row of an answer as a card (canvas "LLM in the UI", board C).
+// The model chip of one tab: Build and Ask each choose their own model
+// (a cheaper one answers questions from the manual as well).
+export struct AiModelChoice {
+    // "Sonnet 5.5 · High", "qwen3:8b · local" ("" none set up).
+    label: string,
+    // Its entry in the menu (-1 none).
+    selected: int,
+    // The thinking level (0 Low … 3 Max); only Claude has one.
+    effort: int,
+    effort-enabled: bool,
+    // No model: an Ask only searches the manual, Build is off.
+    off: bool,
+}
+
 export struct AiCard {
     // The command.
     title: string,
@@ -235,14 +241,10 @@ export global AiAssistantState {
     in-out property <bool> open;
     // 0 Build, 1 Ask.
     in-out property <int> mode;
-    // The model asked, e.g. "Claude Sonnet 5.5" ("" none set up).
-    in property <string> provider-name;
     // The composer's model chip (design canvas "AI panel reading", board
-    // F): "Sonnet 5.5 · High", "qwen3:8b · local".
-    in property <string> model-label;
-    // AI switched off in the settings: Ask only searches the manual,
-    // Build is off, no model chip.
-    in property <bool> ai-off;
+    // F), per tab: what a Build asks and what an Ask asks.
+    in property <AiModelChoice> build-model;
+    in property <AiModelChoice> ask-model;
     // Its menu: a section per connection (canvas "several server
     // connections", chip A) - a Claude one with its models, a server with
     // its model ("" not set up); the one asked is ticked. A section's
@@ -252,10 +254,6 @@ export global AiAssistantState {
     in property <int> model-sections;
     // Beside each: "strongest", "local · 16k".
     in property <[string]> model-details;
-    in property <int> model-selected;
-    // The thinking level (0 Low … 3 Max); only Claude has one.
-    in property <int> effort;
-    in property <bool> effort-enabled;
     // A request is running (Stop ends it).
     in property <bool> busy;
     // While a request runs: the answer's place under the question (kind 7,
@@ -395,9 +393,10 @@ export global AiAssistantState {
     callback toggle-turn(int);
     // The model chip's menu: a model (index into model-names) or a
     // thinking level picked; saved at once.
-    callback pick-model(int);
-    callback pick-effort(int);
-    // "Manual only": no model, an Ask only searches the manual (AI off,
-    // as in the settings); picking a model switches it on again.
-    callback pick-manual-only();
+    // The tab (0 Build, 1 Ask) and the menu entry or thinking level.
+    callback pick-model(int, int);
+    callback pick-effort(int, int);
+    // The tab's "no model" entry (0 Build: off, 1 Ask: the manual only);
+    // picking a model asks it again.
+    callback pick-none(int);
 }

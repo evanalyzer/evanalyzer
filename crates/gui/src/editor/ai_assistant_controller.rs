@@ -37,9 +37,9 @@ use crate::editor::undo_redo_controller::UndoRedoController;
 use crate::helper::markdown::{AnswerBlock, answer_blocks as split_answer};
 use crate::helper::ui_thread;
 use crate::{
-    AiAssistantState, AiBlock, AiCard, AiChange, AiCommand, AiListItem, AiMessage, AiPicture,
-    AiSource, AppWindow, CommandDef, CommandPickerState, DialogType, FileRequest, GlobalAppState,
-    ImageMetaData, PipelinesPanelState, UiState, ViewportState,
+    AiAssistantState, AiBlock, AiCard, AiChange, AiCommand, AiListItem, AiMessage, AiModelChoice,
+    AiPicture, AiSource, AppWindow, CommandDef, CommandPickerState, DialogType, FileRequest,
+    GlobalAppState, ImageMetaData, PipelinesPanelState, UiState, ViewportState,
 };
 use evanalyzer_app::llm::help::Source;
 use evanalyzer_app::llm::proposal::{ChangeKind, Proposal};
@@ -47,7 +47,7 @@ use evanalyzer_app::llm::{
     Budget, Delta, Message, Picture, PipelineGenerator, PipelineRequest, Requests, Role, Task,
     excerpts, help, prompt, references,
 };
-use evanalyzer_app::user::{LlmConnectionKind, LlmSettings};
+use evanalyzer_app::user::{LlmChoice, LlmConnectionKind, LlmSettings};
 use evanalyzer_cfg::settings::pipeline_command::{all_command_meta, default_command};
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
 use slint::{
@@ -100,9 +100,13 @@ fn shown_messages<'a>(shown: &'a [(i32, String)], open: &BTreeSet<i32>) -> Vec<S
     out
 }
 
+/// What a Build without a model says.
+const BUILD_OFF: &str = "Build needs an AI model - choose one in the chip below: Claude (with an API key) or a server like a local Ollama.";
+
 /// Makes the generator a request is sent to (the settings' provider; a
 /// fake one in tests).
-type MakeGenerator = dyn Fn(&UiState) -> Result<Box<dyn PipelineGenerator>, String> + Send + Sync;
+type MakeGenerator =
+    dyn Fn(&UiState, Task) -> Result<Box<dyn PipelineGenerator>, String> + Send + Sync;
 
 /// A chat message shown: 0 the user's, 1 an answer, 2 a note, 3 an error,
 /// 4 what the requests of an answer took (tokens, time), 5 the manual's
@@ -339,6 +343,21 @@ enum Mode {
     Ask,
 }
 
+impl Mode {
+    /// What the model is asked to do in this mode.
+    fn task(self) -> Task {
+        match self {
+            Mode::Build => Task::Build,
+            Mode::Ask => Task::Ask,
+        }
+    }
+}
+
+/// The task of the panel's tab `mode` (0 Build, 1 Ask).
+fn task_of(mode: i32) -> Task {
+    if mode == 0 { Task::Build } else { Task::Ask }
+}
+
 /// What came back from the model.
 enum Answer {
     Built {
@@ -383,11 +402,11 @@ impl AiAssistantController {
         let state = ui.global::<AiAssistantState>();
         show_model(&state, &self.app_state.llm_settings());
         let this = self.clone();
-        state.on_pick_model(move |i| this.pick_model(i));
+        state.on_pick_model(move |mode, i| this.pick_model(task_of(mode), i));
         let this = self.clone();
-        state.on_pick_effort(move |i| this.pick_effort(i));
+        state.on_pick_effort(move |mode, i| this.pick_effort(task_of(mode), i));
         let this = self.clone();
-        state.on_pick_manual_only(move || this.pick_manual_only());
+        state.on_pick_none(move |mode| this.pick_none(task_of(mode)));
         let this = self.clone();
         state.on_send(move |text| this.send(text.as_str()));
         let this = self.clone();
@@ -612,7 +631,8 @@ impl AiAssistantController {
             return;
         }
         let mut settings = self.app_state.llm_settings();
-        let Some(id) = settings.active_connection().map(|c| c.id.clone()) else {
+        let task = self.mode(&state).task();
+        let Some(id) = settings.connection_for(task).map(|c| c.connection.id) else {
             return;
         };
         self.chat
@@ -631,9 +651,9 @@ impl AiAssistantController {
 
     /// The connection pictures would go to, if the user must be asked
     /// first: on another computer, not allowed for good or this session.
-    fn ask_before_pictures(&self) -> Option<String> {
+    fn ask_before_pictures(&self, task: Task) -> Option<String> {
         let settings = self.app_state.llm_settings();
-        let connection = settings.active_connection()?;
+        let connection = settings.connection_for(task)?;
         let local = server_name(connection.base_url()) == "local";
         let chat = self.chat.lock().expect("Poisoned");
         let going = chat
@@ -767,8 +787,10 @@ impl AiAssistantController {
     }
 
     /// The model chip's menu: entry `index` - a Claude connection's model
-    /// or a server's (once it has a model). Saved at once.
-    fn pick_model(&self, index: i32) {
+    /// or a server's (once it has a model) - for `task`'s tab, a Build's or
+    /// an Ask's own choice. The thinking level stays on the same
+    /// connection. Saved at once.
+    fn pick_model(&self, task: Task, index: i32) {
         let mut settings = self.app_state.llm_settings();
         let Some((id, model)) = usize::try_from(index)
             .ok()
@@ -776,54 +798,48 @@ impl AiAssistantController {
         else {
             return;
         };
-        let Some(connection) = settings.connection_mut(&id) else {
-            return;
+        let usable = match settings.connection(&id).map(|c| &c.kind) {
+            Some(LlmConnectionKind::Claude(_)) => model.is_some(),
+            Some(LlmConnectionKind::OpenAiCompatible(server)) => !server.model.trim().is_empty(),
+            None => false,
         };
-        match (&mut connection.kind, model) {
-            (LlmConnectionKind::Claude(claude), Some(model)) => {
-                if claude.model != model {
-                    if let Some(offered) = CLAUDE_MODELS.iter().find(|m| m.0 == model) {
-                        claude.refusal_fallback = offered.2;
-                    }
-                    claude.model = model;
-                }
-            }
-            (LlmConnectionKind::OpenAiCompatible(server), _) if !server.model.trim().is_empty() => {
-            }
-            _ => return,
+        if !usable {
+            return;
         }
-        settings.active = id;
-        // A model picked: AI on again, if it was off.
-        settings.enabled = true;
+        let effort = settings
+            .choice_for(task)
+            .filter(|c| c.connection == id)
+            .and_then(|c| c.effort);
+        let choice = LlmChoice {
+            connection: id,
+            model,
+            effort,
+        };
+        settings.set_choice(task, Some(choice));
         self.save_model(settings);
     }
 
-    /// The model chip's "Manual only": no model is asked, an Ask only
-    /// searches the manual (as Settings › AI assistant › Use an AI model
-    /// off). A model picked switches it on again.
-    fn pick_manual_only(&self) {
+    /// The model chip's "no model" entry for `task`'s tab: an Ask only
+    /// searches the manual ("Manual only"), Build is off ("Off"). A model
+    /// picked asks it again.
+    fn pick_none(&self, task: Task) {
         let mut settings = self.app_state.llm_settings();
-        settings.enabled = false;
+        settings.set_choice(task, None);
         self.save_model(settings);
     }
 
     /// The model chip's thinking level (0 Low … 3 Max), a Claude
-    /// connection's only.
-    fn pick_effort(&self, index: i32) {
+    /// connection's only, for `task`'s tab.
+    fn pick_effort(&self, task: Task, index: i32) {
         let Some(level) = usize::try_from(index).ok().and_then(|i| EFFORTS.get(i)) else {
             return;
         };
         let mut settings = self.app_state.llm_settings();
-        let Some(id) = settings.active_connection().map(|c| c.id.clone()) else {
+        let Some(mut choice) = settings.choice_for(task).filter(|c| c.effort.is_some()) else {
             return;
         };
-        let Some(connection) = settings.connection_mut(&id) else {
-            return;
-        };
-        let LlmConnectionKind::Claude(claude) = &mut connection.kind else {
-            return;
-        };
-        claude.effort = level.to_string();
+        choice.effort = Some(level.to_string());
+        settings.set_choice(task, Some(choice));
         self.save_model(settings);
     }
 
@@ -847,10 +863,9 @@ impl AiAssistantController {
         self.push();
     }
 
-    /// Build or Ask, as the panel's switch is; an Ask with AI off in the
-    /// settings (no model is asked, the manual is searched).
+    /// Build or Ask, as the panel's switch is.
     fn mode(&self, state: &AiAssistantState) -> Mode {
-        if state.get_mode() == 0 && self.app_state.llm_settings().enabled {
+        if state.get_mode() == 0 {
             Mode::Build
         } else {
             Mode::Ask
@@ -880,8 +895,9 @@ impl AiAssistantController {
         let budget = self
             .app_state
             .llm_settings()
-            .active_connection()
-            .map_or(Budget::UNLIMITED, evanalyzer_app::llm::budget);
+            .connection_for(mode.task())
+            .as_ref()
+            .map_or(Budget::UNLIMITED, |u| evanalyzer_app::llm::budget(u));
         Inputs {
             project,
             library,
@@ -902,11 +918,12 @@ impl AiAssistantController {
             return;
         }
         let settings = self.app_state.llm_settings();
+        let task = self.mode(&state).task();
         let place = settings
-            .active_connection()
+            .connection_for(task)
             .map(|c| server_name(c.base_url()))
             .unwrap_or_default();
-        let model = state.get_model_label().to_string();
+        let model = model_choice(&settings, task).label.to_string();
         let to = match (model.is_empty(), place.as_str()) {
             (true, _) => place.clone(),
             (false, "") => model,
@@ -978,7 +995,7 @@ impl AiAssistantController {
         };
         let inputs = self.inputs(&ui, mode, &left_out);
         offered.modules = !inputs.library.is_empty();
-        let generator = (self.make_generator)(&self.app_state);
+        let generator = (self.make_generator)(&self.app_state, mode.task());
         self.push_sent();
         let this = self.clone();
         ui_thread::spawn(move || {
@@ -1298,13 +1315,16 @@ impl AiAssistantController {
         if prompt.is_empty() || self.chat.lock().expect("Poisoned").busy {
             return;
         }
-        // AI switched off in the settings: no model is asked, an Ask only
-        // searches the manual.
-        let enabled = self.app_state.llm_settings().enabled;
+        // No model chosen: an Ask only searches the manual, Build is off.
         let mode = self.mode(&state);
+        let enabled = self
+            .app_state
+            .llm_settings()
+            .connection_for(mode.task())
+            .is_some();
         show_model(&state, &self.app_state.llm_settings());
         // Pictures leave this computer only once the user agreed.
-        if enabled && let Some(to) = self.ask_before_pictures() {
+        if enabled && let Some(to) = self.ask_before_pictures(mode.task()) {
             state.set_privacy_to(to.into());
             state.set_privacy_open(true);
             return;
@@ -1313,7 +1333,11 @@ impl AiAssistantController {
         // A new prompt goes from the project without the preview.
         self.discard_quietly();
 
-        let generator = enabled.then(|| (self.make_generator)(&self.app_state));
+        let generator = match (enabled, mode) {
+            (true, _) => Some((self.make_generator)(&self.app_state, mode.task())),
+            (false, Mode::Build) => Some(Err(BUILD_OFF.to_string())),
+            (false, Mode::Ask) => None,
+        };
         // Without a model an Ask still shows the manual's pages.
         let search_only = mode == Mode::Ask && !matches!(generator, Some(Ok(_)));
         let (generation, pictures, left_out) = {
@@ -1353,7 +1377,7 @@ impl AiAssistantController {
         };
         state.set_draft(SharedString::new());
         // The model short ("qwen3:8b", "Sonnet 5.5"), as the chip shows it.
-        let model = state.get_model_label();
+        let model = model_choice(&self.app_state.llm_settings(), mode.task()).label;
         state.set_waiting_model(model.split(" · ").next().unwrap_or_default().into());
         state.set_waiting_build(mode == Mode::Build);
         state.set_waiting_searched(false);
@@ -2314,18 +2338,21 @@ fn command_rows(
 }
 
 /// The generator of the connection in use, with this computer's key.
-fn settings_generator(app_state: &UiState) -> Result<Box<dyn PipelineGenerator>, String> {
+fn settings_generator(
+    app_state: &UiState,
+    task: Task,
+) -> Result<Box<dyn PipelineGenerator>, String> {
     let keys = app_state
         .local_backend()
         .load_llm_keys()
         .map_err(|e| format!("The API keys couldn't be read: {e}"))?;
     let settings = app_state.llm_settings();
-    evanalyzer_app::llm::generator(&settings, None, None, &keys).map_err(|e| {
+    evanalyzer_app::llm::generator(&settings, None, None, task, &keys).map_err(|e| {
         let text = e.to_string();
         if text.contains("no API key") {
             let name = settings
-                .active_connection()
-                .map_or("Claude", |c| c.name.as_str());
+                .connection_for(task)
+                .map_or_else(|| "Claude".to_string(), |c| c.connection.name);
             format!("No API key for {name} - add it in Settings › AI assistant.")
         } else {
             text
@@ -2349,37 +2376,27 @@ fn chip_entries(settings: &LlmSettings) -> Vec<(String, Option<String>)> {
         .collect()
 }
 
-/// Shows the model asked on the composer's chip and in its menu: a
-/// section per connection, its name as caption.
+/// Shows the models asked on the composer's chip and in its menu: a
+/// section per connection, its name as caption; the chip per tab, as a
+/// Build and an Ask each ask their own.
 pub fn show_model(state: &AiAssistantState, settings: &LlmSettings) {
-    state.set_ai_off(!settings.enabled);
-    let short = |name: &str| name.strip_prefix("Claude ").unwrap_or(name).to_string();
-    let active = settings.active_connection();
     let mut names: Vec<SharedString> = Vec::new();
     let mut details: Vec<SharedString> = Vec::new();
     let mut captions: Vec<SharedString> = Vec::new();
-    let mut selected = -1;
     for c in &settings.connections {
-        let in_use = active.is_some_and(|a| a.id == c.id);
         match &c.kind {
-            LlmConnectionKind::Claude(claude) => {
+            LlmConnectionKind::Claude(_) => {
                 for (i, m) in CLAUDE_MODELS.iter().enumerate() {
-                    if in_use && m.0 == claude.model {
-                        selected = names.len() as i32;
-                    }
                     captions.push(if i == 0 {
                         c.name.to_uppercase().into()
                     } else {
                         "".into()
                     });
-                    names.push(short(m.1).into());
+                    names.push(short_model(m.1).into());
                     details.push(["strongest", "faster", "cheapest"][i].into());
                 }
             }
             LlmConnectionKind::OpenAiCompatible(server) => {
-                if in_use {
-                    selected = names.len() as i32;
-                }
                 captions.push(c.name.to_uppercase().into());
                 let model = server.model.trim();
                 names.push(model.into());
@@ -2399,40 +2416,77 @@ pub fn show_model(state: &AiAssistantState, settings: &LlmSettings) {
             }
         }
     }
-    let (label, effort, claude) = match active.map(|a| &a.kind) {
-        Some(LlmConnectionKind::Claude(claude)) => {
-            let effort = effort_index(&claude.effort);
-            let level = ["Low", "Medium", "High", "Max"][effort as usize];
-            (
-                format!("{} · {level}", short(&claude_model_name(&claude.model))),
-                effort,
-                true,
-            )
-        }
-        _ => (provider_name(settings), 2, false),
-    };
     let sections = captions.iter().filter(|c| !c.is_empty()).count() as i32;
-    state.set_provider_name(provider_name(settings).into());
-    state.set_model_label(label.into());
     state.set_model_names(ModelRc::new(VecModel::from(names)));
     state.set_model_details(ModelRc::new(VecModel::from(details)));
     state.set_model_captions(ModelRc::new(VecModel::from(captions)));
     state.set_model_sections(sections);
-    state.set_model_selected(selected);
-    state.set_effort(effort);
-    state.set_effort_enabled(claude);
+    state.set_build_model(model_choice(settings, Task::Build));
+    state.set_ask_model(model_choice(settings, Task::Ask));
 }
 
-/// The model asked, as the panel's head shows it ("Claude Sonnet 5.5",
-/// "qwen3:8b · local", "anthropic/claude-sonnet-4.5 · openrouter.ai"; ""
-/// with no connection).
-pub fn provider_name(settings: &LlmSettings) -> String {
-    match settings.active_connection().map(|c| &c.kind) {
-        Some(LlmConnectionKind::Claude(claude)) => claude_model_name(&claude.model),
-        Some(LlmConnectionKind::OpenAiCompatible(s)) => {
-            format!("{} · {}", s.model, server_name(&s.base_url))
+/// "Claude Sonnet 5.5" → "Sonnet 5.5".
+fn short_model(name: &str) -> String {
+    name.strip_prefix("Claude ").unwrap_or(name).to_string()
+}
+
+/// The chip of `task`: its label, its entry in the menu ([`chip_entries`])
+/// and its thinking level.
+fn model_choice(settings: &LlmSettings, task: Task) -> AiModelChoice {
+    let Some(used) = settings.connection_for(task) else {
+        return AiModelChoice {
+            label: SharedString::new(),
+            selected: -1,
+            effort: 2,
+            effort_enabled: false,
+            off: true,
+        };
+    };
+    let selected = chip_entries(settings)
+        .iter()
+        .position(|(id, model)| {
+            *id == used.id
+                && match (&used.kind, model) {
+                    (LlmConnectionKind::Claude(_), Some(m)) => used.model == *m,
+                    (LlmConnectionKind::OpenAiCompatible(_), None) => true,
+                    _ => false,
+                }
+        })
+        .map_or(-1, |i| i as i32);
+    match &used.effort {
+        Some(level) => {
+            let effort = effort_index(level);
+            let level = ["Low", "Medium", "High", "Max"][effort as usize];
+            AiModelChoice {
+                label: format!("{} · {level}", short_model(&claude_model_name(&used.model))).into(),
+                selected,
+                effort,
+                effort_enabled: true,
+                off: false,
+            }
         }
-        None => String::new(),
+        None => AiModelChoice {
+            label: provider_name(settings, task).into(),
+            selected,
+            effort: 2,
+            effort_enabled: false,
+            off: false,
+        },
+    }
+}
+
+/// The model `task` asks, as the panel's head shows it ("Claude Sonnet
+/// 5.5", "qwen3:8b · local", "anthropic/claude-sonnet-4.5 · openrouter.ai";
+/// "" with no connection).
+pub fn provider_name(settings: &LlmSettings, task: Task) -> String {
+    let Some(used) = settings.connection_for(task) else {
+        return String::new();
+    };
+    match &used.kind {
+        LlmConnectionKind::Claude(_) => claude_model_name(&used.model),
+        LlmConnectionKind::OpenAiCompatible(s) => {
+            format!("{} · {}", used.model, server_name(&s.base_url))
+        }
     }
 }
 
@@ -2467,23 +2521,24 @@ mod tests {
     use evanalyzer_app::llm::Message;
     use evanalyzer_app::llm::{Completion, LlmError, Tokens};
     use evanalyzer_app::project::utils::assign_step_ids;
+    use evanalyzer_app::user::AskChoice;
     use evanalyzer_cfg::load_project_settings_from_str;
     use slint::Model;
 
     #[test]
     fn provider_name_names_model_and_server() {
         let mut settings = LlmSettings {
-            active: "ollama".into(),
+            build: Some(LlmChoice::of("ollama")),
             ..Default::default()
         };
-        assert_eq!(provider_name(&settings), "qwen3:8b · local");
+        assert_eq!(provider_name(&settings, Task::Build), "qwen3:8b · local");
         let LlmConnectionKind::OpenAiCompatible(server) = &mut settings.connections[1].kind else {
             panic!("not a server");
         };
         server.base_url = "https://openrouter.ai/api/v1".into();
         server.model = "anthropic/claude-sonnet-4.5".into();
         assert_eq!(
-            provider_name(&settings),
+            provider_name(&settings, Task::Build),
             "anthropic/claude-sonnet-4.5 · openrouter.ai"
         );
         for (url, name) in [
@@ -2566,6 +2621,12 @@ mod tests {
             current.settings.modules = project.modules;
             current.settings.classification = project.classification;
         }
+        // Claude for both: by default an Ask only searches the manual and
+        // Build is off.
+        let mut llm = LlmSettings::default();
+        llm.set_choice(Task::Build, Some(LlmChoice::of("claude")));
+        llm.set_choice(Task::Ask, Some(LlmChoice::of("claude")));
+        app_state.save_llm_settings(llm);
         let fake = Fake::default();
         *fake.answers.lock().unwrap() = answers.to_vec();
         let made = fake.clone();
@@ -2573,7 +2634,9 @@ mod tests {
             ui.as_weak(),
             app_state.clone(),
             controller_for(ui.as_weak(), app_state.clone()),
-            Box::new(move |_: &UiState| Ok(Box::new(made.clone()) as Box<dyn PipelineGenerator>)),
+            Box::new(move |_: &UiState, _: Task| {
+                Ok(Box::new(made.clone()) as Box<dyn PipelineGenerator>)
+            }),
         ));
         controller.attach_callbacks();
         Setup {
@@ -2874,7 +2937,7 @@ mod tests {
         assert!(
             s.app_state
                 .llm_settings()
-                .active_connection()
+                .connection_for(Task::Build)
                 .unwrap()
                 .pictures_allowed
         );
@@ -3576,11 +3639,15 @@ mod tests {
     fn ask_without_a_model_still_shows_the_manual_s_pages() {
         let ui = test_ui_window();
         let app_state = ui_state_with_window(&ui, project_with_one_image());
+        let mut llm = LlmSettings::default();
+        llm.set_choice(Task::Build, Some(LlmChoice::of("claude")));
+        llm.set_choice(Task::Ask, Some(LlmChoice::of("claude")));
+        app_state.save_llm_settings(llm);
         let controller = Arc::new(AiAssistantController::with_generator(
             ui.as_weak(),
             app_state.clone(),
             controller_for(ui.as_weak(), app_state),
-            Box::new(|_: &UiState| Err("No API key for Claude.".into())),
+            Box::new(|_: &UiState, _: Task| Err("No API key for Claude.".into())),
         ));
         controller.attach_callbacks();
         let state = ui.global::<AiAssistantState>();
@@ -3605,20 +3672,18 @@ mod tests {
         assert_eq!(kinds, [USER, ERROR]);
     }
 
-    /// AI switched off in the settings: no model is asked, also not for a
-    /// Build - the question only finds the manual's pages, without error.
+    /// By default nothing is sent: an Ask only finds the manual's pages,
+    /// without error; a Build says it needs a model.
     #[test]
-    fn ai_switched_off_only_searches_the_manual() {
+    fn without_a_model_ask_searches_the_manual_and_build_is_off() {
         let s = setup(&["never asked".into()]);
-        let mut settings = s.app_state.llm_settings();
-        settings.enabled = false;
-        s.app_state.save_llm_settings(settings);
+        s.app_state.save_llm_settings(LlmSettings::default());
         let state = s.ui.global::<AiAssistantState>();
-        state.set_mode(0);
+        show_model(&state, &s.app_state.llm_settings());
+        assert!(state.get_ask_model().off && state.get_build_model().off);
+        state.set_mode(1);
         s.controller.send("How do I save the project?");
         drain_ui_queue();
-
-        assert!(state.get_ai_off());
         assert!(s.fake.chats.lock().unwrap().is_empty(), "no model asked");
         let kinds: Vec<i32> = state
             .get_latest()
@@ -3628,20 +3693,36 @@ mod tests {
             .collect();
         assert_eq!(kinds, [USER, SOURCES]);
         assert!(!state.get_busy());
+
+        state.set_mode(0);
+        s.controller.send("count the nuclei");
+        drain_ui_queue();
+        assert!(s.fake.chats.lock().unwrap().is_empty(), "no model asked");
+        let latest: Vec<(i32, String)> = state
+            .get_latest()
+            .iter()
+            .map(|m| (m.kind, m.text.to_string()))
+            .collect();
+        assert_eq!(latest.last(), Some(&(ERROR, BUILD_OFF.to_string())));
     }
 
-    /// "Manual only" in the model chip switches AI off as the settings
-    /// do; picking a model switches it on again.
+    /// The chip's "no model" entry, per tab: "Manual only" for an Ask,
+    /// "Off" for Build; picking a model asks it again.
     #[test]
-    fn the_chip_switches_to_manual_only_and_a_model_back() {
+    fn the_chip_switches_a_tab_to_no_model_and_back() {
         let s = setup(&[]);
         let state = s.ui.global::<AiAssistantState>();
-        state.invoke_pick_manual_only();
-        assert!(!s.app_state.llm_settings().enabled);
-        assert!(state.get_ai_off());
-        state.invoke_pick_model(0);
-        assert!(s.app_state.llm_settings().enabled);
-        assert!(!state.get_ai_off());
+        state.invoke_pick_none(1);
+        let settings = s.app_state.llm_settings();
+        assert_eq!(settings.ask, AskChoice::Manual);
+        assert!(settings.build.is_some(), "Build keeps its model");
+        assert!(state.get_ask_model().off && !state.get_build_model().off);
+        state.invoke_pick_none(0);
+        assert!(s.app_state.llm_settings().build.is_none());
+        assert!(state.get_build_model().off);
+        state.invoke_pick_model(1, 0);
+        assert!(!state.get_ask_model().off && state.get_build_model().off);
+        assert_eq!(state.get_ask_model().label, "Opus 5.5 · High");
     }
 
     #[test]
@@ -3673,7 +3754,42 @@ mod tests {
         assert!(shown[1].1.contains("no more answers"), "{shown:?}");
     }
 
-    /// Earlier turns fold to their prompt unless opened; the latest stays
+    /// The Ask tab's chip chooses what questions ask, the Build tab's what
+    /// builds ask: Haiku for questions leaves Opus for builds, each with
+    /// its own thinking level.
+    #[test]
+    fn ask_and_build_each_choose_their_model() {
+        let s = setup(&[]);
+        let state = s.ui.global::<AiAssistantState>();
+        s.app_state.save_llm_settings(LlmSettings::default());
+        s.controller.pick_model(Task::Build, 0);
+        assert_eq!(state.get_build_model().label, "Opus 5.5 · High");
+        assert!(
+            state.get_ask_model().off,
+            "an Ask still searches the manual"
+        );
+
+        s.controller.pick_model(Task::Ask, 2);
+        s.controller.pick_effort(Task::Ask, 0);
+        assert_eq!(state.get_ask_model().label, "Haiku 5.5 · Low");
+        assert_eq!(state.get_ask_model().selected, 2);
+        assert_eq!(state.get_build_model().label, "Opus 5.5 · High");
+        let settings = s.app_state.llm_settings();
+        let ask = settings.connection_for(Task::Ask).unwrap();
+        assert_eq!(
+            (ask.model.as_str(), ask.effort.as_deref()),
+            ("claude-haiku-5-5", Some("low"))
+        );
+        assert!(!ask.refusal_fallback(), "Haiku has no refusal fallback");
+
+        // A Build's change leaves an Ask's own model; the level stays on
+        // the same connection.
+        s.controller.pick_effort(Task::Build, 3);
+        s.controller.pick_model(Task::Build, 1);
+        assert_eq!(state.get_build_model().label, "Sonnet 5.5 · Max");
+        assert_eq!(state.get_ask_model().label, "Haiku 5.5 · Low");
+    }
+
     /// The model chip's menu saves a model and a thinking level at once;
     /// a section per connection; a server is offered once it has a model,
     /// and has no level of its own.
@@ -3688,28 +3804,32 @@ mod tests {
         };
         server.model = String::new();
         s.app_state.save_llm_settings(settings);
-        s.controller.pick_model(1);
-        assert_eq!(state.get_model_label(), "Sonnet 5.5 · High");
-        assert_eq!(state.get_model_selected(), 1);
-        assert!(state.get_effort_enabled());
+        s.controller.pick_model(Task::Build, 1);
+        assert_eq!(state.get_build_model().label, "Sonnet 5.5 · High");
+        assert_eq!(state.get_build_model().selected, 1);
+        assert!(state.get_build_model().effort_enabled);
 
-        s.controller.pick_effort(3);
-        s.controller.pick_model(2);
-        let claude = s.app_state.llm_settings().connections[0].kind.clone();
-        let LlmConnectionKind::Claude(claude) = claude else {
-            panic!("not Claude");
-        };
-        assert_eq!(claude.effort, "max");
-        assert_eq!(claude.model, "claude-haiku-5-5");
-        assert!(!claude.refusal_fallback);
-        assert_eq!(state.get_model_label(), "Haiku 5.5 · Max");
+        s.controller.pick_effort(Task::Build, 3);
+        s.controller.pick_model(Task::Build, 2);
+        let build = s
+            .app_state
+            .llm_settings()
+            .connection_for(Task::Build)
+            .unwrap();
+        assert_eq!(build.effort.as_deref(), Some("max"));
+        assert_eq!(build.model, "claude-haiku-5-5");
+        assert!(!build.refusal_fallback());
+        assert_eq!(state.get_build_model().label, "Haiku 5.5 · Max");
 
         // No model on the server: offered as "", picking it changes nothing.
         let names = state.get_model_names();
         assert_eq!(names.row_count(), 4);
         assert_eq!(names.row_data(3).unwrap(), "");
-        s.controller.pick_model(3);
-        assert_eq!(s.app_state.llm_settings().active, "claude");
+        s.controller.pick_model(Task::Build, 3);
+        assert_eq!(
+            s.app_state.llm_settings().build.unwrap().connection,
+            "claude"
+        );
 
         let mut settings = s.app_state.llm_settings();
         let LlmConnectionKind::OpenAiCompatible(server) = &mut settings.connections[1].kind else {
@@ -3727,11 +3847,14 @@ mod tests {
             }),
         ));
         s.app_state.save_llm_settings(settings);
-        s.controller.pick_model(3);
-        assert_eq!(s.app_state.llm_settings().active, "ollama");
-        assert_eq!(state.get_model_label(), "qwen3:8b · local");
-        assert_eq!(state.get_model_selected(), 3);
-        assert!(!state.get_effort_enabled());
+        s.controller.pick_model(Task::Build, 3);
+        assert_eq!(
+            s.app_state.llm_settings().build.unwrap().connection,
+            "ollama"
+        );
+        assert_eq!(state.get_build_model().label, "qwen3:8b · local");
+        assert_eq!(state.get_build_model().selected, 3);
+        assert!(!state.get_build_model().effort_enabled);
         let captions: Vec<String> = state
             .get_model_captions()
             .iter()
@@ -3740,16 +3863,19 @@ mod tests {
         assert_eq!(captions, ["CLAUDE", "", "", "OLLAMA", "CHATGPT"]);
         assert_eq!(state.get_model_sections(), 3);
 
-        s.controller.pick_model(4);
-        assert_eq!(s.app_state.llm_settings().active, "openai");
-        assert_eq!(state.get_model_label(), "gpt-5.2 · openai.com");
+        s.controller.pick_model(Task::Build, 4);
+        assert_eq!(
+            s.app_state.llm_settings().build.unwrap().connection,
+            "openai"
+        );
+        assert_eq!(state.get_build_model().label, "gpt-5.2 · openai.com");
         assert_eq!(
             state.get_model_details().row_data(4).unwrap(),
             "openai.com · 128k"
         );
         // Thinking is Claude's only.
-        s.controller.pick_effort(0);
-        assert_eq!(state.get_model_label(), "gpt-5.2 · openai.com");
+        s.controller.pick_effort(Task::Build, 0);
+        assert_eq!(state.get_build_model().label, "gpt-5.2 · openai.com");
     }
 
     /// open; what came back carries its prompt for the pinned bar.

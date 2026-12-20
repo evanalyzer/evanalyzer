@@ -227,7 +227,8 @@ component ApiKeyField inherits HorizontalLayout {
 component ConnectionRow inherits Rectangle {
     in property <string> name;
     in property <string> line;
-    in property <bool> in-use;
+    // The tasks that ask it: "Ask · Build", "Build" ("" none).
+    in property <string> used-by;
     in property <bool> open;
     callback clicked;
 
@@ -266,10 +267,10 @@ component ConnectionRow inherits Rectangle {
                     overflow: elide;
                 }
             }
-            if root.in-use: VerticalLayout {
+            if root.used-by != "": VerticalLayout {
                 alignment: center;
                 InkBadge {
-                    text: "In use";
+                    text: root.used-by;
                     tone: InkTone.ok;
                 }
             }
@@ -1239,7 +1240,7 @@ export component ProjectSettingsDialog inherits InkDialog {
                                 spacing: 14px;
                                 SectionToggle {
                                     title: "AI assistant";
-                                    summary: "Who answers the AI assistant: Claude, a local Ollama, ChatGPT or another OpenAI-compatible server - set up several, switch in the panel. Or no AI: then it only searches the manual.";
+                                    summary: "Who answers the AI assistant: Claude, a local Ollama, ChatGPT or another OpenAI-compatible server - set up several, Ask and Build each choose theirs in the panel. Without one, Ask searches the manual.";
                                     open: root.is-open(5);
                                     toggled => {
                                         root.toggle(5);
@@ -1247,25 +1248,11 @@ export component ProjectSettingsDialog inherits InkDialog {
                                 }
 
                                 if root.is-open(5): InkSettingsCard {
-                                    InkSettingRow {
-                                        control-width: 60px;
-                                        label: "Use an AI model";
-                                        description: "Off: the assistant only searches this manual, on this computer - nothing is sent anywhere, and Build is off.";
-                                        HorizontalLayout {
-                                            alignment: end;
-                                            Switch {
-                                                checked <=> AiSettingsState.enabled;
-                                            }
-                                        }
-                                    }
-                                }
-
-                                if root.is-open(5) && AiSettingsState.enabled: InkSettingsCard {
                                     for c[i] in AiSettingsState.connections: VerticalLayout {
                                         ConnectionRow {
                                             name: c.name;
                                             line: c.line;
-                                            in-use: c.in-use;
+                                            used-by: c.used-by;
                                             open: AiSettingsState.open == i;
                                             clicked => {
                                                 AiSettingsState.open-connection(i);
@@ -1282,15 +1269,6 @@ export component ProjectSettingsDialog inherits InkDialog {
                                                 }
                                             }
                                         }
-                                        if AiSettingsState.open == i && c.claude: InkSettingRow {
-                                            control-width: 200px;
-                                            label: "Model";
-                                            description: "Opus is the strongest, Sonnet faster and cheaper.";
-                                            ComboBox {
-                                                model: AiSettingsState.claude-models;
-                                                current-index <=> AiSettingsState.claude-model;
-                                            }
-                                        }
                                         if AiSettingsState.open == i && c.claude: InkSettingBlock {
                                             label: "API key";
                                             description: "From console.anthropic.com - a claude.ai subscription can't be used. Kept only on this computer, never in the project or the settings.";
@@ -1299,20 +1277,6 @@ export component ProjectSettingsDialog inherits InkDialog {
                                                 placeholder: "sk-ant-…";
                                                 new-key <=> AiSettingsState.claude-new-key;
                                                 removed <=> AiSettingsState.claude-key-removed;
-                                            }
-                                        }
-                                        if AiSettingsState.open == i && c.claude: InkSettingRow {
-                                            control-width: 200px;
-                                            label: "Thinking";
-                                            description: "More thinking: better pipelines, slower and costlier answers.";
-                                            InkSegmented {
-                                                label: "Thinking";
-                                                equal: true;
-                                                model: ["Low", "Medium", "High", "Max"];
-                                                selected: AiSettingsState.claude-effort;
-                                                picked(index) => {
-                                                    AiSettingsState.claude-effort = index;
-                                                }
                                             }
                                         }
                                         if AiSettingsState.open == i && c.claude: InkSettingRow {
@@ -1387,18 +1351,11 @@ export component ProjectSettingsDialog inherits InkDialog {
                                         }
                                         if AiSettingsState.open == i: InkSettingRow {
                                             control-width: 300px;
-                                            label: c.in-use ? "In use" : "Not in use";
-                                            description: c.in-use ? "The AI assistant asks this connection." : "Switch here or in the AI panel's chip.";
+                                            label: c.used-by != "" ? "In use: " + c.used-by : "Not in use";
+                                            description: "Ask and Build each choose their model in the AI panel's chip.";
                                             HorizontalLayout {
                                                 alignment: end;
                                                 spacing: 6px;
-                                                if !c.in-use: InkButton {
-                                                    small: true;
-                                                    text: "Use this connection";
-                                                    clicked => {
-                                                        AiSettingsState.use-connection(i);
-                                                    }
-                                                }
                                                 InkButton {
                                                     small: true;
                                                     kind: InkButtonKind.danger;
@@ -1419,12 +1376,12 @@ export component ProjectSettingsDialog inherits InkDialog {
                                         vertical-alignment: center;
                                     }
                                 }
-                                if root.is-open(5) && AiSettingsState.enabled: HorizontalLayout {
+                                if root.is-open(5): HorizontalLayout {
                                     alignment: start;
                                     AddConnectionButton { }
                                 }
 
-                                if root.is-open(5) && AiSettingsState.enabled: InkHint {
+                                if root.is-open(5): InkHint {
                                     text: "Only the parts of EVAnalyzer's documentation that match a request go along, as many as the context size holds. A local server must be started with at least this context length (Ollama: OLLAMA_CONTEXT_LENGTH), else it cuts the request off without saying so.";
                                 }
                                 if root.is-open(5) && AiSettingsState.key-problem != "": InkHint {

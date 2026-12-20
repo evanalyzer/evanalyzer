@@ -74,8 +74,8 @@ pub struct LlmRunArgs {
     /// not overwritten
     #[arg(long)]
     pub out: Option<PathBuf>,
-    /// The AI connection by its name or id (default: the one in use, see
-    /// `llm list`)
+    /// The AI connection by its name or id (default: the one ask or build
+    /// is set to ask, see `llm list`)
     #[arg(long)]
     pub connection: Option<String>,
     /// The model instead of the connection's saved one

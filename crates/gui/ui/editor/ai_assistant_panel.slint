@@ -13,7 +13,7 @@
 import { InsertTargetChip } from "insert_target.slint";
 import { ScrollView } from "std-widgets.slint";
 import { Ink, InkIcons, InkTipZone, InkTipSide, InkPanelHead, InkSegmented, InkButton, InkButtonKind, InkCheckbox, InkHint, InkMarkdownText, InkBusy, InkDivider, InkIconButton, InkChip, InkMenuFrame, InkMenuItem, InkMenuCaption, InkMenuSeparator } from "../ink/ink.slint";
-import { AiAssistantState, AiBlock, AiCard, AiChange, AiCommand, AiPicture, AiSettingsState, AiSource } from "../api/ai_assistant.slint";
+import { AiAssistantState, AiBlock, AiCard, AiChange, AiCommand, AiModelChoice, AiPicture, AiSettingsState, AiSource } from "../api/ai_assistant.slint";
 import { PickerStyle } from "../api/command_selection.slint";
 import { SectionHeader, CommandRow, CommandDetailBody } from "command_parts.slint";
 import { DialogType, GlobalAppState } from "../api/state.slint";
@@ -952,7 +952,9 @@ export component AiAssistantPanel inherits VerticalLayout {
     property <bool> can-build: PipelinesPanelState.active-pipeline-id > 0;
     // Build is asked for but can't run: Ask instead, the switch tells why.
     // AI switched off: Ask only searches the manual.
-    property <int> mode: root.can-build && !AiAssistantState.ai-off ? AiAssistantState.mode : 1;
+    property <int> mode: root.can-build ? AiAssistantState.mode : 1;
+    // The model chip of the tab shown.
+    property <AiModelChoice> model: root.mode == 0 ? AiAssistantState.build-model : AiAssistantState.ask-model;
 
     // ⤢ only where widening gives more room.
     in property <bool> can-widen;
@@ -980,8 +982,8 @@ export component AiAssistantPanel inherits VerticalLayout {
             label: "What the assistant does";
             model: ["Build", "Ask"];
             selected: root.mode;
-            disabled-index: root.can-build && !AiAssistantState.ai-off ? -1 : 0;
-            disabled-why: AiAssistantState.ai-off ? "AI is switched off in Settings › AI assistant" : "Open a pipeline to build";
+            disabled-index: root.can-build ? -1 : 0;
+            disabled-why: "Open a pipeline to build";
             tips: ["Changes the pipelines as you describe it", "Answers questions about EVAnalyzer, image processing and this project"];
             picked(i) => {
                 AiAssistantState.mode = i;
@@ -1038,10 +1040,12 @@ export component AiAssistantPanel inherits VerticalLayout {
                 alignment: start;
                 if AiAssistantState.messages.length == 0 && AiAssistantState.latest.length == 0: InkHint {
                     wrap: word-wrap;
-                    text: root.mode == 0
+                    text: root.mode == 0 && root.model.off
+                        ? "Build changes the pipelines as you describe it, with an AI model: choose one in the chip below - Claude (with an API key) or a server like a local Ollama, set up in Settings › AI assistant."
+                        : root.mode == 0
                         ? "Describe what the pipeline should do or what to change, e.g. “Count nuclei in DAPI and measure the GFP intensity inside them.” The answer is shown as a preview in your pipelines; tick off what to keep."
-                        : AiAssistantState.ai-off
-                        ? "Search this manual, e.g. “How do I separate touching nuclei?” - the matching pages and their commands are shown. AI is switched off in Settings › AI assistant."
+                        : root.model.off
+                        ? "Search this manual, e.g. “How do I separate touching nuclei?” - the matching pages and their commands are shown, nothing is sent anywhere. For answers by an AI model, choose one in the chip below."
                         : "Ask about EVAnalyzer, image processing or this project, e.g. “Why does my threshold miss the dim cells?”";
                 }
                 for m in AiAssistantState.messages: ChatBubble {
@@ -1388,7 +1392,7 @@ export component AiAssistantPanel inherits VerticalLayout {
                         width: parent.width;
                         height: parent.height;
                         visible: input.text == "";
-                        text: root.mode == 0 ? "What should the pipeline do?" : AiAssistantState.ai-off ? "Search the manual" : "Ask a question";
+                        text: root.mode == 0 ? "What should the pipeline do?" : root.model.off ? "Search the manual" : "Ask a question";
                         font-size: Ink.fs-body;
                         color: Ink.text-faint;
                         vertical-alignment: top;
@@ -1410,7 +1414,7 @@ export component AiAssistantPanel inherits VerticalLayout {
                             color: Ink.text;
                             selection-background-color: Ink.focus-ring;
                             selection-foreground-color: Ink.text;
-                            accessible-label: root.mode == 0 ? "What should the pipeline do?" : AiAssistantState.ai-off ? "Search the manual" : "Ask a question";
+                            accessible-label: root.mode == 0 ? "What should the pipeline do?" : root.model.off ? "Search the manual" : "Ask a question";
                             cursor-position-changed(pos) => {
                                 if pos.y + self.scroll-y < 0px {
                                     self.scroll-y = -pos.y;
@@ -1427,7 +1431,7 @@ export component AiAssistantPanel inherits VerticalLayout {
                     // switches both.
                     model-chip := InkChip {
                         y: (parent.height - self.height) / 2;
-                        text: AiAssistantState.ai-off ? "Manual only" : AiAssistantState.model-label == "" ? "Choose a model" : AiAssistantState.model-label;
+                        text: root.model.off && root.mode == 1 ? "Manual only" : root.model.label == "" ? "Choose a model" : root.model.label;
                         caret: true;
                         opacity: AiAssistantState.busy ? 0.45 : 1.0;
                         clicked => {
@@ -1438,7 +1442,7 @@ export component AiAssistantPanel inherits VerticalLayout {
                     }
                     // A region of the image as a picture (board A1); not
                     // without a model.
-                    if !AiAssistantState.ai-off: InkIconButton {
+                    if !root.model.off: InkIconButton {
                         y: (parent.height - self.height) / 2;
                         size: 28px;
                         icon: InkIcons.capture;
@@ -1457,7 +1461,7 @@ export component AiAssistantPanel inherits VerticalLayout {
                     }
                     // What the question sends, before Send (canvas "AI
                     // assistant: what is sent").
-                    if !AiAssistantState.ai-off: InkIconButton {
+                    if !root.model.off: InkIconButton {
                         y: (parent.height - self.height) / 2;
                         size: 28px;
                         icon: InkIcons.preview;
@@ -1541,21 +1545,21 @@ export component AiAssistantPanel inherits VerticalLayout {
                     text: name == "" ? "Not set up" : name;
                     detail: AiAssistantState.model-details[i];
                     enabled: name != "";
-                    checked: !AiAssistantState.ai-off && i == AiAssistantState.model-selected;
+                    checked: !root.model.off && i == root.model.selected;
                     clicked => {
-                        AiAssistantState.pick-model(i);
+                        AiAssistantState.pick-model(root.mode, i);
                         model-menu.close();
                     }
                 }
             }
             InkMenuSeparator { }
-            // No AI: the question only searches this manual.
+            // No model: a question only searches this manual, Build is off.
             InkMenuItem {
-                text: "Manual only";
-                detail: "no AI";
-                checked: AiAssistantState.ai-off;
+                text: root.mode == 0 ? "Off" : "Manual only";
+                detail: root.mode == 0 ? "no Build" : "no AI";
+                checked: root.model.off;
                 clicked => {
-                    AiAssistantState.pick-manual-only();
+                    AiAssistantState.pick-none(root.mode);
                     model-menu.close();
                 }
             }
@@ -1577,7 +1581,7 @@ export component AiAssistantPanel inherits VerticalLayout {
                     }
                     Text {
                         horizontal-stretch: 1;
-                        text: AiAssistantState.ai-off ? "no model asked" : AiAssistantState.effort-enabled ? "more: better, slower, costlier" : "set by the model on the server";
+                        text: root.model.off ? "no model asked" : root.model.effort-enabled ? "more: better, slower, costlier" : "set by the model on the server";
                         font-size: Ink.fs-caption;
                         color: Ink.text-mute;
                         vertical-alignment: center;
@@ -1589,10 +1593,10 @@ export component AiAssistantPanel inherits VerticalLayout {
                     label: "Thinking";
                     model: ["Low", "Medium", "High", "Max"];
                     // Off (the server's model decides): none chosen.
-                    selected: AiAssistantState.effort-enabled && !AiAssistantState.ai-off ? AiAssistantState.effort : -1;
-                    enabled: AiAssistantState.effort-enabled && !AiAssistantState.ai-off;
+                    selected: root.model.effort-enabled && !root.model.off ? root.model.effort : -1;
+                    enabled: root.model.effort-enabled && !root.model.off;
                     picked(i) => {
-                        AiAssistantState.pick-effort(i);
+                        AiAssistantState.pick-effort(root.mode, i);
                     }
                 }
             }

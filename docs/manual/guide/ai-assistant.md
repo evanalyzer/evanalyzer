@@ -52,9 +52,18 @@ With every request the model gets the parts of this manual and of the
 command reference that match it. They are built into the program, so the
 answers fit the version you use.
 
+Ask and Build each choose their model in the chip next to the prompt. By
+default no model is asked and nothing is sent anywhere: an Ask only
+searches this manual on your computer ("Manual only") and Build is off.
+Pick a model in the Ask tab's chip for answers by a model, and in the Build
+tab's chip to build - each tab keeps its own: questions can go to a small,
+cheap model (e.g. Claude Haiku) or stay with the manual while builds ask a
+bigger one (e.g. Claude Opus). The chip's "Manual only" (Ask) or "Off"
+(Build) goes back to no model.
+
 Several connections can be set up side by side - e.g. Claude, a local
-Ollama and ChatGPT - and the one in use switched in the AI assistant's
-model chip. Each connection talks to one of two kinds of provider:
+Ollama and ChatGPT; the chip lists their models. Each connection talks to
+one of two kinds of provider:
 
 | Provider | What | Key |
 |---|---|---|
@@ -165,26 +174,17 @@ the server reads.
 
 ## Settings
 
-**Use an AI model** (Settings › AI assistant, on by default) switched off:
-the assistant asks no model. A question only searches this manual on your
-computer and shows the matching pages and their commands; nothing is sent
-anywhere, and Build is off. The connections are kept for when you switch
-it on again. In the file: `"enabled": false`.
-
 In `settings.json` in the user folder (see [Where EVAnalyzer stores its data](/guide/settings/#where-evanalyzer-stores-its-data)), section `llm`. A
 field left out has the default shown:
 
 ```json
 "llm": {
-  "enabled": true,
-  "active": "claude",
+  "ask": "manual",
   "connections": [
     {
       "id": "claude",
       "name": "Claude",
       "provider": "claude",
-      "model": "claude-opus-5-5",
-      "effort": "high",
       "baseUrl": "https://api.anthropic.com",
       "refusalFallback": true,
       "timeoutSecs": 1200,
@@ -208,16 +208,27 @@ Settings › AI assistant › Connections lists them: a row opens its fields
 in place, "Add connection" offers Claude, Ollama, llama.cpp, LM Studio,
 vLLM, OpenAI, OpenRouter or any other server.
 
-- `active` - the `id` of the connection used when none is named; one that
-  isn't there means the first.
-- `id` - fixed once made; the key and `active` follow it. `name` - shown in
+- `ask` - what an Ask asks, the Ask tab's chip: `"manual"` (the default)
+  searches this manual only, nothing is sent; or a model, e.g.
+  `{ "connection": "claude", "model": "claude-haiku-5-5", "effort": "low" }`.
+  `connection` is a connection's `id`; `model` and `effort` (how hard
+  Claude thinks: `low`, `medium`, `high`, `xhigh`, `max`) may be left out -
+  Claude then asks Opus 5.5 at `high`, a server its own `model` (a `model`
+  named here replaces it, e.g. another model of the same Ollama). A
+  connection removed means `"manual"`.
+- `build` - what a Build asks, the Build tab's chip, the same fields, e.g.
+  `{ "connection": "claude", "model": "claude-opus-5-5", "effort": "high" }`;
+  left out (the default), or its connection removed, Build is off.
+  Settings › AI assistant › Connections marks each connection with the
+  tasks that ask it. The command line's `llm ask` and `llm build` use
+  these too, unless `--connection` names another.
+- `id` - fixed once made; the key and the choices follow it. `name` - shown in
   the chip and the settings, may be changed; unique.
 - `provider` - `claude` or `openAiCompatible`; the other fields are that
   provider's.
-- `effort` - how hard Claude thinks: `low`, `medium`, `high`, `xhigh`, `max`.
 - `refusalFallback` - when Claude's safety check declines a request, the API
-  runs it again on another model. Turn it off for models that don't support
-  it (e.g. Haiku).
+  runs it again on another model. Never for a model without it (Haiku),
+  whatever is set here.
 - `baseUrl` of a local server, up to and with `/v1`: Ollama
   `http://localhost:11434/v1`, llama.cpp `http://localhost:8080/v1`.
 - `jsonMode` - asks the server for JSON only when building a project
@@ -252,8 +263,8 @@ evanalyzer cli llm set-key claude --remove
 ## Command line
 
 ```sh
-evanalyzer cli llm list                    # connections, their models, which have a key
-evanalyzer cli llm models --connection ollama   # the models a server offers (default: the one in use)
+evanalyzer cli llm list                    # connections, which have a key, what Ask and Build ask
+evanalyzer cli llm models --connection ollama   # the models a server offers (default: the one Build asks, else Ask's)
 evanalyzer cli llm models --connection ollama --url https://openrouter.ai/api/v1
 
 # a new project
@@ -268,7 +279,7 @@ evanalyzer cli llm ask --project in.evaproj --prompt "why are touching nuclei co
 
 Options of `build` and `ask`:
 
-- `--connection <id or name>` - another connection than the one in use.
+- `--connection <id or name>` - another connection than the one the task asks (needed while Ask is "manual" or Build off).
 - `--model <id>` - another model than the saved one.
 - `--example <project>` - an example project shown to the model; its
   description is the example's prompt. Can be given several times.

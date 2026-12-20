@@ -1,7 +1,8 @@
 //! # llm
 //!
 //! The LLM settings of this user (`llm` in the app settings: the
-//! connections - Claude, a local Ollama, ChatGPT, ... - and the one asked)
+//! connections - Claude, a local Ollama, ChatGPT, ... - and what Ask and
+//! Build ask)
 //! and their API keys (`llm_keys.json`, by connection).
 //! The keys are kept in a file of their own, never in the settings, which
 //! get copied to other computers and attached to bug reports; on Linux and
@@ -16,6 +17,7 @@
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
 use evanalyzer_cfg::core_types::InternalErrors;
+use evanalyzer_llm::Task;
 use evanalyzer_llm::backends::claude::ClaudeConfig;
 use evanalyzer_llm::backends::openai::OpenAiConfig;
 use serde::{Deserialize, Serialize};
@@ -37,49 +39,256 @@ pub enum LlmProvider {
     OpenAiCompatible,
 }
 
+/// The Claude models offered: id, name shown, and whether it has the
+/// server-side fallback on refusals (Haiku hasn't).
+pub const CLAUDE_MODELS: [(&str, &str, bool); 3] = [
+    ("claude-opus-5-5", "Claude Opus 5.5", true),
+    ("claude-sonnet-5-5", "Claude Sonnet 5.5", true),
+    ("claude-haiku-5-5", "Claude Haiku 5.5", false),
+];
+
+/// Whether the Claude model `model` has the server-side fallback on
+/// refusals; `None` for a model not offered (the connection's setting
+/// decides).
+pub fn claude_refusal_fallback(model: &str) -> Option<bool> {
+    CLAUDE_MODELS.iter().find(|m| m.0 == model).map(|m| m.2)
+}
+
+/// The Claude model asked when a choice names none.
+pub fn default_claude_model() -> String {
+    ClaudeConfig::new("").model
+}
+
+/// The thinking level of a Claude model when a choice names none.
+pub fn default_claude_effort() -> String {
+    ClaudeConfig::new("").effort
+}
+
+/// What a task (Ask or Build) asks: a connection and, if not its own, a
+/// model and thinking level.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LlmChoice {
+    /// The connection's id.
+    pub connection: String,
+    /// The model, e.g. `claude-haiku-5-5`; unset: Claude's default
+    /// ([`default_claude_model`]), a server's own model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Claude's thinking level (`low`, `medium`, `high`, `xhigh`, `max`);
+    /// unset: [`default_claude_effort`]. A server has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+}
+
+impl LlmChoice {
+    /// Connection `id` with its default model and level.
+    pub fn of(id: impl Into<String>) -> Self {
+        Self {
+            connection: id.into(),
+            ..Default::default()
+        }
+    }
+}
+
+/// A connection as a task asks it: with the model and thinking level its
+/// choice gives. Reads as the connection (`Deref`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LlmUse {
+    pub connection: LlmConnection,
+    /// The model asked.
+    pub model: String,
+    /// Claude's thinking level; a server's none.
+    pub effort: Option<String>,
+}
+
+impl std::ops::Deref for LlmUse {
+    type Target = LlmConnection;
+    fn deref(&self) -> &LlmConnection {
+        &self.connection
+    }
+}
+
+impl LlmUse {
+    /// `connection` with `choice`'s model and level (each unset: the
+    /// default).
+    pub fn new(connection: &LlmConnection, choice: Option<&LlmChoice>) -> Self {
+        let model = choice.and_then(|c| c.model.clone());
+        let effort = choice.and_then(|c| c.effort.clone());
+        match &connection.kind {
+            LlmConnectionKind::Claude(_) => Self {
+                connection: connection.clone(),
+                model: model.unwrap_or_else(default_claude_model),
+                effort: Some(effort.unwrap_or_else(default_claude_effort)),
+            },
+            LlmConnectionKind::OpenAiCompatible(server) => Self {
+                connection: connection.clone(),
+                model: model.unwrap_or_else(|| server.model.clone()),
+                effort: None,
+            },
+        }
+    }
+
+    /// Whether a Claude request falls back to another model on a refusal:
+    /// the connection's setting, never for a model without one (Haiku).
+    pub fn refusal_fallback(&self) -> bool {
+        match &self.connection.kind {
+            LlmConnectionKind::Claude(claude) => {
+                claude.refusal_fallback && claude_refusal_fallback(&self.model).unwrap_or(true)
+            }
+            LlmConnectionKind::OpenAiCompatible(_) => false,
+        }
+    }
+
+    /// This use as a choice, its model and level named.
+    pub fn choice(&self) -> LlmChoice {
+        let own = match &self.connection.kind {
+            LlmConnectionKind::OpenAiCompatible(server) => server.model == self.model,
+            LlmConnectionKind::Claude(_) => false,
+        };
+        LlmChoice {
+            connection: self.connection.id.clone(),
+            model: (!own).then(|| self.model.clone()),
+            effort: self.effort.clone(),
+        }
+    }
+}
+
+/// What an Ask asks: no model - the manual on this computer is searched,
+/// nothing is sent - or a model.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "AskSaved", into = "AskSaved")]
+pub enum AskChoice {
+    /// `"manual"` in the file.
+    #[default]
+    Manual,
+    Model(LlmChoice),
+}
+
+/// [`AskChoice`] as saved: the word `"manual"`, or a choice.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum AskSaved {
+    Word(ManualWord),
+    Model(LlmChoice),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum ManualWord {
+    Manual,
+}
+
+impl From<AskSaved> for AskChoice {
+    fn from(saved: AskSaved) -> Self {
+        match saved {
+            AskSaved::Word(ManualWord::Manual) => Self::Manual,
+            AskSaved::Model(choice) => Self::Model(choice),
+        }
+    }
+}
+
+impl From<AskChoice> for AskSaved {
+    fn from(ask: AskChoice) -> Self {
+        match ask {
+            AskChoice::Manual => Self::Word(ManualWord::Manual),
+            AskChoice::Model(choice) => Self::Model(choice),
+        }
+    }
+}
+
 /// The LLM settings of this user: the connections set up (Claude, a local
-/// Ollama, ChatGPT, ...) and the one asked.
+/// Ollama, ChatGPT, ...) and what Ask and Build ask. By default nothing is
+/// sent anywhere: an Ask searches the manual, Build is off.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct LlmSettings {
-    /// Off: the AI assistant asks no model - an Ask only searches the
-    /// manual on this computer, nothing is sent; Build is off.
-    pub enabled: bool,
-    /// The id of the connection asked; one that isn't there (removed)
-    /// means the first.
-    pub active: String,
+    /// What an Ask asks; its connection removed: the manual.
+    pub ask: AskChoice,
+    /// What a Build asks; unset, or its connection removed: Build is off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub build: Option<LlmChoice>,
     pub connections: Vec<LlmConnection>,
 }
 
 impl Default for LlmSettings {
-    /// Claude, and a local Ollama: ready once its model is pulled
-    /// (`ollama pull qwen3:8b`).
+    /// The manual searched, Build off; Claude and a local Ollama set up,
+    /// ready once a key is set or its model is pulled (`ollama pull
+    /// qwen3:8b`).
     fn default() -> Self {
-        let claude = LlmConnection::new(
-            "claude",
-            "Claude",
-            LlmConnectionKind::Claude(Default::default()),
-        );
-        let ollama = LlmConnection::new(
-            "ollama",
-            "Ollama",
-            LlmConnectionKind::OpenAiCompatible(Default::default()),
-        );
         Self {
-            enabled: true,
-            active: claude.id.clone(),
-            connections: vec![claude, ollama],
+            ask: AskChoice::Manual,
+            build: None,
+            connections: vec![
+                LlmConnection::new(
+                    "claude",
+                    "Claude",
+                    LlmConnectionKind::Claude(Default::default()),
+                ),
+                LlmConnection::new(
+                    "ollama",
+                    "Ollama",
+                    LlmConnectionKind::OpenAiCompatible(Default::default()),
+                ),
+            ],
         }
     }
 }
 
 impl LlmSettings {
-    /// The connection asked: the active one, else the first.
-    pub fn active_connection(&self) -> Option<&LlmConnection> {
-        self.connections
+    /// `task`'s choice, as set (none: the manual, or Build off).
+    pub fn choice(&self, task: Task) -> Option<&LlmChoice> {
+        match task {
+            Task::Ask => match &self.ask {
+                AskChoice::Manual => None,
+                AskChoice::Model(choice) => Some(choice),
+            },
+            Task::Build => self.build.as_ref(),
+        }
+    }
+
+    /// Sets `task`'s choice (none: the manual, or Build off).
+    pub fn set_choice(&mut self, task: Task, choice: Option<LlmChoice>) {
+        match task {
+            Task::Ask => self.ask = choice.map_or(AskChoice::Manual, AskChoice::Model),
+            Task::Build => self.build = choice,
+        }
+    }
+
+    /// The connection `task` asks, with its model and level; none for the
+    /// manual, Build off or a connection removed.
+    pub fn connection_for(&self, task: Task) -> Option<LlmUse> {
+        let choice = self.choice(task)?;
+        let connection = self
+            .connections
             .iter()
-            .find(|c| c.id == self.active)
-            .or_else(|| self.connections.first())
+            .find(|c| c.id == choice.connection)?;
+        Some(LlmUse::new(connection, Some(choice)))
+    }
+
+    /// What `task` asks now, as a choice with its model and level named.
+    pub fn choice_for(&self, task: Task) -> Option<LlmChoice> {
+        self.connection_for(task).map(|u| u.choice())
+    }
+
+    /// The tasks that ask connection `id`: "Ask · Build", "Build", "".
+    pub fn used_by(&self, id: &str) -> String {
+        [(Task::Ask, "Ask"), (Task::Build, "Build")]
+            .into_iter()
+            .filter(|(task, _)| self.connection_for(*task).is_some_and(|u| u.id == id))
+            .map(|(_, name)| name)
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
+
+    /// Connection `id` is gone: a choice of it goes too (Ask to the
+    /// manual, Build off).
+    pub fn forget_connection(&mut self, id: &str) {
+        for task in [Task::Ask, Task::Build] {
+            if self.choice(task).is_some_and(|c| c.connection == id) {
+                self.set_choice(task, None);
+            }
+        }
     }
 
     /// The connection `name_or_id` names (its id, or its name in any case),
@@ -152,7 +361,7 @@ fn unique(base: &str, taken: impl Fn(&str) -> bool, sep: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LlmConnection {
-    /// Fixed once made: its key and the active choice follow a rename.
+    /// Fixed once made: its key and the choices follow a rename.
     pub id: String,
     /// Shown in the chip and the settings ("Ollama", "ChatGPT"); unique.
     pub name: String,
@@ -182,11 +391,12 @@ impl LlmConnection {
         }
     }
 
-    /// The model asked (its id, e.g. `claude-opus-5-5` or `qwen3:8b`).
-    pub fn model(&self) -> &str {
+    /// A server's own model (e.g. `qwen3:8b`); Claude has none of its own
+    /// (a task's choice names it).
+    pub fn own_model(&self) -> Option<&str> {
         match &self.kind {
-            LlmConnectionKind::Claude(c) => &c.model,
-            LlmConnectionKind::OpenAiCompatible(s) => &s.model,
+            LlmConnectionKind::Claude(_) => None,
+            LlmConnectionKind::OpenAiCompatible(s) => Some(&s.model),
         }
     }
 
@@ -222,13 +432,12 @@ pub enum LlmConnectionKind {
     OpenAiCompatible(OpenAiSettings),
 }
 
-/// See [`ClaudeConfig`]; a field left out has its default there.
+/// How Claude is reached; see [`ClaudeConfig`], a field left out has its
+/// default there. The model and thinking level are a task's
+/// ([`LlmChoice`]).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ClaudeSettings {
-    pub model: String,
-    /// `low`, `medium`, `high`, `xhigh` or `max`.
-    pub effort: String,
     /// The most tokens of one answer, thinking included. Unset: the API is
     /// asked for [`evanalyzer_llm::backends::claude::MAX_TOKENS`], and a
     /// third of `context_size` is kept for the answer - as for every
@@ -236,7 +445,8 @@ pub struct ClaudeSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_tokens: Option<u32>,
     pub base_url: String,
-    /// Off for models without server-side fallback (e.g. Haiku).
+    /// The API runs a declined request again on another model; never for
+    /// a model without one (Haiku, [`LlmUse::refusal_fallback`]).
     pub refusal_fallback: bool,
     pub timeout_secs: u64,
     /// The most tokens of one request, prompt and answer: the reference
@@ -249,8 +459,6 @@ impl Default for ClaudeSettings {
     fn default() -> Self {
         let c = ClaudeConfig::new("");
         Self {
-            model: c.model,
-            effort: c.effort,
             max_tokens: None,
             base_url: c.base_url,
             refusal_fallback: c.refusal_fallback,
@@ -375,13 +583,98 @@ pub fn save_llm_keys_to(path: &Path, keys: &LlmKeys) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
+    /// By default nothing is asked: an Ask searches the manual, Build is
+    /// off. Each task asks its own choice; Haiku goes without the refusal
+    /// fallback.
+    #[test]
+    fn ask_and_build_ask_their_own_choice() {
+        let mut settings = LlmSettings::default();
+        assert_eq!(settings.ask, AskChoice::Manual);
+        assert_eq!(settings.connection_for(Task::Ask), None);
+        assert_eq!(settings.connection_for(Task::Build), None);
+        let saved = serde_json::to_value(&settings).unwrap();
+        assert_eq!(saved["ask"], "manual");
+        assert!(saved.get("build").is_none());
+
+        settings.set_choice(
+            Task::Ask,
+            Some(LlmChoice {
+                connection: "claude".into(),
+                model: Some("claude-haiku-5-5".into()),
+                effort: Some("low".into()),
+            }),
+        );
+        settings.set_choice(Task::Build, Some(LlmChoice::of("claude")));
+        let model = |task| {
+            let used = settings.connection_for(task).unwrap();
+            (
+                used.model.clone(),
+                used.effort.clone().unwrap(),
+                used.refusal_fallback(),
+            )
+        };
+        assert_eq!(
+            model(Task::Ask),
+            ("claude-haiku-5-5".into(), "low".into(), false)
+        );
+        assert_eq!(
+            model(Task::Build),
+            ("claude-opus-5-5".into(), "high".into(), true)
+        );
+        assert_eq!(settings.used_by("claude"), "Ask · Build");
+        assert_eq!(settings.used_by("ollama"), "");
+        let saved = serde_json::to_value(&settings).unwrap();
+        assert_eq!(saved["ask"]["model"], "claude-haiku-5-5");
+        let again: LlmSettings = serde_json::from_value(saved).unwrap();
+        assert_eq!(again, settings);
+
+        // A choice of a connection that isn't there asks nothing.
+        settings.set_choice(Task::Build, Some(LlmChoice::of("gone")));
+        assert_eq!(settings.connection_for(Task::Build), None);
+    }
+
+    /// A removed connection takes its choices along: Ask to the manual,
+    /// Build off. A server's model named in a choice replaces its own.
+    #[test]
+    fn a_removed_connection_takes_its_choices_along() {
+        let mut settings = LlmSettings::default();
+        settings.set_choice(Task::Ask, Some(LlmChoice::of("ollama")));
+        settings.set_choice(Task::Build, Some(LlmChoice::of("claude")));
+        settings.forget_connection("ollama");
+        assert_eq!(settings.ask, AskChoice::Manual);
+        assert!(settings.build.is_some());
+        settings.forget_connection("claude");
+        assert_eq!(settings.build, None);
+
+        settings.set_choice(
+            Task::Build,
+            Some(LlmChoice {
+                connection: "ollama".into(),
+                model: Some("gemma3:4b".into()),
+                effort: None,
+            }),
+        );
+        let used = settings.connection_for(Task::Build).unwrap();
+        assert_eq!(
+            (used.model.as_str(), used.effort.as_deref()),
+            ("gemma3:4b", None)
+        );
+        assert_eq!(Some(used.choice()), settings.build);
+        assert_eq!(
+            LlmUse::new(&used.connection, None).choice(),
+            LlmChoice::of("ollama"),
+            "its own model is not named"
+        );
+    }
+
     #[test]
     fn settings_fill_left_out_fields_with_defaults() {
-        let json = r#"{"active":"lab","connections":[
+        let json = r#"{"ask":{"connection":"lab"},"connections":[
             {"id":"lab","name":"Lab GPU","provider":"openAiCompatible","model":"llama3"},
             {"id":"claude","name":"Claude","provider":"claude"}]}"#;
         let settings: LlmSettings = serde_json::from_str(json).unwrap();
-        let lab = settings.active_connection().unwrap();
+        assert_eq!(settings.build, None);
+        let lab = settings.connection_for(Task::Ask).unwrap().connection;
         assert_eq!(lab.name, "Lab GPU");
         let LlmConnectionKind::OpenAiCompatible(s) = &lab.kind else {
             panic!("{lab:?}");
@@ -401,13 +694,9 @@ mod tests {
 
     #[test]
     fn connections_are_found_by_id_or_name_and_get_unique_ones() {
-        let mut settings = LlmSettings::default();
-        assert_eq!(settings.active_connection().unwrap().id, "claude");
+        let settings = LlmSettings::default();
         assert_eq!(settings.connection("OLLAMA").unwrap().id, "ollama");
         assert!(settings.connection("nope").is_none());
-        // A removed active one: the first is asked.
-        settings.active = "gone".into();
-        assert_eq!(settings.active_connection().unwrap().id, "claude");
 
         assert_eq!(settings.new_id("Ollama"), "ollama-2");
         assert_eq!(settings.new_id("LM Studio"), "lm-studio");

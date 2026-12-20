@@ -19,8 +19,9 @@ pub mod trust;
 
 pub use folder::USER_FOLDER_NAME;
 pub use llm::{
-    ClaudeSettings, LlmConnection, LlmConnectionKind, LlmKeys, LlmProvider, LlmSettings,
-    OpenAiSettings,
+    AskChoice, CLAUDE_MODELS, ClaudeSettings, LlmChoice, LlmConnection, LlmConnectionKind, LlmKeys,
+    LlmProvider, LlmSettings, LlmUse, OpenAiSettings, claude_refusal_fallback,
+    default_claude_effort, default_claude_model,
 };
 pub use recent::{RecentProject, RecentServer};
 pub use settings::{

@@ -34,11 +34,7 @@ use std::sync::{Arc, Mutex};
 
 /// The Claude models offered: id, name shown, and whether it has the
 /// server-side fallback on refusals (Haiku hasn't).
-pub(crate) const CLAUDE_MODELS: [(&str, &str, bool); 3] = [
-    ("claude-opus-5-5", "Claude Opus 5.5", true),
-    ("claude-sonnet-5-5", "Claude Sonnet 5.5", true),
-    ("claude-haiku-5-5", "Claude Haiku 5.5", false),
-];
+pub(crate) use evanalyzer_app::user::CLAUDE_MODELS;
 
 /// The thinking levels shown (Low, Medium, High, Max).
 pub(crate) const EFFORTS: [&str; 4] = ["low", "medium", "high", "max"];
@@ -141,11 +137,6 @@ struct Loaded {
     removed_keys: BTreeSet<String>,
     /// The id of the connection open (its fields shown).
     open: Option<String>,
-    /// The open Claude connection's model ids in the order shown (a model
-    /// set by hand in the settings file is shown too).
-    claude_models: Vec<String>,
-    /// The thinking level shown when it opened.
-    effort: i32,
 }
 
 impl AiSettingsController {
@@ -169,8 +160,6 @@ impl AiSettingsController {
         state.on_apply(move || this.apply());
         let this = self.clone();
         state.on_open_connection(move |i| this.open_connection(i));
-        let this = self.clone();
-        state.on_use_connection(move |i| this.use_connection(i));
         let this = self.clone();
         state.on_remove_connection(move |i| this.remove_connection(i));
         let this = self.clone();
@@ -310,7 +299,6 @@ impl AiSettingsController {
         let details: Vec<SharedString> = PRESETS.iter().map(|p| p.1.into()).collect();
         state.set_presets(ModelRc::new(VecModel::from(names)));
         state.set_preset_details(ModelRc::new(VecModel::from(details)));
-        state.set_enabled(settings.enabled);
         *self.loaded.lock().expect("Poisoned") = Loaded {
             working: settings.clone(),
             settings,
@@ -351,27 +339,8 @@ impl AiSettingsController {
             state.set_edit_name(connection.name.as_str().into());
             match &connection.kind {
                 LlmConnectionKind::Claude(claude) => {
-                    let mut models: Vec<String> =
-                        CLAUDE_MODELS.iter().map(|m| m.0.to_string()).collect();
-                    if !models.contains(&claude.model) {
-                        models.push(claude.model.clone());
-                    }
-                    let names: Vec<SharedString> = models
-                        .iter()
-                        .map(|id| claude_model_name(id).into())
-                        .collect();
-                    state.set_claude_models(ModelRc::new(VecModel::from(names)));
-                    state.set_claude_model(
-                        models
-                            .iter()
-                            .position(|id| *id == claude.model)
-                            .unwrap_or(0) as i32,
-                    );
-                    loaded.effort = effort_index(&claude.effort);
-                    state.set_claude_effort(loaded.effort);
                     state.set_claude_context(context_index(&CLAUDE_CONTEXTS, claude.context_size));
                     state.set_claude_key_hint(hint.into());
-                    loaded.claude_models = models;
                     false
                 }
                 LlmConnectionKind::OpenAiCompatible(server) => {
@@ -404,11 +373,6 @@ impl AiSettingsController {
         };
         let name = state.get_edit_name().trim().to_string();
         let unique_name = (!name.is_empty()).then(|| loaded.working.unique_name(&name, &id));
-        let claude_model = loaded
-            .claude_models
-            .get(state.get_claude_model().max(0) as usize)
-            .cloned();
-        let shown_effort = loaded.effort;
         let Some(connection) = loaded.working.connection_mut(&id) else {
             return;
         };
@@ -417,21 +381,6 @@ impl AiSettingsController {
         }
         let (new_key, removed) = match &mut connection.kind {
             LlmConnectionKind::Claude(claude) => {
-                if let Some(model) = claude_model
-                    && model != claude.model
-                {
-                    if let Some(offered) = CLAUDE_MODELS.iter().find(|m| m.0 == model) {
-                        claude.refusal_fallback = offered.2;
-                    }
-                    claude.model = model;
-                }
-                // Unchanged keeps a level set by hand that isn't offered (xhigh).
-                let effort = state.get_claude_effort();
-                if effort != shown_effort
-                    && let Some(level) = EFFORTS.get(effort.max(0) as usize)
-                {
-                    claude.effort = level.to_string();
-                }
                 if let Some(&size) = usize::try_from(state.get_claude_context())
                     .ok()
                     .and_then(|i| CLAUDE_CONTEXTS.get(i))
@@ -461,8 +410,6 @@ impl AiSettingsController {
             loaded.new_keys.remove(&id);
             loaded.removed_keys.insert(id);
         }
-        // Read back once: the next commit starts from what's saved here.
-        loaded.effort = state.get_claude_effort();
         state.set_claude_new_key("".into());
         state.set_claude_key_removed(false);
         state.set_local_new_key("".into());
@@ -482,14 +429,13 @@ impl AiSettingsController {
         state.set_local_key_hint(hint.into());
     }
 
-    /// The connection rows, the one in use marked, the open one.
+    /// The connection rows, each with the tasks that ask it, the open one.
     fn show_rows(&self) {
         let Some(ui) = self.ui.upgrade() else {
             return;
         };
         let state = ui.global::<AiSettingsState>();
         let loaded = self.loaded.lock().expect("Poisoned");
-        let active = loaded.working.active_connection().map(|c| c.id.clone());
         let rows: Vec<crate::AiConnectionRow> = loaded
             .working
             .connections
@@ -498,7 +444,7 @@ impl AiSettingsController {
                 name: c.name.as_str().into(),
                 line: connection_line(c, current_key(&loaded, &c.id).is_some()).into(),
                 claude: matches!(c.kind, LlmConnectionKind::Claude(_)),
-                in_use: active.as_deref() == Some(c.id.as_str()),
+                used_by: loaded.working.used_by(&c.id).into(),
             })
             .collect();
         let open = loaded
@@ -526,16 +472,6 @@ impl AiSettingsController {
         self.open(if id == open { None } else { id });
     }
 
-    /// Connection `index` is asked from now on (once applied).
-    fn use_connection(&self, index: i32) {
-        let Some(id) = self.row_id(index) else {
-            return;
-        };
-        self.commit_open();
-        self.loaded.lock().expect("Poisoned").working.active = id;
-        self.show_rows();
-    }
-
     /// Removes connection `index` and, once applied, its key.
     fn remove_connection(self: &Arc<Self>, index: i32) {
         let Some(id) = self.row_id(index) else {
@@ -544,15 +480,8 @@ impl AiSettingsController {
         self.commit_open();
         let open = {
             let mut loaded = self.loaded.lock().expect("Poisoned");
+            loaded.working.forget_connection(&id);
             loaded.working.connections.retain(|c| c.id != id);
-            if loaded.working.active == id {
-                loaded.working.active = loaded
-                    .working
-                    .connections
-                    .first()
-                    .map(|c| c.id.clone())
-                    .unwrap_or_default();
-            }
             loaded.new_keys.remove(&id);
             loaded.removed_keys.insert(id.clone());
             let open = loaded.open.clone().filter(|o| *o != id);
@@ -604,7 +533,6 @@ impl AiSettingsController {
             return;
         };
         let mut loaded = self.loaded.lock().expect("Poisoned");
-        loaded.working.enabled = ui.global::<AiSettingsState>().get_enabled();
         if loaded.working != loaded.settings {
             let settings = loaded.working.clone();
             self.app_state.save_llm_settings(settings.clone());
@@ -661,16 +589,14 @@ fn current_key(loaded: &Loaded, id: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The line under a connection's name: "Anthropic · Opus 5.5 · key set",
+/// The line under a connection's name: "Anthropic · key set",
 /// "local · qwen3:8b", "openai.com · no model · no key".
 fn connection_line(connection: &LlmConnection, key: bool) -> String {
     use crate::editor::ai_assistant_controller::server_name;
     match &connection.kind {
-        LlmConnectionKind::Claude(claude) => {
-            let name = claude_model_name(&claude.model);
-            let name = name.strip_prefix("Claude ").unwrap_or(&name);
+        LlmConnectionKind::Claude(_) => {
             let key = if key { "key set" } else { "no key" };
-            format!("Anthropic · {name} · {key}")
+            format!("Anthropic · {key}")
         }
         LlmConnectionKind::OpenAiCompatible(server) => {
             let place = if server.base_url.trim().is_empty() {
@@ -759,6 +685,7 @@ fn key_hint(key: &str) -> String {
 mod tests {
     use super::*;
     use crate::editor::test_support::*;
+    use evanalyzer_app::user::{AskChoice, LlmChoice};
     use slint::Model;
 
     fn controller() -> (AppWindow, Arc<UiState>, Arc<AiSettingsController>) {
@@ -769,11 +696,17 @@ mod tests {
         (ui, ui_state, controller)
     }
 
-    fn rows(state: &AiSettingsState) -> Vec<(String, String, bool)> {
+    fn rows(state: &AiSettingsState) -> Vec<(String, String, String)> {
         state
             .get_connections()
             .iter()
-            .map(|r| (r.name.to_string(), r.line.to_string(), r.in_use))
+            .map(|r| {
+                (
+                    r.name.to_string(),
+                    r.line.to_string(),
+                    r.used_by.to_string(),
+                )
+            })
             .collect()
     }
 
@@ -788,23 +721,17 @@ mod tests {
         assert_eq!(
             rows(&state),
             [
-                (
-                    "Claude".into(),
-                    "Anthropic · Opus 5.5 · no key".into(),
-                    true
-                ),
-                ("Ollama".into(), "local · qwen3:8b".into(), false),
+                ("Claude".into(), "Anthropic · no key".into(), "".into()),
+                ("Ollama".into(), "local · qwen3:8b".into(), "".into()),
             ]
         );
         assert_eq!(state.get_open(), -1, "all closed");
         state.invoke_open_connection(0);
         assert_eq!(state.get_open(), 0);
         assert_eq!(state.get_claude_key_hint(), "");
-        assert_eq!(state.get_claude_effort(), 2);
 
         state.set_claude_new_key(" sk-ant-api03-abcdefghijklmnop3f9a ".into());
-        state.set_claude_model(1);
-        state.set_claude_effort(1);
+        state.set_claude_context(3);
         // Cancel: opened again, nothing is saved.
         state.invoke_load();
         assert_eq!(state.get_claude_new_key(), "");
@@ -813,8 +740,7 @@ mod tests {
         state.invoke_open_connection(0);
 
         state.set_claude_new_key(" sk-ant-api03-abcdefghijklmnop3f9a ".into());
-        state.set_claude_model(2);
-        state.set_claude_effort(1);
+        state.set_claude_context(1);
         state.invoke_apply();
         let keys = backend.load_llm_keys().unwrap();
         assert_eq!(
@@ -830,18 +756,16 @@ mod tests {
         else {
             panic!("not Claude");
         };
-        assert_eq!(claude.model, "claude-haiku-5-5");
-        assert_eq!(claude.effort, "medium");
-        assert!(!claude.refusal_fallback, "Haiku has no fallback");
+        assert_eq!(claude.context_size, 64_000);
 
         state.invoke_load();
         assert_eq!(state.get_claude_key_hint(), "sk-ant-…3f9a");
-        assert_eq!(state.get_claude_model(), 2);
-        assert_eq!(rows(&state)[0].1, "Anthropic · Haiku 5.5 · key set");
+        assert_eq!(state.get_claude_context(), 1);
+        assert_eq!(rows(&state)[0].1, "Anthropic · key set");
     }
 
-    /// Two servers side by side: one added from a preset, named, given a
-    /// key and put in use; the other's fields kept as they were.
+    /// Two servers side by side: one added from a preset, named and given
+    /// a key; the other's fields kept as they were.
     #[test]
     fn a_server_is_added_named_and_used() {
         let (ui, ui_state, _controller) = controller();
@@ -861,18 +785,20 @@ mod tests {
         state.invoke_open_connection(1);
         assert_eq!(state.get_local_url(), "http://localhost:11434/v1");
         assert_eq!(rows(&state)[2].1, "openai.com · gpt-5.2 · key set");
-        state.invoke_use_connection(2);
         state.invoke_apply();
 
         let settings = ui_state.llm_settings();
-        let chatgpt = settings.active_connection().unwrap();
+        let chatgpt = settings.connection("openai").unwrap();
         assert_eq!(
             (chatgpt.id.as_str(), chatgpt.name.as_str()),
             ("openai", "ChatGPT")
         );
-        assert_eq!(chatgpt.model(), "gpt-5.2");
+        assert_eq!(chatgpt.own_model(), Some("gpt-5.2"));
         assert_eq!(chatgpt.context_size(), 128_000);
-        assert_eq!(settings.connection("ollama").unwrap().model(), "qwen3:8b");
+        assert_eq!(
+            settings.connection("ollama").unwrap().own_model(),
+            Some("qwen3:8b")
+        );
         let keys = ui_state.local_backend().load_llm_keys().unwrap();
         assert_eq!(
             stored_key(&keys, "openai"),
@@ -881,8 +807,8 @@ mod tests {
         assert_eq!(stored_key(&keys, "claude"), None);
     }
 
-    /// Remove takes the connection and its key; the one in use moves to
-    /// the first. A name taken gets a number.
+    /// Remove takes the connection, its key and a choice of it (Ask to the
+    /// manual); the others stay. A name taken gets a number.
     #[test]
     fn remove_takes_the_connection_and_its_key() {
         let (ui, ui_state, _controller) = controller();
@@ -893,7 +819,8 @@ mod tests {
         keys.keys.insert("ollama".into(), "local".into());
         backend.save_llm_keys(&keys).unwrap();
         let mut settings = LlmSettings::default();
-        settings.active = "ollama".into();
+        settings.build = Some(LlmChoice::of("ollama"));
+        settings.ask = AskChoice::Model(LlmChoice::of("claude"));
         ui_state.save_llm_settings(settings);
 
         let state = ui.global::<AiSettingsState>();
@@ -907,12 +834,13 @@ mod tests {
         assert_eq!(rows(&state)[1].0, "claude 2");
         state.invoke_remove_connection(0);
         assert_eq!(state.get_open(), 0, "still open, one row up");
-        assert!(rows(&state)[0].2, "in use");
+        assert_eq!(rows(&state)[0].2, "Build");
         state.invoke_apply();
 
         let settings = ui_state.llm_settings();
         assert_eq!(settings.connections.len(), 1);
-        assert_eq!(settings.active, "ollama");
+        assert_eq!(settings.build, Some(LlmChoice::of("ollama")));
+        assert_eq!(settings.ask, AskChoice::Manual);
         let LlmConnectionKind::OpenAiCompatible(server) = &settings.connections[0].kind else {
             panic!("not a server");
         };
@@ -1016,51 +944,28 @@ mod tests {
         assert_eq!(state.get_local_models_note(), "");
     }
 
-    /// A level set by hand that isn't offered (xhigh) shows as High and is
-    /// kept unless another one is picked.
+    /// The dialog leaves Ask's and Build's choices as they are, also a
+    /// model and level set by hand that aren't offered; each row shows the
+    /// tasks that ask it.
     #[test]
-    fn an_effort_not_offered_is_kept_until_changed() {
+    fn the_dialog_keeps_the_choices_and_shows_who_asks() {
         let (ui, ui_state, _controller) = controller();
         let mut settings = LlmSettings::default();
-        let LlmConnectionKind::Claude(claude) = &mut settings.connections[0].kind else {
-            panic!("not Claude");
-        };
-        claude.effort = "xhigh".into();
-        claude.model = "claude-fable-5-2".into();
+        settings.build = Some(LlmChoice {
+            connection: "claude".into(),
+            model: Some("claude-fable-5-2".into()),
+            effort: Some("xhigh".into()),
+        });
+        settings.ask = AskChoice::Model(LlmChoice::of("claude"));
         ui_state.save_llm_settings(settings.clone());
         let state = ui.global::<AiSettingsState>();
         state.invoke_load();
+        assert_eq!(rows(&state)[0].2, "Ask · Build");
+        assert_eq!(rows(&state)[1].2, "");
         state.invoke_open_connection(0);
-        assert_eq!(state.get_claude_effort(), 2);
-        assert_eq!(state.get_claude_model(), 3, "shown after the offered ones");
-        // Closed and opened again, still unchanged.
-        state.invoke_open_connection(0);
-        state.invoke_open_connection(0);
+        state.invoke_open_connection(1);
         state.invoke_apply();
         assert_eq!(ui_state.llm_settings(), settings);
-    }
-
-    /// "Use an AI model" off is saved on Apply and switches the panel to
-    /// manual search; the connections stay.
-    #[test]
-    fn ai_switched_off_is_saved_and_shown_in_the_panel() {
-        let (ui, ui_state, _controller) = controller();
-        let state = ui.global::<AiSettingsState>();
-        state.invoke_load();
-        assert!(state.get_enabled(), "on by default");
-        state.set_enabled(false);
-        state.invoke_apply();
-        let saved = ui_state.llm_settings();
-        assert!(!saved.enabled);
-        assert_eq!(saved.connections, LlmSettings::default().connections);
-        assert!(ui.global::<crate::AiAssistantState>().get_ai_off());
-
-        state.invoke_load();
-        assert!(!state.get_enabled());
-        state.set_enabled(true);
-        state.invoke_apply();
-        assert!(ui_state.llm_settings().enabled);
-        assert!(!ui.global::<crate::AiAssistantState>().get_ai_off());
     }
 
     #[test]
