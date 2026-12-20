@@ -7716,6 +7716,12 @@ needs, and a second request brings only their settings. The same rule
 holds for Claude and every server. With Claude that takes `contextSize`
 200,000; at 128,000 a Build is two requests.
 
+The chat so far goes along, so a follow-up ("and its settings?") is
+understood - but only its last three turns (`earlierTurns`), and fewer
+when they'd take more than a quarter of the request. A chat never started
+anew thus doesn't get dearer, and doesn't push the manual out. When older
+turns stop going, the chat says so once; **New chat** starts afresh.
+
 In one request the settings of every command come first and are the same
 text for every Build, so the provider keeps them in its cache: within five
 minutes of a Build, the next one pays a small part of the price for them.
@@ -7738,6 +7744,7 @@ field left out has the default shown:
 ```json
 "llm": {
   "ask": "manual",
+  "earlierTurns": 3,
   "connections": [
     {
       "id": "claude",
@@ -7780,6 +7787,9 @@ vLLM, OpenAI, OpenRouter or any other server.
   Settings › AI assistant › Connections marks each connection with the
   tasks that ask it. The command line's `llm ask` and `llm build` use
   these too, unless `--connection` names another.
+- `earlierTurns` - the most earlier turns of the chat sent with a request
+  (default 3, `0`: none); fewer when they'd take more than a quarter of it
+  (see [How much the model reads](#how-much-the-model-reads)).
 - `id` - fixed once made; the key and the choices follow it. `name` - shown in
   the chip and the settings, may be changed; unique.
 - `provider` - `claude` or `openAiCompatible`; the other fields are that

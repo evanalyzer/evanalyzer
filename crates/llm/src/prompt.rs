@@ -121,6 +121,33 @@ pub const CHOOSE_EXCERPTS: usize = 16_000;
 /// less of the workflows than two would.
 pub const BUILD_GUIDE_MIN: usize = CHOOSE_EXCERPTS;
 
+/// The earlier turns sent with a request take at most this share of its
+/// context (1/4): the rest stays for the manual's excerpts, the project and
+/// the answer, however long a chat gets.
+pub const EARLIER_SHARE: usize = 4;
+
+/// The end of `history` sent with a request: its last `turns` turns (a
+/// user's message and what follows it), fewer while they take more than a
+/// quarter of `context` ([`EARLIER_SHARE`]) - the oldest go first.
+pub fn earlier(history: &[Message], turns: usize, context: usize) -> &[Message] {
+    let starts: Vec<usize> = history
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, m)| m.role == Role::User)
+        .map(|(i, _)| i)
+        .take(turns)
+        .collect();
+    let room = context / EARLIER_SHARE;
+    // Oldest first: the first start whose turns fit.
+    starts
+        .iter()
+        .rev()
+        .map(|&start| &history[start..])
+        .find(|kept| kept.iter().map(Message::tokens).sum::<usize>() <= room)
+        .unwrap_or(&[])
+}
+
 /// The heading of the settings of every command (a system message).
 const EVERY_COMMAND: &str = "Reference: the project file's layout and the settings of every \
 command (from project.schema.json, each definition once under $defs):\n";
@@ -729,6 +756,27 @@ fn conversation(messages: &[Message]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The last turns, at most `turns` and a quarter of the context: the
+    /// oldest go first, a turn never goes in half.
+    #[test]
+    fn earlier_turns_are_the_last_that_fit() {
+        let turn = |n: usize| {
+            [
+                Message::new(Role::User, format!("question {n}")),
+                Message::new(Role::Assistant, "answer ".repeat(10 * n)),
+            ]
+        };
+        let history: Vec<Message> = (1..=5).flat_map(turn).collect();
+        let all = usize::MAX;
+        assert_eq!(earlier(&history, 3, all), &history[4..]);
+        assert_eq!(earlier(&history, 10, all), &history[..]);
+        assert!(earlier(&history, 0, all).is_empty());
+        let last: usize = history[8..].iter().map(Message::tokens).sum();
+        assert_eq!(earlier(&history, 3, last * EARLIER_SHARE), &history[8..]);
+        assert!(earlier(&history, 3, (last - 1) * EARLIER_SHARE).is_empty());
+        assert!(earlier(&[], 3, all).is_empty());
+    }
     use evanalyzer_cfg::settings::images_settings::ImageEntry;
     use std::path::PathBuf;
     use std::sync::Arc;

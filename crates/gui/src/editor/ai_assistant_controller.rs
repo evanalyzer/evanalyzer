@@ -100,6 +100,9 @@ fn shown_messages<'a>(shown: &'a [(i32, String)], open: &BTreeSet<i32>) -> Vec<S
     out
 }
 
+/// Shown once a chat, when its oldest turns are no longer sent.
+const EARLIER_DROPPED: &str = "Older turns of this chat are no longer sent to the model, so it stays fast and cheap. New chat starts afresh.";
+
 /// What a Build without a model says.
 const BUILD_OFF: &str = "Build needs an AI model - choose one in the chip below: Claude (with an API key) or a server like a local Ollama.";
 
@@ -226,6 +229,8 @@ struct Chat {
     /// The user pressed Send in "What is sent": they saw the next
     /// question's pictures go, so they aren't asked again for it.
     agreed: bool,
+    /// The note that older turns are no longer sent is shown (once a chat).
+    earlier_noted: bool,
     /// "What is sent", while it is open.
     sent: Option<Sent>,
     /// Counts its previews: one made before the latest change is dropped.
@@ -885,19 +890,15 @@ impl AiAssistantController {
         } else {
             String::new()
         };
+        let project = (mode == Mode::Build || !left_out.project)
+            .then(|| self.app_state.get_project().settings.clone());
+        let budget = self.budget(mode);
         let history = if left_out.earlier {
             Vec::new()
         } else {
-            self.chat.lock().expect("Poisoned").history.clone()
+            let chat = self.chat.lock().expect("Poisoned");
+            self.earlier(&chat.history, mode).to_vec()
         };
-        let project = (mode == Mode::Build || !left_out.project)
-            .then(|| self.app_state.get_project().settings.clone());
-        let budget = self
-            .app_state
-            .llm_settings()
-            .connection_for(mode.task())
-            .as_ref()
-            .map_or(Budget::UNLIMITED, |u| evanalyzer_app::llm::budget(u));
         Inputs {
             project,
             library,
@@ -905,6 +906,22 @@ impl AiAssistantController {
             history,
             budget,
         }
+    }
+
+    /// The tokens one request of `mode` may take: its connection's.
+    fn budget(&self, mode: Mode) -> Budget {
+        self.app_state
+            .llm_settings()
+            .connection_for(mode.task())
+            .as_ref()
+            .map_or(Budget::UNLIMITED, |u| evanalyzer_app::llm::budget(u))
+    }
+
+    /// The end of `history` sent with a request of `mode`: the last
+    /// `earlierTurns` turns that fit a quarter of it.
+    fn earlier<'h>(&self, history: &'h [Message], mode: Mode) -> &'h [Message] {
+        let turns = self.app_state.llm_settings().earlier_turns as usize;
+        prompt::earlier(history, turns, self.budget(mode).context)
     }
 
     /// Opens "What is sent" for the draft, on the first picture going (or
@@ -976,7 +993,7 @@ impl AiAssistantController {
             sent.busy = true;
             chat.sent_generation += 1;
             let offered = Offered {
-                earlier: !chat.history.is_empty(),
+                earlier: !self.earlier(&chat.history, mode).is_empty(),
                 modules: false,
                 pictures: chat.pictures.iter().map(|p| p.name.clone()).collect(),
             };
@@ -1363,6 +1380,16 @@ impl AiAssistantController {
                 }
             }
             chat.shown.push((USER, prompt.clone()));
+            // Once a chat, under the question: older turns are no longer
+            // sent.
+            if matches!(generator, Some(Ok(_)))
+                && !left_out.earlier
+                && !chat.earlier_noted
+                && self.earlier(&chat.history, mode).len() < chat.history.len()
+            {
+                chat.earlier_noted = true;
+                chat.shown.push((NOTE, EARLIER_DROPPED.into()));
+            }
             match &generator {
                 Some(Ok(_)) => {
                     chat.generation += 1;
@@ -1795,6 +1822,7 @@ impl AiAssistantController {
             chat.taken = 0;
             chat.left_out = LeftOut::default();
             chat.agreed = false;
+            chat.earlier_noted = false;
         }
         if let Some(ui) = self.ui.upgrade() {
             let state = ui.global::<AiAssistantState>();
@@ -3723,6 +3751,44 @@ mod tests {
         state.invoke_pick_model(1, 0);
         assert!(!state.get_ask_model().off && state.get_build_model().off);
         assert_eq!(state.get_ask_model().label, "Opus 5.5 · High");
+    }
+
+    /// A request carries only the last `earlierTurns` turns; when older
+    /// ones stop going, the chat says so once. 0 sends none.
+    #[test]
+    fn only_the_last_turns_go_and_the_chat_says_so_once() {
+        let answers: Vec<String> = (1..=5).map(|n| format!("Answer {n}.")).collect();
+        let s = setup(&answers);
+        let mut settings = s.app_state.llm_settings();
+        settings.earlier_turns = 2;
+        s.app_state.save_llm_settings(settings);
+        s.ui.global::<AiAssistantState>().set_mode(1);
+        let earlier_users = |chat: &Vec<Message>| {
+            // The last user message is the question itself.
+            chat.iter().filter(|m| m.role == Role::User).count() - 1
+        };
+        for n in 1..=4 {
+            s.controller.send(&format!("Question {n}?"));
+            drain_ui_queue();
+        }
+        let chats = s.fake.chats.lock().unwrap().clone();
+        let sent: Vec<usize> = chats.iter().map(earlier_users).collect();
+        assert_eq!(sent, [0, 1, 2, 2]);
+        let last = chats.last().unwrap();
+        assert!(!last.iter().any(|m| m.content.contains("Question 1?")));
+        let notes = messages(&s.ui)
+            .into_iter()
+            .filter(|(k, t)| *k == NOTE && t == EARLIER_DROPPED)
+            .count();
+        assert_eq!(notes, 1, "said once");
+
+        let mut settings = s.app_state.llm_settings();
+        settings.earlier_turns = 0;
+        s.app_state.save_llm_settings(settings);
+        s.controller.send("Question 5?");
+        drain_ui_queue();
+        let chats = s.fake.chats.lock().unwrap().clone();
+        assert_eq!(earlier_users(chats.last().unwrap()), 0);
     }
 
     #[test]

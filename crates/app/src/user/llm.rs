@@ -208,8 +208,16 @@ pub struct LlmSettings {
     /// What a Build asks; unset, or its connection removed: Build is off.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub build: Option<LlmChoice>,
+    /// The most earlier turns of the chat sent with a request (0: none),
+    /// fewer if they'd take more than a quarter of it
+    /// ([`evanalyzer_llm::prompt::earlier`]): a chat never started anew
+    /// doesn't get dearer and crowd out the manual.
+    pub earlier_turns: u32,
     pub connections: Vec<LlmConnection>,
 }
+
+/// The earlier turns sent with a request unless set.
+pub const EARLIER_TURNS: u32 = 3;
 
 impl Default for LlmSettings {
     /// The manual searched, Build off; Claude and a local Ollama set up,
@@ -219,6 +227,7 @@ impl Default for LlmSettings {
         Self {
             ask: AskChoice::Manual,
             build: None,
+            earlier_turns: EARLIER_TURNS,
             connections: vec![
                 LlmConnection::new(
                     "claude",
@@ -594,6 +603,7 @@ mod tests {
         assert_eq!(settings.connection_for(Task::Build), None);
         let saved = serde_json::to_value(&settings).unwrap();
         assert_eq!(saved["ask"], "manual");
+        assert_eq!(saved["earlierTurns"], 3);
         assert!(saved.get("build").is_none());
 
         settings.set_choice(
