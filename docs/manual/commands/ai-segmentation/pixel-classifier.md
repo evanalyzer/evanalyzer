@@ -4,7 +4,7 @@ description: Classify every pixel of an image with a Random Forest, k-Nearest Ne
 commands: [PIXEL_CLASSIFIER]
 ---
 
-The **AI Pixel Classifier** command applies a pixel classifier trained via the app's [Train Classifier dialog](/ai/training/) as a segmentation step. It recomputes the exact feature recipe baked into the model at training time, classifies every pixel of the image independently, and writes the result into the segmentation map - the same output shape [Threshold](/commands/segmentation/threshold/) produces, so downstream steps like [Connected Components](/commands/segmentation/connected-components/) and [Extract Objects](/commands/object/extract-objects/) don't need to care which one ran.
+The **AI Pixel Classifier** command applies a pixel classifier trained via the app's [Train Classifier dialog](/ai-analysis/training/) as a segmentation step. It recomputes the exact feature recipe baked into the model at training time, classifies every pixel of the image independently, and writes the result into the segmentation map - the same output shape [Threshold](/commands/segmentation/threshold/) produces, so downstream steps like [Connected Components](/commands/segmentation/connected-components/) and [Extract Objects](/commands/object/extract-objects/) don't need to care which one ran.
 
 ![The features of each pixel (raw value, blurred, edges, ...) go through the model, which gives a class and how certain it is; mapped classes go to the segmentation map, and a pixel whose certainty is below Min Certainty becomes background](../../assets/figures/cmd-pixel-classifier.svg)
 
@@ -14,7 +14,7 @@ The classifier runs on the CPU.
 
 | Parameter | Description |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| **Model Path** | Path to a trained pixel classifier `.evamodel` file, saved from the [Train Classifier](/ai/training/) dialog |
+| **Model Path** | Path to a trained pixel classifier `.evamodel` file, saved from the [Train Classifier](/ai-analysis/training/) dialog |
 | **Segmentation Mapping** | Maps each of the model's predicted classes to one of this project's segmentation classes |
 | **Min Certainty** | Pixels the model is less sure about than this become background. `0` (default): off. Range 0-1 - see [Min Certainty](#min-certainty) |
 

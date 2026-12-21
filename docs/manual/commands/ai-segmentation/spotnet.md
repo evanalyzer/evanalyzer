@@ -4,7 +4,7 @@ description: Finds spots with a SpotNet model you trained in EVAnalyzer - one on
 commands: [SPOTNET]
 ---
 
-The **AI SpotNet Spot Detection** command finds spots with a [SpotNet](/ai/spotnet/) model - EVAnalyzer's own small network, trained on your images in **EVA › AI training… › Deep-Learning** (see [Training a Network](/ai/training-networks/)). Every pixel gets the probability of being a spot centre, and every peak above **Threshold** becomes one object of one pixel: the spot's centre. Touching spots stay separate, where a threshold would merge them.
+The **AI SpotNet Spot Detection** command finds spots with a [SpotNet](/ai-analysis/spotnet/) model - EVAnalyzer's own small network, trained on your images in **EVA › AI training… › Deep-Learning** (see [Training a Network](/ai-analysis/training-networks/)). Every pixel gets the probability of being a spot centre, and every peak above **Threshold** becomes one object of one pixel: the spot's centre. Touching spots stay separate, where a threshold would merge them.
 
 ![SpotNet: the spot channel and an optional reference channel go through six dilated 3 × 3 convolutions to a spot-centre probability per pixel; its peaks above the threshold are the spots](../../assets/figures/ai-spotnet-network.svg)
 
@@ -38,7 +38,7 @@ Start with 0.5 - the training picked its best epoch with that value. With [auto 
 - spots missed → lower it (0.3–0.4);
 - spots found on background or debris → raise it (0.6–0.7).
 
-If no threshold works, the model needs more examples rather than a different threshold: mark the missed and wrong spots in a training area and [fine-tune](/ai/training-networks/#improving-a-model) it.
+If no threshold works, the model needs more examples rather than a different threshold: mark the missed and wrong spots in a training area and [fine-tune](/ai-analysis/training-networks/#improving-a-model) it.
 
 ## After SpotNet
 
@@ -57,8 +57,8 @@ The number of input channels is part of the model: a model trained with a refere
 
 ## Where it runs
 
-Like the other AI steps, SpotNet runs on a discrete GPU when there is one, otherwise on the CPU - see [Where AI models run](/ai/overview/#where-ai-models-run). SpotNet is a small network (about 12 000 weights) and runs in full precision (f32) on the GPU too.
+Like the other AI steps, SpotNet runs on a discrete GPU when there is one, otherwise on the CPU - see [Where AI models run](/ai-analysis/overview/#where-ai-models-run). SpotNet is a small network (about 12 000 weights) and runs in full precision (f32) on the GPU too.
 
 ## Background
 
-SpotNet is EVAnalyzer's own network: a fully convolutional spot-centre detector with dilated convolutions, trained on Gaussian targets with a spot-weighted cross-entropy. How it is built and trained is explained on the [SpotNet](/ai/spotnet/) page. **EVA › Cite project** lists EVAnalyzer as the citation for this step.
+SpotNet is EVAnalyzer's own network: a fully convolutional spot-centre detector with dilated convolutions, trained on Gaussian targets with a spot-weighted cross-entropy. How it is built and trained is explained on the [SpotNet](/ai-analysis/spotnet/) page. **EVA › Cite project** lists EVAnalyzer as the citation for this step.

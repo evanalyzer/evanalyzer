@@ -3,7 +3,7 @@ title: Random Forest
 description: How EVAnalyzer's Random Forest classifier works, and when to reach for it over k-Nearest Neighbors or a neural network.
 ---
 
-**Random Forest** is one of three algorithms selectable in the [Train Classifier](/ai/training/#choosing-a-model) dialog, for both pixel and object classifiers. It's an ensemble of many independent decision trees, each trained slightly differently, whose predictions are combined by majority vote.
+**Random Forest** is one of three algorithms selectable in the [Train Classifier](/ai-analysis/training/#choosing-a-model) dialog, for both pixel and object classifiers. It's an ensemble of many independent decision trees, each trained slightly differently, whose predictions are combined by majority vote.
 
 ## How It Works
 
@@ -40,4 +40,4 @@ Besides the class, the forest gives each prediction a **certainty**: the share o
 
 ## When to Choose It
 
-Random Forest is a good first try for most pixel and object classifiers: it's insensitive to feature scale (no need to normalize Gaussian-blur output against raw intensity), tolerates noisy or redundant feature channels well (an uninformative feature just doesn't get picked at many splits), and needs very little hyperparameter tuning to get a reasonable result. Its main limitation is the inference-time cost discussed above - if a forest large/deep enough to be accurate is also too slow to run over every pixel of your images, consider [k-Nearest Neighbors](/ai/k-nearest-neighbors/) or a [Neural Network](/ai/neural-network-mlp/) instead.
+Random Forest is a good first try for most pixel and object classifiers: it's insensitive to feature scale (no need to normalize Gaussian-blur output against raw intensity), tolerates noisy or redundant feature channels well (an uninformative feature just doesn't get picked at many splits), and needs very little hyperparameter tuning to get a reasonable result. Its main limitation is the inference-time cost discussed above - if a forest large/deep enough to be accurate is also too slow to run over every pixel of your images, consider [k-Nearest Neighbors](/ai-analysis/k-nearest-neighbors/) or a [Neural Network](/ai-analysis/neural-network-mlp/) instead.

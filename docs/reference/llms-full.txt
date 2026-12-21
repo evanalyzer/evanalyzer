@@ -212,13 +212,15 @@ That said, EVAnalyzer is highly flexible and can be used in fields other than bi
 </details>
 
 # AI Models
-Source: /ai/overview/
+Source: /ai-analysis/overview/
 
 > Overview of the deep-learning models EVAnalyzer runs - SpotNet, which you train yourself, and the pretrained StarDist, U-Net and Cellpose-SAM.
 
-EVAnalyzer runs deep-learning models as a segmentation step in a pipeline. The models run inside EVAnalyzer itself - there is nothing extra to install, and every package can run them. A model is one `.safetensors` file ([safetensors](https://github.com/huggingface/safetensors) with EVAnalyzer's metadata, which says what the model is). Ready-made models are on the [Add-ons page](/add-ons/#ai-models); each command page says how to convert other models of the same architecture. [SpotNet](/ai/spotnet/) models you train yourself, in EVAnalyzer.
+EVAnalyzer runs deep-learning models as a segmentation step in a pipeline. The models run inside EVAnalyzer itself - there is nothing extra to install, and every package can run them. A model is one `.safetensors` file ([safetensors](https://github.com/huggingface/safetensors) with EVAnalyzer's metadata, which says what the model is). Ready-made models are on the [Add-ons page](/add-ons/#ai-models); each command page says how to convert other models of the same architecture. [SpotNet](/ai-analysis/spotnet/) models you train yourself, in EVAnalyzer.
 
-Looking for a model built from your own annotations rather than one you supply? [Training a Network](/ai/training-networks/) trains a SpotNet on spots you click, and [Training a Classifier](/ai/training/) trains a Random Forest, k-Nearest Neighbors, or neural-network pixel/object classifier from examples you paint directly on your images.
+Looking for a model built from your own annotations rather than one you supply? [Training a Network](/ai-analysis/training-networks/) trains a SpotNet on spots you click, and [Training a Classifier](/ai-analysis/training/) trains a Random Forest, k-Nearest Neighbors, or neural-network pixel/object classifier from examples you paint directly on your images.
+
+These models are steps of a pipeline. The [AI assistant](/ai-assistant/overview/), which helps you build pipelines and answers questions with a large language model, is a chapter of its own.
 
 Four architectures are implemented as pipeline commands:
 
@@ -233,11 +235,11 @@ Four architectures are implemented as pipeline commands:
 
 ## SpotNet
 
-[SpotNet](/ai/spotnet/) is EVAnalyzer's own small network for **spots** - vesicles, puncta, foci, single molecules. Six dilated convolutions give every pixel the probability of being a spot centre, and every peak above a threshold becomes one spot, so touching spots stay separate. There is no pretrained model: you train it in a few minutes on spots you click in your own images, optionally with a reference channel whose structures it learns to ignore.
+[SpotNet](/ai-analysis/spotnet/) is EVAnalyzer's own small network for **spots** - vesicles, puncta, foci, single molecules. Six dilated convolutions give every pixel the probability of being a spot centre, and every peak above a threshold becomes one spot, so touching spots stay separate. There is no pretrained model: you train it in a few minutes on spots you click in your own images, optionally with a reference channel whose structures it learns to ignore.
 
-**When to use it:** spots that a threshold or Find Maxima merges, misses or confuses with debris - see [When to use SpotNet](/ai/spotnet/#when-to-use-spotnet).
+**When to use it:** spots that a threshold or Find Maxima merges, misses or confuses with debris - see [When to use SpotNet](/ai-analysis/spotnet/#when-to-use-spotnet).
 
-See the [SpotNet](/ai/spotnet/) page for how it works, [Training a Network](/ai/training-networks/) for training it, and the [command reference](/commands/ai-segmentation/spotnet/) for the step.
+See the [SpotNet](/ai-analysis/spotnet/) page for how it works, [Training a Network](/ai-analysis/training-networks/) for training it, and the [command reference](/commands/ai-segmentation/spotnet/) for the step.
 
 ---
 
@@ -301,14 +303,14 @@ To see where AI runs on your computer, open **EVA › About › System**: the **
 - **The first run on a GPU is slower** - EVAnalyzer first finds the fastest way to run each model on that GPU (for Cellpose-SAM about 28 s more on the first image). The result is kept in the `cache/gpu` folder of [EVAnalyzer's folder](/guide/settings/#where-evanalyzer-stores-its-data), so later runs - also after a restart - start at full speed. Another GPU or a new EVAnalyzer version tunes again.
 - **Same results** - on a GPU, StarDist, U-Net and Cellpose-SAM compute in half precision (f16), so results differ from the CPU's only by rounding. SpotNet computes in full precision (f32) everywhere.
 
-The [classifiers you train yourself](/ai/training/) always run on the CPU. [Training a network](/ai/training-networks/) uses the GPU by default.
+The [classifiers you train yourself](/ai-analysis/training/) always run on the CPU. [Training a network](/ai-analysis/training-networks/) uses the GPU by default.
 
 # k-Nearest Neighbors
-Source: /ai/k-nearest-neighbors/
+Source: /ai-analysis/k-nearest-neighbors/
 
 > How EVAnalyzer's k-Nearest Neighbors (k-NN) classifier works, and when to reach for it over Random Forest or a neural network.
 
-**k-Nearest Neighbors (k-NN)** is one of three algorithms selectable in the [Train Classifier](/ai/training/#choosing-a-model) dialog, for both pixel and object classifiers. Unlike Random Forest or a neural network, it has no real training step - it classifies a new sample by comparing it directly against every labeled example it was given.
+**k-Nearest Neighbors (k-NN)** is one of three algorithms selectable in the [Train Classifier](/ai-analysis/training/#choosing-a-model) dialog, for both pixel and object classifiers. Unlike Random Forest or a neural network, it has no real training step - it classifies a new sample by comparing it directly against every labeled example it was given.
 
 ## How It Works
 
@@ -338,14 +340,14 @@ Besides the class, k-NN gives each prediction a **certainty**: the neighbours' s
 
 ## When to Choose It
 
-k-NN suits classes that form simple, well-separated clusters in feature space - it makes no assumption about the shape of the decision boundary the way a shallow tree or a small network might, so it can follow an irregular boundary closely if you have enough examples near it. Because every prediction re-scans the stored examples, it's most practical for object classifiers (scoring a moderate number of objects) rather than pixel classifiers (scoring every pixel of every image), where [Random Forest](/ai/random-forest/) or a [Neural Network](/ai/neural-network-mlp/) will generally run faster at inference time. Since distance is computed directly on raw feature values, keep an eye on feature scale - a feature spanning 0-1000 will dominate the distance calculation over one spanning 0-1, so it helps to pick features that are already on comparable scales.
+k-NN suits classes that form simple, well-separated clusters in feature space - it makes no assumption about the shape of the decision boundary the way a shallow tree or a small network might, so it can follow an irregular boundary closely if you have enough examples near it. Because every prediction re-scans the stored examples, it's most practical for object classifiers (scoring a moderate number of objects) rather than pixel classifiers (scoring every pixel of every image), where [Random Forest](/ai-analysis/random-forest/) or a [Neural Network](/ai-analysis/neural-network-mlp/) will generally run faster at inference time. Since distance is computed directly on raw feature values, keep an eye on feature scale - a feature spanning 0-1000 will dominate the distance calculation over one spanning 0-1, so it helps to pick features that are already on comparable scales.
 
 # Neural Network (MLP)
-Source: /ai/neural-network-mlp/
+Source: /ai-analysis/neural-network-mlp/
 
 > How EVAnalyzer's neural-network (multi-layer perceptron) classifier works, and when to reach for it over Random Forest or k-Nearest Neighbors.
 
-**Neural Network (MLP)** is one of three algorithms selectable in the [Train Classifier](/ai/training/#choosing-a-model) dialog, for both pixel and object classifiers. It's a small feed-forward **multi-layer perceptron** - the same family of model behind most modern deep learning, just with far fewer layers - trained from scratch on your labeled examples.
+**Neural Network (MLP)** is one of three algorithms selectable in the [Train Classifier](/ai-analysis/training/#choosing-a-model) dialog, for both pixel and object classifiers. It's a small feed-forward **multi-layer perceptron** - the same family of model behind most modern deep learning, just with far fewer layers - trained from scratch on your labeled examples.
 
 ## How It Works
 
@@ -371,7 +373,7 @@ Figure: A 3-4-3-2 feed-forward network: an input sample propagates forward throu
 | **Batch Size**     | Number of samples processed per gradient update                                                                                                                                            |
 | **Random Seed**    | Seed for reproducible training runs                                                                                                                                                        |
 
-Watch the live per-epoch status banner while training: it reports both training loss and, once there are at least 25 total samples, a held-out **validation loss**. If validation loss climbs while training loss keeps falling, the network is memorizing the training examples rather than generalizing - see [Choosing a Model](/ai/training/#choosing-a-model) for what to do about it.
+Watch the live per-epoch status banner while training: it reports both training loss and, once there are at least 25 total samples, a held-out **validation loss**. If validation loss climbs while training loss keeps falling, the network is memorizing the training examples rather than generalizing - see [Choosing a Model](/ai-analysis/training/#choosing-a-model) for what to do about it.
 
 ## Certainty
 
@@ -379,14 +381,14 @@ Besides the class, the network gives each prediction a **certainty**: the softma
 
 ## When to Choose It
 
-An MLP can fit more complex, non-linear decision boundaries than a shallow Random Forest or a distance-based k-NN, but it needs a larger and more varied set of labeled examples to do it reliably - with only a handful of painted examples per class, Random Forest will usually generalize better with less tuning. Because training involves gradient descent over real-valued weights, feature scale matters more here than for Random Forest: keep the [Pixel Features](/ai/training/#pixel-features) or [Object Features](/ai/training/#object-features) you select on roughly comparable scales where possible.
+An MLP can fit more complex, non-linear decision boundaries than a shallow Random Forest or a distance-based k-NN, but it needs a larger and more varied set of labeled examples to do it reliably - with only a handful of painted examples per class, Random Forest will usually generalize better with less tuning. Because training involves gradient descent over real-valued weights, feature scale matters more here than for Random Forest: keep the [Pixel Features](/ai-analysis/training/#pixel-features) or [Object Features](/ai-analysis/training/#object-features) you select on roughly comparable scales where possible.
 
 # Random Forest
-Source: /ai/random-forest/
+Source: /ai-analysis/random-forest/
 
 > How EVAnalyzer's Random Forest classifier works, and when to reach for it over k-Nearest Neighbors or a neural network.
 
-**Random Forest** is one of three algorithms selectable in the [Train Classifier](/ai/training/#choosing-a-model) dialog, for both pixel and object classifiers. It's an ensemble of many independent decision trees, each trained slightly differently, whose predictions are combined by majority vote.
+**Random Forest** is one of three algorithms selectable in the [Train Classifier](/ai-analysis/training/#choosing-a-model) dialog, for both pixel and object classifiers. It's an ensemble of many independent decision trees, each trained slightly differently, whose predictions are combined by majority vote.
 
 ## How It Works
 
@@ -422,10 +424,10 @@ Besides the class, the forest gives each prediction a **certainty**: the share o
 
 ## When to Choose It
 
-Random Forest is a good first try for most pixel and object classifiers: it's insensitive to feature scale (no need to normalize Gaussian-blur output against raw intensity), tolerates noisy or redundant feature channels well (an uninformative feature just doesn't get picked at many splits), and needs very little hyperparameter tuning to get a reasonable result. Its main limitation is the inference-time cost discussed above - if a forest large/deep enough to be accurate is also too slow to run over every pixel of your images, consider [k-Nearest Neighbors](/ai/k-nearest-neighbors/) or a [Neural Network](/ai/neural-network-mlp/) instead.
+Random Forest is a good first try for most pixel and object classifiers: it's insensitive to feature scale (no need to normalize Gaussian-blur output against raw intensity), tolerates noisy or redundant feature channels well (an uninformative feature just doesn't get picked at many splits), and needs very little hyperparameter tuning to get a reasonable result. Its main limitation is the inference-time cost discussed above - if a forest large/deep enough to be accurate is also too slow to run over every pixel of your images, consider [k-Nearest Neighbors](/ai-analysis/k-nearest-neighbors/) or a [Neural Network](/ai-analysis/neural-network-mlp/) instead.
 
 # SpotNet
-Source: /ai/spotnet/
+Source: /ai-analysis/spotnet/
 
 > EVAnalyzer's own small deep-learning network for spot detection - how it is built, how it learns from the spots you click, and when to use it instead of a threshold or Find Maxima.
 
@@ -439,7 +441,7 @@ It answers one question for every pixel: _how likely is this pixel the centre of
 | **Learns from** | Spot centres you click with the Spot tool, inside training areas you draw |
 | **Input** | The spot channel, optionally plus a reference channel |
 | **Size** | 6 layers, about 12 000 weights - trains on a laptop CPU, faster on a GPU |
-| **Trained in** | **EVA › AI training… › Deep-Learning** - see [Training a Network](/ai/training-networks/) |
+| **Trained in** | **EVA › AI training… › Deep-Learning** - see [Training a Network](/ai-analysis/training-networks/) |
 | **Model file** | `.safetensors`, saved in the project's `models` folder |
 
 ## When to use SpotNet
@@ -545,7 +547,7 @@ The same images, annotations, settings and **seed** always give the same model. 
 
 ## Training it yourself
 
-The full workflow - marking images for training, the Spot tool, the settings and reading the progress - is on [Training a Network](/ai/training-networks/). In short:
+The full workflow - marking images for training, the Spot tool, the settings and reading the progress - is on [Training a Network](/ai-analysis/training-networks/). In short:
 
 1. Mark images for training in the images list (image card › **Use for training** › **Training**).
 2. Create classes for the spots and for the training areas. Draw areas and click every spot inside them with the Spot tool (**X**). 100 spots or more are a good start.
@@ -560,13 +562,13 @@ To improve a model later, mark more spots - especially where it was wrong - and 
 SpotNet is EVAnalyzer's own network. If you use it in a publication, cite EVAnalyzer - see [Citation](/citation/). **EVA › Cite project** lists it with every other method a project's pipelines use.
 
 # Training a Network
-Source: /ai/training-networks/
+Source: /ai-analysis/training-networks/
 
 > Train a SpotNet deep-learning network on your own annotated images in the Deep-Learning tab of the AI training panel - marking images and spots, every setting, reading the progress, and fine-tuning.
 
-The **Deep-Learning** tab of the AI training panel trains a neural network on your own images. Today that network is [SpotNet](/ai/spotnet/), which finds spots. The trained model is a `.safetensors` file in the project's `models` folder, and runs in a pipeline with [AI SpotNet Spot Detection](/commands/ai-segmentation/spotnet/).
+The **Deep-Learning** tab of the AI training panel trains a neural network on your own images. Today that network is [SpotNet](/ai-analysis/spotnet/), which finds spots. The trained model is a `.safetensors` file in the project's `models` folder, and runs in a pipeline with [AI SpotNet Spot Detection](/commands/ai-segmentation/spotnet/).
 
-How a network differs from the [classifiers](/ai/training/) in the same panel:
+How a network differs from the [classifiers](/ai-analysis/training/) in the same panel:
 
 | | Pixel / Object classifier | Deep-Learning network |
 | --- | --- | --- |
@@ -662,7 +664,7 @@ The defaults suit most spot images.
 | **Stop after** | 20 epochs | Stops when the check hasn't improved for this many epochs. 0: every epoch runs. The best epoch is kept either way. |
 | **Reference shift** | 3 px | With a reference channel: how far it may lie off the spot channel. |
 | **Seed** | 1 | The same images, annotations, settings and seed give the same model. |
-| **Train on** | GPU | **GPU** or **CPU**. A GPU is about 3× as fast, and the computer stays free. Without one, the training uses every CPU core. See [Where AI models run](/ai/overview/#where-ai-models-run). |
+| **Train on** | GPU | **GPU** or **CPU**. A GPU is about 3× as fast, and the computer stays free. Without one, the training uses every CPU core. See [Where AI models run](/ai-analysis/overview/#where-ai-models-run). |
 
 ## 4. Train
 
@@ -707,15 +709,15 @@ More marked spots help more than other settings. If held back keeps getting wors
 `evanalyzer cli train network` trains the same way without the GUI, from a project and a settings file - see [CLI › train network](/cli/cli/#train-network).
 
 # Training a Classifier
-Source: /ai/training/
+Source: /ai-analysis/training/
 
 > Train your own Random Forest, k-Nearest Neighbors, or neural-network pixel and object classifiers from examples you paint directly on your images.
 
-Unlike [AI Models](/ai/overview/), which run a **pretrained** deep-learning network from a model file, **AI training** trains a lightweight classical machine-learning model - Random Forest, k-Nearest Neighbors, or a small neural network (MLP) - directly from examples you paint on your own images. No external model file is needed to get started; the model is built entirely from your annotations and saved as an `.evamodel` file.
+Unlike [AI Models](/ai-analysis/overview/), which run a **pretrained** deep-learning network from a model file, **AI training** trains a lightweight classical machine-learning model - Random Forest, k-Nearest Neighbors, or a small neural network (MLP) - directly from examples you paint on your own images. No external model file is needed to get started; the model is built entirely from your annotations and saved as an `.evamodel` file.
 
 Open it with **EVA › AI training…**. It opens as a sheet on the right, so the image and your annotations stay in view while you set it up.
 
-The sheet - **Train classifier** _from your annotations_ - has three tabs: **Pixel classifier**, **Object classifier** and **Deep-Learning**. This page covers the two classifiers; **Deep-Learning** trains a neural network on the pixels themselves - see [Training a Network](/ai/training-networks/).
+The sheet - **Train classifier** _from your annotations_ - has three tabs: **Pixel classifier**, **Object classifier** and **Deep-Learning**. This page covers the two classifiers; **Deep-Learning** trains a neural network on the pixels themselves - see [Training a Network](/ai-analysis/training-networks/).
 
 Figure: The Train classifier sheet on the right: the Pixel classifier, Object classifier and Deep-Learning tabs, the sections MODEL, IMAGES, LEARN FROM, FEATURES and SETTINGS, and the name and Train in the footer
 
@@ -825,13 +827,13 @@ An annotation remembers whether it was drawn on a plane or on a projection, and 
 
 | Algorithm                                           | Good default when...                                                                                                | Key defaults                                                                                                                                                                                      |
 | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **[Random Forest](/ai/random-forest/)**             | You want a robust first try - insensitive to feature scale, tolerates noisy or redundant features well              | 50 trees, max depth 20 (capped deliberately - a pixel classifier re-walks every tree for _every pixel of every image_ at inference time, so depth/tree-count trade accuracy for prediction speed) |
-| **[k-Nearest Neighbors](/ai/k-nearest-neighbors/)** | Classes form simple, well-separated clusters in feature space                                                       | k = 5, Euclidean distance, distance-weighted voting, Cover Tree search                                                                                                                                                |
-| **[Neural Network (MLP)](/ai/neural-network-mlp/)** | You have a larger, more varied set of labeled examples and a feature set too complex for a simple decision boundary | Hidden layers `64, 32`, ReLU, 200 epochs, Adam optimizer (learning rate 0.001)                                                                                                                    |
+| **[Random Forest](/ai-analysis/random-forest/)**             | You want a robust first try - insensitive to feature scale, tolerates noisy or redundant features well              | 50 trees, max depth 20 (capped deliberately - a pixel classifier re-walks every tree for _every pixel of every image_ at inference time, so depth/tree-count trade accuracy for prediction speed) |
+| **[k-Nearest Neighbors](/ai-analysis/k-nearest-neighbors/)** | Classes form simple, well-separated clusters in feature space                                                       | k = 5, Euclidean distance, distance-weighted voting, Cover Tree search                                                                                                                                                |
+| **[Neural Network (MLP)](/ai-analysis/neural-network-mlp/)** | You have a larger, more varied set of labeled examples and a feature set too complex for a simple decision boundary | Hidden layers `64, 32`, ReLU, 200 epochs, Adam optimizer (learning rate 0.001)                                                                                                                    |
 
 For the MLP, watch the two loss curves: if the held-back loss climbs while the training loss keeps falling, the model is overfitting. Add more and more varied examples or use smaller hidden layers, rather than training longer.
 
-See [Random Forest](/ai/random-forest/), [k-Nearest Neighbors](/ai/k-nearest-neighbors/), and [Neural Network (MLP)](/ai/neural-network-mlp/) for a detailed look at how each algorithm actually works.
+See [Random Forest](/ai-analysis/random-forest/), [k-Nearest Neighbors](/ai-analysis/k-nearest-neighbors/), and [Neural Network (MLP)](/ai-analysis/neural-network-mlp/) for a detailed look at how each algorithm actually works.
 
 <a id="feature-best-practices-pixel-classifier"></a>
 
@@ -887,6 +889,551 @@ _Class and position are never used._ Including the class would leak the training
 
 Pick a handful of features that actually distinguish your classes rather than checking everything - e.g. Circularity + Solidity to separate round vesicles from irregular debris, or a channel's Mean or Contrast to ring to separate marker-positive from marker-negative objects. Fewer, meaningful features generalize better from a limited set of hand-labelled examples.
 
+# AI Assistant
+Source: /ai-assistant/overview/
+
+> Ask a large language model - Claude or a local one - to build a pipeline or to answer a question about EVAnalyzer and image processing.
+
+The AI assistant panel asks a large language model - a chatbot such as
+Claude, or an open model on your own server - to help you build pipelines
+and to answer questions. It works next to the analysis: the models that
+find and classify objects in a pipeline are described under
+[AI Models](/ai-analysis/overview/).
+
+The panel asks the model in two ways:
+
+- **Build** - create a project's pipelines or change them, from a sentence
+  such as "count DAPI nuclei and measure their GFP intensity". The model
+  answers with a whole project file, which EVAnalyzer loads like a saved
+  project; if it doesn't load, the problems go back to the model, up to
+  three tries in all.
+- **Ask** - a question about EVAnalyzer or image processing ("how do I
+  separate touching nuclei?", "how do I save the project?"). EVAnalyzer
+  first looks up the pages of this manual that match the question and
+  shows them as links under "From the manual": the page and the section
+  found. A click opens the page on the website. The
+  model then answers from these pages and cites them as [1], [2]; nothing
+  changes. The links also come without an AI connection.
+
+  The commands the answer names are links: a command's name opens its
+  details in the panel (the same as in **Add step**: description, RAM,
+  what to cite, its manual page), where **Add to pipeline** adds it to
+  the pipeline that is open. Under the answer, "Commands in this answer"
+  lists them by category, with the number of the page about each and a
+  **+** that adds one at once. A command is added
+  at its defaults where the blue cursor is in the Pipeline sidebar (see
+  [Where new steps go](/guide/pipelines/#where-new-steps-go)), and the cursor
+  moves after it, so the next one goes after it. The chip next to
+  "Commands in this answer" and in the details says where
+  (_Nuclei · after 3 · Fill Holes_); its menu picks another pipeline or
+  place. A bar above the prompt
+  says where it went; **Undo** takes it out again (Ctrl+Z works too:
+  every add is one undo step).
+
+  While the model works, the answer's place under your question shows
+  who answers, for how long, and what is done: the manual searched, how
+  much the model got, how long it thinks (a model that thinks first,
+  e.g. qwen3 or Claude) and how much it has written. The answer then
+  types in right there as the model writes it; its command links come
+  once it is complete. Stop ends the request at once - a local model
+  stops writing too.
+
+  The list comes at once with the pages, while the model still thinks:
+  the commands of the pages found, and the modules of your module
+  library (the templates folders) that match the question. The answer
+  then sorts it: what it names or cites stays, of the rest only what you
+  opened or added. The model is told your library's modules too, so it
+  can recommend one; a module is added as one step, like in **Add step**.
+
+Figure: The AI assistant panel puts the request together - your question and the earlier chat, the matching parts of the manual and the command reference, the project, where you are and the pictures you add. A connection from Settings › AI assistant sends it to one model: the Claude API, an OpenAI-compatible cloud server (OpenAI, OpenRouter) or your own server (Ollama, llama.cpp, LM Studio, vLLM). The answer comes back to the panel: for Ask a text with sources and command links, for Build a project file that is checked and loaded
+
+With every request the model gets the parts of this manual and of the
+command reference that match it. They are built into the program, so the
+answers fit the version you use.
+
+Ask and Build each choose their model in the chip next to the prompt. By
+default no model is asked and nothing is sent anywhere: an Ask only
+searches this manual on your computer ("Manual only") and Build is off.
+Pick a model in the Ask tab's chip for answers by a model, and in the Build
+tab's chip to build - each tab keeps its own: questions can go to a small,
+cheap model (e.g. Claude Haiku) or stay with the manual while builds ask a
+bigger one (e.g. Claude Opus). The chip's "Manual only" (Ask) or "Off"
+(Build) goes back to no model.
+
+Several connections can be set up side by side - e.g. Claude, a local
+Ollama and ChatGPT; the chip lists their models. Each connection talks to
+one of two kinds of provider:
+
+| Provider | What | Key |
+|---|---|---|
+| `claude` | Anthropic's Claude API | needed |
+| `openAiCompatible` | any server with OpenAI's chat completions API: a local one - llama.cpp (`llama-server`), Ollama, vLLM, LM Studio - or OpenAI | only if the server asks for one |
+
+Models from Hugging Face run through one of the local servers. How to set
+up an open model with Ollama - best on a GPU server you connect to - and
+which model fits which GPU: [Open Models with Ollama](/ai-assistant/ollama/).
+
+## Where you are
+
+Every request tells the model where you work, so "add a blur here" lands
+where you look:
+
+- the pipeline shown in the Pipeline panel - or the module open in it -
+  which Build changes unless you name another one;
+- the step cursor: new steps go after the step it stands at, unless you
+  say where;
+- the script open in the script editor: its step and the line the cursor
+  is on, and, when it has changes not applied yet, the script as it is in
+  the editor - so Build changes what you see.
+
+**What is sent** shows this as **Where you are**. It is not used to search
+the manual.
+
+When a Build's preview, its Apply or Discard, or Undo and Redo change the
+step whose script is open, the editor follows: it shows the new script with
+a note. Changes of yours not applied yet stay - the note says the step
+changed meanwhile: Apply puts yours in its place, Cancel keeps the new one.
+Apply always goes to the step the editor was opened for, also when steps
+were added before it.
+
+## Pictures of the image
+
+A model sees your cells better than it can read about them: the size of
+the nuclei, whether they touch, how noisy the background is. The camera
+button next to the model chip adds a picture of the image to the next
+question, in Build and in Ask:
+
+1. Click the camera. The viewer dims; drag a rectangle over the part to
+   show (its size in image pixels stands above it), or click **Whole
+   view** for everything in view. Esc or **Cancel** leaves.
+2. Tick **Objects** to draw the objects into the picture - for questions
+   about a result ("why are these two nuclei one object?").
+3. **Add to question** puts the picture over the prompt as a chip; the
+   chip's tip shows what goes to the model, ✕ takes it out. Up to four
+   pictures go with one question, e.g. one that looks right and one that
+   doesn't ("Region 1 is fine, Region 2 is too bright").
+
+The picture shows the image as the viewer does - the channels in their
+colours and contrast - at most one picture pixel per image pixel and at
+most 1024 pixels long. It goes along with what it can't show: where it
+lies in the image, its size in pixels and µm, the pixel size, the
+channels shown and the pixel type, so the model can turn "about 28 px
+wide" into a filter radius. A picture is taken when it is added: zooming
+or changing the contrast afterwards doesn't change it.
+
+The pictures go only with the question they were added to; the chat keeps
+their names, not the pictures. Nothing is saved in the project, and New
+chat drops them. A 1024 x 1024 picture costs about 1,400 tokens with Claude.
+A question sent earlier keeps its pictures as thumbnails, also when its
+turn is folded (a picture mark with their count; open the turn to see
+them).
+
+Before the first picture goes to a server on another computer (Claude,
+OpenRouter, ChatGPT), the panel asks: the pictures leave this computer, so
+don't send patient or unpublished data unless your institution allows it.
+**Don't ask again for this connection** remembers the answer. A model on
+this computer (Ollama, llama.cpp) is never asked about, but it must be
+one that reads pictures (e.g. `qwen2.5vl`, `gemma3`, `llama3.2-vision`);
+a text-only model rejects the request or ignores the picture.
+
+## What is sent
+
+Before you press Send you can see everything the model gets. The list
+with a magnifier next to the region button (or **Show what is sent** in the pictures
+question) opens **What is sent** for the question you typed: each request
+as it will go, split into its parts.
+
+- **From EVAnalyzer** - the same for everyone and fixed by this version:
+  the rules, the list of all commands, the task and the parts of the
+  manual or of the file schemas that match your words.
+- **From you** - your question, the current project (shortened: the first
+  images of the list, no results), where you are (see
+  [Where you are](#where-you-are)), the pictures with their facts, the
+  earlier chat and, in Ask, the names of your library modules.
+
+Click a part to read its text; **Raw request** shows the HTTP request as
+the provider gets it. The API key goes in a header and is never shown,
+and a picture's data is replaced by its size. The text can't be edited.
+Your own parts have a switch: leave the pictures, the earlier chat, the
+library modules or, in Ask, the project out of this question; the tokens
+update. Your question always goes, and so does the project in Build (it is
+what Build changes). **Send** sends the question as shown, without asking
+about the pictures again; what you left out is for this question only.
+**Copy all** and **Save as text…** give every part of every request, e.g.
+for a methods section.
+
+A Build that is too large for one request first lets the model pick its
+commands (request 1), then builds with their settings (request 2). Request
+2 can't be shown exactly before: its command settings depend on the
+model's answer, so the dialog shows the ones your words match.
+
+## How much the model reads
+
+A model reads a limited number of tokens per request (its context):
+Claude reads a lot, a small local model 4,000 to 32,000. The setting
+`contextSize` tells EVAnalyzer how much it may send; the bigger it is, the
+more of the manual the model gets and the better it answers harder
+questions. Building pipelines needs about 32k.
+
+Of `contextSize`, a part is kept free for the answer (see `maxTokens` under
+[Settings](#settings)); the request gets the rest. A Build sends the
+settings of every command when they and 16,000 tokens of the guide fit in
+it, in one request; otherwise the model first chooses the commands it
+needs, and a second request brings only their settings. The same rule
+holds for Claude and every server. With Claude that takes `contextSize`
+200,000; at 128,000 a Build is two requests.
+
+The chat so far goes along, so a follow-up ("and its settings?") is
+understood - but only its last three turns (`earlierTurns`), and fewer
+when they'd take more than a quarter of the request. A chat never started
+anew thus doesn't get dearer, and doesn't push the manual out. When older
+turns stop going, the chat says so once; **New chat** starts afresh.
+
+In one request the settings of every command come first and are the same
+text for every Build, so the provider keeps them in its cache: within five
+minutes of a Build, the next one pays a small part of the price for them.
+Claude charges more for the first, which writes them into the cache.
+
+A local server must be started with at least `contextSize`, else it cuts
+the request without saying so. Ollama, for example, reads only 4,096 tokens
+unless told otherwise: `OLLAMA_CONTEXT_LENGTH=16384 ollama serve`, or the
+Context length setting of the Ollama app; llama.cpp: `llama-server -c
+16384`. When the server read much less than was sent, the panel shows a red
+warning under the answer ("The server read only 2.0k of about 10.9k
+tokens"): raise the server's context length, or lower `contextSize` to what
+the server reads. See [Open Models with Ollama](/ai-assistant/ollama/#on-a-gpu-server)
+for a server set up for it.
+
+## Settings
+
+In `settings.json` in the user folder (see [Where EVAnalyzer stores its data](/guide/settings/#where-evanalyzer-stores-its-data)), section `llm`. A
+field left out has the default shown:
+
+```json
+"llm": {
+  "ask": "manual",
+  "earlierTurns": 3,
+  "connections": [
+    {
+      "id": "claude",
+      "name": "Claude",
+      "provider": "claude",
+      "baseUrl": "https://api.anthropic.com",
+      "refusalFallback": true,
+      "timeoutSecs": 1200,
+      "contextSize": 128000
+    },
+    {
+      "id": "ollama",
+      "name": "Ollama",
+      "provider": "openAiCompatible",
+      "baseUrl": "http://localhost:11434/v1",
+      "model": "qwen3:8b",
+      "jsonMode": true,
+      "timeoutSecs": 3600,
+      "contextSize": 16384
+    }
+  ]
+}
+```
+
+Settings › AI assistant lists them: a row opens its fields
+in place, "Add connection" offers Claude, Ollama, llama.cpp, LM Studio,
+vLLM, OpenAI, OpenRouter or any other server.
+
+- `ask` - what an Ask asks, the Ask tab's chip: `"manual"` (the default)
+  searches this manual only, nothing is sent; or a model, e.g.
+  `{ "connection": "claude", "model": "claude-haiku-5-5", "effort": "low" }`.
+  `connection` is a connection's `id`; `model` and `effort` (how hard
+  Claude thinks: `low`, `medium`, `high`, `xhigh`, `max`) may be left out -
+  Claude then asks Opus 5.5 at `high`, a server its own `model` (a `model`
+  named here replaces it, e.g. another model of the same Ollama). A
+  connection removed means `"manual"`.
+- `build` - what a Build asks, the Build tab's chip, the same fields, e.g.
+  `{ "connection": "claude", "model": "claude-opus-5-5", "effort": "high" }`;
+  left out (the default), or its connection removed, Build is off.
+  Settings › AI assistant marks each connection with the tasks that ask
+  it. The command line's `llm ask` and `llm build` use
+  these too, unless `--connection` names another.
+- `earlierTurns` - the most earlier turns of the chat sent with a request
+  (default 3, `0`: none); fewer when they'd take more than a quarter of it
+  (see [How much the model reads](#how-much-the-model-reads)).
+- `id` - fixed once made; the key and the choices follow it. `name` - shown in
+  the chip and the settings, may be changed; unique.
+- `provider` - `claude` or `openAiCompatible`; the other fields are that
+  provider's.
+- `refusalFallback` - when Claude's safety check declines a request, the API
+  runs it again on another model. Never for a model without it (Haiku),
+  whatever is set here.
+- `baseUrl` of a local server, up to and with `/v1`: Ollama
+  `http://localhost:11434/v1`, llama.cpp `http://localhost:8080/v1`.
+- `jsonMode` - asks the server for JSON only when building a project
+  (and choosing its commands), which keeps small models from writing
+  text around it (never for an Ask's answer, which is text). Turn it off for a server that rejects it.
+- `contextSize` - the tokens of one request, prompt and answer (see [How much the model reads](#how-much-the-model-reads)). For Claude a cost limit; for a local server its context
+  window: start the server with at least this much, else it cuts the
+  request off without saying so. Ollama: `OLLAMA_CONTEXT_LENGTH=16384
+  ollama serve`; llama.cpp: `llama-server -c 16384`.
+- `maxTokens` - the most tokens of one answer, thinking included. The same
+  rule for every connection: set, that much of `contextSize` (at most half)
+  is kept for the answer; left out, a third is kept, and the server's limit
+  applies (Claude is asked for 64,000).
+
+## API keys
+
+Keys are not in `settings.json` - that file gets copied to other computers
+and attached to bug reports. They are in a file of their own in the user
+folder, `llm_keys.json` (by connection id), which only your account can read (on Linux and
+macOS its permissions are set to 0600). It is read only when a request is
+sent. Don't copy it to another computer; set the key there again.
+
+Set a key from the command line. It is read from the input, not given as an
+argument, so it doesn't stay in the shell history:
+
+```sh
+evanalyzer cli llm set-key claude          # a connection's id or name; paste the key, press Enter
+evanalyzer cli llm set-key ChatGPT
+evanalyzer cli llm set-key claude --remove
+```
+
+## Command line
+
+```sh
+evanalyzer cli llm list                    # connections, which have a key, what Ask and Build ask
+evanalyzer cli llm models --connection ollama   # the models a server offers (default: the one Build asks, else Ask's)
+evanalyzer cli llm models --connection ollama --url https://openrouter.ai/api/v1
+
+# a new project
+evanalyzer cli llm build --prompt "count DAPI nuclei" --out nuclei.evaproj
+
+# change a project: steps and pipelines may be added, removed or replaced
+evanalyzer cli llm build --project in.evaproj --prompt "..." --out out.evaproj
+
+# a question, with or without a project to look at
+evanalyzer cli llm ask --project in.evaproj --prompt "why are touching nuclei counted as one?"
+```
+
+Options of `build` and `ask`:
+
+- `--connection <id or name>` - another connection than the one the task asks (needed while Ask is "manual" or Build off).
+- `--model <id>` - another model than the saved one.
+- `--example <project>` - an example project shown to the model; its
+  description is the example's prompt. Can be given several times.
+- `--context "<text>"` - more to know, e.g. the pixel size.
+- `--print-prompt` - prints what would be sent instead of sending it, with
+  its size; nothing is asked and no key is needed. A Build in two
+  requests shows both, the second without the commands the model would
+  choose; an Ask also lists the manual's pages it would be answered
+  from.
+
+The input project is never changed and `--out` is never overwritten.
+Check the result with `evanalyzer cli project validate <out>`.
+
+With `--remote`, projects are read from and written to the server, but the
+model is asked from this computer, with the settings and keys of this
+computer's user folder.
+
+# Open Models with Ollama
+Source: /ai-assistant/ollama/
+
+> Run the AI assistant on an open model with Ollama - on a GPU server you connect to, or on your own computer - and which model fits which GPU.
+
+The [AI assistant](/ai-assistant/overview/) can ask an open model instead of
+Claude: free of charge, and the questions never leave your institute.
+[Ollama](https://ollama.com) runs such models and speaks the API EVAnalyzer
+talks to, on Windows, macOS and Linux.
+
+An open model needs a graphics card (GPU) with enough memory for the model
+and the text it reads. A laptop or an office PC has too little for a model
+that builds pipelines well: it answers slowly, cuts long requests and makes
+more mistakes. So the recommended setup is **Ollama on a GPU server** -
+a workstation of your group, the institute's GPU cluster or a rented cloud
+GPU - and EVAnalyzer on your computer connecting to it. Your images,
+pipelines and analyses stay on your computer; only the request goes to the
+server.
+
+Figure: EVAnalyzer on your computer sends the AI assistant's requests to localhost:11434; an SSH tunnel carries them encrypted to the GPU server, where Ollama listens on 127.0.0.1:11434 and runs the model in the GPU's memory
+
+## Which model
+
+What a model needs depends on what you ask it:
+
+- **Ask** - a question about EVAnalyzer or image processing. A small model
+  does, with a context of 16k tokens.
+- **Build** - a whole pipeline as a project file. It needs 32k tokens or
+  more, and a model that writes long, exact JSON. Small models often
+  forget settings or invent them; here a big model makes the difference.
+- **Pictures** - a picture of the image with the question (see
+  [Pictures of the image](/ai-assistant/overview/#pictures-of-the-image)).
+  Only a model that reads pictures can use them.
+
+Starting points by graphics memory (Ollama's library, December 2026).
+**Pictures** says whether the model reads pictures (multimodal, marked
+*vision* in Ollama's library):
+
+| GPU memory | Model | Pictures | Good for |
+|---|---|---|---|
+| 8 GB (laptop) | `qwen3:8b` (the default) | no | Ask, 16k context. Build only for simple pipelines |
+| 8 GB (laptop) | `qwen3.5:9b` | yes | Ask with pictures, 16k context |
+| 16 GB | `gpt-oss:20b` | no | Ask and Build, 32k context |
+| 16 GB | `gemma4:12b` | yes | Ask with pictures, 32k context. Build only for simple pipelines |
+| 24 GB | `qwen3.6:27b` | yes | Ask, Build and pictures, 32k context |
+| 24 GB | `gemma4:31b` | yes | Ask, Build and pictures, 32k context |
+| 48 GB | `qwen3.6:35b` | yes | Ask, Build and pictures, 64k context |
+| 80 GB | `gpt-oss:120b` | no | the best builds, 64k context - add a second connection with `qwen3.6:27b` or `gemma4:31b` for pictures |
+
+Figure: Download sizes: qwen3:8b 5.2 GB, qwen3.5:9b 6.6 GB, gemma4:12b 7.7 GB, gpt-oss:20b 14 GB, qwen3.6:27b 18 GB, gemma4:31b 19 GB, qwen3.6:35b 23 GB, gpt-oss:120b 65 GB, against GPU memories of 8, 16, 24, 48 and 80 GB
+
+The model must fit into the GPU's memory together with its context - a 32k
+context takes about 1 to 5 GB more, depending on the model. If it doesn't
+fit, Ollama runs part of it on the CPU, which is many times slower.
+`ollama ps` on the server shows it: `100% GPU` is right.
+
+New models come out every few months. Any model of the
+[Ollama library](https://ollama.com/library) works; prefer one marked
+*tools* and *thinking* (it writes the project file more reliably) and, for
+pictures, *vision*. Try a new one with a few of your own questions before
+you rely on it.
+
+## On a GPU server
+
+The steps for a Linux server; you need an account on it that may install
+software, or someone who does it for you.
+
+**1. Install Ollama** on the server:
+
+```sh
+curl -fsSL https://ollama.com/install.sh | sh
+```
+
+It runs as the service `ollama` and listens only on the server itself
+(`127.0.0.1:11434`) - no one else can reach it yet.
+
+**2. Give it a large enough context.** Ollama reads only 4k tokens by
+default when the GPU has less than 24 GB, and cuts everything beyond that
+without telling anyone. Set the context for the service:
+
+```sh
+sudo systemctl edit ollama.service
+```
+
+and add:
+
+```ini
+[Service]
+Environment="OLLAMA_CONTEXT_LENGTH=32768"
+Environment="OLLAMA_FLASH_ATTENTION=1"
+Environment="OLLAMA_KV_CACHE_TYPE=q8_0"
+```
+
+`OLLAMA_KV_CACHE_TYPE=q8_0` halves the memory the context takes (it needs
+flash attention). Use `65536` for a 64k context. Then restart it:
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl restart ollama
+```
+
+**3. Download the model** and check that it runs on the GPU with the full
+context:
+
+```sh
+ollama pull qwen3.6:27b
+ollama run qwen3.6:27b "Hello"
+ollama ps        # CONTEXT 32768, PROCESSOR 100% GPU
+```
+
+**4. Connect your computer** through an SSH tunnel. On your computer -
+Linux, macOS, or Windows in PowerShell:
+
+```sh
+ssh -N -L 11434:localhost:11434 you@gpu-server
+```
+
+While this runs, `localhost:11434` on your computer is the server's Ollama,
+encrypted and only for you. Leave the window open while you work. If an
+Ollama runs on your computer too, it already has port 11434: take another
+one, `-L 11435:localhost:11434`, and the address
+`http://localhost:11435/v1` below.
+
+**5. Add the connection in EVAnalyzer.** **EVA › Settings… › AI assistant ›
+Add connection › Ollama**:
+
+Figure: Settings › AI assistant: the connections Claude and Ollama, and the Add connection menu with Claude, Ollama, llama.cpp, LM Studio, vLLM, OpenAI, OpenRouter and Other server
+
+Give it a name ("GPU server"), keep the address `http://localhost:11434/v1`,
+pick the model under **Models** - the list comes from the server, so an
+empty list means the tunnel or Ollama isn't running - and set **Context
+size** to what you set on the server. **Apply**.
+
+Figure: The connection "GPU server" opened: its name, the server address http://localhost:11434/v1, the model qwen3:8b with the Models list of the server open (gemma4:latest, qwen3:8b), Context size 32k, JSON only on
+
+**6. Choose it in the AI panel.** The chip under the prompt lists the
+models of all connections; Ask and Build each keep their own. Ask with a
+small model and Build with the big one: add a second connection with the
+same address and the other model.
+
+Figure: The AI panel's model chip open: Claude's Opus 5.5, Sonnet 5.5 and Haiku 5.5, the GPU server's qwen3:8b ticked, Manual only and AI settings…
+
+### Without a tunnel
+
+Ollama can also listen on the network (`OLLAMA_HOST=0.0.0.0:11434` in the
+service, as in step 2) and EVAnalyzer connect to
+`http://gpu-server:11434/v1`. Ollama has no login: everyone who reaches the
+port can use the GPU. Do this only inside a network you trust or a VPN,
+never open to the internet. When a reverse proxy in front of it asks for a
+key, put the key into the connection's **API key**; EVAnalyzer sends it as
+`Authorization: Bearer`.
+
+### Several people, one server
+
+Ollama answers one request at a time per model and queues the others.
+`OLLAMA_NUM_PARALLEL=2` answers two at once, but each takes its own
+context: twice the memory. Unless the GPU has room to spare, keep one and
+let the queue do its work.
+
+## On your own computer
+
+Without a server, Ollama runs on your computer: the installer is on
+[ollama.com](https://ollama.com/download). The connection **Ollama** is
+already set up in EVAnalyzer, with `qwen3:8b`; download it once:
+
+```sh
+ollama pull qwen3:8b
+```
+
+Then raise the context: in the Ollama app's settings, **Context length**
+to 16k or 32k; or, started by hand, `OLLAMA_CONTEXT_LENGTH=16384 ollama
+serve`. With the 4k default, the panel shows a red warning under the
+answer:
+
+Figure: An Ask answered by qwen3:8b on an 8 GB laptop GPU: the answer, then "1 request · 2.0k in · 540 out · 39.0 s" and the red warning "The server read only 2.0k of about 6.2k tokens: it cut the request…"
+
+Here a laptop GPU with 8 GB read only a third of the request, so the model
+missed most of the manual pages it was sent, and it took 39 seconds. That is
+fine to try the assistant, and for questions. For pipelines, use a server.
+
+Without a GPU, Ollama runs on the CPU: it works, but an answer takes
+minutes.
+
+## When the answers are poor
+
+- **A red warning "The server read only …"** - the server's context is
+  smaller than the connection's **Context size**: raise it on the server
+  (step 2), or lower the connection's to match.
+- **Very slow** - `ollama ps` shows part of the model on the CPU: take a
+  smaller model or a smaller context.
+- **Build fails three times** - the model can't write the project: take a
+  bigger one; check that **JSON only** is on.
+- **Empty Models list** - the server isn't reachable: is the tunnel
+  running, is Ollama running (`ollama ps` on the server)?
+- **Pictures are ignored** - the model doesn't read pictures; take one
+  marked *vision*.
+
+**What is sent** (the list with a magnifier next to the prompt) shows how
+large a request is before it goes; see
+[How much the model reads](/ai-assistant/overview/#how-much-the-model-reads).
+
 # Command Line Interface
 Source: /cli/cli/
 
@@ -927,9 +1474,9 @@ The commands are grouped by what they work on:
 | [`jobs attach`](#jobs-list-and-jobs-attach) | Follow an analysis on the `--remote` server again, e.g. after the connection dropped |
 | [`train classifier`](#train-classifier) | Train a pixel or object classifier from the images marked for training |
 | [`train network`](#train-network) | Train a deep-learning network (SpotNet) from the images marked for training |
-| [`llm build`, `ask`](/guide/ai-assistant/#command-line) | Build or change a project, or answer a question, with the [AI assistant](/guide/ai-assistant/)'s model |
-| [`llm list`, `models`](/guide/ai-assistant/#command-line) | The AI assistant's connections, and the models a server offers |
-| [`llm set-key`](/guide/ai-assistant/#api-keys) | Set or remove a connection's API key, read from the input |
+| [`llm build`, `ask`](/ai-assistant/overview/#command-line) | Build or change a project, or answer a question, with the [AI assistant](/ai-assistant/overview/)'s model |
+| [`llm list`, `models`](/ai-assistant/overview/#command-line) | The AI assistant's connections, and the models a server offers |
+| [`llm set-key`](/ai-assistant/overview/#api-keys) | Set or remove a connection's API key, read from the input |
 | [`server`, `worker`, `hash-password`](/remote/remote-control/#command-line-options) | Not under `cli`: run EVAnalyzer as a server others connect to (`evanalyzer server`) - see [Remote Control](/remote/remote-control/) |
 
 Every command and group has a help: `-h` prints one line per option, `--help` adds the details:
@@ -1426,7 +1973,7 @@ It prints each problem with its line and column, or _"No problems"_. With a prob
 
 ## train classifier
 
-Trains a pixel or object classifier and saves it as `<project-dir>/models/<name>.evamodel` - the headless counterpart of the classifier tabs of the [training panel](/ai/training/). The training data are the images marked for training in the app's images list (image card › **Use for training** › **Training**), with their annotations; images marked **Validation** are left out - a classifier doesn't check itself. With no image marked, it stops with _"No training data - mark images for training in the images list (or train on only this image), with objects of a class on them."_
+Trains a pixel or object classifier and saves it as `<project-dir>/models/<name>.evamodel` - the headless counterpart of the classifier tabs of the [training panel](/ai-analysis/training/). The training data are the images marked for training in the app's images list (image card › **Use for training** › **Training**), with their annotations; images marked **Validation** are left out - a classifier doesn't check itself. With no image marked, it stops with _"No training data - mark images for training in the images list (or train on only this image), with objects of a class on them."_
 
 ```sh
 ./evanalyzer cli train classifier --project experiment.evaproj --settings model.json
@@ -1445,7 +1992,7 @@ When it is done it prints what was trained, e.g. _"50 tree(s), trained on 2340 s
 
 ## train network
 
-Trains a deep-learning network - today a [SpotNet](/ai/spotnet/) - as the **Deep-Learning** tab of the training panel does (see [Training a Network](/ai/training-networks/)), and saves it as `<project-dir>/models/<name>.safetensors`. It learns from the images marked **Training** in the images list and checks itself on the ones marked **Validation** and on drawn validation areas.
+Trains a deep-learning network - today a [SpotNet](/ai-analysis/spotnet/) - as the **Deep-Learning** tab of the training panel does (see [Training a Network](/ai-analysis/training-networks/)), and saves it as `<project-dir>/models/<name>.safetensors`. It learns from the images marked **Training** in the images list and checks itself on the ones marked **Validation** and on drawn validation areas.
 
 ```sh
 ./evanalyzer cli train network --project experiment.evaproj --settings spots.json --log epochs.csv
@@ -1593,7 +2140,7 @@ The paths in `images.list` are relative to `images.root`. A project with an abso
 | `.evaproj`    | EVAnalyzer project file                          |
 | `.evatemplate` | Project template file                           |
 | `.evamodule`  | [Module](/guide/modules/) library file           |
-| `.evamodel`   | Trained [AI classifier](/ai/training/)           |
+| `.evamodel`   | Trained [AI classifier](/ai-analysis/training/)           |
 | `.safetensors` | Neural network models (SpotNet, Cellpose-SAM, StarDist, U-Net) |
 | `.evadb`      | Results database (DuckDB format)                 |
 
@@ -1695,15 +2242,15 @@ Commands for modifying the shape of regions. Morphological Transform is both **P
 
 ## AI Segmentation
 
-Commands that run a deep-learning model or a trained classifier for segmentation - on a discrete GPU when there is one, otherwise on the CPU (see [AI Models](/ai/overview/#where-ai-models-run)).
+Commands that run a deep-learning model or a trained classifier for segmentation - on a discrete GPU when there is one, otherwise on the CPU (see [AI Models](/ai-analysis/overview/#where-ai-models-run)).
 
 | Command                                                            | Purpose                                                                                                   |
 | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
 | [Stardist](/commands/ai-segmentation/stardist/)                    | Instance segmentation via star-convex polygons - separates touching objects directly                      |
 | [UNet](/commands/ai-segmentation/unet/)                            | Semantic foreground/background mask - pair with Connected Components (+ Watershed) to separate instances  |
 | [Cellpose](/commands/ai-segmentation/cellpose/)                    | Instance segmentation via flow-field dynamics - handles irregular and overlapping shapes                  |
-| [SpotNet](/commands/ai-segmentation/spotnet/) | Spot centres as one-pixel objects with a [SpotNet](/ai/spotnet/) model you [train yourself](/ai/training-networks/) - separates touching spots |
-| [AI Pixel Classifier](/commands/ai-segmentation/pixel-classifier/) | Semantic mask from a Random Forest/k-NN/MLP model you [train yourself](/ai/training/) on painted examples |
+| [SpotNet](/commands/ai-segmentation/spotnet/) | Spot centres as one-pixel objects with a [SpotNet](/ai-analysis/spotnet/) model you [train yourself](/ai-analysis/training-networks/) - separates touching spots |
+| [AI Pixel Classifier](/commands/ai-segmentation/pixel-classifier/) | Semantic mask from a Random Forest/k-NN/MLP model you [train yourself](/ai-analysis/training/) on painted examples |
 
 ## Object Processing
 
@@ -1716,7 +2263,7 @@ Commands that operate on extracted objects.
 | [Load Annotated Objects](/commands/object/load-annotated-objects/) | Bring hand-annotated objects into the pipeline as regular objects                                        |
 | [Extract Objects](/commands/object/extract-objects/)           | Convert binary mask regions to segmentation-class objects                                                    |
 | [Classify Objects](/commands/object/classify-objects/)         | Filter and assign final object classes                                                                       |
-| [AI Object Classifier](/commands/object/ai-object-classifier/) | Classify objects with a Random Forest/k-NN/MLP model you [train yourself](/ai/training/) on painted examples |
+| [AI Object Classifier](/commands/object/ai-object-classifier/) | Classify objects with a Random Forest/k-NN/MLP model you [train yourself](/ai-analysis/training/) on painted examples |
 | [Colocalize Objects](/commands/object/coloc-objects/)         | Find overlapping objects across classes                                                                      |
 | [Voronoi](/commands/object/voronoi/)                           | Partition space from object centroids                                                                        |
 | [Object Transform](/commands/object/transform-objects/)        | Scale, snap, expand, shrink, or fit an ellipse to objects                                                    |
@@ -1914,7 +2461,7 @@ This is a Rust port of Cellpose's own _dynamics_ step, with tiling added for Cel
 5. Instances whose shape doesn't match the predicted flows (error above **Flow threshold**) and instances smaller than **Min object size** are discarded; survivors are renumbered to contiguous instance IDs.
 6. If the image was scaled down, the masks are scaled back up to the original size and written to the segmentation and instance maps.
 
-The model runs on a discrete GPU when there is one, otherwise on the CPU - see [Where AI models run](/ai/overview/#where-ai-models-run). On a GPU the matrix products and convolutions run in half precision (f16); the results match the CPU's up to rounding. The first run on a new GPU is slower (about 28 s more for Cellpose-SAM), see the same section. Cellpose-SAM is a large network (a ViT-L encoder): on the CPU it takes much longer than StarDist or a U-Net.
+The model runs on a discrete GPU when there is one, otherwise on the CPU - see [Where AI models run](/ai-analysis/overview/#where-ai-models-run). On a GPU the matrix products and convolutions run in half precision (f16); the results match the CPU's up to rounding. The first run on a new GPU is slower (about 28 s more for Cellpose-SAM), see the same section. Cellpose-SAM is a large network (a ViT-L encoder): on the CPU it takes much longer than StarDist or a U-Net.
 
 ## Normalization
 
@@ -1923,7 +2470,7 @@ Cellpose scales every image so its 1st percentile becomes 0 and its 99th percent
 The percentiles are computed over each tile. An image up to 4096 x 4096 px is one tile; on a whole slide every tile is scaled by its own pixels, so a tile that is mostly background has its noise stretched. Use **Percentile** with other **Low** / **High** values to change the range, or **Off** if you have already normalized the image in an earlier step.
 
 Tip: Choosing between Cellpose-SAM and Stardist
-Cellpose-SAM's flow-based approach handles irregular, elongated, and overlapping-but-distinct cell shapes that Stardist's star-convex polygons can't represent well. For round, convex objects like nuclei, Stardist is faster and equally accurate - see [Choosing a Model](/ai/overview/#choosing-a-model).
+Cellpose-SAM's flow-based approach handles irregular, elongated, and overlapping-but-distinct cell shapes that Stardist's star-convex polygons can't represent well. For round, convex objects like nuclei, Stardist is faster and equally accurate - see [Choosing a Model](/ai-analysis/overview/#choosing-a-model).
 
 ## Background
 
@@ -1940,7 +2487,7 @@ Image: cmd-pixel-classifier.svg
 
 > Classify every pixel of an image with a Random Forest, k-Nearest Neighbors, or neural-network model trained in the Train Classifier dialog.
 
-The **AI Pixel Classifier** command applies a pixel classifier trained via the app's [Train Classifier dialog](/ai/training/) as a segmentation step. It recomputes the exact feature recipe baked into the model at training time, classifies every pixel of the image independently, and writes the result into the segmentation map - the same output shape [Threshold](/commands/segmentation/threshold/) produces, so downstream steps like [Connected Components](/commands/segmentation/connected-components/) and [Extract Objects](/commands/object/extract-objects/) don't need to care which one ran.
+The **AI Pixel Classifier** command applies a pixel classifier trained via the app's [Train Classifier dialog](/ai-analysis/training/) as a segmentation step. It recomputes the exact feature recipe baked into the model at training time, classifies every pixel of the image independently, and writes the result into the segmentation map - the same output shape [Threshold](/commands/segmentation/threshold/) produces, so downstream steps like [Connected Components](/commands/segmentation/connected-components/) and [Extract Objects](/commands/object/extract-objects/) don't need to care which one ran.
 
 Figure: The features of each pixel (raw value, blurred, edges, ...) go through the model, which gives a class and how certain it is; mapped classes go to the segmentation map, and a pixel whose certainty is below Min Certainty becomes background
 
@@ -1950,7 +2497,7 @@ The classifier runs on the CPU.
 
 | Parameter | Description |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| **Model Path** | Path to a trained pixel classifier `.evamodel` file, saved from the [Train Classifier](/ai/training/) dialog |
+| **Model Path** | Path to a trained pixel classifier `.evamodel` file, saved from the [Train Classifier](/ai-analysis/training/) dialog |
 | **Segmentation Mapping** | Maps each of the model's predicted classes to one of this project's segmentation classes |
 | **Min Certainty** | Pixels the model is less sure about than this become background. `0` (default): off. Range 0-1 - see [Min Certainty](#min-certainty) |
 
@@ -1996,7 +2543,7 @@ Commands: SPOTNET
 
 > Finds spots with a SpotNet model you trained in EVAnalyzer - one one-pixel object per spot, touching spots included.
 
-The **AI SpotNet Spot Detection** command finds spots with a [SpotNet](/ai/spotnet/) model - EVAnalyzer's own small network, trained on your images in **EVA › AI training… › Deep-Learning** (see [Training a Network](/ai/training-networks/)). Every pixel gets the probability of being a spot centre, and every peak above **Threshold** becomes one object of one pixel: the spot's centre. Touching spots stay separate, where a threshold would merge them.
+The **AI SpotNet Spot Detection** command finds spots with a [SpotNet](/ai-analysis/spotnet/) model - EVAnalyzer's own small network, trained on your images in **EVA › AI training… › Deep-Learning** (see [Training a Network](/ai-analysis/training-networks/)). Every pixel gets the probability of being a spot centre, and every peak above **Threshold** becomes one object of one pixel: the spot's centre. Touching spots stay separate, where a threshold would merge them.
 
 Figure: SpotNet: the spot channel and an optional reference channel go through six dilated 3 × 3 convolutions to a spot-centre probability per pixel; its peaks above the threshold are the spots
 
@@ -2030,7 +2577,7 @@ Start with 0.5 - the training picked its best epoch with that value. With [auto 
 - spots missed → lower it (0.3–0.4);
 - spots found on background or debris → raise it (0.6–0.7).
 
-If no threshold works, the model needs more examples rather than a different threshold: mark the missed and wrong spots in a training area and [fine-tune](/ai/training-networks/#improving-a-model) it.
+If no threshold works, the model needs more examples rather than a different threshold: mark the missed and wrong spots in a training area and [fine-tune](/ai-analysis/training-networks/#improving-a-model) it.
 
 ## After SpotNet
 
@@ -2049,11 +2596,11 @@ The number of input channels is part of the model: a model trained with a refere
 
 ## Where it runs
 
-Like the other AI steps, SpotNet runs on a discrete GPU when there is one, otherwise on the CPU - see [Where AI models run](/ai/overview/#where-ai-models-run). SpotNet is a small network (about 12 000 weights) and runs in full precision (f32) on the GPU too.
+Like the other AI steps, SpotNet runs on a discrete GPU when there is one, otherwise on the CPU - see [Where AI models run](/ai-analysis/overview/#where-ai-models-run). SpotNet is a small network (about 12 000 weights) and runs in full precision (f32) on the GPU too.
 
 ## Background
 
-SpotNet is EVAnalyzer's own network: a fully convolutional spot-centre detector with dilated convolutions, trained on Gaussian targets with a spot-weighted cross-entropy. How it is built and trained is explained on the [SpotNet](/ai/spotnet/) page. **EVA › Cite project** lists EVAnalyzer as the citation for this step.
+SpotNet is EVAnalyzer's own network: a fully convolutional spot-centre detector with dilated convolutions, trained on Gaussian targets with a spot-weighted cross-entropy. How it is built and trained is explained on the [SpotNet](/ai-analysis/spotnet/) page. **EVA › Cite project** lists EVAnalyzer as the citation for this step.
 
 # AI Stardist Segmentation
 Source: /commands/ai-segmentation/stardist/
@@ -2102,7 +2649,7 @@ Under **Model path** the step shows what the chosen file is. A StarDist 2D model
 3. Candidates are filtered with greedy non-maximum suppression: lower-scoring polygons overlapping a higher-scoring one by more than **NMS threshold** are discarded.
 4. Surviving polygons are rasterised directly into the pipeline's segmentation and instance maps, each with a unique instance ID.
 
-The model runs on a discrete GPU when there is one, otherwise on the CPU - see [Where AI models run](/ai/overview/#where-ai-models-run). On a GPU the convolutions run in half precision (f16); the results match the CPU's up to rounding.
+The model runs on a discrete GPU when there is one, otherwise on the CPU - see [Where AI models run](/ai-analysis/overview/#where-ai-models-run). On a GPU the convolutions run in half precision (f16); the results match the CPU's up to rounding.
 
 Tip: Genuine StarDist exports only
 Only StarDist models (object probability + radial distances) work with this command. A boundary-aware U-Net (mask + boundary channels) is a different model type - use [AI UNet Segmentation](/commands/ai-segmentation/unet/) for those instead.
@@ -2160,7 +2707,7 @@ Supported is the U-Net architecture of [torch-em](https://github.com/constantinp
 
 Converting another torch-em U-Net takes two steps with the dev tools of the EVAnalyzer repository: [`export_unet_weights.py`](https://github.com/evanalyzer/evanalyzer/blob/main/tools/export_unet_weights.py) writes the network's weights as a safetensors file, and the `convert_unet` example of the `evanalyzer_nn` crate adds the architecture (from the model's `rdf.yaml`) and writes the model file (`.safetensors`). This needs EVAnalyzer [built from source](https://github.com/evanalyzer/evanalyzer/blob/main/CONTRIBUTING.md#development-setup); the usage is described at the top of `crates/nn/examples/convert_unet.rs`. With `--check=<test_input_0.npy>,<test_output_0.npy>` (the package's test files) it runs the written model on the test input and refuses the conversion if the result differs from the package's test output beyond rounding.
 
-Any tile size works. A U-Net halves the image several times (four times for the usual depth of 4) and fails on sizes that aren't a multiple of 16 then, so EVAnalyzer mirror-pads each tile to that multiple plus a 16 px border - context for the pixels at the tile edge, like the "halo" bioimage.io models declare - and crops the prediction back to the tile. On a GPU the convolutions run in half precision (f16); the results match the CPU's up to rounding. See [Where AI models run](/ai/overview/#where-ai-models-run).
+Any tile size works. A U-Net halves the image several times (four times for the usual depth of 4) and fails on sizes that aren't a multiple of 16 then, so EVAnalyzer mirror-pads each tile to that multiple plus a 16 px border - context for the pixels at the tile edge, like the "halo" bioimage.io models declare - and crops the prediction back to the tile. On a GPU the convolutions run in half precision (f16); the results match the CPU's up to rounding. See [Where AI models run](/ai-analysis/overview/#where-ai-models-run).
 
 
 ### Checking the model file
@@ -5207,7 +5754,7 @@ Image: cmd-ai-object-classifier.svg
 
 > Classify already-extracted objects with a Random Forest, k-Nearest Neighbors, or neural-network model trained in the Train Classifier dialog.
 
-The **AI Object Classifier** command applies an object classifier trained via the app's [Train Classifier dialog](/ai/training/) as a classification step: every object in the pipeline cache matching **Input Classes** is scored independently, using the same feature recipe used at training time, then remapped through **Segmentation Mapping** into this project's own classes and applied via **Match Handling**.
+The **AI Object Classifier** command applies an object classifier trained via the app's [Train Classifier dialog](/ai-analysis/training/) as a classification step: every object in the pipeline cache matching **Input Classes** is scored independently, using the same feature recipe used at training time, then remapped through **Segmentation Mapping** into this project's own classes and applied via **Match Handling**.
 
 Figure: Each object's features - shape, intensity and, for the ring features, the ring around it - go through the model; a predicted class with a mapping is applied to the object, an unmapped one leaves it untouched
 
@@ -5219,11 +5766,11 @@ The classifier runs on the CPU.
 
 | Parameter | Description |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Model Path** | Path to a trained object classifier `.evamodel` file, saved from the [Train Classifier](/ai/training/) dialog |
+| **Model Path** | Path to a trained object classifier `.evamodel` file, saved from the [Train Classifier](/ai-analysis/training/) dialog |
 | **Segmentation Mapping** | Maps each of the model's predicted classes to one of this project's object classes (despite the name, this maps *object* classes, not segmentation classes - a naming quirk carried over from the pixel classifier's equivalent field) |
 | **Input Classes** | Restrict scoring to objects that already carry **at least one** of these classes - same OR semantics as Classify Objects' Input Classes (see [Object Classes](/fundamentals/classes/)). With no input class chosen the step does nothing, and the editor warns that it _classifies nothing_ (earlier versions scored every object then, giving objects an earlier step removed a class again) |
 | **Match Handling** | What to do with an object's classes once a mapped prediction is applied - see below |
-| **Min Certainty** | Objects the model is less sure about than this are left as they are (0 = off, the default). The certainty is the share of trees (Random Forest) or neighbours (k-NN) voting for the class, or the probability of the class (MLP) - see [Improve the model](/ai/training/#improve-the-model) |
+| **Min Certainty** | Objects the model is less sure about than this are left as they are (0 = off, the default). The certainty is the share of trees (Random Forest) or neighbours (k-NN) voting for the class, or the probability of the class (MLP) - see [Improve the model](/ai-analysis/training/#improve-the-model) |
 
 ### Match Handling
 
@@ -5241,7 +5788,7 @@ The model brings its own feature list from training, and the step measures the s
 
 The **ring features** describe an object's surroundings: the **mean intensity of the ring** around the object, and the **contrast** - the object's mean intensity minus its ring's. The ring is every pixel at most the model's ring width (5 px unless set otherwise in training) away from the object, cut at the image border. Neighbouring objects inside the ring count - it is the surroundings as they are. The step measures the ring of every object on the channels' images, the same way as in training.
 
-See [Training](/ai/training/) for choosing the features and the ring width.
+See [Training](/ai-analysis/training/) for choosing the features and the ring width.
 
 The command errors if **Model Path** doesn't exist, or if it points at a model trained as a **Pixel Classifier** instead of an **Object Classifier**.
 
@@ -6932,7 +7479,7 @@ See [Split with the image](/guide/results/#split-with-the-image).
 | `Enter`       | While picking a picture: add the rectangle drawn        |
 | `Escape`      | While picking a picture: leave without one              |
 
-See [AI Assistant](/guide/ai-assistant/).
+See [AI Assistant](/ai-assistant/overview/).
 
 ## Dialogs
 
@@ -7566,16 +8113,16 @@ There is one package per operating system and processor - the same package runs 
 - **macOS** - Apple Silicon's GPU shares the RAM and counts as integrated, so on a Mac AI models always run on the CPU.
 - **GPU memory** - an image the GPU has no room for is run on the CPU instead; the GPU stays in use for the others. The first model run on a GPU takes longer (about 28 s more for Cellpose-SAM), as EVAnalyzer tunes the model for that GPU once and keeps the result.
 
-To see whether AI runs on the GPU, open **EVA › About › System**. The **GPU** row names the GPU AI runs on, or says why it runs on the CPU: _None found_, _Only discrete GPUs are used - AI runs on the CPU_ or _Not in the AI devices - AI runs on the CPU_ (the GPU was left out with `--ai-devices`). See [Checking the GPU](/getting-started/installation/#checking-the-gpu) and [Where AI models run](/ai/overview/#where-ai-models-run).
+To see whether AI runs on the GPU, open **EVA › About › System**. The **GPU** row names the GPU AI runs on, or says why it runs on the CPU: _None found_, _Only discrete GPUs are used - AI runs on the CPU_ or _Not in the AI devices - AI runs on the CPU_ (the GPU was left out with `--ai-devices`). See [Checking the GPU](/getting-started/installation/#checking-the-gpu) and [Where AI models run](/ai-analysis/overview/#where-ai-models-run).
 
 ## AI assistant
 
-The [AI assistant](/guide/ai-assistant/) needs no hardware of its own when
+The [AI assistant](/ai-assistant/overview/) needs no hardware of its own when
 it asks Claude or another cloud service - only an internet connection. An
 open model with Ollama needs a GPU with enough memory for it: 8 GB for
 questions with a small model, 16 to 80 GB to build pipelines well. Run it
 on a GPU server and connect to it rather than on a laptop - see
-[Open Models with Ollama](/guide/ai-ollama/). The GPU for the AI assistant
+[Open Models with Ollama](/ai-assistant/ollama/). The GPU for the AI assistant
 and the one for AI models in the pipeline are independent; Ollama doesn't
 need Vulkan.
 
@@ -7583,538 +8130,6 @@ Note: Good to know
 
 - **Temporary disk space for whole slides** - only used when RAM is short: up to width x height x channels x 4 bytes per image plane, e.g. about 29 GB for a 60,000 x 40,000 px RGB slide. The files are deleted automatically.
 - **Results files** - about 0.5 GB per million objects.
-
-# AI Assistant
-Source: /guide/ai-assistant/
-
-> Ask a large language model - Claude or a local one - to build a pipeline or to answer a question about EVAnalyzer and image processing.
-
-The AI assistant panel asks a large language model in two ways:
-
-- **Build** - create a project's pipelines or change them, from a sentence
-  such as "count DAPI nuclei and measure their GFP intensity". The model
-  answers with a whole project file, which EVAnalyzer loads like a saved
-  project; if it doesn't load, the problems go back to the model, up to
-  three tries in all.
-- **Ask** - a question about EVAnalyzer or image processing ("how do I
-  separate touching nuclei?", "how do I save the project?"). EVAnalyzer
-  first looks up the pages of this manual that match the question and
-  shows them as links under "From the manual": the page and the section
-  found. A click opens the page on the website. The
-  model then answers from these pages and cites them as [1], [2]; nothing
-  changes. The links also come without an AI connection.
-
-  The commands the answer names are links: a command's name opens its
-  details in the panel (the same as in **Add step**: description, RAM,
-  what to cite, its manual page), where **Add to pipeline** adds it to
-  the pipeline that is open. Under the answer, "Commands in this answer"
-  lists them by category, with the number of the page about each and a
-  **+** that adds one at once. A command is added
-  at its defaults where the blue cursor is in the Pipeline sidebar (see
-  [Where new steps go](pipelines.md#where-new-steps-go)), and the cursor
-  moves after it, so the next one goes after it. The chip next to
-  "Commands in this answer" and in the details says where
-  (_Nuclei · after 3 · Fill Holes_); its menu picks another pipeline or
-  place. A bar above the prompt
-  says where it went; **Undo** takes it out again (Ctrl+Z works too:
-  every add is one undo step).
-
-  While the model works, the answer's place under your question shows
-  who answers, for how long, and what is done: the manual searched, how
-  much the model got, how long it thinks (a model that thinks first,
-  e.g. qwen3 or Claude) and how much it has written. The answer then
-  types in right there as the model writes it; its command links come
-  once it is complete. Stop ends the request at once - a local model
-  stops writing too.
-
-  The list comes at once with the pages, while the model still thinks:
-  the commands of the pages found, and the modules of your module
-  library (the templates folders) that match the question. The answer
-  then sorts it: what it names or cites stays, of the rest only what you
-  opened or added. The model is told your library's modules too, so it
-  can recommend one; a module is added as one step, like in **Add step**.
-
-With every request the model gets the parts of this manual and of the
-command reference that match it. They are built into the program, so the
-answers fit the version you use.
-
-Ask and Build each choose their model in the chip next to the prompt. By
-default no model is asked and nothing is sent anywhere: an Ask only
-searches this manual on your computer ("Manual only") and Build is off.
-Pick a model in the Ask tab's chip for answers by a model, and in the Build
-tab's chip to build - each tab keeps its own: questions can go to a small,
-cheap model (e.g. Claude Haiku) or stay with the manual while builds ask a
-bigger one (e.g. Claude Opus). The chip's "Manual only" (Ask) or "Off"
-(Build) goes back to no model.
-
-Several connections can be set up side by side - e.g. Claude, a local
-Ollama and ChatGPT; the chip lists their models. Each connection talks to
-one of two kinds of provider:
-
-| Provider | What | Key |
-|---|---|---|
-| `claude` | Anthropic's Claude API | needed |
-| `openAiCompatible` | any server with OpenAI's chat completions API: a local one - llama.cpp (`llama-server`), Ollama, vLLM, LM Studio - or OpenAI | only if the server asks for one |
-
-Models from Hugging Face run through one of the local servers. How to set
-up an open model with Ollama - best on a GPU server you connect to - and
-which model fits which GPU: [Open Models with Ollama](/guide/ai-ollama/).
-
-## Where you are
-
-Every request tells the model where you work, so "add a blur here" lands
-where you look:
-
-- the pipeline shown in the Pipeline panel - or the module open in it -
-  which Build changes unless you name another one;
-- the step cursor: new steps go after the step it stands at, unless you
-  say where;
-- the script open in the script editor: its step and the line the cursor
-  is on, and, when it has changes not applied yet, the script as it is in
-  the editor - so Build changes what you see.
-
-**What is sent** shows this as **Where you are**. It is not used to search
-the manual.
-
-When a Build's preview, its Apply or Discard, or Undo and Redo change the
-step whose script is open, the editor follows: it shows the new script with
-a note. Changes of yours not applied yet stay - the note says the step
-changed meanwhile: Apply puts yours in its place, Cancel keeps the new one.
-Apply always goes to the step the editor was opened for, also when steps
-were added before it.
-
-## Pictures of the image
-
-A model sees your cells better than it can read about them: the size of
-the nuclei, whether they touch, how noisy the background is. The camera
-button next to the model chip adds a picture of the image to the next
-question, in Build and in Ask:
-
-1. Click the camera. The viewer dims; drag a rectangle over the part to
-   show (its size in image pixels stands above it), or click **Whole
-   view** for everything in view. Esc or **Cancel** leaves.
-2. Tick **Objects** to draw the objects into the picture - for questions
-   about a result ("why are these two nuclei one object?").
-3. **Add to question** puts the picture over the prompt as a chip; the
-   chip's tip shows what goes to the model, ✕ takes it out. Up to four
-   pictures go with one question, e.g. one that looks right and one that
-   doesn't ("Region 1 is fine, Region 2 is too bright").
-
-The picture shows the image as the viewer does - the channels in their
-colours and contrast - at most one picture pixel per image pixel and at
-most 1024 pixels long. It goes along with what it can't show: where it
-lies in the image, its size in pixels and µm, the pixel size, the
-channels shown and the pixel type, so the model can turn "about 28 px
-wide" into a filter radius. A picture is taken when it is added: zooming
-or changing the contrast afterwards doesn't change it.
-
-The pictures go only with the question they were added to; the chat keeps
-their names, not the pictures. Nothing is saved in the project, and New
-chat drops them. A 1024 x 1024 picture costs about 1,400 tokens with Claude.
-A question sent earlier keeps its pictures as thumbnails, also when its
-turn is folded (a picture mark with their count; open the turn to see
-them).
-
-Before the first picture goes to a server on another computer (Claude,
-OpenRouter, ChatGPT), the panel asks: the pictures leave this computer, so
-don't send patient or unpublished data unless your institution allows it.
-**Don't ask again for this connection** remembers the answer. A model on
-this computer (Ollama, llama.cpp) is never asked about, but it must be
-one that reads pictures (e.g. `qwen2.5vl`, `gemma3`, `llama3.2-vision`);
-a text-only model rejects the request or ignores the picture.
-
-## What is sent
-
-Before you press Send you can see everything the model gets. The list
-with a magnifier next to the region button (or **Show what is sent** in the pictures
-question) opens **What is sent** for the question you typed: each request
-as it will go, split into its parts.
-
-- **From EVAnalyzer** - the same for everyone and fixed by this version:
-  the rules, the list of all commands, the task and the parts of the
-  manual or of the file schemas that match your words.
-- **From you** - your question, the current project (shortened: the first
-  images of the list, no results), where you are (see
-  [Where you are](#where-you-are)), the pictures with their facts, the
-  earlier chat and, in Ask, the names of your library modules.
-
-Click a part to read its text; **Raw request** shows the HTTP request as
-the provider gets it. The API key goes in a header and is never shown,
-and a picture's data is replaced by its size. The text can't be edited.
-Your own parts have a switch: leave the pictures, the earlier chat, the
-library modules or, in Ask, the project out of this question; the tokens
-update. Your question always goes, and so does the project in Build (it is
-what Build changes). **Send** sends the question as shown, without asking
-about the pictures again; what you left out is for this question only.
-**Copy all** and **Save as text…** give every part of every request, e.g.
-for a methods section.
-
-A Build that is too large for one request first lets the model pick its
-commands (request 1), then builds with their settings (request 2). Request
-2 can't be shown exactly before: its command settings depend on the
-model's answer, so the dialog shows the ones your words match.
-
-## How much the model reads
-
-A model reads a limited number of tokens per request (its context):
-Claude reads a lot, a small local model 4,000 to 32,000. The setting
-`contextSize` tells EVAnalyzer how much it may send; the bigger it is, the
-more of the manual the model gets and the better it answers harder
-questions. Building pipelines needs about 32k.
-
-Of `contextSize`, a part is kept free for the answer (see `maxTokens` under
-[Settings](#settings)); the request gets the rest. A Build sends the
-settings of every command when they and 16,000 tokens of the guide fit in
-it, in one request; otherwise the model first chooses the commands it
-needs, and a second request brings only their settings. The same rule
-holds for Claude and every server. With Claude that takes `contextSize`
-200,000; at 128,000 a Build is two requests.
-
-The chat so far goes along, so a follow-up ("and its settings?") is
-understood - but only its last three turns (`earlierTurns`), and fewer
-when they'd take more than a quarter of the request. A chat never started
-anew thus doesn't get dearer, and doesn't push the manual out. When older
-turns stop going, the chat says so once; **New chat** starts afresh.
-
-In one request the settings of every command come first and are the same
-text for every Build, so the provider keeps them in its cache: within five
-minutes of a Build, the next one pays a small part of the price for them.
-Claude charges more for the first, which writes them into the cache.
-
-A local server must be started with at least `contextSize`, else it cuts
-the request without saying so. Ollama, for example, reads only 4,096 tokens
-unless told otherwise: `OLLAMA_CONTEXT_LENGTH=16384 ollama serve`, or the
-Context length setting of the Ollama app; llama.cpp: `llama-server -c
-16384`. When the server read much less than was sent, the panel shows a red
-warning under the answer ("The server read only 2.0k of about 10.9k
-tokens"): raise the server's context length, or lower `contextSize` to what
-the server reads. See [Open Models with Ollama](/guide/ai-ollama/#on-a-gpu-server)
-for a server set up for it.
-
-## Settings
-
-In `settings.json` in the user folder (see [Where EVAnalyzer stores its data](/guide/settings/#where-evanalyzer-stores-its-data)), section `llm`. A
-field left out has the default shown:
-
-```json
-"llm": {
-  "ask": "manual",
-  "earlierTurns": 3,
-  "connections": [
-    {
-      "id": "claude",
-      "name": "Claude",
-      "provider": "claude",
-      "baseUrl": "https://api.anthropic.com",
-      "refusalFallback": true,
-      "timeoutSecs": 1200,
-      "contextSize": 128000
-    },
-    {
-      "id": "ollama",
-      "name": "Ollama",
-      "provider": "openAiCompatible",
-      "baseUrl": "http://localhost:11434/v1",
-      "model": "qwen3:8b",
-      "jsonMode": true,
-      "timeoutSecs": 3600,
-      "contextSize": 16384
-    }
-  ]
-}
-```
-
-Settings › AI assistant lists them: a row opens its fields
-in place, "Add connection" offers Claude, Ollama, llama.cpp, LM Studio,
-vLLM, OpenAI, OpenRouter or any other server.
-
-- `ask` - what an Ask asks, the Ask tab's chip: `"manual"` (the default)
-  searches this manual only, nothing is sent; or a model, e.g.
-  `{ "connection": "claude", "model": "claude-haiku-5-5", "effort": "low" }`.
-  `connection` is a connection's `id`; `model` and `effort` (how hard
-  Claude thinks: `low`, `medium`, `high`, `xhigh`, `max`) may be left out -
-  Claude then asks Opus 5.5 at `high`, a server its own `model` (a `model`
-  named here replaces it, e.g. another model of the same Ollama). A
-  connection removed means `"manual"`.
-- `build` - what a Build asks, the Build tab's chip, the same fields, e.g.
-  `{ "connection": "claude", "model": "claude-opus-5-5", "effort": "high" }`;
-  left out (the default), or its connection removed, Build is off.
-  Settings › AI assistant marks each connection with the tasks that ask
-  it. The command line's `llm ask` and `llm build` use
-  these too, unless `--connection` names another.
-- `earlierTurns` - the most earlier turns of the chat sent with a request
-  (default 3, `0`: none); fewer when they'd take more than a quarter of it
-  (see [How much the model reads](#how-much-the-model-reads)).
-- `id` - fixed once made; the key and the choices follow it. `name` - shown in
-  the chip and the settings, may be changed; unique.
-- `provider` - `claude` or `openAiCompatible`; the other fields are that
-  provider's.
-- `refusalFallback` - when Claude's safety check declines a request, the API
-  runs it again on another model. Never for a model without it (Haiku),
-  whatever is set here.
-- `baseUrl` of a local server, up to and with `/v1`: Ollama
-  `http://localhost:11434/v1`, llama.cpp `http://localhost:8080/v1`.
-- `jsonMode` - asks the server for JSON only when building a project
-  (and choosing its commands), which keeps small models from writing
-  text around it (never for an Ask's answer, which is text). Turn it off for a server that rejects it.
-- `contextSize` - the tokens of one request, prompt and answer (see [How much the model reads](#how-much-the-model-reads)). For Claude a cost limit; for a local server its context
-  window: start the server with at least this much, else it cuts the
-  request off without saying so. Ollama: `OLLAMA_CONTEXT_LENGTH=16384
-  ollama serve`; llama.cpp: `llama-server -c 16384`.
-- `maxTokens` - the most tokens of one answer, thinking included. The same
-  rule for every connection: set, that much of `contextSize` (at most half)
-  is kept for the answer; left out, a third is kept, and the server's limit
-  applies (Claude is asked for 64,000).
-
-## API keys
-
-Keys are not in `settings.json` - that file gets copied to other computers
-and attached to bug reports. They are in a file of their own in the user
-folder, `llm_keys.json` (by connection id), which only your account can read (on Linux and
-macOS its permissions are set to 0600). It is read only when a request is
-sent. Don't copy it to another computer; set the key there again.
-
-Set a key from the command line. It is read from the input, not given as an
-argument, so it doesn't stay in the shell history:
-
-```sh
-evanalyzer cli llm set-key claude          # a connection's id or name; paste the key, press Enter
-evanalyzer cli llm set-key ChatGPT
-evanalyzer cli llm set-key claude --remove
-```
-
-## Command line
-
-```sh
-evanalyzer cli llm list                    # connections, which have a key, what Ask and Build ask
-evanalyzer cli llm models --connection ollama   # the models a server offers (default: the one Build asks, else Ask's)
-evanalyzer cli llm models --connection ollama --url https://openrouter.ai/api/v1
-
-# a new project
-evanalyzer cli llm build --prompt "count DAPI nuclei" --out nuclei.evaproj
-
-# change a project: steps and pipelines may be added, removed or replaced
-evanalyzer cli llm build --project in.evaproj --prompt "..." --out out.evaproj
-
-# a question, with or without a project to look at
-evanalyzer cli llm ask --project in.evaproj --prompt "why are touching nuclei counted as one?"
-```
-
-Options of `build` and `ask`:
-
-- `--connection <id or name>` - another connection than the one the task asks (needed while Ask is "manual" or Build off).
-- `--model <id>` - another model than the saved one.
-- `--example <project>` - an example project shown to the model; its
-  description is the example's prompt. Can be given several times.
-- `--context "<text>"` - more to know, e.g. the pixel size.
-- `--print-prompt` - prints what would be sent instead of sending it, with
-  its size; nothing is asked and no key is needed. A Build in two
-  requests shows both, the second without the commands the model would
-  choose; an Ask also lists the manual's pages it would be answered
-  from.
-
-The input project is never changed and `--out` is never overwritten.
-Check the result with `evanalyzer cli project validate <out>`.
-
-With `--remote`, projects are read from and written to the server, but the
-model is asked from this computer, with the settings and keys of this
-computer's user folder.
-
-# Open Models with Ollama
-Source: /guide/ai-ollama/
-
-> Run the AI assistant on an open model with Ollama - on a GPU server you connect to, or on your own computer - and which model fits which GPU.
-
-The [AI assistant](/guide/ai-assistant/) can ask an open model instead of
-Claude: free of charge, and the questions never leave your institute.
-[Ollama](https://ollama.com) runs such models and speaks the API EVAnalyzer
-talks to, on Windows, macOS and Linux.
-
-An open model needs a graphics card (GPU) with enough memory for the model
-and the text it reads. A laptop or an office PC has too little for a model
-that builds pipelines well: it answers slowly, cuts long requests and makes
-more mistakes. So the recommended setup is **Ollama on a GPU server** -
-a workstation of your group, the institute's GPU cluster or a rented cloud
-GPU - and EVAnalyzer on your computer connecting to it. Your images,
-pipelines and analyses stay on your computer; only the request goes to the
-server.
-
-Figure: EVAnalyzer on your computer sends the AI assistant's requests to localhost:11434; an SSH tunnel carries them encrypted to the GPU server, where Ollama listens on 127.0.0.1:11434 and runs the model in the GPU's memory
-
-## Which model
-
-What a model needs depends on what you ask it:
-
-- **Ask** - a question about EVAnalyzer or image processing. A small model
-  does, with a context of 16k tokens.
-- **Build** - a whole pipeline as a project file. It needs 32k tokens or
-  more, and a model that writes long, exact JSON. Small models often
-  forget settings or invent them; here a big model makes the difference.
-- **Pictures** - a picture of the image with the question (see
-  [Pictures of the image](/guide/ai-assistant/#pictures-of-the-image)).
-  Only a model that reads pictures can use them.
-
-Starting points by graphics memory (Ollama's library, December 2026):
-
-| GPU memory | Model | Good for |
-|---|---|---|
-| 8 GB (laptop) | `qwen3:8b` (the default), `qwen3.5:9b` (reads pictures) | Ask, 16k context. Build only for simple pipelines |
-| 16 GB | `gpt-oss:20b` | Ask and Build, 32k context. No pictures |
-| 24 GB | `qwen3.6:27b` | Ask, Build and pictures, 32k context |
-| 48 GB | `qwen3.6:35b` | Ask, Build and pictures, 64k context |
-| 80 GB | `gpt-oss:120b` | the best builds, 64k context. No pictures - add a second connection with `qwen3.6:27b` for those |
-
-Figure: Download sizes: qwen3:8b 5.2 GB, qwen3.5:9b 6.6 GB, gemma4:12b 7.7 GB, gpt-oss:20b 14 GB, qwen3.6:27b 18 GB, gemma4:31b 19 GB, qwen3.6:35b 23 GB, gpt-oss:120b 65 GB, against GPU memories of 8, 16, 24, 48 and 80 GB
-
-The model must fit into the GPU's memory together with its context - a 32k
-context takes about 1 to 5 GB more, depending on the model. If it doesn't
-fit, Ollama runs part of it on the CPU, which is many times slower.
-`ollama ps` on the server shows it: `100% GPU` is right.
-
-New models come out every few months. Any model of the
-[Ollama library](https://ollama.com/library) works; prefer one marked
-*tools* and *thinking* (it writes the project file more reliably) and, for
-pictures, *vision*. Try a new one with a few of your own questions before
-you rely on it.
-
-## On a GPU server
-
-The steps for a Linux server; you need an account on it that may install
-software, or someone who does it for you.
-
-**1. Install Ollama** on the server:
-
-```sh
-curl -fsSL https://ollama.com/install.sh | sh
-```
-
-It runs as the service `ollama` and listens only on the server itself
-(`127.0.0.1:11434`) - no one else can reach it yet.
-
-**2. Give it a large enough context.** Ollama reads only 4k tokens by
-default when the GPU has less than 24 GB, and cuts everything beyond that
-without telling anyone. Set the context for the service:
-
-```sh
-sudo systemctl edit ollama.service
-```
-
-and add:
-
-```ini
-[Service]
-Environment="OLLAMA_CONTEXT_LENGTH=32768"
-Environment="OLLAMA_FLASH_ATTENTION=1"
-Environment="OLLAMA_KV_CACHE_TYPE=q8_0"
-```
-
-`OLLAMA_KV_CACHE_TYPE=q8_0` halves the memory the context takes (it needs
-flash attention). Use `65536` for a 64k context. Then restart it:
-
-```sh
-sudo systemctl daemon-reload
-sudo systemctl restart ollama
-```
-
-**3. Download the model** and check that it runs on the GPU with the full
-context:
-
-```sh
-ollama pull qwen3.6:27b
-ollama run qwen3.6:27b "Hello"
-ollama ps        # CONTEXT 32768, PROCESSOR 100% GPU
-```
-
-**4. Connect your computer** through an SSH tunnel. On your computer -
-Linux, macOS, or Windows in PowerShell:
-
-```sh
-ssh -N -L 11434:localhost:11434 you@gpu-server
-```
-
-While this runs, `localhost:11434` on your computer is the server's Ollama,
-encrypted and only for you. Leave the window open while you work. If an
-Ollama runs on your computer too, it already has port 11434: take another
-one, `-L 11435:localhost:11434`, and the address
-`http://localhost:11435/v1` below.
-
-**5. Add the connection in EVAnalyzer.** **EVA › Settings… › AI assistant ›
-Add connection › Ollama**:
-
-Figure: Settings › AI assistant: the connections Claude and Ollama, and the Add connection menu with Claude, Ollama, llama.cpp, LM Studio, vLLM, OpenAI, OpenRouter and Other server
-
-Give it a name ("GPU server"), keep the address `http://localhost:11434/v1`,
-pick the model under **Models** - the list comes from the server, so an
-empty list means the tunnel or Ollama isn't running - and set **Context
-size** to what you set on the server. **Apply**.
-
-Figure: The connection "GPU server" opened: its name, the server address http://localhost:11434/v1, the model qwen3:8b with the Models list of the server open (gemma4:latest, qwen3:8b), Context size 32k, JSON only on
-
-**6. Choose it in the AI panel.** The chip under the prompt lists the
-models of all connections; Ask and Build each keep their own. Ask with a
-small model and Build with the big one: add a second connection with the
-same address and the other model.
-
-Figure: The AI panel's model chip open: Claude's Opus 5.5, Sonnet 5.5 and Haiku 5.5, the GPU server's qwen3:8b ticked, Manual only and AI settings…
-
-### Without a tunnel
-
-Ollama can also listen on the network (`OLLAMA_HOST=0.0.0.0:11434` in the
-service, as in step 2) and EVAnalyzer connect to
-`http://gpu-server:11434/v1`. Ollama has no login: everyone who reaches the
-port can use the GPU. Do this only inside a network you trust or a VPN,
-never open to the internet. When a reverse proxy in front of it asks for a
-key, put the key into the connection's **API key**; EVAnalyzer sends it as
-`Authorization: Bearer`.
-
-### Several people, one server
-
-Ollama answers one request at a time per model and queues the others.
-`OLLAMA_NUM_PARALLEL=2` answers two at once, but each takes its own
-context: twice the memory. Unless the GPU has room to spare, keep one and
-let the queue do its work.
-
-## On your own computer
-
-Without a server, Ollama runs on your computer: the installer is on
-[ollama.com](https://ollama.com/download). The connection **Ollama** is
-already set up in EVAnalyzer, with `qwen3:8b`; download it once:
-
-```sh
-ollama pull qwen3:8b
-```
-
-Then raise the context: in the Ollama app's settings, **Context length**
-to 16k or 32k; or, started by hand, `OLLAMA_CONTEXT_LENGTH=16384 ollama
-serve`. With the 4k default, the panel shows a red warning under the
-answer:
-
-Figure: An Ask answered by qwen3:8b on an 8 GB laptop GPU: the answer, then "1 request · 2.0k in · 540 out · 39.0 s" and the red warning "The server read only 2.0k of about 6.2k tokens: it cut the request…"
-
-Here a laptop GPU with 8 GB read only a third of the request, so the model
-missed most of the manual pages it was sent, and it took 39 seconds. That is
-fine to try the assistant, and for questions. For pipelines, use a server.
-
-Without a GPU, Ollama runs on the CPU: it works, but an answer takes
-minutes.
-
-## When the answers are poor
-
-- **A red warning "The server read only …"** - the server's context is
-  smaller than the connection's **Context size**: raise it on the server
-  (step 2), or lower the connection's to match.
-- **Very slow** - `ollama ps` shows part of the model on the CPU: take a
-  smaller model or a smaller context.
-- **Build fails three times** - the model can't write the project: take a
-  bigger one; check that **JSON only** is on.
-- **Empty Models list** - the server isn't reachable: is the tunnel
-  running, is Ollama running (`ollama ps` on the server)?
-- **Pictures are ignored** - the model doesn't read pictures; take one
-  marked *vision*.
-
-**What is sent** (the list with a magnifier next to the prompt) shows how
-large a request is before it goes; see
-[How much the model reads](/guide/ai-assistant/#how-much-the-model-reads).
 
 # Classes & Objects
 Source: /guide/classification/
@@ -8657,7 +8672,7 @@ Every image can carry a note, a colour marker, a mark to leave it out of the res
 - **Marker** - none or one of six colours (red, orange, yellow, green, blue, purple), to find the image again.
 - **Note** - free text, _"What to remember about this image…"_, e.g. _"bubble in the lower left"_.
 - **Leave out of the results** - the image is still analysed, but not counted in the results. Optionally with a reason: **Out of focus**, **Artefact**, **Empty**, **Staining** or **Other**.
-- **Use for training** - **No** (default), **Training** (every training learns from it) or **Validation** (networks check themselves on it, never learn from it; classifiers leave it out). The [classifier](/ai/training/) and [network](/ai/training-networks/) trainings use the images marked here.
+- **Use for training** - **No** (default), **Training** (every training learns from it) or **Validation** (networks check themselves on it, never learn from it; classifiers leave it out). The [classifier](/ai-analysis/training/) and [network](/ai-analysis/training-networks/) trainings use the images marked here.
 
 Set them in **Note & marker** of [Image info](#image-info), in the popover of a row's **⋯** (or of its note mark), or in the image chip's **Note** in the top bar. With the image shown, `Alt+1` … `Alt+6` set a marker, `Alt+0` removes it and `N` opens the note and marker. A folder's or group's head row has a **⋯** too: its popover sets **Use for training** for all of its images at once (one undo step). Every change is saved into the project at once.
 
@@ -8754,7 +8769,7 @@ A colour (RGB) image - a brightfield or H&E slide, a camera picture - shows **RG
 - **Colours linked** (on by default) gives red, green and blue one black and white point, so the colours stay true: the histogram (**HISTOGRAM · RGB**) shows the three curves together, and dragging a line or **Auto-scale** moves all three. Switch it off to give each colour its own range - the histogram then shows the selected colour. Switching it on again gives all three the selected colour's range. The setting is saved in the project.
 - To look at one colour alone, hide the other two with their eyes.
 
-An analysis reads a colour image as **one** channel, channel 0 - not as three. In a step's channel picker it is listed as **Image** (_RGB · brightness_); channels 1 and up show _not in this image_, and the checks before a run report a step that reads one of them. Steps that measure intensity use the pixel's brightness. To analyse one colour or another gray value, start the pipeline with [Color to Grayscale](/commands/filters/color-to-grayscale/); to keep only pixels of a certain colour, use [Color Filter](/commands/filters/color-filter/). [AI training](/ai/training/) lists a colour image as one channel, **Image (RGB)**, and learns from all three colours.
+An analysis reads a colour image as **one** channel, channel 0 - not as three. In a step's channel picker it is listed as **Image** (_RGB · brightness_); channels 1 and up show _not in this image_, and the checks before a run report a step that reads one of them. Steps that measure intensity use the pixel's brightness. To analyse one colour or another gray value, start the pipeline with [Color to Grayscale](/commands/filters/color-to-grayscale/); to keep only pixels of a certain colour, use [Color Filter](/commands/filters/color-filter/). [AI training](/ai-analysis/training/) lists a colour image as one channel, **Image (RGB)**, and learns from all three colours.
 
 Figure: An H&E section open: the Image section shows the channels Red, Green and Blue, Colours linked on, and the histogram with the three curves
 
@@ -8782,7 +8797,7 @@ The menu's choices:
 | **Mid** | The middle plane. |
 | **3D** <span class="evx-new">NEW</span> | One plane at a time, as **Slice** - the z-stack is treated as one volume. |
 
-The choice is the project's z-stack setting: the live preview and an analysis use it too. **3D** is a preparation for analysing volumes - no command works on volumes yet, so with **3D** the pipeline editor marks every step with an error (_"… works on planes (2D) only, but the project analyzes the z-stacks as volumes (3D) - choose another z-stack setting"_), and neither an analysis nor [AI training](/ai/training/) starts. Switching between **3D** and the other choices shows **Check the size settings** when steps have size limits set, since a size is an area for planes and a volume for volumes.
+The choice is the project's z-stack setting: the live preview and an analysis use it too. **3D** is a preparation for analysing volumes - no command works on volumes yet, so with **3D** the pipeline editor marks every step with an error (_"… works on planes (2D) only, but the project analyzes the z-stacks as volumes (3D) - choose another z-stack setting"_), and neither an analysis nor [AI training](/ai-analysis/training/) starts. Switching between **3D** and the other choices shows **Check the size settings** when steps have size limits set, since a size is an area for planes and a volume for volumes.
 
 ### Orthogonal views and 3D view
 
@@ -8859,7 +8874,7 @@ Click **Annotate** in the top bar (or press `A`) to draw on the image. The annot
 
 The brush paints into the selected hand-drawn object, or makes a new one of the chosen class.
 
-The **Spot** tool marks spot centres, e.g. to [train a SpotNet](/ai/training-networks/#2-mark-the-spots): each click places a one-pixel object of the class painted as - clicking the same pixel again in the same class keeps one spot. A right-click removes the hand-drawn spot under the cursor (the top one if several) and leaves other objects alone - removing those is the eraser's job. Every spot placed or removed is a step of its own for **Undo**.
+The **Spot** tool marks spot centres, e.g. to [train a SpotNet](/ai-analysis/training-networks/#2-mark-the-spots): each click places a one-pixel object of the class painted as - clicking the same pixel again in the same class keeps one spot. A right-click removes the hand-drawn spot under the cursor (the top one if several) and leaves other objects alone - removing those is the eraser's job. Every spot placed or removed is a step of its own for **Undo**.
 
 The **ruler** measures a distance on the image: drag a line, and its length shows beside its end - in pixels and, when the image has a [pixel size](#pixel-size), in nm, µm or mm (the pixel size of each axis is taken into account). Hold `Shift` to keep the line horizontal or vertical. The line isn't saved: the next drag, another tool or another image ends it. The ruler needs no class.
 
@@ -8867,7 +8882,7 @@ Figure: The annotate bar with the Ruler active; a line dragged from a neuron's s
 
 The **wand** paints the same way, but stops at edges - a stroke inside a nucleus stays inside it. When you let go, it goes along the stroke circle by circle (each as wide as **Size**) and takes only the pixels that look like the pixel at the centre of the circle and are connected to it. "Look like" is decided on what the viewer shows: the visible channels, each scaled to its 1-99 % range in view and smoothed over 3 × 3 pixels, and the color distance of each pixel to the centre pixel, split in two with Otsu's threshold. A circle without a clear edge is taken whole, as the brush does. The wand works on the pixels shown, so zoom in for finer edges. The eraser cuts hand-drawn objects: an object it empties is deleted, the others are measured again. Every stroke and every drawn shape is a step of its own for **Undo**.
 
-Annotations are saved per image in the project, with the plane and frame they were drawn on. One drawn on a plane shows on that plane and on the z-projections of its frame; one drawn while a [z-projection](#z-stack) is shown belongs to the projections of its frame only - it shows there, and only analyses and [AI training](/ai/training/#z-stacks-and-time-lapses) on a z-projection use it. To measure them and use them in an analysis - for example to count spots inside a hand-drawn region - add [Load Annotated Objects](/commands/object/load-annotated-objects/) to a pipeline. Annotations can also be exported and imported as GeoJSON - for example to and from QuPath - from the Objects panel's ⋯ menu, see [Classes & Objects](/guide/classification/#managing-objects).
+Annotations are saved per image in the project, with the plane and frame they were drawn on. One drawn on a plane shows on that plane and on the z-projections of its frame; one drawn while a [z-projection](#z-stack) is shown belongs to the projections of its frame only - it shows there, and only analyses and [AI training](/ai-analysis/training/#z-stacks-and-time-lapses) on a z-projection use it. To measure them and use them in an analysis - for example to count spots inside a hand-drawn region - add [Load Annotated Objects](/commands/object/load-annotated-objects/) to a pipeline. Annotations can also be exported and imported as GeoJSON - for example to and from QuPath - from the Objects panel's ⋯ menu, see [Classes & Objects](/guide/classification/#managing-objects).
 
 Figure: The annotate bar with the Brush active, Paint as tetraspeck@bead, Size 12 px - a painted region on the image
 
@@ -9871,14 +9886,14 @@ The folders and scripts [exports](/guide/exports/#trusted-scripts) may run witho
 
 ### AI assistant
 
-Who answers the [AI assistant](/guide/ai-assistant/): Claude, an
-[open model with Ollama](/guide/ai-ollama/), ChatGPT or another server.
+Who answers the [AI assistant](/ai-assistant/overview/): Claude, an
+[open model with Ollama](/ai-assistant/ollama/), ChatGPT or another server.
 Each connection is a row; a click opens its fields (name, API key or server
 address, model, context size), **Add connection** adds one from a preset.
 Ask and Build choose their model in the AI panel; a row says which of them
 asks it. The connections are this computer's, also when you work on a
 server - the AI is asked from here. All fields are described under
-[Settings of the AI assistant](/guide/ai-assistant/#settings).
+[Settings of the AI assistant](/ai-assistant/overview/#settings).
 
 ## Colors
 
@@ -9941,7 +9956,7 @@ Figure: The four actions, Connect to a server…, and a few recent projects - ce
 From left to right:
 
 - **EVA** - the [EVA menu](#the-eva-menu).
-- **Undo**, **Redo**, **Save**, **Annotate** (switches the [annotate bar](/guide/images/#annotating-the-image) on and off, `A`) and **AI training…** (opens [AI training](/ai/training/), which learns from the annotations).
+- **Undo**, **Redo**, **Save**, **Annotate** (switches the [annotate bar](/guide/images/#annotating-the-image) on and off, `A`) and **AI training…** (opens [AI training](/ai-analysis/training/), which learns from the annotations).
 - The **image chip** - the image shown; click it to [go to another image](/guide/images/#go-to-image) by typing part of its name. **Note** beside it (`N`) opens the image's [note and marker](/guide/images/#notes-markers-and-leaving-out). For files with several series, **Series 2 of 5 ▾** beside it picks the [series](/guide/images/#series-selection).
 - The project's name in the middle.
 - **Compare** (only with a [breakpoint](/guide/pipelines/#breakpoints)), then the preview in one group - **Refresh preview** (`F5`), **Preview the whole image** (`Shift+F5`, see [Live preview](/guide/pipelines/#live-preview)) and **Auto preview** - and **Run**. While an analysis or an [export](/guide/exports/) runs, **Auto preview** and **Run** give way to its progress - see [Working while an analysis runs](#working-while-an-analysis-runs).

@@ -37,7 +37,7 @@ pub enum CliCommand {
     #[command(subcommand)]
     Script(ScriptSubCommand),
     /// Create or change a project's pipelines with an LLM: Claude, or a
-    /// local model (docs/manual/guide/ai-assistant.md)
+    /// local model (docs/manual/ai-assistant/overview.md)
     #[command(subcommand)]
     Llm(LlmSubCommand),
 }

@@ -44,7 +44,7 @@ Under **Model path** the step shows what the chosen file is. A StarDist 2D model
 3. Candidates are filtered with greedy non-maximum suppression: lower-scoring polygons overlapping a higher-scoring one by more than **NMS threshold** are discarded.
 4. Surviving polygons are rasterised directly into the pipeline's segmentation and instance maps, each with a unique instance ID.
 
-The model runs on a discrete GPU when there is one, otherwise on the CPU - see [Where AI models run](/ai/overview/#where-ai-models-run). On a GPU the convolutions run in half precision (f16); the results match the CPU's up to rounding.
+The model runs on a discrete GPU when there is one, otherwise on the CPU - see [Where AI models run](/ai-analysis/overview/#where-ai-models-run). On a GPU the convolutions run in half precision (f16); the results match the CPU's up to rounding.
 
 :::tip[Genuine StarDist exports only]
 Only StarDist models (object probability + radial distances) work with this command. A boundary-aware U-Net (mask + boundary channels) is a different model type - use [AI UNet Segmentation](/commands/ai-segmentation/unet/) for those instead.

@@ -97,15 +97,15 @@ Commands for modifying the shape of regions. Morphological Transform is both **P
 
 ## AI Segmentation
 
-Commands that run a deep-learning model or a trained classifier for segmentation - on a discrete GPU when there is one, otherwise on the CPU (see [AI Models](/ai/overview/#where-ai-models-run)).
+Commands that run a deep-learning model or a trained classifier for segmentation - on a discrete GPU when there is one, otherwise on the CPU (see [AI Models](/ai-analysis/overview/#where-ai-models-run)).
 
 | Command                                                            | Purpose                                                                                                   |
 | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
 | [Stardist](/commands/ai-segmentation/stardist/)                    | Instance segmentation via star-convex polygons - separates touching objects directly                      |
 | [UNet](/commands/ai-segmentation/unet/)                            | Semantic foreground/background mask - pair with Connected Components (+ Watershed) to separate instances  |
 | [Cellpose](/commands/ai-segmentation/cellpose/)                    | Instance segmentation via flow-field dynamics - handles irregular and overlapping shapes                  |
-| [SpotNet](/commands/ai-segmentation/spotnet/) | Spot centres as one-pixel objects with a [SpotNet](/ai/spotnet/) model you [train yourself](/ai/training-networks/) - separates touching spots |
-| [AI Pixel Classifier](/commands/ai-segmentation/pixel-classifier/) | Semantic mask from a Random Forest/k-NN/MLP model you [train yourself](/ai/training/) on painted examples |
+| [SpotNet](/commands/ai-segmentation/spotnet/) | Spot centres as one-pixel objects with a [SpotNet](/ai-analysis/spotnet/) model you [train yourself](/ai-analysis/training-networks/) - separates touching spots |
+| [AI Pixel Classifier](/commands/ai-segmentation/pixel-classifier/) | Semantic mask from a Random Forest/k-NN/MLP model you [train yourself](/ai-analysis/training/) on painted examples |
 
 ## Object Processing
 
@@ -118,7 +118,7 @@ Commands that operate on extracted objects.
 | [Load Annotated Objects](/commands/object/load-annotated-objects/) | Bring hand-annotated objects into the pipeline as regular objects                                        |
 | [Extract Objects](/commands/object/extract-objects/)           | Convert binary mask regions to segmentation-class objects                                                    |
 | [Classify Objects](/commands/object/classify-objects/)         | Filter and assign final object classes                                                                       |
-| [AI Object Classifier](/commands/object/ai-object-classifier/) | Classify objects with a Random Forest/k-NN/MLP model you [train yourself](/ai/training/) on painted examples |
+| [AI Object Classifier](/commands/object/ai-object-classifier/) | Classify objects with a Random Forest/k-NN/MLP model you [train yourself](/ai-analysis/training/) on painted examples |
 | [Colocalize Objects](/commands/object/coloc-objects/)         | Find overlapping objects across classes                                                                      |
 | [Voronoi](/commands/object/voronoi/)                           | Partition space from object centroids                                                                        |
 | [Object Transform](/commands/object/transform-objects/)        | Scale, snap, expand, shrink, or fit an ellipse to objects                                                    |

@@ -3,7 +3,7 @@ title: k-Nearest Neighbors
 description: How EVAnalyzer's k-Nearest Neighbors (k-NN) classifier works, and when to reach for it over Random Forest or a neural network.
 ---
 
-**k-Nearest Neighbors (k-NN)** is one of three algorithms selectable in the [Train Classifier](/ai/training/#choosing-a-model) dialog, for both pixel and object classifiers. Unlike Random Forest or a neural network, it has no real training step - it classifies a new sample by comparing it directly against every labeled example it was given.
+**k-Nearest Neighbors (k-NN)** is one of three algorithms selectable in the [Train Classifier](/ai-analysis/training/#choosing-a-model) dialog, for both pixel and object classifiers. Unlike Random Forest or a neural network, it has no real training step - it classifies a new sample by comparing it directly against every labeled example it was given.
 
 ## How It Works
 
@@ -33,4 +33,4 @@ Besides the class, k-NN gives each prediction a **certainty**: the neighbours' s
 
 ## When to Choose It
 
-k-NN suits classes that form simple, well-separated clusters in feature space - it makes no assumption about the shape of the decision boundary the way a shallow tree or a small network might, so it can follow an irregular boundary closely if you have enough examples near it. Because every prediction re-scans the stored examples, it's most practical for object classifiers (scoring a moderate number of objects) rather than pixel classifiers (scoring every pixel of every image), where [Random Forest](/ai/random-forest/) or a [Neural Network](/ai/neural-network-mlp/) will generally run faster at inference time. Since distance is computed directly on raw feature values, keep an eye on feature scale - a feature spanning 0-1000 will dominate the distance calculation over one spanning 0-1, so it helps to pick features that are already on comparable scales.
+k-NN suits classes that form simple, well-separated clusters in feature space - it makes no assumption about the shape of the decision boundary the way a shallow tree or a small network might, so it can follow an irregular boundary closely if you have enough examples near it. Because every prediction re-scans the stored examples, it's most practical for object classifiers (scoring a moderate number of objects) rather than pixel classifiers (scoring every pixel of every image), where [Random Forest](/ai-analysis/random-forest/) or a [Neural Network](/ai-analysis/neural-network-mlp/) will generally run faster at inference time. Since distance is computed directly on raw feature values, keep an eye on feature scale - a feature spanning 0-1000 will dominate the distance calculation over one spanning 0-1, so it helps to pick features that are already on comparable scales.

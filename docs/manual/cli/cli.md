@@ -38,9 +38,9 @@ The commands are grouped by what they work on:
 | [`jobs attach`](#jobs-list-and-jobs-attach) | Follow an analysis on the `--remote` server again, e.g. after the connection dropped |
 | [`train classifier`](#train-classifier) | Train a pixel or object classifier from the images marked for training |
 | [`train network`](#train-network) | Train a deep-learning network (SpotNet) from the images marked for training |
-| [`llm build`, `ask`](/guide/ai-assistant/#command-line) | Build or change a project, or answer a question, with the [AI assistant](/guide/ai-assistant/)'s model |
-| [`llm list`, `models`](/guide/ai-assistant/#command-line) | The AI assistant's connections, and the models a server offers |
-| [`llm set-key`](/guide/ai-assistant/#api-keys) | Set or remove a connection's API key, read from the input |
+| [`llm build`, `ask`](/ai-assistant/overview/#command-line) | Build or change a project, or answer a question, with the [AI assistant](/ai-assistant/overview/)'s model |
+| [`llm list`, `models`](/ai-assistant/overview/#command-line) | The AI assistant's connections, and the models a server offers |
+| [`llm set-key`](/ai-assistant/overview/#api-keys) | Set or remove a connection's API key, read from the input |
 | [`server`, `worker`, `hash-password`](/remote/remote-control/#command-line-options) | Not under `cli`: run EVAnalyzer as a server others connect to (`evanalyzer server`) - see [Remote Control](/remote/remote-control/) |
 
 Every command and group has a help: `-h` prints one line per option, `--help` adds the details:
@@ -538,7 +538,7 @@ It prints each problem with its line and column, or _"No problems"_. With a prob
 
 ## train classifier
 
-Trains a pixel or object classifier and saves it as `<project-dir>/models/<name>.evamodel` - the headless counterpart of the classifier tabs of the [training panel](/ai/training/). The training data are the images marked for training in the app's images list (image card › **Use for training** › **Training**), with their annotations; images marked **Validation** are left out - a classifier doesn't check itself. With no image marked, it stops with _"No training data - mark images for training in the images list (or train on only this image), with objects of a class on them."_
+Trains a pixel or object classifier and saves it as `<project-dir>/models/<name>.evamodel` - the headless counterpart of the classifier tabs of the [training panel](/ai-analysis/training/). The training data are the images marked for training in the app's images list (image card › **Use for training** › **Training**), with their annotations; images marked **Validation** are left out - a classifier doesn't check itself. With no image marked, it stops with _"No training data - mark images for training in the images list (or train on only this image), with objects of a class on them."_
 
 ```sh
 ./evanalyzer cli train classifier --project experiment.evaproj --settings model.json
@@ -557,7 +557,7 @@ When it is done it prints what was trained, e.g. _"50 tree(s), trained on 2340 s
 
 ## train network
 
-Trains a deep-learning network - today a [SpotNet](/ai/spotnet/) - as the **Deep-Learning** tab of the training panel does (see [Training a Network](/ai/training-networks/)), and saves it as `<project-dir>/models/<name>.safetensors`. It learns from the images marked **Training** in the images list and checks itself on the ones marked **Validation** and on drawn validation areas.
+Trains a deep-learning network - today a [SpotNet](/ai-analysis/spotnet/) - as the **Deep-Learning** tab of the training panel does (see [Training a Network](/ai-analysis/training-networks/)), and saves it as `<project-dir>/models/<name>.safetensors`. It learns from the images marked **Training** in the images list and checks itself on the ones marked **Validation** and on drawn validation areas.
 
 ```sh
 ./evanalyzer cli train network --project experiment.evaproj --settings spots.json --log epochs.csv
@@ -705,6 +705,6 @@ The paths in `images.list` are relative to `images.root`. A project with an abso
 | `.evaproj`    | EVAnalyzer project file                          |
 | `.evatemplate` | Project template file                           |
 | `.evamodule`  | [Module](/guide/modules/) library file           |
-| `.evamodel`   | Trained [AI classifier](/ai/training/)           |
+| `.evamodel`   | Trained [AI classifier](/ai-analysis/training/)           |
 | `.safetensors` | Neural network models (SpotNet, Cellpose-SAM, StarDist, U-Net) |
 | `.evadb`      | Results database (DuckDB format)                 |

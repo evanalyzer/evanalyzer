@@ -4,7 +4,7 @@ description: Classify already-extracted objects with a Random Forest, k-Nearest 
 commands: [AI_OBJECT_CLASSIFIER]
 ---
 
-The **AI Object Classifier** command applies an object classifier trained via the app's [Train Classifier dialog](/ai/training/) as a classification step: every object in the pipeline cache matching **Input Classes** is scored independently, using the same feature recipe used at training time, then remapped through **Segmentation Mapping** into this project's own classes and applied via **Match Handling**.
+The **AI Object Classifier** command applies an object classifier trained via the app's [Train Classifier dialog](/ai-analysis/training/) as a classification step: every object in the pipeline cache matching **Input Classes** is scored independently, using the same feature recipe used at training time, then remapped through **Segmentation Mapping** into this project's own classes and applied via **Match Handling**.
 
 ![Each object's features - shape, intensity and, for the ring features, the ring around it - go through the model; a predicted class with a mapping is applied to the object, an unmapped one leaves it untouched](../../assets/figures/cmd-ai-object-classifier.svg)
 
@@ -16,11 +16,11 @@ The classifier runs on the CPU.
 
 | Parameter | Description |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Model Path** | Path to a trained object classifier `.evamodel` file, saved from the [Train Classifier](/ai/training/) dialog |
+| **Model Path** | Path to a trained object classifier `.evamodel` file, saved from the [Train Classifier](/ai-analysis/training/) dialog |
 | **Segmentation Mapping** | Maps each of the model's predicted classes to one of this project's object classes (despite the name, this maps *object* classes, not segmentation classes - a naming quirk carried over from the pixel classifier's equivalent field) |
 | **Input Classes** | Restrict scoring to objects that already carry **at least one** of these classes - same OR semantics as Classify Objects' Input Classes (see [Object Classes](/fundamentals/classes/)). With no input class chosen the step does nothing, and the editor warns that it _classifies nothing_ (earlier versions scored every object then, giving objects an earlier step removed a class again) |
 | **Match Handling** | What to do with an object's classes once a mapped prediction is applied - see below |
-| **Min Certainty** | Objects the model is less sure about than this are left as they are (0 = off, the default). The certainty is the share of trees (Random Forest) or neighbours (k-NN) voting for the class, or the probability of the class (MLP) - see [Improve the model](/ai/training/#improve-the-model) |
+| **Min Certainty** | Objects the model is less sure about than this are left as they are (0 = off, the default). The certainty is the share of trees (Random Forest) or neighbours (k-NN) voting for the class, or the probability of the class (MLP) - see [Improve the model](/ai-analysis/training/#improve-the-model) |
 
 ### Match Handling
 
@@ -39,7 +39,7 @@ The model brings its own feature list from training, and the step measures the s
 
 The **ring features** describe an object's surroundings: the **mean intensity of the ring** around the object, and the **contrast** - the object's mean intensity minus its ring's. The ring is every pixel at most the model's ring width (5 px unless set otherwise in training) away from the object, cut at the image border. Neighbouring objects inside the ring count - it is the surroundings as they are. The step measures the ring of every object on the channels' images, the same way as in training.
 
-See [Training](/ai/training/) for choosing the features and the ring width.
+See [Training](/ai-analysis/training/) for choosing the features and the ring width.
 
 The command errors if **Model Path** doesn't exist, or if it points at a model trained as a **Pixel Classifier** instead of an **Object Classifier**.
 

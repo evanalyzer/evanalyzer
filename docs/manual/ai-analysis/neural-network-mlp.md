@@ -3,7 +3,7 @@ title: Neural Network (MLP)
 description: How EVAnalyzer's neural-network (multi-layer perceptron) classifier works, and when to reach for it over Random Forest or k-Nearest Neighbors.
 ---
 
-**Neural Network (MLP)** is one of three algorithms selectable in the [Train Classifier](/ai/training/#choosing-a-model) dialog, for both pixel and object classifiers. It's a small feed-forward **multi-layer perceptron** - the same family of model behind most modern deep learning, just with far fewer layers - trained from scratch on your labeled examples.
+**Neural Network (MLP)** is one of three algorithms selectable in the [Train Classifier](/ai-analysis/training/#choosing-a-model) dialog, for both pixel and object classifiers. It's a small feed-forward **multi-layer perceptron** - the same family of model behind most modern deep learning, just with far fewer layers - trained from scratch on your labeled examples.
 
 ## How It Works
 
@@ -29,7 +29,7 @@ The network is arranged in layers: an **input layer** (one node per feature), on
 | **Batch Size**     | Number of samples processed per gradient update                                                                                                                                            |
 | **Random Seed**    | Seed for reproducible training runs                                                                                                                                                        |
 
-Watch the live per-epoch status banner while training: it reports both training loss and, once there are at least 25 total samples, a held-out **validation loss**. If validation loss climbs while training loss keeps falling, the network is memorizing the training examples rather than generalizing - see [Choosing a Model](/ai/training/#choosing-a-model) for what to do about it.
+Watch the live per-epoch status banner while training: it reports both training loss and, once there are at least 25 total samples, a held-out **validation loss**. If validation loss climbs while training loss keeps falling, the network is memorizing the training examples rather than generalizing - see [Choosing a Model](/ai-analysis/training/#choosing-a-model) for what to do about it.
 
 ## Certainty
 
@@ -37,4 +37,4 @@ Besides the class, the network gives each prediction a **certainty**: the softma
 
 ## When to Choose It
 
-An MLP can fit more complex, non-linear decision boundaries than a shallow Random Forest or a distance-based k-NN, but it needs a larger and more varied set of labeled examples to do it reliably - with only a handful of painted examples per class, Random Forest will usually generalize better with less tuning. Because training involves gradient descent over real-valued weights, feature scale matters more here than for Random Forest: keep the [Pixel Features](/ai/training/#pixel-features) or [Object Features](/ai/training/#object-features) you select on roughly comparable scales where possible.
+An MLP can fit more complex, non-linear decision boundaries than a shallow Random Forest or a distance-based k-NN, but it needs a larger and more varied set of labeled examples to do it reliably - with only a handful of painted examples per class, Random Forest will usually generalize better with less tuning. Because training involves gradient descent over real-valued weights, feature scale matters more here than for Random Forest: keep the [Pixel Features](/ai-analysis/training/#pixel-features) or [Object Features](/ai-analysis/training/#object-features) you select on roughly comparable scales where possible.

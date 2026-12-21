@@ -3,7 +3,7 @@ title: Open Models with Ollama
 description: Run the AI assistant on an open model with Ollama - on a GPU server you connect to, or on your own computer - and which model fits which GPU.
 ---
 
-The [AI assistant](/guide/ai-assistant/) can ask an open model instead of
+The [AI assistant](/ai-assistant/overview/) can ask an open model instead of
 Claude: free of charge, and the questions never leave your institute.
 [Ollama](https://ollama.com) runs such models and speaks the API EVAnalyzer
 talks to, on Windows, macOS and Linux.
@@ -29,18 +29,23 @@ What a model needs depends on what you ask it:
   more, and a model that writes long, exact JSON. Small models often
   forget settings or invent them; here a big model makes the difference.
 - **Pictures** - a picture of the image with the question (see
-  [Pictures of the image](/guide/ai-assistant/#pictures-of-the-image)).
+  [Pictures of the image](/ai-assistant/overview/#pictures-of-the-image)).
   Only a model that reads pictures can use them.
 
-Starting points by graphics memory (Ollama's library, December 2026):
+Starting points by graphics memory (Ollama's library, December 2026).
+**Pictures** says whether the model reads pictures (multimodal, marked
+*vision* in Ollama's library):
 
-| GPU memory | Model | Good for |
-|---|---|---|
-| 8 GB (laptop) | `qwen3:8b` (the default), `qwen3.5:9b` (reads pictures) | Ask, 16k context. Build only for simple pipelines |
-| 16 GB | `gpt-oss:20b` | Ask and Build, 32k context. No pictures |
-| 24 GB | `qwen3.6:27b` | Ask, Build and pictures, 32k context |
-| 48 GB | `qwen3.6:35b` | Ask, Build and pictures, 64k context |
-| 80 GB | `gpt-oss:120b` | the best builds, 64k context. No pictures - add a second connection with `qwen3.6:27b` for those |
+| GPU memory | Model | Pictures | Good for |
+|---|---|---|---|
+| 8 GB (laptop) | `qwen3:8b` (the default) | no | Ask, 16k context. Build only for simple pipelines |
+| 8 GB (laptop) | `qwen3.5:9b` | yes | Ask with pictures, 16k context |
+| 16 GB | `gpt-oss:20b` | no | Ask and Build, 32k context |
+| 16 GB | `gemma4:12b` | yes | Ask with pictures, 32k context. Build only for simple pipelines |
+| 24 GB | `qwen3.6:27b` | yes | Ask, Build and pictures, 32k context |
+| 24 GB | `gemma4:31b` | yes | Ask, Build and pictures, 32k context |
+| 48 GB | `qwen3.6:35b` | yes | Ask, Build and pictures, 64k context |
+| 80 GB | `gpt-oss:120b` | no | the best builds, 64k context - add a second connection with `qwen3.6:27b` or `gemma4:31b` for pictures |
 
 ![Download sizes: qwen3:8b 5.2 GB, qwen3.5:9b 6.6 GB, gemma4:12b 7.7 GB, gpt-oss:20b 14 GB, qwen3.6:27b 18 GB, gemma4:31b 19 GB, qwen3.6:35b 23 GB, gpt-oss:120b 65 GB, against GPU memories of 8, 16, 24, 48 and 80 GB](../assets/figures/ai-ollama-model-sizes.svg)
 
@@ -192,4 +197,4 @@ minutes.
 
 **What is sent** (the list with a magnifier next to the prompt) shows how
 large a request is before it goes; see
-[How much the model reads](/guide/ai-assistant/#how-much-the-model-reads).
+[How much the model reads](/ai-assistant/overview/#how-much-the-model-reads).

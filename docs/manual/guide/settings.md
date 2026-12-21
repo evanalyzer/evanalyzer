@@ -68,14 +68,14 @@ The folders and scripts [exports](/guide/exports/#trusted-scripts) may run witho
 
 ### AI assistant
 
-Who answers the [AI assistant](/guide/ai-assistant/): Claude, an
-[open model with Ollama](/guide/ai-ollama/), ChatGPT or another server.
+Who answers the [AI assistant](/ai-assistant/overview/): Claude, an
+[open model with Ollama](/ai-assistant/ollama/), ChatGPT or another server.
 Each connection is a row; a click opens its fields (name, API key or server
 address, model, context size), **Add connection** adds one from a preset.
 Ask and Build choose their model in the AI panel; a row says which of them
 asks it. The connections are this computer's, also when you work on a
 server - the AI is asked from here. All fields are described under
-[Settings of the AI assistant](/guide/ai-assistant/#settings).
+[Settings of the AI assistant](/ai-assistant/overview/#settings).
 
 ## Colors
 

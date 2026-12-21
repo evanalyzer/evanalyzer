@@ -46,16 +46,16 @@ There is one package per operating system and processor - the same package runs 
 - **macOS** - Apple Silicon's GPU shares the RAM and counts as integrated, so on a Mac AI models always run on the CPU.
 - **GPU memory** - an image the GPU has no room for is run on the CPU instead; the GPU stays in use for the others. The first model run on a GPU takes longer (about 28 s more for Cellpose-SAM), as EVAnalyzer tunes the model for that GPU once and keeps the result.
 
-To see whether AI runs on the GPU, open **EVA › About › System**. The **GPU** row names the GPU AI runs on, or says why it runs on the CPU: _None found_, _Only discrete GPUs are used - AI runs on the CPU_ or _Not in the AI devices - AI runs on the CPU_ (the GPU was left out with `--ai-devices`). See [Checking the GPU](/getting-started/installation/#checking-the-gpu) and [Where AI models run](/ai/overview/#where-ai-models-run).
+To see whether AI runs on the GPU, open **EVA › About › System**. The **GPU** row names the GPU AI runs on, or says why it runs on the CPU: _None found_, _Only discrete GPUs are used - AI runs on the CPU_ or _Not in the AI devices - AI runs on the CPU_ (the GPU was left out with `--ai-devices`). See [Checking the GPU](/getting-started/installation/#checking-the-gpu) and [Where AI models run](/ai-analysis/overview/#where-ai-models-run).
 
 ## AI assistant
 
-The [AI assistant](/guide/ai-assistant/) needs no hardware of its own when
+The [AI assistant](/ai-assistant/overview/) needs no hardware of its own when
 it asks Claude or another cloud service - only an internet connection. An
 open model with Ollama needs a GPU with enough memory for it: 8 GB for
 questions with a small model, 16 to 80 GB to build pipelines well. Run it
 on a GPU server and connect to it rather than on a laptop - see
-[Open Models with Ollama](/guide/ai-ollama/). The GPU for the AI assistant
+[Open Models with Ollama](/ai-assistant/ollama/). The GPU for the AI assistant
 and the one for AI models in the pipeline are independent; Ollama doesn't
 need Vulkan.
 

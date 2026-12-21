@@ -3,9 +3,9 @@ title: Training a Network
 description: Train a SpotNet deep-learning network on your own annotated images in the Deep-Learning tab of the AI training panel - marking images and spots, every setting, reading the progress, and fine-tuning.
 ---
 
-The **Deep-Learning** tab of the AI training panel trains a neural network on your own images. Today that network is [SpotNet](/ai/spotnet/), which finds spots. The trained model is a `.safetensors` file in the project's `models` folder, and runs in a pipeline with [AI SpotNet Spot Detection](/commands/ai-segmentation/spotnet/).
+The **Deep-Learning** tab of the AI training panel trains a neural network on your own images. Today that network is [SpotNet](/ai-analysis/spotnet/), which finds spots. The trained model is a `.safetensors` file in the project's `models` folder, and runs in a pipeline with [AI SpotNet Spot Detection](/commands/ai-segmentation/spotnet/).
 
-How a network differs from the [classifiers](/ai/training/) in the same panel:
+How a network differs from the [classifiers](/ai-analysis/training/) in the same panel:
 
 | | Pixel / Object classifier | Deep-Learning network |
 | --- | --- | --- |
@@ -102,7 +102,7 @@ The defaults suit most spot images.
 | **Stop after** | 20 epochs | Stops when the check hasn't improved for this many epochs. 0: every epoch runs. The best epoch is kept either way. |
 | **Reference shift** | 3 px | With a reference channel: how far it may lie off the spot channel. |
 | **Seed** | 1 | The same images, annotations, settings and seed give the same model. |
-| **Train on** | GPU | **GPU** or **CPU**. A GPU is about 3× as fast, and the computer stays free. Without one, the training uses every CPU core. See [Where AI models run](/ai/overview/#where-ai-models-run). |
+| **Train on** | GPU | **GPU** or **CPU**. A GPU is about 3× as fast, and the computer stays free. Without one, the training uses every CPU core. See [Where AI models run](/ai-analysis/overview/#where-ai-models-run). |
 
 ## 4. Train
 

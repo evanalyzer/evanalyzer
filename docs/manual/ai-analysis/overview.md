@@ -3,9 +3,11 @@ title: AI Models
 description: Overview of the deep-learning models EVAnalyzer runs - SpotNet, which you train yourself, and the pretrained StarDist, U-Net and Cellpose-SAM.
 ---
 
-EVAnalyzer runs deep-learning models as a segmentation step in a pipeline. The models run inside EVAnalyzer itself - there is nothing extra to install, and every package can run them. A model is one `.safetensors` file ([safetensors](https://github.com/huggingface/safetensors) with EVAnalyzer's metadata, which says what the model is). Ready-made models are on the [Add-ons page](/add-ons/#ai-models); each command page says how to convert other models of the same architecture. [SpotNet](/ai/spotnet/) models you train yourself, in EVAnalyzer.
+EVAnalyzer runs deep-learning models as a segmentation step in a pipeline. The models run inside EVAnalyzer itself - there is nothing extra to install, and every package can run them. A model is one `.safetensors` file ([safetensors](https://github.com/huggingface/safetensors) with EVAnalyzer's metadata, which says what the model is). Ready-made models are on the [Add-ons page](/add-ons/#ai-models); each command page says how to convert other models of the same architecture. [SpotNet](/ai-analysis/spotnet/) models you train yourself, in EVAnalyzer.
 
-Looking for a model built from your own annotations rather than one you supply? [Training a Network](/ai/training-networks/) trains a SpotNet on spots you click, and [Training a Classifier](/ai/training/) trains a Random Forest, k-Nearest Neighbors, or neural-network pixel/object classifier from examples you paint directly on your images.
+Looking for a model built from your own annotations rather than one you supply? [Training a Network](/ai-analysis/training-networks/) trains a SpotNet on spots you click, and [Training a Classifier](/ai-analysis/training/) trains a Random Forest, k-Nearest Neighbors, or neural-network pixel/object classifier from examples you paint directly on your images.
+
+These models are steps of a pipeline. The [AI assistant](/ai-assistant/overview/), which helps you build pipelines and answers questions with a large language model, is a chapter of its own.
 
 Four architectures are implemented as pipeline commands:
 
@@ -20,11 +22,11 @@ Four architectures are implemented as pipeline commands:
 
 ## SpotNet
 
-[SpotNet](/ai/spotnet/) is EVAnalyzer's own small network for **spots** - vesicles, puncta, foci, single molecules. Six dilated convolutions give every pixel the probability of being a spot centre, and every peak above a threshold becomes one spot, so touching spots stay separate. There is no pretrained model: you train it in a few minutes on spots you click in your own images, optionally with a reference channel whose structures it learns to ignore.
+[SpotNet](/ai-analysis/spotnet/) is EVAnalyzer's own small network for **spots** - vesicles, puncta, foci, single molecules. Six dilated convolutions give every pixel the probability of being a spot centre, and every peak above a threshold becomes one spot, so touching spots stay separate. There is no pretrained model: you train it in a few minutes on spots you click in your own images, optionally with a reference channel whose structures it learns to ignore.
 
-**When to use it:** spots that a threshold or Find Maxima merges, misses or confuses with debris - see [When to use SpotNet](/ai/spotnet/#when-to-use-spotnet).
+**When to use it:** spots that a threshold or Find Maxima merges, misses or confuses with debris - see [When to use SpotNet](/ai-analysis/spotnet/#when-to-use-spotnet).
 
-See the [SpotNet](/ai/spotnet/) page for how it works, [Training a Network](/ai/training-networks/) for training it, and the [command reference](/commands/ai-segmentation/spotnet/) for the step.
+See the [SpotNet](/ai-analysis/spotnet/) page for how it works, [Training a Network](/ai-analysis/training-networks/) for training it, and the [command reference](/commands/ai-segmentation/spotnet/) for the step.
 
 ---
 
@@ -88,4 +90,4 @@ To see where AI runs on your computer, open **EVA › About › System**: the **
 - **The first run on a GPU is slower** - EVAnalyzer first finds the fastest way to run each model on that GPU (for Cellpose-SAM about 28 s more on the first image). The result is kept in the `cache/gpu` folder of [EVAnalyzer's folder](/guide/settings/#where-evanalyzer-stores-its-data), so later runs - also after a restart - start at full speed. Another GPU or a new EVAnalyzer version tunes again.
 - **Same results** - on a GPU, StarDist, U-Net and Cellpose-SAM compute in half precision (f16), so results differ from the CPU's only by rounding. SpotNet computes in full precision (f32) everywhere.
 
-The [classifiers you train yourself](/ai/training/) always run on the CPU. [Training a network](/ai/training-networks/) uses the GPU by default.
+The [classifiers you train yourself](/ai-analysis/training/) always run on the CPU. [Training a network](/ai-analysis/training-networks/) uses the GPU by default.

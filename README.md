@@ -125,7 +125,7 @@ evanalyzer/
 Copy `settings.json` and `templates/` to move your settings to another
 computer. `trust.json`, `llm_keys.json` and `cache/` belong to this one: trust
 is given to folders and scripts by their path, and API keys should not travel
-with your settings ([docs/manual/guide/ai-assistant.md](docs/manual/guide/ai-assistant.md)). When you work on a server, the same folder
+with your settings ([docs/manual/ai-assistant/overview.md](docs/manual/ai-assistant/overview.md)). When you work on a server, the same folder
 is in your home folder on the server. What a server itself stores is described in
 [the server manual](docs/manual/remote/remote-control.md#server-data-folder).
 
@@ -135,7 +135,7 @@ is in your home folder on the server. What a server itself stores is described i
   every pipeline step, the command line and running a server.
 - **Running a server:** [docs/manual/remote/remote-control.md](docs/manual/remote/remote-control.md).
 - **Export files and how results are grouped:** [docs/dev/exports.md](docs/dev/exports.md).
-- **Creating pipelines with an LLM (Claude or a local model):** [docs/manual/guide/ai-assistant.md](docs/manual/guide/ai-assistant.md).
+- **Creating pipelines with an LLM (Claude or a local model):** [docs/manual/ai-assistant/overview.md](docs/manual/ai-assistant/overview.md).
 - **Known limitations:** [LIMITATIONS](LIMITATIONS) - worth reading before you
   rely on a result, above all for whole slides.
 - **Questions:** ask on the [image.sc forum](https://forum.image.sc/tag/evanalyzer)

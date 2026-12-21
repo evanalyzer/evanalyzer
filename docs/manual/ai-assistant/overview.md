@@ -3,7 +3,13 @@ title: AI Assistant
 description: Ask a large language model - Claude or a local one - to build a pipeline or to answer a question about EVAnalyzer and image processing.
 ---
 
-The AI assistant panel asks a large language model in two ways:
+The AI assistant panel asks a large language model - a chatbot such as
+Claude, or an open model on your own server - to help you build pipelines
+and to answer questions. It works next to the analysis: the models that
+find and classify objects in a pipeline are described under
+[AI Models](/ai-analysis/overview/).
+
+The panel asks the model in two ways:
 
 - **Build** - create a project's pipelines or change them, from a sentence
   such as "count DAPI nuclei and measure their GFP intensity". The model
@@ -25,7 +31,7 @@ The AI assistant panel asks a large language model in two ways:
   lists them by category, with the number of the page about each and a
   **+** that adds one at once. A command is added
   at its defaults where the blue cursor is in the Pipeline sidebar (see
-  [Where new steps go](pipelines.md#where-new-steps-go)), and the cursor
+  [Where new steps go](/guide/pipelines/#where-new-steps-go)), and the cursor
   moves after it, so the next one goes after it. The chip next to
   "Commands in this answer" and in the details says where
   (_Nuclei · after 3 · Fill Holes_); its menu picks another pipeline or
@@ -47,6 +53,8 @@ The AI assistant panel asks a large language model in two ways:
   then sorts it: what it names or cites stays, of the rest only what you
   opened or added. The model is told your library's modules too, so it
   can recommend one; a module is added as one step, like in **Add step**.
+
+![The AI assistant panel puts the request together - your question and the earlier chat, the matching parts of the manual and the command reference, the project, where you are and the pictures you add. A connection from Settings › AI assistant sends it to one model: the Claude API, an OpenAI-compatible cloud server (OpenAI, OpenRouter) or your own server (Ollama, llama.cpp, LM Studio, vLLM). The answer comes back to the panel: for Ask a text with sources and command links, for Build a project file that is checked and loaded](../assets/figures/ai-assistant-connection.svg)
 
 With every request the model gets the parts of this manual and of the
 command reference that match it. They are built into the program, so the
@@ -72,7 +80,7 @@ one of two kinds of provider:
 
 Models from Hugging Face run through one of the local servers. How to set
 up an open model with Ollama - best on a GPU server you connect to - and
-which model fits which GPU: [Open Models with Ollama](/guide/ai-ollama/).
+which model fits which GPU: [Open Models with Ollama](/ai-assistant/ollama/).
 
 ## Where you are
 
@@ -202,7 +210,7 @@ Context length setting of the Ollama app; llama.cpp: `llama-server -c
 16384`. When the server read much less than was sent, the panel shows a red
 warning under the answer ("The server read only 2.0k of about 10.9k
 tokens"): raise the server's context length, or lower `contextSize` to what
-the server reads. See [Open Models with Ollama](/guide/ai-ollama/#on-a-gpu-server)
+the server reads. See [Open Models with Ollama](/ai-assistant/ollama/#on-a-gpu-server)
 for a server set up for it.
 
 ## Settings

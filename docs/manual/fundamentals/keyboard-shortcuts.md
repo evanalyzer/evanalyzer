@@ -149,7 +149,7 @@ See [Split with the image](/guide/results/#split-with-the-image).
 | `Enter`       | While picking a picture: add the rectangle drawn        |
 | `Escape`      | While picking a picture: leave without one              |
 
-See [AI Assistant](/guide/ai-assistant/).
+See [AI Assistant](/ai-assistant/overview/).
 
 ## Dialogs
 

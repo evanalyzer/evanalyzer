@@ -1,7 +1,7 @@
 # The AI assistant: how requests are built
 
 How to use the assistant, its settings and its command line are in the
-manual: [docs/manual/guide/ai-assistant.md](../manual/guide/ai-assistant.md).
+manual: [docs/manual/ai-assistant/overview.md](../manual/ai-assistant/overview.md).
 This file is about what the model is sent.
 
 Build and Ask send the current project, your request and the parts of what this

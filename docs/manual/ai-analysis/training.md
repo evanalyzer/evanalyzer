@@ -3,11 +3,11 @@ title: Training a Classifier
 description: Train your own Random Forest, k-Nearest Neighbors, or neural-network pixel and object classifiers from examples you paint directly on your images.
 ---
 
-Unlike [AI Models](/ai/overview/), which run a **pretrained** deep-learning network from a model file, **AI training** trains a lightweight classical machine-learning model - Random Forest, k-Nearest Neighbors, or a small neural network (MLP) - directly from examples you paint on your own images. No external model file is needed to get started; the model is built entirely from your annotations and saved as an `.evamodel` file.
+Unlike [AI Models](/ai-analysis/overview/), which run a **pretrained** deep-learning network from a model file, **AI training** trains a lightweight classical machine-learning model - Random Forest, k-Nearest Neighbors, or a small neural network (MLP) - directly from examples you paint on your own images. No external model file is needed to get started; the model is built entirely from your annotations and saved as an `.evamodel` file.
 
 Open it with **EVA › AI training…**. It opens as a sheet on the right, so the image and your annotations stay in view while you set it up.
 
-The sheet - **Train classifier** _from your annotations_ - has three tabs: **Pixel classifier**, **Object classifier** and **Deep-Learning**. This page covers the two classifiers; **Deep-Learning** trains a neural network on the pixels themselves - see [Training a Network](/ai/training-networks/).
+The sheet - **Train classifier** _from your annotations_ - has three tabs: **Pixel classifier**, **Object classifier** and **Deep-Learning**. This page covers the two classifiers; **Deep-Learning** trains a neural network on the pixels themselves - see [Training a Network](/ai-analysis/training-networks/).
 
 ![The Train classifier sheet on the right: the Pixel classifier, Object classifier and Deep-Learning tabs, the sections MODEL, IMAGES, LEARN FROM, FEATURES and SETTINGS, and the name and Train in the footer](../assets/screenshots/screenshot-ai-training.webp)
 
@@ -118,13 +118,13 @@ An annotation remembers whether it was drawn on a plane or on a projection, and 
 
 | Algorithm                                           | Good default when...                                                                                                | Key defaults                                                                                                                                                                                      |
 | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **[Random Forest](/ai/random-forest/)**             | You want a robust first try - insensitive to feature scale, tolerates noisy or redundant features well              | 50 trees, max depth 20 (capped deliberately - a pixel classifier re-walks every tree for _every pixel of every image_ at inference time, so depth/tree-count trade accuracy for prediction speed) |
-| **[k-Nearest Neighbors](/ai/k-nearest-neighbors/)** | Classes form simple, well-separated clusters in feature space                                                       | k = 5, Euclidean distance, distance-weighted voting, Cover Tree search                                                                                                                                                |
-| **[Neural Network (MLP)](/ai/neural-network-mlp/)** | You have a larger, more varied set of labeled examples and a feature set too complex for a simple decision boundary | Hidden layers `64, 32`, ReLU, 200 epochs, Adam optimizer (learning rate 0.001)                                                                                                                    |
+| **[Random Forest](/ai-analysis/random-forest/)**             | You want a robust first try - insensitive to feature scale, tolerates noisy or redundant features well              | 50 trees, max depth 20 (capped deliberately - a pixel classifier re-walks every tree for _every pixel of every image_ at inference time, so depth/tree-count trade accuracy for prediction speed) |
+| **[k-Nearest Neighbors](/ai-analysis/k-nearest-neighbors/)** | Classes form simple, well-separated clusters in feature space                                                       | k = 5, Euclidean distance, distance-weighted voting, Cover Tree search                                                                                                                                                |
+| **[Neural Network (MLP)](/ai-analysis/neural-network-mlp/)** | You have a larger, more varied set of labeled examples and a feature set too complex for a simple decision boundary | Hidden layers `64, 32`, ReLU, 200 epochs, Adam optimizer (learning rate 0.001)                                                                                                                    |
 
 For the MLP, watch the two loss curves: if the held-back loss climbs while the training loss keeps falling, the model is overfitting. Add more and more varied examples or use smaller hidden layers, rather than training longer.
 
-See [Random Forest](/ai/random-forest/), [k-Nearest Neighbors](/ai/k-nearest-neighbors/), and [Neural Network (MLP)](/ai/neural-network-mlp/) for a detailed look at how each algorithm actually works.
+See [Random Forest](/ai-analysis/random-forest/), [k-Nearest Neighbors](/ai-analysis/k-nearest-neighbors/), and [Neural Network (MLP)](/ai-analysis/neural-network-mlp/) for a detailed look at how each algorithm actually works.
 
 <a id="feature-best-practices-pixel-classifier"></a>
 

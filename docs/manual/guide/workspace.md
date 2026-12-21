@@ -31,7 +31,7 @@ Whatever you open - images, a project, an empty project or a template - EVAnalyz
 From left to right:
 
 - **EVA** - the [EVA menu](#the-eva-menu).
-- **Undo**, **Redo**, **Save**, **Annotate** (switches the [annotate bar](/guide/images/#annotating-the-image) on and off, `A`) and **AI training…** (opens [AI training](/ai/training/), which learns from the annotations).
+- **Undo**, **Redo**, **Save**, **Annotate** (switches the [annotate bar](/guide/images/#annotating-the-image) on and off, `A`) and **AI training…** (opens [AI training](/ai-analysis/training/), which learns from the annotations).
 - The **image chip** - the image shown; click it to [go to another image](/guide/images/#go-to-image) by typing part of its name. **Note** beside it (`N`) opens the image's [note and marker](/guide/images/#notes-markers-and-leaving-out). For files with several series, **Series 2 of 5 ▾** beside it picks the [series](/guide/images/#series-selection).
 - The project's name in the middle.
 - **Compare** (only with a [breakpoint](/guide/pipelines/#breakpoints)), then the preview in one group - **Refresh preview** (`F5`), **Preview the whole image** (`Shift+F5`, see [Live preview](/guide/pipelines/#live-preview)) and **Auto preview** - and **Run**. While an analysis or an [export](/guide/exports/) runs, **Auto preview** and **Run** give way to its progress - see [Working while an analysis runs](#working-while-an-analysis-runs).

@@ -63,7 +63,7 @@ This is a Rust port of Cellpose's own _dynamics_ step, with tiling added for Cel
 5. Instances whose shape doesn't match the predicted flows (error above **Flow threshold**) and instances smaller than **Min object size** are discarded; survivors are renumbered to contiguous instance IDs.
 6. If the image was scaled down, the masks are scaled back up to the original size and written to the segmentation and instance maps.
 
-The model runs on a discrete GPU when there is one, otherwise on the CPU - see [Where AI models run](/ai/overview/#where-ai-models-run). On a GPU the matrix products and convolutions run in half precision (f16); the results match the CPU's up to rounding. The first run on a new GPU is slower (about 28 s more for Cellpose-SAM), see the same section. Cellpose-SAM is a large network (a ViT-L encoder): on the CPU it takes much longer than StarDist or a U-Net.
+The model runs on a discrete GPU when there is one, otherwise on the CPU - see [Where AI models run](/ai-analysis/overview/#where-ai-models-run). On a GPU the matrix products and convolutions run in half precision (f16); the results match the CPU's up to rounding. The first run on a new GPU is slower (about 28 s more for Cellpose-SAM), see the same section. Cellpose-SAM is a large network (a ViT-L encoder): on the CPU it takes much longer than StarDist or a U-Net.
 
 ## Normalization
 
@@ -72,7 +72,7 @@ Cellpose scales every image so its 1st percentile becomes 0 and its 99th percent
 The percentiles are computed over each tile. An image up to 4096 x 4096 px is one tile; on a whole slide every tile is scaled by its own pixels, so a tile that is mostly background has its noise stretched. Use **Percentile** with other **Low** / **High** values to change the range, or **Off** if you have already normalized the image in an earlier step.
 
 :::tip[Choosing between Cellpose-SAM and Stardist]
-Cellpose-SAM's flow-based approach handles irregular, elongated, and overlapping-but-distinct cell shapes that Stardist's star-convex polygons can't represent well. For round, convex objects like nuclei, Stardist is faster and equally accurate - see [Choosing a Model](/ai/overview/#choosing-a-model).
+Cellpose-SAM's flow-based approach handles irregular, elongated, and overlapping-but-distinct cell shapes that Stardist's star-convex polygons can't represent well. For round, convex objects like nuclei, Stardist is faster and equally accurate - see [Choosing a Model](/ai-analysis/overview/#choosing-a-model).
 :::
 
 ## Background

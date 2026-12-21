@@ -13,7 +13,7 @@ It answers one question for every pixel: _how likely is this pixel the centre of
 | **Learns from** | Spot centres you click with the Spot tool, inside training areas you draw |
 | **Input** | The spot channel, optionally plus a reference channel |
 | **Size** | 6 layers, about 12 000 weights - trains on a laptop CPU, faster on a GPU |
-| **Trained in** | **EVA › AI training… › Deep-Learning** - see [Training a Network](/ai/training-networks/) |
+| **Trained in** | **EVA › AI training… › Deep-Learning** - see [Training a Network](/ai-analysis/training-networks/) |
 | **Model file** | `.safetensors`, saved in the project's `models` folder |
 
 ## When to use SpotNet
@@ -119,7 +119,7 @@ The same images, annotations, settings and **seed** always give the same model. 
 
 ## Training it yourself
 
-The full workflow - marking images for training, the Spot tool, the settings and reading the progress - is on [Training a Network](/ai/training-networks/). In short:
+The full workflow - marking images for training, the Spot tool, the settings and reading the progress - is on [Training a Network](/ai-analysis/training-networks/). In short:
 
 1. Mark images for training in the images list (image card › **Use for training** › **Training**).
 2. Create classes for the spots and for the training areas. Draw areas and click every spot inside them with the Spot tool (**X**). 100 spots or more are a good start.
