@@ -227,6 +227,24 @@ Two kinds reach EVAnalyzer: gray images stored as RGB (most often, e.g. TEM) and
 
 
 
+## AI models on the GPU (2026-12-21)
+
+- [x] Setting "AI models only on the CPU" (Settings, after a restart; `--ai-devices` wins), e.g.
+      for Ollama on the same computer: `PerformanceSettings::ai_cpu_only`.
+- [ ] Later: switch it without a restart, from the next analysis or preview (a running one
+      finishes on its devices - its RAM plan counts them). Both globals set once today become
+      replaceable: `OPTIONS` in `core/src/ai_devices.rs` (read by `used_gpu_count` for the RAM
+      plan) and `ENGINE` in `nn/src/lib.rs` (a run takes the current engine as an `Arc`, the old
+      one drops after its last run; one short lock per model run - measure small images).
+      `configure_gpu` (cache folder, only a path) then always, not only when not `Cpu`.
+      First check with `nvidia-smi` whether burn hands the GPU memory back after
+      `release_models` / dropping the engine - if it keeps its pool, switching to the CPU frees
+      nothing until the app ends. Estimate: half a day.
+- [ ] Later: Ollama connection setting "Unload after answer" (`keep_alive: 0` with each
+      request), so a local model doesn't keep the GPU's memory for 5 minutes.
+- [ ] Later: size the GPU pieces from the free GPU memory, not the total (`fit_gpu` in
+      `nn/src/pieces.rs` plans with half the total) - check first whether wgpu reports it.
+
 ## Performance improvements (audit 2026-10-27)
 
 Goal: small PCs (8 GB RAM, 4 cores, software renderer), whole slides and 100k+ images - snappy, low resources. From a read-through of core, GUI and results/storage (code read, not measured - sizes are estimates); ✔ = checked in the code once more. Measure speed + RAM before/after each fix (BENCHMARK.md). Already well optimised, keep: tile/overview caches with RAM budgets, throttled mouse/pan/zoom, lazy object list, streamed list export, Arrow batch writes, aggregated views in SQL.

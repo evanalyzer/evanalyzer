@@ -440,6 +440,7 @@ export component ProjectSettingsDialog inherits InkDialog {
     property <string> kw-renderer: "Draw in software renderer graphics card GPU driver virtual machine remote desktop RAM";
     property <string> kw-max-threads: "Most CPU cores threads processors limit performance analysis keep computer usable";
     property <string> kw-max-ram: "Most RAM memory MB limit performance analysis caches";
+    property <string> kw-ai-cpu-only: "AI models only on the CPU graphics card GPU memory VRAM Cellpose StarDist U-Net Ollama performance";
     property <string> kw-overview-cache: "Overview cache whole image overviews switching images memory RAM MB megabytes performance";
     property <string> kw-free-caches: "Small caches while an analysis runs free release memory RAM analysis run";
     property <string> kw-objects-table: "Objects as a table list default view bottom";
@@ -487,7 +488,7 @@ export component ProjectSettingsDialog inherits InkDialog {
         : section == 2 ? (root.matches(root.kw-merge) || root.matches(root.kw-masks) || (ProjectSettingsState.settings.tile_merge_enabled && (root.matches(root.kw-exclude) || root.matches(root.kw-connectivity) || root.matches(root.kw-fragments))))
         : section == 4 ? root.matches(root.kw-trust)
         : section == 5 ? root.matches(root.kw-ai)
-        : (root.matches(root.kw-history) || root.matches(root.kw-budget) || root.matches(root.kw-margin) || root.matches(root.kw-cache-auto) || root.matches(root.kw-tile-cache) || root.matches(root.kw-overview-cache) || root.matches(root.kw-preview-tiles) || root.matches(root.kw-breakpoint-tiles) || root.matches(root.kw-undo-history) || root.matches(root.kw-renderer) || root.matches(root.kw-max-threads) || root.matches(root.kw-max-ram) || root.matches(root.kw-free-caches) || root.matches(root.kw-objects-table) || root.matches(root.kw-reduce-motion) || root.matches(root.kw-auto-scale) || root.matches(root.kw-channel-colors))
+        : (root.matches(root.kw-history) || root.matches(root.kw-budget) || root.matches(root.kw-margin) || root.matches(root.kw-cache-auto) || root.matches(root.kw-tile-cache) || root.matches(root.kw-overview-cache) || root.matches(root.kw-preview-tiles) || root.matches(root.kw-breakpoint-tiles) || root.matches(root.kw-undo-history) || root.matches(root.kw-renderer) || root.matches(root.kw-max-threads) || root.matches(root.kw-max-ram) || root.matches(root.kw-ai-cpu-only) || root.matches(root.kw-free-caches) || root.matches(root.kw-objects-table) || root.matches(root.kw-reduce-motion) || root.matches(root.kw-auto-scale) || root.matches(root.kw-channel-colors))
     }
 
     pure function shows-section(section: int) -> bool {
@@ -1051,6 +1052,17 @@ export component ProjectSettingsDialog inherits InkDialog {
                                                 maximum: 4194304;
                                                 step-size: 512;
                                                 value <=> ViewportMemoryState.max_ram_mb;
+                                            }
+                                        }
+                                    }
+                                    if root.shows(3, root.kw-ai-cpu-only): InkSettingRow {
+                                        control-width: 168px;
+                                        label: "AI models only on the CPU";
+                                        description: "Cellpose-SAM, StarDist and U-Net never use the graphics card - e.g. when another program needs its memory, such as Ollama on this computer. Off: on the graphics card if there is one (EVA › About › System shows which). Takes effect after a restart; --ai-devices on the command line wins.";
+                                        HorizontalLayout {
+                                            alignment: end;
+                                            Switch {
+                                                checked <=> ViewportMemoryState.ai_cpu_only;
                                             }
                                         }
                                     }

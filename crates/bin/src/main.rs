@@ -17,6 +17,7 @@ use evanalyzer_app::ai::{
 use evanalyzer_app::backend::Backend;
 use evanalyzer_app::backend::local::{LocalBackend, ResourceLimits, set_resource_limits};
 use evanalyzer_app::remote::TlsTrust;
+use evanalyzer_app::user::PerformanceSettings;
 use evanalyzer_cfg::core_types::InternalErrors;
 use evanalyzer_cli::CliCommand;
 use evanalyzer_server::{ServerConfig, serve};
@@ -65,7 +66,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None => args.log_level.as_deref().unwrap_or("info"),
     });
     // Before anything sizes itself (thread pools, caches, the AI engine).
-    let limits = resource_limits(&args);
+    let saved_performance = saved_performance(&args);
+    let limits = saved_performance.with_overrides(args.max_threads, args.max_ram);
     if limits != ResourceLimits::default() {
         info!(
             "Resource limits: {} threads, {} MB RAM",
@@ -78,7 +80,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // everywhere else the analysis may run in this process.
     if server_config.is_none() {
         configure_ai_devices(AiDeviceOptions {
-            devices: args.ai_devices.clone().unwrap_or_default(),
+            devices: saved_performance.ai_devices(args.ai_devices.clone()),
             gpu_slots: args.gpu_slots.unwrap_or(DEFAULT_GPU_SLOTS),
             gpu_cache: Some(gpu_cache_folder(&args.command)),
         });
@@ -275,19 +277,19 @@ fn start_worker(
 
 /// The server's settings: defaults, then the `--config` file, then the
 /// command-line arguments.
-/// How much of the computer this process may use: the command line, and -
-/// where the user runs EVAnalyzer on their own computer (the GUI, `cli`) -
-/// the saved Settings › Performance under it. A server passes its
-/// `[workers]` limits on to each worker as arguments.
-fn resource_limits(args: &args::Args) -> ResourceLimits {
-    let saved = match &args.command {
+/// The saved Settings › Performance (how much of the computer this process
+/// may use, whether AI models stay on the CPU) where the user runs
+/// EVAnalyzer on their own computer (the GUI, `cli`); the command line wins
+/// over them. Elsewhere the defaults: a server passes its `[workers]`
+/// limits on to each worker as arguments.
+fn saved_performance(args: &args::Args) -> PerformanceSettings {
+    match &args.command {
         None | Some(TopCommand::Cli { .. }) => LocalBackend::default()
             .load_app_settings()
             .map(|settings| settings.performance)
             .unwrap_or_default(),
         _ => Default::default(),
-    };
-    saved.with_overrides(args.max_threads, args.max_ram)
+    }
 }
 
 /// Where the GPU keeps its autotune results and compiled kernels across

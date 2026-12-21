@@ -9,6 +9,7 @@
 
 use super::recent::{RecentProject, RecentServer};
 use crate::results::SpeedUnit;
+use evanalyzer_core::ai_devices::AiDeviceSelection;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -195,6 +196,10 @@ pub struct PerformanceSettings {
     /// Most RAM in MB EVAnalyzer plans with (caches, threads, results
     /// database) - not a hard limit on every allocation.
     pub max_ram_mb: Option<u32>,
+    /// AI models (Cellpose-SAM, StarDist, U-Net) only on the CPU, never on
+    /// a graphics card - e.g. one whose memory another program (a local
+    /// Ollama) needs. `false`: on the discrete GPUs, if there are any.
+    pub ai_cpu_only: bool,
 }
 
 impl PerformanceSettings {
@@ -209,6 +214,16 @@ impl PerformanceSettings {
             max_threads: max_threads.or(self.max_threads.map(|n| n as usize)),
             max_ram_mb: max_ram_mb.or(self.max_ram_mb.map(u64::from)),
         }
+    }
+
+    /// Where AI models run: the command line's `--ai-devices` where given,
+    /// else the CPU with [`Self::ai_cpu_only`], else every discrete GPU.
+    pub fn ai_devices(&self, command_line: Option<AiDeviceSelection>) -> AiDeviceSelection {
+        command_line.unwrap_or(if self.ai_cpu_only {
+            AiDeviceSelection::Cpu
+        } else {
+            AiDeviceSelection::Auto
+        })
     }
 }
 
@@ -577,6 +592,7 @@ mod tests {
         let saved = PerformanceSettings {
             max_threads: Some(4),
             max_ram_mb: Some(8192),
+            ..Default::default()
         };
         let limits = saved.with_overrides(None, None);
         assert_eq!(
@@ -615,12 +631,35 @@ mod tests {
             performance: PerformanceSettings {
                 max_threads: Some(6),
                 max_ram_mb: None,
+                ai_cpu_only: true,
             },
             ..Default::default()
         })
         .unwrap();
         let back: AppSettings = serde_json::from_str(&json).unwrap();
         assert_eq!(back.performance.max_threads, Some(6));
+        assert!(back.performance.ai_cpu_only);
+    }
+
+    /// AI models: on the GPUs unless the setting keeps them on the CPU;
+    /// the command line's `--ai-devices` wins either way.
+    #[test]
+    fn ai_devices_from_the_setting_and_the_command_line() {
+        let gpu = PerformanceSettings::default();
+        let cpu = PerformanceSettings {
+            ai_cpu_only: true,
+            ..Default::default()
+        };
+        assert_eq!(gpu.ai_devices(None), AiDeviceSelection::Auto);
+        assert_eq!(cpu.ai_devices(None), AiDeviceSelection::Cpu);
+        assert_eq!(
+            cpu.ai_devices(Some(AiDeviceSelection::Gpus(vec![1]))),
+            AiDeviceSelection::Gpus(vec![1])
+        );
+        assert_eq!(
+            gpu.ai_devices(Some(AiDeviceSelection::Cpu)),
+            AiDeviceSelection::Cpu
+        );
     }
 
     /// The automatic undo history leaves a full analysis on every core its

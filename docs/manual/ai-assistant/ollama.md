@@ -181,6 +181,13 @@ fine to try the assistant, and for questions. For pipelines, use a server.
 Without a GPU, Ollama runs on the CPU: it works, but an answer takes
 minutes.
 
+Ollama keeps the model in the GPU's memory for 5 minutes after each
+answer. An analysis with AI models (Cellpose-SAM, StarDist, U-Net) on the
+same GPU then has less memory and gets slower, and so does Ollama. Stop the
+model before a large analysis (`ollama stop qwen3:8b`), or keep EVAnalyzer's
+AI models on the CPU with the setting **AI models only on the CPU**
+([Settings](/guide/settings/#viewport)).
+
 ## When the answers are poor
 
 - **A red warning "The server read only …"** - the server's context is
