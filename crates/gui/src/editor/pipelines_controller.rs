@@ -15,9 +15,9 @@ use crate::editor::pipeline_task::PipelineTask;
 use crate::editor::template_controller::TemplateController;
 use crate::editor::viewport_controller::ViewportController;
 use crate::{
-    CardTable, CardTableRow, ClassItemData, CommandDef, CommandParameter, CommandPickerState,
-    CreateModuleState, DefaultParamPreview, ExposeChoiceState, GlobalAppState, GroupItem,
-    InPlaceCopyState, LeafParam, ModelFileCard, ModuleBindingRow, ModuleClassRow,
+    AddedStep, CardTable, CardTableRow, ClassItemData, CommandDef, CommandParameter,
+    CommandPickerState, CreateModuleState, DefaultParamPreview, ExposeChoiceState, GlobalAppState,
+    GroupItem, InPlaceCopyState, LeafParam, ModelFileCard, ModuleBindingRow, ModuleClassRow,
     ModuleClassesState, ModuleParamRow, ModuleSettingsState, ModuleUpdateState, ParamType,
     Pipeline, PipelineCommand as SlintPipelineCommand, PipelineStatus, PipelinesPanelState,
     ProblemItem, RunAnalysisState, SectionEditState, SectionView, StepCategory, TunedSetting,
@@ -74,7 +74,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::{Condvar, Mutex};
 
+mod ai_workspace;
 mod breakpoints;
+mod insert_cursor;
 mod script_draft;
 use breakpoints::set_breakpoint_marks;
 
@@ -137,6 +139,9 @@ pub struct PipelinesController {
 
     /// While "Edit in place" asks for the copy's name: (pipeline id, step index).
     pending_in_place: Mutex<Option<(u32, usize)>>,
+
+    /// Where new steps go in each pipeline's shown steps (see `insert_cursor`).
+    cursors: Mutex<insert_cursor::Cursors>,
 
     /// A setting waiting for "Expose setting": (pipeline id, step index,
     /// setting path, the parameters it could be added to).
@@ -222,6 +227,7 @@ impl PipelinesController {
             pending_expose: Mutex::new(None),
             model_notes: Mutex::default(),
             pending_in_place: Mutex::new(None),
+            cursors: Mutex::default(),
             module_library: Mutex::new(Vec::new()),
             pending_update: Mutex::new(None),
             parameter_edit_snapshot: Mutex::new(None),
@@ -1053,42 +1059,7 @@ impl PipelinesController {
                         );
                         return;
                     }
-                    let mut removed_step = None;
-                    if let Some(key) = manager.open_module_key(pipeline_id) {
-                        // A step of the opened module: its bindings go with it.
-                        let mut project = manager.app_state.get_project_write();
-                        if let Some(definition) = project.modules.iter_mut().find(|d| d.key == key)
-                        {
-                            evanalyzer_app::modules::remove_module_step(
-                                definition,
-                                step_idx as usize,
-                            );
-                        }
-                    } else {
-                        let mut project = manager.app_state.get_project_write();
-                        if let Some(pipeline) =
-                            project.pipelines.iter_mut().find(|p| p.id.0 == pipeline_id)
-                        {
-                            let idx = step_idx as usize;
-                            if idx < pipeline.steps.len() {
-                                let removed = pipeline.steps.remove(idx);
-                                // Out of its section (the last step takes the
-                                // section along).
-                                evanalyzer_app::project::sections::tidy(pipeline);
-                                // Its number may be given to the next new step
-                                // (the highest + 1) - its breakpoints must not
-                                // move there.
-                                removed_step = Some(removed.id);
-                            }
-                        }
-                    }
-                    if let Some(id) = removed_step {
-                        manager.drop_breakpoints_of(pipeline_id, id);
-                    }
-                    manager.pipeline_settings_changed();
-                    // The other cards keep their state: it's keyed by step id.
-                    manager
-                        .sync_steps_of_selected_pipeline_to_slint(PipelineId(pipeline_id), false);
+                    manager.remove_step_at(pipeline_id, step_idx);
                 });
 
             // Duplicate step
@@ -1192,6 +1163,10 @@ impl PipelinesController {
             let manager = self.clone();
             ui.global::<PipelinesPanelState>().on_insert_step(
                 move |pipeline_id, step_after_idx| {
+                    // The cursor goes there too: it stays there after Done.
+                    if let Ok(id) = u32::try_from(pipeline_id) {
+                        manager.place_cursor(id, step_after_idx);
+                    }
                     let (pipeline_name, total_steps, context_cat, suggested_filter) = {
                         let project = manager.app_state.get_project();
                         if let Some(p) = project
@@ -1271,28 +1246,54 @@ impl PipelinesController {
                         }
                         return;
                     }
-                    let metas = all_command_meta();
-                    if let Some(m) = metas.iter().find(|m| m.id == command_id) {
-                        let mut detail = to_command_def(m);
-                        // Only for the selected command: building it can cost.
-                        if let Some(command) = default_command(command_id) {
-                            let image = *manager
-                                .viewport_controller
-                                .full_image_size
-                                .lock()
-                                .expect("Poisoned");
-                            detail.ram = command_ram_text(&command, image).into();
-                            detail.citations = ModelRc::new(VecModel::from(
-                                evanalyzer_app::project::command_citations(&command)
-                                    .into_iter()
-                                    .map(SharedString::from)
-                                    .collect::<Vec<_>>(),
-                            ));
-                        }
+                    if let Some(detail) = manager.command_detail(command_id) {
                         let picker = ui.global::<CommandPickerState>();
                         picker.set_detail(detail);
                         picker.set_has_detail(true);
                     }
+                });
+
+            // A command's details for the AI assistant, as the picker
+            // shows them.
+            let manager = self.clone();
+            ui.global::<CommandPickerState>()
+                .on_describe(move |command_id| {
+                    manager.command_detail(command_id).unwrap_or_default()
+                });
+            let manager = self.clone();
+            ui.global::<CommandPickerState>()
+                .on_library_modules(move || {
+                    ModelRc::new(VecModel::from(manager.library_modules()))
+                });
+
+            // The AI assistant's "+" and its Undo.
+            let manager = self.clone();
+            ui.global::<PipelinesPanelState>()
+                .on_add_command(move |command_id| manager.add_command(command_id));
+            // Where the user is, for the AI assistant's requests.
+            let manager = self.clone();
+            ui.global::<PipelinesPanelState>()
+                .on_ai_workspace(move || manager.ai_workspace().into());
+            // The code editor's Apply: into its step, by the step's id.
+            let manager = self.clone();
+            ui.global::<crate::CodeEditorState>()
+                .on_apply_script(move |text| manager.apply_script_editor(text.to_string()));
+            // A click between two steps (or on one): the cursor moves.
+            let manager = self.clone();
+            ui.global::<PipelinesPanelState>()
+                .on_place_cursor(move |after| {
+                    let Some(ui) = manager.ui.upgrade() else {
+                        return;
+                    };
+                    let pipeline_id = ui.global::<PipelinesPanelState>().get_active_pipeline_id();
+                    if let Ok(pipeline_id) = u32::try_from(pipeline_id) {
+                        manager.place_cursor(pipeline_id, after);
+                    }
+                });
+            let manager = self.clone();
+            ui.global::<PipelinesPanelState>()
+                .on_remove_added_step(move |pipeline_id, step_id| {
+                    manager.remove_added_step(pipeline_id, step_id)
                 });
 
             // Picker: confirm - insert the command. The picker stays open for
@@ -5573,7 +5574,56 @@ impl PipelinesController {
         if manager.viewing(pipeline_id) {
             return;
         }
+        let Some(placed) = manager.insert_picked(&ui, pipeline_id, after_idx, command_id, as_steps)
+        else {
+            return;
+        };
+        if let Some(Inserted {
+            at: insert_at,
+            count,
+            total,
+            label: added,
+        }) = placed
+        {
+            let last = insert_at + count - 1;
+            picker.set_insert_after_idx(last as i32);
+            picker.set_total_steps(total as i32);
+            picker.set_last_added(format!("{added} as step {}", last + 1).into());
+            // The dialog stays open: what may follow the step
+            // just added, as when it opens there.
+            let (ctx_cat, suggested) = {
+                let project = manager.app_state.get_project();
+                manager
+                    .shown_steps(&project, pipeline_id)
+                    .map(|steps| picker_suggestion(steps, &project.modules, last as i32))
+                    .unwrap_or((-1, [false; 7]))
+            };
+            picker.set_query("".into());
+            picker.set_selected_id(-1);
+            set_picker_suggestion(&picker, ctx_cat, suggested);
+            manager.apply_picker_filter(&ui, "");
+            ui.global::<PipelinesPanelState>()
+                .set_selected_step_id(last as i32);
+            manager.place_cursor(pipeline_id, last as i32);
+        }
+        manager.pipeline_settings_changed();
+        manager.sync_steps_of_selected_pipeline_to_slint(PipelineId(pipeline_id), false);
+    }
 
+    /// Puts the command or module at picker id `command_id` into pipeline
+    /// `pipeline_id`'s shown steps after `after_idx` (-1: first) - a
+    /// module `as_steps`: its steps in its place - as an undo step of its
+    /// own. None: nothing done (an unknown id; a module into itself, which
+    /// a warning says); `Some(None)`: no such steps shown.
+    fn insert_picked(
+        self: &Arc<Self>,
+        ui: &AppWindow,
+        pipeline_id: u32,
+        after_idx: i32,
+        command_id: i32,
+        as_steps: bool,
+    ) -> Option<Option<Inserted>> {
+        let manager = self;
         let new_steps: Vec<PipelineStepSettings> = if command_id >= LIBRARY_MODULE_PICKER_ID_BASE {
             // A library module: copied into the project, then used.
             let idx = (command_id - LIBRARY_MODULE_PICKER_ID_BASE) as usize;
@@ -5585,7 +5635,7 @@ impl PipelinesController {
                 .cloned()
             else {
                 warn!("picker confirm: unknown library module id {}", command_id);
-                return;
+                return None;
             };
             let inserted = {
                 let mut project = manager.app_state.get_project_write();
@@ -5599,7 +5649,7 @@ impl PipelinesController {
                 Ok(key) => key,
                 Err(e) => {
                     warn!("Could not insert the library module: {e}");
-                    return;
+                    return None;
                 }
             };
             vec![PipelineStepSettings {
@@ -5617,7 +5667,7 @@ impl PipelinesController {
             let idx = (command_id - MODULE_PICKER_ID_BASE) as usize;
             let Some(definition) = project.modules.get(idx) else {
                 warn!("picker confirm: unknown module id {}", command_id);
-                return;
+                return None;
             };
             vec![PipelineStepSettings {
                 id: evanalyzer_cfg::core_types::StepId::UNASSIGNED,
@@ -5631,7 +5681,7 @@ impl PipelinesController {
         } else {
             let Some(cmd) = default_command(command_id) else {
                 warn!("picker confirm: unknown command id {}", command_id);
-                return;
+                return None;
             };
             vec![PipelineStepSettings {
                 id: evanalyzer_cfg::core_types::StepId::UNASSIGNED,
@@ -5671,7 +5721,7 @@ impl PipelinesController {
                 );
                 ui.global::<GlobalAppState>()
                     .set_active_dialog(DialogType::Warning);
-                return;
+                return None;
             }
         }
         let added = {
@@ -5730,29 +5780,251 @@ impl PipelinesController {
             }
             other => (other, count),
         };
-        if let Some((insert_at, total)) = placed {
-            let last = insert_at + count - 1;
-            picker.set_insert_after_idx(last as i32);
-            picker.set_total_steps(total as i32);
-            picker.set_last_added(format!("{added} as step {}", last + 1).into());
-            // The dialog stays open: what may follow the step
-            // just added, as when it opens there.
-            let (ctx_cat, suggested) = {
+        Some(placed.map(|(at, total)| Inserted {
+            at,
+            count,
+            total,
+            label: added,
+        }))
+    }
+
+    /// The shown steps' cursor (see `insert_cursor`) of pipeline
+    /// `pipeline_id`: its own steps, or those of the module opened from it.
+    fn cursor_key(&self, pipeline_id: u32) -> insert_cursor::CursorKey {
+        (pipeline_id, self.open_module_key(pipeline_id))
+    }
+
+    /// After which of pipeline `pipeline_id`'s shown steps new steps go
+    /// (-1: before the first).
+    fn cursor_after(&self, project: &ProjectSettings, pipeline_id: u32) -> i32 {
+        let ids: Vec<StepId> = self
+            .shown_steps(project, pipeline_id)
+            .map(|steps| steps.iter().map(|s| s.id).collect())
+            .unwrap_or_default();
+        self.cursors
+            .lock()
+            .expect("Poisoned")
+            .after(&self.cursor_key(pipeline_id), &ids)
+    }
+
+    /// Moves pipeline `pipeline_id`'s cursor after its shown step `after`
+    /// (-1: before the first), and shows it if those steps are shown. An
+    /// open Add step follows: it adds there now.
+    fn place_cursor(&self, pipeline_id: u32, after: i32) {
+        let ids: Vec<StepId> = {
+            let project = self.app_state.get_project();
+            self.shown_steps(&project, pipeline_id)
+                .map(|steps| steps.iter().map(|s| s.id).collect())
+                .unwrap_or_default()
+        };
+        let key = self.cursor_key(pipeline_id);
+        let at = {
+            let mut cursors = self.cursors.lock().expect("Poisoned");
+            cursors.place(key.clone(), &ids, after);
+            cursors.after(&key, &ids)
+        };
+        let Some(ui) = self.ui.upgrade() else {
+            return;
+        };
+        let panel = ui.global::<PipelinesPanelState>();
+        if panel.get_active_pipeline_id() == pipeline_id as i32 {
+            panel.set_insert_after(at);
+            follow_cursor(&ui, pipeline_id as i32, at, ids.len() as i32);
+        }
+    }
+
+    /// Where the AI assistant's "+" puts a command: at the cursor of the
+    /// shown steps (-1: before the first), and that in words - "after step 3 · Nuclei", "as the first step of
+    /// Nuclei" ("" and -1: no pipeline shown, or one only viewed).
+    fn add_place(&self, ui: &AppWindow) -> (i32, String) {
+        let panel = ui.global::<PipelinesPanelState>();
+        let pipeline_id = panel.get_active_pipeline_id();
+        if pipeline_id <= 0 || self.viewing(pipeline_id as u32) {
+            return (-1, String::new());
+        }
+        let project = self.app_state.get_project();
+        let Some(steps) = self.shown_steps(&project, pipeline_id as u32) else {
+            return (-1, String::new());
+        };
+        let after = usize::try_from(self.cursor_after(&project, pipeline_id as u32)).ok();
+        match after {
+            Some(i) => (
+                i as i32,
+                format!(
+                    "after step {} · {}",
+                    steps[i].id.0,
+                    step_label(&project, &steps[i])
+                ),
+            ),
+            None => (
+                -1,
+                format!("as the first step of {}", panel.get_active_pipeline_name()),
+            ),
+        }
+    }
+
+    /// The AI assistant's "+": command `command_id` at its defaults where
+    /// [`Self::add_place`] says, as one undo step. The new step is
+    /// selected (the next "+" goes after it) and ringed for a moment.
+    fn add_command(self: &Arc<Self>, command_id: i32) -> AddedStep {
+        let nothing = AddedStep {
+            step_id: -1,
+            pipeline_id: -1,
+            place: SharedString::new(),
+        };
+        let Some(ui) = self.ui.upgrade() else {
+            return nothing;
+        };
+        if default_command(command_id).is_none() && self.library_module(command_id).is_none() {
+            return nothing;
+        }
+        let (after, place) = self.add_place(&ui);
+        if place.is_empty() {
+            return nothing;
+        }
+        let panel = ui.global::<PipelinesPanelState>();
+        let pipeline_id = panel.get_active_pipeline_id() as u32;
+        let Some(Some(inserted)) = self.insert_picked(&ui, pipeline_id, after, command_id, false)
+        else {
+            return nothing;
+        };
+        let last = inserted.at + inserted.count - 1;
+        let step_id = {
+            let project = self.app_state.get_project();
+            self.shown_steps(&project, pipeline_id)
+                .and_then(|steps| steps.get(last))
+                .map_or(-1, |step| step.id.0 as i32)
+        };
+        panel.set_selected_step_id(last as i32);
+        self.place_cursor(pipeline_id, last as i32);
+        panel.set_flash_step(last as i32);
+        self.pipeline_settings_changed();
+        self.sync_steps_of_selected_pipeline_to_slint(PipelineId(pipeline_id), false);
+        AddedStep {
+            step_id,
+            pipeline_id: pipeline_id as i32,
+            place: place.into(),
+        }
+    }
+
+    /// The AI assistant's Undo: step `step_id` of pipeline `pipeline_id`
+    /// (or of its opened module) removed, as an undo step of its own.
+    /// False: it is gone already.
+    fn remove_added_step(self: &Arc<Self>, pipeline_id: i32, step_id: i32) -> bool {
+        let Ok(pipeline_id) = u32::try_from(pipeline_id) else {
+            return false;
+        };
+        if self.viewing(pipeline_id) {
+            return false;
+        }
+        let at = {
+            let project = self.app_state.get_project();
+            self.shown_steps(&project, pipeline_id)
+                .and_then(|steps| steps.iter().position(|s| s.id.0 as i32 == step_id))
+        };
+        let Some(at) = at else {
+            return false;
+        };
+        self.app_state.begin_undo_step();
+        self.remove_step_at(pipeline_id, at as i32);
+        true
+    }
+
+    /// Removes step `step_idx` of pipeline `pipeline_id`'s shown steps (of
+    /// its opened module, if one is).
+    fn remove_step_at(self: &Arc<Self>, pipeline_id: u32, step_idx: i32) {
+        let manager = self;
+        let mut removed_step = None;
+        // A cursor after it goes after the step before it.
+        if let Ok(idx) = usize::try_from(step_idx) {
+            let ids: Vec<StepId> = {
                 let project = manager.app_state.get_project();
                 manager
                     .shown_steps(&project, pipeline_id)
-                    .map(|steps| picker_suggestion(steps, &project.modules, last as i32))
-                    .unwrap_or((-1, [false; 7]))
+                    .map(|steps| steps.iter().map(|s| s.id).collect())
+                    .unwrap_or_default()
             };
-            picker.set_query("".into());
-            picker.set_selected_id(-1);
-            set_picker_suggestion(&picker, ctx_cat, suggested);
-            manager.apply_picker_filter(&ui, "");
-            ui.global::<PipelinesPanelState>()
-                .set_selected_step_id(last as i32);
+            manager.cursors.lock().expect("Poisoned").removing(
+                &manager.cursor_key(pipeline_id),
+                &ids,
+                idx,
+            );
+        }
+
+        if let Some(key) = manager.open_module_key(pipeline_id) {
+            // A step of the opened module: its bindings go with it.
+            let mut project = manager.app_state.get_project_write();
+            if let Some(definition) = project.modules.iter_mut().find(|d| d.key == key) {
+                evanalyzer_app::modules::remove_module_step(definition, step_idx as usize);
+            }
+        } else {
+            let mut project = manager.app_state.get_project_write();
+            if let Some(pipeline) = project.pipelines.iter_mut().find(|p| p.id.0 == pipeline_id) {
+                let idx = step_idx as usize;
+                if idx < pipeline.steps.len() {
+                    let removed = pipeline.steps.remove(idx);
+                    // Out of its section (the last step takes the
+                    // section along).
+                    evanalyzer_app::project::sections::tidy(pipeline);
+                    // Its number may be given to the next new step
+                    // (the highest + 1) - its breakpoints must not
+                    // move there.
+                    removed_step = Some(removed.id);
+                }
+            }
+        }
+        if let Some(id) = removed_step {
+            manager.drop_breakpoints_of(pipeline_id, id);
         }
         manager.pipeline_settings_changed();
+        // The other cards keep their state: it's keyed by step id.
         manager.sync_steps_of_selected_pipeline_to_slint(PipelineId(pipeline_id), false);
+    }
+
+    /// A command's details as the step picker shows them, with what it
+    /// takes in RAM on the shown image and what to cite (None: no such
+    /// command).
+    fn command_detail(&self, command_id: i32) -> Option<CommandDef> {
+        if command_id >= LIBRARY_MODULE_PICKER_ID_BASE {
+            return self.library_module(command_id);
+        }
+        let metas = all_command_meta();
+        let m = metas.iter().find(|m| m.id == command_id)?;
+        let mut detail = to_command_def(m);
+        // Only for the command shown: building it can cost.
+        if let Some(command) = default_command(command_id) {
+            let image = *self
+                .viewport_controller
+                .full_image_size
+                .lock()
+                .expect("Poisoned");
+            detail.ram = command_ram_text(&command, image).into();
+            detail.citations = ModelRc::new(VecModel::from(
+                evanalyzer_app::project::command_citations(&command)
+                    .into_iter()
+                    .map(SharedString::from)
+                    .collect::<Vec<_>>(),
+            ));
+        }
+        Some(detail)
+    }
+
+    /// The module library's modules as the picker lists them.
+    fn library_modules(&self) -> Vec<CommandDef> {
+        let library = self.module_library.lock().expect("Poisoned");
+        library
+            .iter()
+            .enumerate()
+            .map(|(idx, (path, template))| library_module_to_command_def(idx, path, template))
+            .collect()
+    }
+
+    /// Library module `command_id` (a picker id), if the library has it.
+    fn library_module(&self, command_id: i32) -> Option<CommandDef> {
+        let idx = usize::try_from(command_id.checked_sub(LIBRARY_MODULE_PICKER_ID_BASE)?).ok()?;
+        let library = self.module_library.lock().expect("Poisoned");
+        let (path, template) = library.get(idx)?;
+        Some(library_module_to_command_def(idx, path, template))
     }
 
     /// Reloads the module library from the user and app templates folders in the
@@ -5918,6 +6190,8 @@ impl PipelinesController {
         let viewed_from = self.viewed_from(pipeline_id);
         let read_only = open_module.is_some() && self.viewing(pipeline_id.0);
         let breakpoint_marks = self.current_breakpoint_marks(pipeline_id.0);
+        // Steps the AI assistant's preview changed or added.
+        let ai_marks = self.app_state.ai_marks_of(pipeline_id);
         let open_module_values: String = match (&viewed_steps, path.first()) {
             (Some(_), Some(level)) => level
                 .viewing_from
@@ -6272,6 +6546,11 @@ impl PipelinesController {
             }
         };
         let pid = pipeline_id.0 as i32;
+        // Where new steps go in them.
+        let insert_after = {
+            let project = self.app_state.get_project();
+            self.cursor_after(&project, pipeline_id.0)
+        };
         // Model files are read through the backend (the server's, remotely).
         let backend = self.app_state.backend();
 
@@ -6658,6 +6937,7 @@ impl PipelinesController {
                                 d.problems.into_iter().map(problem_item).collect::<Vec<_>>(),
                             )),
                             model_problem: model_file_card_problem(model_card.as_ref()),
+                            ai_mark: ai_marks.get(&d.id).copied().unwrap_or(0),
                             note_line: note_line(&d.note).into(),
                             note: d.note.into(),
                             ..section_fields(section_rows.get(d.idx as usize).cloned().flatten())
@@ -6705,6 +6985,8 @@ impl PipelinesController {
                     &state.get_tuned_settings(),
                     tuned,
                 ));
+                state.set_insert_after(insert_after);
+                follow_cursor(&ui, pid, insert_after, total_steps_count);
 
                 // Keep the pipeline tab's step counts in sync
                 let pipelines = state.get_pipelines();
@@ -7415,7 +7697,7 @@ fn to_command_def_in(m: &CommandMeta, section: CommandCategory) -> CommandDef {
     def
 }
 
-fn to_command_def(m: &CommandMeta) -> CommandDef {
+pub(crate) fn to_command_def(m: &CommandMeta) -> CommandDef {
     let cat = step_category(m.category);
 
     CommandDef {
@@ -7511,6 +7793,17 @@ fn parameter_target(
     Some(format!("{} › {label}", step_ref(project, step)))
 }
 
+/// Steps put in by [`PipelinesController::insert_picked`].
+struct Inserted {
+    /// The first one's index in the shown steps.
+    at: usize,
+    count: usize,
+    /// How many steps are shown now.
+    total: usize,
+    /// The first one's name.
+    label: String,
+}
+
 fn step_label(project: &ProjectSettings, step: &PipelineStepSettings) -> String {
     match &step.content {
         StepContent::Command(command) => command.name().to_string(),
@@ -7527,7 +7820,7 @@ fn step_label(project: &ProjectSettings, step: &PipelineStepSettings) -> String 
 const MODULE_PICKER_ID_BASE: i32 = 1_000_000;
 
 /// Picker ids of the module library's modules (not yet in the project).
-const LIBRARY_MODULE_PICKER_ID_BASE: i32 = 2_000_000;
+pub(crate) const LIBRARY_MODULE_PICKER_ID_BASE: i32 = 2_000_000;
 
 /// The picker entry of library module number `idx` (file `path`).
 fn library_module_to_command_def(idx: usize, path: &Path, template: &ModuleTemplate) -> CommandDef {
@@ -8116,6 +8409,23 @@ fn picker_suggestion(
 }
 
 /// Shows a suggestion (see [`picker_suggestion`]) in the step picker.
+/// An open Add step adds where the cursor of the shown steps is
+/// (`after`, of `total` steps of pipeline `pipeline_id`) - also after a
+/// click in the Pipeline sidebar or the "goes to" chip while it's open.
+fn follow_cursor(ui: &AppWindow, pipeline_id: i32, after: i32, total: i32) {
+    if ui.global::<GlobalAppState>().get_active_dialog() != DialogType::CommandSelectionDialog {
+        return;
+    }
+    let picker = ui.global::<CommandPickerState>();
+    picker.set_pipeline_id(pipeline_id);
+    picker.set_insert_after_idx(after);
+    picker.set_total_steps(total);
+    picker.set_target_pipeline(
+        ui.global::<PipelinesPanelState>()
+            .get_active_pipeline_name(),
+    );
+}
+
 fn set_picker_suggestion(picker: &CommandPickerState<'_>, context_cat: i32, flags: [bool; 7]) {
     picker.set_context_category(context_cat);
     picker.set_fcat_pre(flags[0]);
@@ -10477,6 +10787,160 @@ pub(crate) mod tests {
         );
     }
 
+    fn command_id(name: &str) -> i32 {
+        all_command_meta()
+            .into_iter()
+            .find(|m| m.name == name)
+            .unwrap_or_else(|| panic!("no command {name}"))
+            .id
+    }
+
+    /// The AI assistant's "+": after the selected step, which the new one
+    /// becomes (the next goes after it), ringed; its Undo takes it out as
+    /// an undo step of its own.
+    #[test]
+    fn the_assistant_s_plus_adds_after_the_selected_step_and_undo_takes_it_out() {
+        let (ui, ui_state, controller) = selected(vec![step("Threshold"), step("Watershed")]);
+        let panel = ui.global::<PipelinesPanelState>();
+        panel.invoke_select_step(0);
+        assert_eq!(
+            panel.get_insert_after(),
+            0,
+            "the cursor follows the selection"
+        );
+        let place = controller.add_place(&ui).1;
+        assert!(
+            place.starts_with("after step ") && place.ends_with(" · Threshold"),
+            "{place}"
+        );
+
+        let first = panel.invoke_add_command(command_id("Bandpass"));
+        drain_ui_queue();
+        assert_eq!(first.pipeline_id, 1);
+        assert_eq!(first.place, place);
+        assert_eq!(
+            step_names(&ui_state, 1),
+            ["Threshold", "Bandpass", "Watershed"]
+        );
+        assert_eq!(panel.get_selected_step_id(), 1);
+        assert_eq!(panel.get_insert_after(), 1, "the next goes after it");
+        assert_eq!(panel.get_flash_step(), 1, "ringed");
+
+        let second = panel.invoke_add_command(command_id("Threshold"));
+        drain_ui_queue();
+        assert!(second.place.ends_with(" · Bandpass"), "{}", second.place);
+        assert_eq!(
+            step_names(&ui_state, 1),
+            ["Threshold", "Bandpass", "Threshold", "Watershed"]
+        );
+
+        assert!(panel.invoke_remove_added_step(1, second.step_id));
+        drain_ui_queue();
+        assert_eq!(
+            step_names(&ui_state, 1),
+            ["Threshold", "Bandpass", "Watershed"]
+        );
+        assert!(
+            !panel.invoke_remove_added_step(1, second.step_id),
+            "gone already"
+        );
+        // Each add and the removal are undo steps of their own.
+        assert!(ui_state.undo());
+        assert_eq!(step_names(&ui_state, 1).len(), 4, "the removal undone");
+        assert!(ui_state.undo());
+        assert_eq!(
+            step_names(&ui_state, 1),
+            ["Threshold", "Bandpass", "Watershed"]
+        );
+    }
+
+    #[test]
+    fn the_assistant_s_plus_starts_an_empty_pipeline_and_needs_one_shown() {
+        let (ui, ui_state, controller) = selected(Vec::new());
+        let panel = ui.global::<PipelinesPanelState>();
+        assert_eq!(
+            controller.add_place(&ui).1,
+            "as the first step of Pipeline 1"
+        );
+        let added = panel.invoke_add_command(command_id("Bandpass"));
+        drain_ui_queue();
+        assert!(added.step_id >= 0);
+        assert_eq!(step_names(&ui_state, 1), ["Bandpass"]);
+
+        panel.set_active_pipeline_id(-1);
+        assert_eq!(controller.add_place(&ui).1, "");
+        assert_eq!(panel.invoke_add_command(command_id("Bandpass")).step_id, -1);
+        assert_eq!(step_names(&ui_state, 1), ["Bandpass"]);
+    }
+
+    /// The cursor (canvas H5): a click between steps only places it; the
+    /// assistant's "+" and Add step insert there and move it on; Add step
+    /// opened at a gap takes it along; removing the step it follows moves
+    /// it up one.
+    #[test]
+    fn a_click_between_steps_places_the_cursor_and_every_add_goes_there() {
+        let (ui, ui_state, _controller) =
+            selected(vec![step("Threshold"), step("Watershed"), step("Bandpass")]);
+        let panel = ui.global::<PipelinesPanelState>();
+        let picker = ui.global::<CommandPickerState>();
+        assert_eq!(panel.get_insert_after(), 2, "a pipeline starts at its end");
+
+        panel.invoke_place_cursor(0);
+        assert_eq!(panel.get_insert_after(), 0);
+        assert_eq!(
+            ui.global::<GlobalAppState>().get_active_dialog(),
+            DialogType::None,
+            "placing opens nothing"
+        );
+        panel.invoke_add_command(command_id("Bandpass"));
+        drain_ui_queue();
+        assert_eq!(
+            step_names(&ui_state, 1),
+            ["Threshold", "Bandpass", "Watershed", "Bandpass"]
+        );
+        assert_eq!(panel.get_insert_after(), 1);
+
+        // "+ Add step here" before the first: Add step opens there, the
+        // cursor goes along, and each add in it moves it on.
+        panel.invoke_insert_step(1, -1);
+        assert_eq!(
+            ui.global::<GlobalAppState>().get_active_dialog(),
+            DialogType::CommandSelectionDialog
+        );
+        assert_eq!(panel.get_insert_after(), -1);
+        assert_eq!(picker.get_insert_after_idx(), -1);
+        picker.invoke_confirm(command_id("Threshold"));
+        drain_ui_queue();
+        assert_eq!(step_names(&ui_state, 1)[0], "Threshold");
+        assert_eq!(panel.get_insert_after(), 0);
+
+        // Moved in the sidebar while Add step is open: it adds there now.
+        panel.invoke_place_cursor(3);
+        assert_eq!(picker.get_insert_after_idx(), 3);
+
+        // The step it follows removed: it goes after the one before.
+        panel.invoke_remove_step(3);
+        drain_ui_queue();
+        assert_eq!(panel.get_insert_after(), 2);
+    }
+
+    /// The AI assistant shows a command's details as the picker does.
+    #[test]
+    fn a_command_is_described_as_in_the_picker() {
+        let (ui, _ui_state, _controller) = selected(Vec::new());
+        let picker = ui.global::<CommandPickerState>();
+        let id = command_id("AI Cellpose Segmentation");
+        let described = picker.invoke_describe(id);
+        picker.invoke_select(id);
+        let shown = picker.get_detail();
+        assert_eq!(described.name, shown.name);
+        assert_eq!(described.ram, shown.ram);
+        let cited: Vec<SharedString> = described.citations.iter().collect();
+        assert!(!cited.is_empty());
+        assert_eq!(cited, shown.citations.iter().collect::<Vec<_>>());
+        assert_eq!(picker.invoke_describe(-5).name, "");
+    }
+
     #[test]
     fn picking_a_module_inserts_a_step_using_it() {
         let (ui, ui_state, _controller) = selected(vec![step("Threshold")]);
@@ -10946,24 +11410,19 @@ pub(crate) mod tests {
         assert!(ui_param(&ui, 0, "kernel_size").pinned);
     }
 
-    /// The insert line between two steps takes a click only in the number
-    /// column: at the same height further right, just inside the row above,
-    /// a click selects that step instead of adding one.
+    /// Between pipelines the gap looks the same but has no cursor: a click
+    /// on its line does nothing (a slip at a row's border opens no
+    /// dialog); its pill "+ New pipeline here" adds one there (its name
+    /// dialog opens).
     #[test]
-    fn the_insert_line_between_steps_takes_a_click_only_in_the_number_column() {
+    fn only_the_pill_between_pipelines_adds_one_there() {
         use i_slint_backend_testing::ElementHandle;
         use slint::platform::{PointerEventButton, WindowEvent};
-        let (ui, _ui_state, _controller) = selected(vec![step("Blur"), step("Threshold")]);
+        let (ui, _ui_state, _controller) = selected(vec![step("Blur")]);
         ui.window().set_size(slint::LogicalSize::new(1280.0, 900.0));
         ui.global::<crate::LayoutState>()
             .set_mode(crate::WorkspaceMode::Pipelines);
-        let panel = ui.global::<PipelinesPanelState>();
-        panel.set_selected_step_id(1);
         drain_ui_queue();
-        let bar = ElementHandle::find_by_accessible_label(&ui, "Insert step · 2")
-            .find(|e| e.size().width > 0.0)
-            .expect("the insert line between the two steps");
-        let (at, size) = (bar.absolute_position(), bar.size());
         let window = ui.window();
         let click = |x: f32, y: f32| {
             let position = slint::LogicalPosition::new(x, y);
@@ -10978,21 +11437,104 @@ pub(crate) mod tests {
             });
             drain_ui_queue();
         };
+        // The line has no height (it sits on the rows' border); its pill has.
+        let line = ElementHandle::find_by_accessible_label(&ui, "New pipeline at the end")
+            .find(|e| e.size().width > 0.0 && e.size().height == 0.0)
+            .expect("the line below the last pipeline");
+        let (at, size) = (line.absolute_position(), line.size());
 
-        // 3 px into the first step, mid-width: the step, not a new one.
+        click(at.x + size.width / 3.0, at.y);
+        assert_ne!(
+            active_dialog(&ui),
+            DialogType::PipelineEdit,
+            "the line alone"
+        );
+
+        let pill = ElementHandle::find_by_accessible_label(&ui, "New pipeline at the end")
+            .filter(|e| e.size().width > 0.0)
+            .find(|e| e.size().height > 0.0)
+            .expect("the line's pill");
+        let (p, ps) = (pill.absolute_position(), pill.size());
+        click(at.x + size.width / 3.0, at.y);
+        click(p.x + ps.width / 2.0, p.y + ps.height / 2.0);
+        assert_eq!(active_dialog(&ui), DialogType::PipelineEdit);
+        assert_eq!(ui.global::<PipelineEditState>().get_new_at(), 1);
+    }
+
+    /// The gap between two steps (canvas H5): a click just inside a step
+    /// selects it (the cursor goes below it); a click on the gap only
+    /// places the cursor - nothing opens; "+ Add step here", shown while
+    /// it's hovered, places it and opens Add step there.
+    #[test]
+    fn a_click_on_the_gap_places_the_cursor_and_its_pill_opens_add_step() {
+        use i_slint_backend_testing::ElementHandle;
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let (ui, _ui_state, _controller) = selected(vec![step("Blur"), step("Threshold")]);
+        ui.window().set_size(slint::LogicalSize::new(1280.0, 900.0));
+        ui.global::<crate::LayoutState>()
+            .set_mode(crate::WorkspaceMode::Pipelines);
+        let panel = ui.global::<PipelinesPanelState>();
+        drain_ui_queue();
+        let first = panel.get_active_commands().row_data(0).unwrap().name;
+        let gap_label = format!("New steps go after step 1 · {first}: place the cursor");
+        let gap = |label: &str| {
+            ElementHandle::find_by_accessible_label(&ui, label)
+                .find(|e| e.size().width > 0.0)
+                .expect("the gap between the two steps")
+        };
+        let window = ui.window();
+        let click = |x: f32, y: f32| {
+            let position = slint::LogicalPosition::new(x, y);
+            window.dispatch_event(WindowEvent::PointerMoved { position });
+            window.dispatch_event(WindowEvent::PointerPressed {
+                position,
+                button: PointerEventButton::Left,
+            });
+            window.dispatch_event(WindowEvent::PointerReleased {
+                position,
+                button: PointerEventButton::Left,
+            });
+            drain_ui_queue();
+        };
+        assert_eq!(panel.get_insert_after(), 1, "at the end");
+
+        // 3 px into the first step, mid-width: the step, and the cursor
+        // goes below it.
+        let bar = gap(&gap_label);
+        let (at, size) = (bar.absolute_position(), bar.size());
         click(at.x + size.width / 2.0, at.y - 3.0);
         assert_ne!(active_dialog(&ui), DialogType::CommandSelectionDialog);
         assert_eq!(panel.get_selected_step_id(), 0);
+        assert_eq!(panel.get_insert_after(), 0);
 
-        // The click also opened the step: the line moved down with it.
-        let bar = ElementHandle::find_by_accessible_label(&ui, "Insert step · 2")
-            .find(|e| e.size().width > 0.0)
-            .expect("the insert line below the opened step");
+        // Back to the end; a click on the gap (the step opened: it moved
+        // down) only places the cursor.
+        panel.invoke_place_cursor(1);
+        let bar = gap(&gap_label);
+        let (at, size) = (bar.absolute_position(), bar.size());
+        click(at.x + size.width / 3.0, at.y + size.height / 2.0);
+        assert_eq!(panel.get_insert_after(), 0);
+        assert_ne!(active_dialog(&ui), DialogType::CommandSelectionDialog);
+
+        // Its pill, at the right end: Add step after the first.
+        panel.invoke_place_cursor(1);
+        let bar = gap(&gap_label);
         let at = bar.absolute_position();
-        // The same height in the number column: insert after the first.
-        click(at.x + 14.0, at.y - 3.0);
+        let pill = ElementHandle::find_by_accessible_label(
+            &ui,
+            &format!("Add step after step 1 · {first}"),
+        )
+        .find(|e| e.size().width > 0.0)
+        .expect("the gap's pill");
+        let (p, ps) = (pill.absolute_position(), pill.size());
+        assert!(
+            p.y < at.y + 8.0 && p.y + ps.height > at.y,
+            "on the gap's line"
+        );
+        click(p.x + ps.width / 2.0, p.y + ps.height / 2.0);
         assert_eq!(active_dialog(&ui), DialogType::CommandSelectionDialog);
         assert_eq!(ui.global::<CommandPickerState>().get_insert_after_idx(), 0);
+        assert_eq!(panel.get_insert_after(), 0);
     }
 
     /// A setting's ⓘ shows while its row is hovered; its card, once
@@ -12134,6 +12676,38 @@ pub(crate) mod tests {
             "now it's the project's"
         );
         assert_eq!(picker.get_shown_modules().row_count(), 1);
+    }
+
+    /// The assistant's "+" also takes a library module: copied into the
+    /// project and used as one step; described as the picker lists it.
+    #[test]
+    fn the_assistant_s_plus_adds_a_library_module() {
+        let (ui, ui_state, controller) = selected(vec![step("Threshold")]);
+        *controller.module_library.lock().unwrap() = vec![library_file(1)];
+        let picker = ui.global::<CommandPickerState>();
+        let listed = picker.invoke_library_modules();
+        assert_eq!(listed.row_count(), 1);
+        let id = listed.row_data(0).unwrap().id;
+        assert_eq!(id, LIBRARY_MODULE_PICKER_ID_BASE);
+        assert_eq!(picker.invoke_describe(id).name, "Smooth");
+        assert!(
+            picker.invoke_describe(id + 1).name.is_empty(),
+            "no such module"
+        );
+
+        let panel = ui.global::<PipelinesPanelState>();
+        panel.set_selected_step_id(0);
+        let added = panel.invoke_add_command(id);
+        drain_ui_queue();
+        assert!(added.step_id >= 0);
+        let project = ui_state.get_project();
+        assert_eq!(project.modules.len(), 1, "a copy in the project");
+        assert!(matches!(
+            &project.pipelines[0].steps[1].content,
+            StepContent::Module(g) if g.key == "SMOOTH"
+        ));
+        drop(project);
+        assert_eq!(panel.invoke_add_command(id + 1).step_id, -1);
     }
 
     #[test]
@@ -15445,6 +16019,130 @@ pub(crate) mod tests {
             instance.values.get(&ModuleParamKey::from("bead_class")),
             Some(&ParamValue::Int(5))
         );
+    }
+
+    // -- More of attach_callbacks -------------------------------------------
+
+    fn pipeline_ids(ui: &AppWindow) -> Vec<i32> {
+        ui.global::<PipelinesPanelState>()
+            .get_pipelines()
+            .iter()
+            .map(|p| p.id)
+            .collect()
+    }
+
+    #[test]
+    fn a_pipeline_moves_to_a_place_in_the_order() {
+        let (ui, ui_state, _controller) = selected(vec![]);
+        add_pipeline(&ui_state, 2);
+        add_pipeline(&ui_state, 3);
+        let panel = ui.global::<PipelinesPanelState>();
+        panel.invoke_move_pipeline_to(3, 0);
+        drain_ui_queue();
+        let order: Vec<u32> = ui_state
+            .get_project()
+            .pipelines
+            .iter()
+            .map(|p| p.id.0)
+            .collect();
+        assert_eq!(order, [3, 1, 2]);
+        assert_eq!(pipeline_ids(&ui), [3, 1, 2]);
+        assert!(ui_state.is_dirty());
+        // To the bottom (past the end: the last place).
+        panel.invoke_move_pipeline_to(3, 99);
+        drain_ui_queue();
+        assert_eq!(pipeline_ids(&ui), [1, 2, 3]);
+        // A pipeline that isn't there: nothing.
+        panel.invoke_move_pipeline_to(42, 0);
+        drain_ui_queue();
+        assert_eq!(pipeline_ids(&ui), [1, 2, 3]);
+    }
+
+    #[test]
+    fn the_previous_and_next_pipeline_are_selected_and_stop_at_the_ends() {
+        let (ui, ui_state, controller) = selected(vec![]);
+        add_pipeline(&ui_state, 2);
+        controller.sync_pipelines_to_slint();
+        drain_ui_queue();
+        let panel = ui.global::<PipelinesPanelState>();
+        assert_eq!(panel.get_active_pipeline_id(), 1);
+        panel.invoke_switch_pipeline(1);
+        drain_ui_queue();
+        assert_eq!(panel.get_active_pipeline_id(), 2);
+        assert_eq!(panel.get_active_pipeline_name(), "Pipeline 2");
+        // Past the last one: stays.
+        panel.invoke_switch_pipeline(1);
+        drain_ui_queue();
+        assert_eq!(panel.get_active_pipeline_id(), 2);
+        panel.invoke_switch_pipeline(-1);
+        drain_ui_queue();
+        assert_eq!(panel.get_active_pipeline_id(), 1);
+        panel.invoke_switch_pipeline(-1);
+        drain_ui_queue();
+        assert_eq!(panel.get_active_pipeline_id(), 1);
+    }
+
+    #[test]
+    fn the_editing_bar_names_a_pipelines_memory_and_scratchpad_source() {
+        use evanalyzer_cfg::core_types::MemoryId;
+        let ui = test_ui_window();
+        let (ui_state, controller) = make_controller(ui.as_weak());
+        add_pipeline_with(&ui_state, 1, ImageAddress::Scratchpad, vec![]);
+        add_pipeline_with(
+            &ui_state,
+            2,
+            ImageAddress::Memory(MemoryId::PipelineContext(4)),
+            vec![],
+        );
+        add_pipeline_with(
+            &ui_state,
+            3,
+            ImageAddress::Memory(MemoryId::ModuleContext(2)),
+            vec![],
+        );
+        controller.attach_callbacks();
+        controller.sync_pipelines_to_slint();
+        let panel = ui.global::<PipelinesPanelState>();
+        for (id, shown) in [(1, "Scratchpad"), (2, "Shared[4]"), (3, "Module[2]")] {
+            controller.sync_steps_of_selected_pipeline_to_slint(PipelineId(id), false);
+            drain_ui_queue();
+            assert_eq!(panel.get_active_pipeline_image_source(), shown, "{id}");
+        }
+    }
+
+    #[test]
+    fn a_modules_parameter_values_read_as_text() {
+        assert_eq!(param_value_display(&ParamValue::Bool(true)), "on");
+        assert_eq!(param_value_display(&ParamValue::Bool(false)), "off");
+        assert_eq!(param_value_display(&ParamValue::Int(-3)), "-3");
+        assert_eq!(param_value_display(&ParamValue::Float(0.5)), "0.5");
+        assert_eq!(param_value_display(&ParamValue::Text("abc".into())), "abc");
+        assert_eq!(
+            param_value_display(&ParamValue::List(vec![
+                ParamValue::Int(1),
+                ParamValue::Text("x".into()),
+                ParamValue::Bool(true),
+            ])),
+            "1, x, on"
+        );
+        assert_eq!(param_value_display(&ParamValue::List(vec![])), "");
+    }
+
+    #[test]
+    fn every_command_category_has_a_short_name() {
+        let all = [
+            (CommandCategory::Preprocess, "Preprocess"),
+            (CommandCategory::Segment, "Segment"),
+            (CommandCategory::InstanceSegmentation, "Instance Seg."),
+            (CommandCategory::Extract, "Extract"),
+            (CommandCategory::Object, "Object"),
+            (CommandCategory::Measure, "Measure"),
+            (CommandCategory::Dataset, "Dataset"),
+            (CommandCategory::Utility, "Utility"),
+        ];
+        for (category, name) in all {
+            assert_eq!(category_name(category), name);
+        }
     }
 }
 

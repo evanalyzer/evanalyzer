@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="450" viewBox="0 0 720 450" role="img" aria-labelledby="t d">
+  <title id="t">How the AI assistant asks a model</title>
+  <desc id="d">On your computer the AI assistant panel (Ask or Build) puts together the request: your question and the earlier chat, the matching parts of the manual and the command reference built into this version, the project, where you are and the pictures you add. A connection from Settings › AI assistant (provider, server address, model, context size, key from llm_keys.json) sends it to one model: the Claude API, an OpenAI-compatible server in the cloud (OpenAI, OpenRouter) or your own OpenAI-compatible server on this computer or a GPU server (Ollama, llama.cpp, LM Studio, vLLM). The answer comes back to the panel: for Ask a text with sources and command links, for Build a project file that is checked and loaded. Images and results stay on your computer.</desc>
+  <style>
+    .bg { fill: #f7f8fa; stroke: #d8dce1; stroke-width: 1; }
+    .group { fill: none; stroke: #9ca3af; stroke-width: 1; stroke-dasharray: 5 4; }
+    .box { fill: #ffffff; stroke-width: 2; }
+    .lbl-sm { font: 11px sans-serif; fill: #4b5563; }
+    .lbl-mono { font: 11px monospace; fill: #4b5563; }
+    .lbl-bold { font: 13px sans-serif; font-weight: 600; fill: #1f2937; }
+    .lbl-group { font: 12px sans-serif; font-weight: 600; fill: #6b7280; }
+    .lbl-answer { font: 11px sans-serif; fill: #15803d; }
+    .arrow { fill: none; stroke: #4b5563; stroke-width: 1.6; marker-end: url(#head); }
+    .line { fill: none; stroke: #4b5563; stroke-width: 1.6; }
+    .answer { fill: none; stroke: #16a34a; stroke-width: 1.6; stroke-dasharray: 6 4; marker-end: url(#head-green); }
+  </style>
+  <defs>
+    <marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#4b5563"/>
+    </marker>
+    <marker id="head-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#16a34a"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" x="0.5" y="0.5" width="719" height="449" rx="10"/>
+  <text class="lbl-bold" x="360" y="28" text-anchor="middle">How the AI assistant asks a model</text>
+
+  <!-- Your computer -->
+  <rect class="group" x="16" y="44" width="688" height="204" rx="8"/>
+  <text class="lbl-group" x="30" y="64">Your computer - EVAnalyzer</text>
+
+  <rect class="box" x="32" y="78" width="196" height="92" rx="6" stroke="#2563eb"/>
+  <text class="lbl-bold" x="130" y="100" text-anchor="middle">AI assistant panel</text>
+  <text class="lbl-sm" x="130" y="118" text-anchor="middle">Ask or Build, the model chip</text>
+  <text class="lbl-sm" x="130" y="134" text-anchor="middle">camera: pictures of the image</text>
+  <text class="lbl-sm" x="130" y="154" text-anchor="middle">Manual only / Off: nothing is sent</text>
+
+  <path class="arrow" d="M228 124 L260 124"/>
+
+  <rect class="box" x="262" y="78" width="220" height="150" rx="6" stroke="#2563eb"/>
+  <text class="lbl-bold" x="372" y="100" text-anchor="middle">The request</text>
+  <text class="lbl-sm" x="372" y="118" text-anchor="middle">your question and the earlier chat</text>
+  <text class="lbl-sm" x="372" y="134" text-anchor="middle">parts of the manual and command</text>
+  <text class="lbl-sm" x="372" y="150" text-anchor="middle">reference, built into this version</text>
+  <text class="lbl-sm" x="372" y="166" text-anchor="middle">the project and where you are</text>
+  <text class="lbl-sm" x="372" y="182" text-anchor="middle">the pictures you add</text>
+  <text class="lbl-sm" x="372" y="210" text-anchor="middle">What is sent shows it before Send</text>
+
+  <path class="arrow" d="M482 124 L514 124"/>
+
+  <rect class="box" x="516" y="78" width="172" height="118" rx="6" stroke="#6366f1"/>
+  <text class="lbl-bold" x="602" y="100" text-anchor="middle">Connection</text>
+  <text class="lbl-sm" x="602" y="118" text-anchor="middle">Settings › AI assistant</text>
+  <text class="lbl-mono" x="602" y="138" text-anchor="middle">provider</text>
+  <text class="lbl-mono" x="602" y="154" text-anchor="middle">baseUrl · model</text>
+  <text class="lbl-mono" x="602" y="170" text-anchor="middle">contextSize</text>
+  <text class="lbl-sm" x="602" y="188" text-anchor="middle">key from llm_keys.json</text>
+
+  <!-- The answer, back into the panel -->
+  <text class="lbl-answer" x="62" y="192">Ask: a text with sources [1], [2]</text>
+  <text class="lbl-answer" x="62" y="206">and links to the commands</text>
+  <text class="lbl-answer" x="62" y="222">Build: a project file, checked and</text>
+  <text class="lbl-answer" x="62" y="236">loaded - problems go back, 3 tries</text>
+
+  <!-- The way to the model and back -->
+  <path class="line" d="M602 196 L602 276 L48 276"/>
+  <path class="answer" d="M48 276 L48 173"/>
+  <path class="arrow" d="M136 276 L136 330"/>
+  <path class="arrow" d="M360 276 L360 330"/>
+  <path class="arrow" d="M584 276 L584 330"/>
+  <text class="lbl-sm" x="330" y="268" text-anchor="middle">the request goes to the model of the connection, the answer comes back</text>
+
+  <!-- The models -->
+  <rect class="group" x="16" y="304" width="688" height="104" rx="8"/>
+  <text class="lbl-group" x="30" y="322">The model - each connection asks one of</text>
+
+  <rect class="box" x="32" y="332" width="208" height="64" rx="6" stroke="#ea580c"/>
+  <text class="lbl-bold" x="136" y="352" text-anchor="middle">Claude API</text>
+  <text class="lbl-mono" x="136" y="369" text-anchor="middle">api.anthropic.com</text>
+  <text class="lbl-sm" x="136" y="385" text-anchor="middle">provider claude · key needed</text>
+
+  <rect class="box" x="256" y="332" width="208" height="64" rx="6" stroke="#ea580c"/>
+  <text class="lbl-bold" x="360" y="352" text-anchor="middle">Cloud server</text>
+  <text class="lbl-sm" x="360" y="369" text-anchor="middle">OpenAI (ChatGPT), OpenRouter</text>
+  <text class="lbl-sm" x="360" y="385" text-anchor="middle">OpenAI-compatible · key needed</text>
+
+  <rect class="box" x="480" y="332" width="208" height="64" rx="6" stroke="#16a34a"/>
+  <text class="lbl-bold" x="584" y="352" text-anchor="middle">Your own server</text>
+  <text class="lbl-sm" x="584" y="369" text-anchor="middle">Ollama, llama.cpp, LM Studio, vLLM</text>
+  <text class="lbl-sm" x="584" y="385" text-anchor="middle">this computer or a GPU server</text>
+
+  <text class="lbl-sm" x="360" y="432" text-anchor="middle">Images, results and the analysis stay on your computer: only the request leaves it.</text>
+</svg>

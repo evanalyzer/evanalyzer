@@ -12,7 +12,7 @@ pub mod classify_objects;
 pub mod coloc_objects;
 pub mod extract_objects;
 pub mod grow_regions;
-pub mod load_annotaed_objects;
+pub mod load_annotated_objects;
 pub mod object_math;
 pub mod propagation;
 pub mod relate_objects;

@@ -23,6 +23,7 @@ use crate::training::{
     NetworkTrainingRequest, RunningTraining, StartTrainingError, TrainedNetworkModel,
     TrainingRequest,
 };
+use crate::user::llm::LlmKeys;
 use crate::user::settings::AppSettings;
 use crate::user::trust::ScriptTrust;
 use evanalyzer_cfg::core_types::InternalErrors;
@@ -177,6 +178,22 @@ pub trait Backend: Send + Sync {
     /// Saves the trusted folders and scripts - see
     /// [`Self::load_script_trust`].
     fn save_script_trust(&self, trust: &ScriptTrust) -> Result<(), InternalErrors>;
+
+    /// The user's LLM API keys (`llm_keys.json`). Only this computer's
+    /// backend has them: a key never goes to a server, so every other
+    /// backend refuses.
+    fn load_llm_keys(&self) -> Result<LlmKeys, InternalErrors> {
+        Err(InternalErrors::Generic(
+            "API keys are kept only on this computer".into(),
+        ))
+    }
+
+    /// Saves the LLM API keys - see [`Self::load_llm_keys`].
+    fn save_llm_keys(&self, _keys: &LlmKeys) -> Result<(), InternalErrors> {
+        Err(InternalErrors::Generic(
+            "API keys are kept only on this computer".into(),
+        ))
+    }
 }
 
 /// What the machine a backend computes on offers.

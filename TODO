@@ -30,7 +30,7 @@
   Needs Slint's unstable winit API (`with_winit_window` → `drag_window` / `drag_resize_window`); can't be tested here (no display). Decide by the users' OS mix.
 
 ## Python scripts
-How scripts run today: `docs/script_engine.md`. A script records its pipeline before an image is opened; everything below is refused with its line and the reason until it is built, so adding it changes no script that works.
+How scripts run today: `docs/dev/script_engine.md`. A script records its pipeline before an image is opened; everything below is refused with its line and the reason until it is built, so adding it changes no script that works.
 
 - [ ] Later (after recording): **stage 2 - measured values for whole-image commands**, decided and calculated per image by the engine: no extra pass over the tiles, no image kept, no Python at run time.
   ```python
@@ -55,7 +55,7 @@ How scripts run today: `docs/script_engine.md`. A script records its pipeline be
   - Loops: the script waits for the value (run the list so far, continue with the real number), recorded per image.
 
 - [ ] Later, own project: **Python bindings** - a pip package `evanalyzer` built from the Rust crates (pyo3/maturin, permissive) with the same functions and signatures, plus a `.pyi` stub generated from the command list for VS Code / PyCharm. Until then a pipeline script runs only in the app.
-  - CPython runs the loops and branches and calls the same recorder (it knows no interpreter types for this reason): same list, results and speed as in the app; what needs pixels is refused there too. Picture: `docs/images/script_engine/python_bindings.svg`.
+  - CPython runs the loops and branches and calls the same recorder (it knows no interpreter types for this reason): same list, results and speed as in the app; what needs pixels is refused there too. Picture: `docs/dev/images/script_engine/python_bindings.svg`.
   - `eva.run_script_main()` (the exported `.py` already ends with it) runs the list on the image of the command line: `python find_nuclei.py --image A01.tif [--series 0] [--out result.tif]`.
   - Not guaranteed: the same list every time - a script may use `random`, the clock or files there.
   - Stage 2 needs the script rewritten before it runs, as CPython's `if` takes one branch only (like TensorFlow's AutoGraph); until then such an `if` is an error with that reason.
@@ -226,6 +226,24 @@ Two kinds reach EVAnalyzer: gray images stored as RGB (most often, e.g. TEM) and
 - [ ] `save_image.rs` full-buffer `map().collect()` per save call is sequential — low severity, debug/checkpoint path only — [`save_image.rs:78-158`](crates/core/src/algos/math/save_image.rs#L78)
 
 
+
+## AI models on the GPU (2026-12-21)
+
+- [x] Setting "AI models only on the CPU" (Settings, after a restart; `--ai-devices` wins), e.g.
+      for Ollama on the same computer: `PerformanceSettings::ai_cpu_only`.
+- [ ] Later: switch it without a restart, from the next analysis or preview (a running one
+      finishes on its devices - its RAM plan counts them). Both globals set once today become
+      replaceable: `OPTIONS` in `core/src/ai_devices.rs` (read by `used_gpu_count` for the RAM
+      plan) and `ENGINE` in `nn/src/lib.rs` (a run takes the current engine as an `Arc`, the old
+      one drops after its last run; one short lock per model run - measure small images).
+      `configure_gpu` (cache folder, only a path) then always, not only when not `Cpu`.
+      First check with `nvidia-smi` whether burn hands the GPU memory back after
+      `release_models` / dropping the engine - if it keeps its pool, switching to the CPU frees
+      nothing until the app ends. Estimate: half a day.
+- [ ] Later: Ollama connection setting "Unload after answer" (`keep_alive: 0` with each
+      request), so a local model doesn't keep the GPU's memory for 5 minutes.
+- [ ] Later: size the GPU pieces from the free GPU memory, not the total (`fit_gpu` in
+      `nn/src/pieces.rs` plans with half the total) - check first whether wgpu reports it.
 
 ## Performance improvements (audit 2026-10-27)
 
@@ -801,55 +819,81 @@ Guiding principles:
 - The model is replaceable (cloud API today, local or on-premise model later).
 - Every AI change is a normal, undoable edit.
 
----
+Status 2026-12-21: the assistant panel (Ask + Build) is built in crate `llm` and
+`gui/src/editor/ai_assistant_controller.rs`, user docs in `docs/manual/ai-assistant/`.
+Built and no longer listed below: Claude + OpenAI-compatible connections side by side
+(Ollama, llama.cpp, vLLM, LM Studio, OpenAI, OpenRouter), a model per tab, streamed
+thinking + answer, Stop; Ask answers from the manual with source cards, command links and
+"+" at the insertion cursor (undoable); Build as a preview in the project with changed
+steps marked, a tick per change, Apply/Discard, one undo step, up to three tries when the
+project doesn't load; preview of everything sent before Send; pictures of the image (with
+objects drawn, only when the user adds one); tokens, cache and time per request; AI can be
+switched off. API key in a key file (not the OS keychain, decided).
 
-## Phase 1: Foundations (useful even without AI)
+## Later (roadmap): Build run-and-check loop
 
-- [x] Fix the license inconsistency: README/LICENSE say AGPL-3.0 + commercial,
-      `crates/cfg/examples/check_templates.rs` says PolyForm Noncommercial 1.0.0. - done: README and LICENSE say PolyForm Noncommercial 1.0.0 (checked 2026-10-26)
+New feature, planned for later (2026-12-21). Design canvas
+https://claude.ai/artifact/PeLFNpB9XGRVaftM87xdxG (overview, boards A-D). Today Build only
+checks that the project loads; it never sees what its pipeline finds.
+
+Flow: request → model builds → loads? (as today, up to 3 tries, not counted as rounds) →
+preview run on the image → numbers back → model answers DONE or a changed project (back to
+the run) → preview as today (ticks, Apply/Discard, one undo step).
+
+- [ ] Preview run of the built project after it loads, on your computer. The check numbers come
+      from that run only (not saved in the results, no Measure step needed).
+- [ ] Check report to the model (board B), numbers only, ≈ 300 tokens a round: image size and
+      pixel size; per step its result (e.g. threshold level, objects kept/removed by a filter
+      and why); per class count, area µm² median/p10/p90/min/max, circularity, objects on
+      the border; per channel the median of object means, p10-p90 and outside objects; the
+      user's request; "DONE + one sentence, or the complete changed project". Never pixels,
+      paths or other images' results. Shown as a part "Check numbers" in What is sent.
+- [ ] Rounds in the answer (board A): each round a row with status (running / changed the
+      project / done / step failed / stopped), headline numbers, the model's note, run time,
+      tokens and time, "Numbers" opens the report. The viewer shows each round's objects.
+      Stop at any moment. Open: A1 every round as a row vs A2 only the last one (A1 proposed).
+- [ ] Switch (board C): rounds Off/1/3/5 (default up to 3), check on "This image", picture of
+      the result (objects drawn on the checked area) off by default. Open: C1 in the Build
+      chip menu, chip shows "check ×3", kept per tab (proposed) vs C2 only in AI settings.
+- [ ] Ends (board D): DONE → preview = last round. A failed step goes back like the numbers and
+      counts as a round; none ran → error, no preview. Stopped → preview = last finished
+      round (before round 1: the unchecked build, as today). Limit without DONE: open, D1 keep
+      the last round + "Check 2 more rounds" (proposed) vs D2 pick a round.
+- [ ] Whole slide: only the visible area, always level 0 (numbers match a real run), larger
+      than 4096² px → the centre 4096²; the model is told it is a part.
+- [ ] Later: check on this image + 2 more of the list.
+- [ ] Measure before/after (CLAUDE.local.md): nothing of the loop runs or is kept when the
+      check is Off; no extra RAM in idle.
+
+## Traceability
+
+- [ ] Save prompt + model name + the Build answer's pipeline in the project, so results stay
+      traceable (which steps came from a model).
+
+## Trust and validation
+
+- [ ] Reference image set with ground truth (nuclei, cells, spots, 2D and 3D).
+- [ ] Benchmark: given a prompt, does the AI-built pipeline reach a target accuracy?
+- [ ] Run the benchmark in CI for prompt, reference and model changes.
+
+## Foundations (useful even without AI)
+
 - [ ] Move overlay rendering (`crates/gui/src/editor/results_overlay.rs`,
       `object_render.rs`) into core so it can run without the GUI.
 - [ ] CLI: `evanalyzer render-overlay <project> --image <name> --out overlay.png`.
-- [ ] CLI: `evanalyzer preview <project> --image <name> --json`
-      (run the pipeline on one image, print summary stats).
-- [ ] CLI: `evanalyzer template validate <file.evatemplate>` using the real serde types
-      (reuse the logic from `check_templates`).
-- [ ] Keep `docs/reference/project_template.schema.json` generated in CI so it never drifts from the code.
-- [ ] Add documentation per pipeline command aimed at both humans and models:
-      purpose, typical order, parameter ranges, common mistakes
-      (e.g. "raise watershed tolerance if objects are over-split").
+- [ ] CLI: summary numbers of a preview run as JSON (`project validate --image` already runs
+      a preview; add the numbers of the run-and-check loop as output).
+- [ ] Command docs for humans and models: "When to use" is in 31 of 73 command pages; add it
+      plus typical order, parameter ranges and common mistakes
+      (e.g. "raise watershed tolerance if objects are over-split") to the rest.
+- [x] Template/module check with the real serde types: `project validate` takes
+      .evatemplate/.evamodule files and folders (replaced `check_templates`).
+- [x] `docs/reference/*.schema.json` can't drift: `crates/cfg/build/json_schema_builder.rs`
+      writes them on every build.
+- [x] License inconsistency fixed: README and LICENSE say PolyForm Noncommercial 1.0.0
+      (checked 2026-10-26).
 
-## Phase 2: Shared tool layer
-
-One Rust module, used by both the chat panel and the MCP server.
-
-- [ ] `get_schema`: the pipeline/template schema (or a compact version of it).
-- [ ] `get_project_info`: channels, image count, image size, pixel size, z/t dimensions.
-      No file names or paths by default.
-- [ ] `get_pipeline` / `set_pipeline`: read and replace the steps of one pipeline.
-- [ ] `validate_pipeline`: return precise, human-readable errors.
-- [ ] `run_preview`: run on one image, return summary statistics only:
-  - [ ] object count per class
-  - [ ] size histogram (min, median, max, percentiles)
-  - [ ] intensity summary per channel
-  - [ ] objects touching the border
-  - [ ] objects removed per filter/classify step
-- [ ] `render_overlay`: return a PNG. Disabled for cloud models unless the user enables it.
-- [ ] Log every tool call with its input and result (for debugging and transparency).
-
-## Phase 3: Chat panel in the GUI (Option A)
-
-- [ ] Chat panel next to the pipeline editor.
-- [ ] Model backend abstraction: Claude API first, later local/on-premise models.
-- [ ] Settings: API key (stored in the OS keychain), model choice, endpoint URL.
-- [ ] Agent loop: send prompt + tool definitions, execute tool calls locally, repeat
-      until the model answers, with a maximum number of steps.
-- [ ] Pipeline editor updates live when `set_pipeline` is called.
-- [ ] Undo/redo for every AI change. Show a diff of what changed.
-- [ ] Clear indicator of what is sent to the cloud (prompt, settings, statistics, images yes/no).
-- [ ] "Share overlay with AI" toggle, off by default, per message or per session.
-
-## Phase 4: Structured user feedback
+## Structured user feedback
 
 Lets the user act as the AI's eyes without sending pixels.
 
@@ -859,26 +903,24 @@ Lets the user act as the AI's eyes without sending pixels.
 - [ ] Quick buttons for common problems: over-segmentation, under-segmentation,
       background detected, dim objects missed.
 
-## Phase 5: MCP server (Option B)
+## MCP server (later, optional)
 
-- [ ] `evanalyzer mcp` subcommand: local MCP server over stdio, wrapping the tool layer.
+- [ ] `evanalyzer mcp` subcommand: local MCP server over stdio, tools: schema, project info
+      (channels, image count, size, pixel size, z/t - no file names or paths by default),
+      get/set pipeline, validate, preview numbers, render overlay.
 - [ ] Connect to the running GUI so changes appear live (or work on a project file headless).
 - [ ] Optional: expose the same tools over HTTP from `crates/server`,
       using its existing TLS, users and sessions.
 - [ ] Setup docs for Claude Desktop / Claude Code.
-
-## Phase 6: Trust and validation
-
-- [ ] Reference image set with ground truth (nuclei, cells, spots, 2D and 3D).
-- [ ] Benchmark: given a prompt, does the AI-built pipeline reach a target accuracy?
-- [ ] Run the benchmark in CI for template and tool changes.
-- [ ] Save prompt + final pipeline + model name in the project, so results stay traceable.
+- [ ] Log every tool call with its input and result (for debugging and transparency).
 
 ## Later
 
 - [ ] Local/on-premise vision model that can check overlays itself (no data leaves the institute).
-- [ ] Suggest existing templates from `evanalyzer-templates` before building from scratch.
-- [ ] Explain an existing pipeline in plain language ("what does this pipeline do?").
+- [ ] Explain an existing pipeline in plain language ("what does this pipeline do?") - first
+      test how well Ask does it today (it knows the open pipeline and step).
+- [x] Suggest existing modules before building from scratch: Ask lists and recommends the
+      module library's matching modules (2026-12-16).
 
 ## Feature gaps vs. ilastik / CellProfiler / QuPath (2026-10-26)
 Clean room: ilastik, QuPath and TrackMate are GPL - papers and user docs only, never their code. CellProfiler, Cellpose and StarDist are BSD - porting allowed, CellProfiler as numeric reference. Order for our target users (detection, relations, coloc on WSI): H-DAB → annotation ROI/tools → live pixel classifier → LAP tracker → Zernike/radial distribution. Effort numbers are rough estimates.
@@ -948,7 +990,7 @@ Three separate measurements, not one:
 - [ ] Granularity: texture size spectrum (signal lost by repeated morphological openings of growing size) - new `MeasureImageGranularity` (+ per object). ~2 days, CPU-heavy.
 
 ### AI models: open after the move to burn (2026-11-26)
-- [ ] Decide which models we convert and ship, and where they are hosted (GitHub or Hugging Face). Candidates with licences and training-data flags: `docs/nn_model_candidates.md`. Open question there: models trained on non-commercial data (Cellpose-SAM, StarDist H&E, U-Net phase contrast).
+- [ ] Decide which models we convert and ship, and where they are hosted (GitHub or Hugging Face). Candidates with licences and training-data flags: `docs/dev/nn_model_candidates.md`. Open question there: models trained on non-commercial data (Cellpose-SAM, StarDist H&E, U-Net phase contrast).
 - [ ] U-Nets with BatchNorm or GroupNorm can't be loaded (only InstanceNorm or no norm); refused with a message.
 - [ ] Map the model file into memory (mmap) instead of reading it - Cellpose-SAM is 1.2 GB.
 - [ ] CPU speed of burn-flex: its convolution reorders input and weights on one thread before the parallel part (57 % of the time is useful work at 2048², U-Net). Upstream fix or own convolution; then bilinear resize and InstanceNorm.

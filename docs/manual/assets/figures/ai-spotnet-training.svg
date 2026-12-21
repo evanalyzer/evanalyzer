@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="430" viewBox="0 0 800 430" font-family="sans-serif">
+  <style>
+    .bg { fill: #f7f8fa; stroke: #d8dce1; stroke-width: 1; }
+    .panel { fill: #ffffff; stroke: #e1e4e8; stroke-width: 1; }
+    .tile { fill: #1c2230; }
+    .slab { fill: #e8eefb; stroke: #5b7bd5; stroke-width: 1.2; }
+    .slab-out { fill: #dbe4fb; stroke: #2a6bdf; stroke-width: 1.4; }
+    .arrow { stroke: #6b7280; stroke-width: 1.4; fill: none; marker-end: url(#ah); }
+    .lbl { font: 12px sans-serif; fill: #1f2937; }
+    .lbl-b { font: 12px sans-serif; font-weight: 600; fill: #1f2937; }
+    .lbl-h { font: 13px sans-serif; font-weight: 600; fill: #111827; }
+    .lbl-sm { font: 11px sans-serif; fill: #4b5563; }
+    .lbl-xs { font: 10px sans-serif; fill: #6b7280; }
+    .lbl-blue { font: 11px sans-serif; font-weight: 600; fill: #1f55b8; }
+    .lbl-or { font: 11px sans-serif; font-weight: 600; fill: #b45309; }
+    .lbl-gr { font: 11px sans-serif; font-weight: 600; fill: #15803d; }
+    .lbl-pu { font: 10px sans-serif; font-weight: 600; fill: #7e22ce; }
+    .axis { stroke: #9ca3af; stroke-width: 1; }
+    .thr { stroke: #b45309; stroke-width: 1.2; stroke-dasharray: 5 4; }
+  </style>
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#6b7280"/>
+    </marker>
+    <radialGradient id="gspot"><stop offset="0" stop-color="#b7f5c4"/><stop offset="0.35" stop-color="#51cf66" stop-opacity="0.85"/><stop offset="1" stop-color="#51cf66" stop-opacity="0"/></radialGradient>
+    <radialGradient id="gref"><stop offset="0" stop-color="#e599f7" stop-opacity="0.85"/><stop offset="0.6" stop-color="#cc5de8" stop-opacity="0.45"/><stop offset="1" stop-color="#cc5de8" stop-opacity="0"/></radialGradient>
+    <radialGradient id="gprob"><stop offset="0" stop-color="#ffffff"/><stop offset="0.3" stop-color="#ffd43b" stop-opacity="0.9"/><stop offset="1" stop-color="#ff922b" stop-opacity="0"/></radialGradient>
+    <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="#cbd0d6" stroke-width="2"/></pattern>
+  </defs>
+
+  <rect class="bg" x="0.5" y="0.5" width="799" height="429" rx="10"/>
+  <text class="lbl-h" x="20" y="26">What SpotNet learns from your annotations</text>
+  <rect class="tile" x="24" y="48" width="150" height="150" rx="4"/>
+  <circle cx="56.8" cy="85.5" r="11" fill="url(#gspot)"/>
+  <circle cx="84.9" cy="99.6" r="11" fill="url(#gspot)"/>
+  <circle cx="94.3" cy="108.9" r="11" fill="url(#gspot)"/>
+  <circle cx="61.5" cy="141.8" r="11" fill="url(#gspot)"/>
+  <circle cx="127.1" cy="90.2" r="11" fill="url(#gspot)"/>
+  <circle cx="136.5" cy="151.1" r="11" fill="url(#gspot)"/>
+  <rect x="38.1" y="66.8" width="75.0" height="93.8" fill="none" stroke="#4ade80" stroke-width="1.6" stroke-dasharray="5 3"/>
+  <rect x="113.1" y="71.4" width="46.9" height="42.2" fill="none" stroke="#d8b4fe" stroke-width="1.6" stroke-dasharray="5 3"/>
+  <path d="M52.8,85.5 H60.8 M56.8,81.5 V89.5" stroke="#ff922b" stroke-width="1.8"/>
+  <path d="M80.9,99.6 H88.9 M84.9,95.6 V103.6" stroke="#ff922b" stroke-width="1.8"/>
+  <path d="M90.3,108.9 H98.3 M94.3,104.9 V112.9" stroke="#ff922b" stroke-width="1.8"/>
+  <path d="M57.5,141.8 H65.5 M61.5,137.8 V145.8" stroke="#ff922b" stroke-width="1.8"/>
+  <path d="M123.1,90.2 H131.1 M127.1,86.2 V94.2" stroke="#ff922b" stroke-width="1.8"/>
+  <path d="M132.5,151.1 H140.5 M136.5,147.1 V155.1" stroke="#9ca3af" stroke-width="1.8"/>
+  <text class="lbl-b" x="24" y="218">1 · You mark</text>
+  <path d="M25,234 H33 M29,230 V238" stroke="#ff922b" stroke-width="1.8"/>
+  <text class="lbl-sm" x="40" y="238">spot centres (Spot tool, X)</text>
+  <rect x="24" y="246" width="10" height="9" fill="none" stroke="#4ade80" stroke-width="1.6" stroke-dasharray="3 2"/>
+  <text class="lbl-sm" x="40" y="255">training area: mark every spot</text>
+  <rect x="24" y="263" width="10" height="9" fill="none" stroke="#d8b4fe" stroke-width="1.6" stroke-dasharray="3 2"/>
+  <text class="lbl-sm" x="40" y="272">validation area: checked, never trained</text>
+  <path d="M25,285 H33 M29,281 V289" stroke="#9ca3af" stroke-width="1.8"/>
+  <text class="lbl-sm" x="40" y="289">outside every area: ignored</text>
+  <rect x="290" y="48" width="150" height="150" rx="4" fill="url(#hatch)" stroke="#d8dce1"/>
+  <rect x="304.1" y="66.8" width="75.0" height="93.8" fill="#141a26"/>
+  <rect x="379.1" y="71.4" width="46.9" height="42.2" fill="#ffffff" stroke="#d8b4fe" stroke-width="1.2" stroke-dasharray="5 3"/>
+  <circle cx="322.8" cy="85.5" r="8" fill="url(#gprob)"/>
+  <circle cx="350.9" cy="99.6" r="8" fill="url(#gprob)"/>
+  <circle cx="360.3" cy="108.9" r="8" fill="url(#gprob)"/>
+  <circle cx="327.5" cy="141.8" r="8" fill="url(#gprob)"/>
+  <text class="lbl-pu" x="402.5" y="94.9" text-anchor="middle">checked</text>
+  <text class="lbl-b" x="290" y="218">2 · The answer it should give</text>
+  <text class="lbl-sm" x="290" y="238">a soft hill (σ = 1.5 px, height 1) at every</text>
+  <text class="lbl-sm" x="290" y="255">marked centre, 0 everywhere else in the</text>
+  <text class="lbl-sm" x="290" y="272">area; close spots keep a dip between them</text>
+  <rect x="556" y="48" width="150" height="150" rx="4" fill="url(#hatch)" stroke="#d8dce1"/>
+  <rect x="570.1" y="66.8" width="75.0" height="93.8" fill="#dbe4fb"/>
+  <rect x="645.1" y="71.4" width="46.9" height="42.2" fill="#ffffff" stroke="#d8b4fe" stroke-width="1.2" stroke-dasharray="5 3"/>
+  <circle cx="588.8" cy="85.5" r="5.5" fill="#2a6bdf"/>
+  <circle cx="616.9" cy="99.6" r="5.5" fill="#2a6bdf"/>
+  <circle cx="626.3" cy="108.9" r="5.5" fill="#2a6bdf"/>
+  <circle cx="593.5" cy="141.8" r="5.5" fill="#2a6bdf"/>
+  <text class="lbl-pu" x="668.5" y="94.9" text-anchor="middle">checked</text>
+  <text class="lbl-b" x="556" y="218">3 · Where mistakes count</text>
+  <text class="lbl-sm" x="556" y="238">area: weight 1 · at a spot: up to 11</text>
+  <text class="lbl-sm" x="556" y="255">(1 + 10 × the hill), so “never a spot”</text>
+  <text class="lbl-sm" x="556" y="272">can't win · hatched: not learned at all</text>
+  <path class="arrow" d="M188,123.0 L276,123.0"/>
+  <path class="arrow" d="M454,123.0 L542,123.0"/>
+  <rect class="panel" x="16" y="302" width="768" height="112" rx="8"/>
+  <text class="lbl-h" x="30" y="326">Every epoch</text>
+  <rect x="28" y="340" width="142" height="44" rx="6" fill="#eef3fd" stroke="#a9bff0"/>
+  <text class="lbl-b" x="99.0" y="358" text-anchor="middle">64 crops, 128 px</text>
+  <text class="lbl-xs" x="99.0" y="374" text-anchor="middle">centred in training areas</text>
+  <path class="arrow" d="M172,362 L178,362"/>
+  <rect x="180" y="340" width="142" height="44" rx="6" fill="#eef3fd" stroke="#a9bff0"/>
+  <text class="lbl-b" x="251.0" y="358" text-anchor="middle">Randomly changed</text>
+  <text class="lbl-xs" x="251.0" y="374" text-anchor="middle">rotate · mirror · brightness</text>
+  <path class="arrow" d="M324,362 L330,362"/>
+  <rect x="332" y="340" width="142" height="44" rx="6" fill="#eef3fd" stroke="#a9bff0"/>
+  <text class="lbl-b" x="403.0" y="358" text-anchor="middle">Network guesses</text>
+  <text class="lbl-xs" x="403.0" y="374" text-anchor="middle">probability per pixel</text>
+  <path class="arrow" d="M476,362 L482,362"/>
+  <rect x="484" y="340" width="142" height="44" rx="6" fill="#eef3fd" stroke="#a9bff0"/>
+  <text class="lbl-b" x="555.0" y="358" text-anchor="middle">Weighted error</text>
+  <text class="lbl-xs" x="555.0" y="374" text-anchor="middle">→ weights improved (Adam)</text>
+  <path class="arrow" d="M628,362 L634,362"/>
+  <rect x="636" y="340" width="142" height="44" rx="6" fill="#eef3fd" stroke="#a9bff0"/>
+  <text class="lbl-b" x="707.0" y="358" text-anchor="middle">Check held back</text>
+  <text class="lbl-xs" x="707.0" y="374" text-anchor="middle">spots found within 2 px → F1</text>
+  <text class="lbl-sm" x="30" y="404">The best epoch by F1 is kept. Training stops early after 20 epochs without a better one (up to 200).</text>
+</svg>

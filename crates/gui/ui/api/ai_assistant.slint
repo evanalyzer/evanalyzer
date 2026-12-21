@@ -1,0 +1,402 @@
+// Copyright 2026 Joachim Danmayr.
+// Licensed under the PolyForm Noncommercial License 1.0.0.
+
+// api/ai_assistant.slint — Settings › AI assistant (design canvas "LLM in
+// the UI: settings and prompt field", boards S1 and S2): which provider
+// the AI assistant asks, its model and the API key. Always this computer's
+// settings: the AI is asked from here, also when connected to a server.
+// The key is never shown, only its first and last characters; a new one
+// is typed in and saved on Apply (Cancel forgets it).
+
+import { CommandDef } from "command_selection.slint";
+
+// A connection in Settings › AI assistant (design canvas "AI assistant:
+// several server connections", A): its name and a line about it.
+export struct AiConnectionRow {
+    name: string,
+    // "Anthropic · Opus 5.5 · key set", "local · qwen3:8b".
+    line: string,
+    claude: bool,
+    // The tasks that ask it: "Ask · Build", "Build" ("" none).
+    used-by: string,
+}
+
+export global AiSettingsState {
+    // The connections (Claude, a local Ollama, ChatGPT, ...), the one in
+    // use marked; the open one (-1 none) is edited in the fields below -
+    // Claude's or a server's.
+    in property <[AiConnectionRow]> connections;
+    in property <int> open: -1;
+    in-out property <string> edit-name;
+    // What "Add connection" offers: Claude, Ollama, ..., with a line
+    // each (where it runs).
+    in property <[string]> presets;
+    in property <[string]> preset-details;
+
+    // Claude (its model and thinking level are Build's and Ask's, picked
+    // in the AI panel's chips): most tokens of one request (0 32k, 1 64k, 2 128k, 3 200k; -1 another
+    // value set in the settings file).
+    in-out property <int> claude-context;
+    // The stored key as "sk-ant-…3f9a" ("": none).
+    in property <string> claude-key-hint;
+
+    // OpenAI-compatible server: its address up to the version, the model's name, JSON
+    // only (off for a server that rejects it), its key (most need none).
+    in-out property <string> local-url;
+    in-out property <string> local-model;
+    in-out property <bool> local-json;
+    // The model's context window (0 4k, 1 8k, 2 16k, 3 32k, 4 64k, 5 128k,
+    // 6 200k; -1
+    // another value set in the settings file).
+    in-out property <int> local-context;
+    in property <string> local-key-hint;
+    // The server's models: those matching the list's search, at most 200,
+    // each with its context window if the server tells it ("200k"), else "".
+    in property <[string]> local-models;
+    in property <[string]> local-model-details;
+    // About the list: "12 models on the server", "Asking the server…",
+    // "Not reachable: …" ("": no address).
+    in property <string> local-models-note;
+
+    // A new key typed in (""), or the stored one removed - for the open
+    // connection (Claude's or a server's fields),
+    // saved on Apply.
+    in-out property <string> claude-new-key;
+    in-out property <bool> claude-key-removed;
+    in-out property <string> local-new-key;
+    in-out property <bool> local-key-removed;
+
+    // The key file couldn't be read ("": fine) - shown, nothing saved over it.
+    in property <string> key-problem;
+
+    // Reads the settings and keys anew (the dialog opened).
+    callback load();
+    // A connection's row clicked: it opens (the open one closes).
+    callback open-connection(int);
+    callback remove-connection(int);
+    // A preset of "Add connection" picked: a new connection, open.
+    callback add-connection(int);
+    // The open connection's name was typed: its row follows.
+    callback name-edited();
+    // The settings dialog opens with only the AI section open (the model
+    // chip's "AI settings…"); the dialog clears it.
+    in-out property <bool> focus-ai;
+    // Saves what changed (Apply).
+    callback apply();
+    // Asks the server for its models, unless asked already at this
+    // address and key (the dialog opened, the address changed, the list
+    // opened).
+    callback fetch-models();
+    // Shows the models whose name holds every word of the search.
+    callback filter-models(string);
+}
+
+// A table row of an answer as a card (canvas "LLM in the UI", board C).
+// The model chip of one tab: Build and Ask each choose their own model
+// (a cheaper one answers questions from the manual as well).
+export struct AiModelChoice {
+    // "Sonnet 5.5 · High", "qwen3:8b · local" ("" none set up).
+    label: string,
+    // Its entry in the menu (-1 none).
+    selected: int,
+    // The thinking level (0 Low … 3 Max); only Claude has one.
+    effort: int,
+    effort-enabled: bool,
+    // No model: an Ask only searches the manual, Build is off.
+    off: bool,
+}
+
+export struct AiCard {
+    // The command.
+    title: string,
+    // What it is for (Markdown), dimmed.
+    detail: string,
+    // The settings to start with, as Markdown code ("`Sigma = 1`  `…`").
+    settings: string,
+}
+
+// An item of a list in an answer.
+export struct AiListItem {
+    // 0 a top item, 1 nested in it, ...
+    level: int,
+    // "•", "◦" or the number ("2.").
+    marker: string,
+    // Markdown.
+    text: string,
+}
+
+// A part of an answer, drawn on its own (board B).
+export struct AiBlock {
+    // 0 a paragraph, 1 a heading, 2 a list, 3 code, 4 cards.
+    kind: int,
+    // The paragraph's Markdown, the heading, the code.
+    text: string,
+    // A list's items.
+    items: [AiListItem],
+    cards: [AiCard],
+}
+
+// A page of the manual an Ask's answer is made from (the answer cites it
+// as [number]): a link to it on the website.
+export struct AiSource {
+    number: int,
+    // The page, e.g. "AI Cellpose Segmentation".
+    title: string,
+    // The section found ("Usage"), "" for the page's start.
+    section: string,
+    // Its address on the website, at the section.
+    url: string,
+}
+
+// A command an Ask's answer names, or that a page it cites describes
+// (design canvas "AI assistant: add a found command to the pipeline",
+// board F): listed under the answer by category, as in Add step.
+export struct AiCommand {
+    def: CommandDef,
+    // The number the answer cites its page by ("1"; "" none).
+    reference: string,
+    // Added to the pipeline from this chat: its "+" is a ✓ (adds again).
+    added: bool,
+    // The first of its category in the list: its header shows, with the
+    // category's count.
+    group-first: bool,
+    group-count: int,
+}
+
+// One message of the AI assistant's chat (canvas "AI assistant panel:
+// reading and layout", boards A and B). A turn is a prompt and what came
+// back for it; only the latest is open, an earlier one folds to its prompt.
+// A picture of the image with a question (canvas "AI assistant: image
+// region capture"): its name, a line of what it is, its thumbnail.
+export struct AiPicture {
+    name: string,
+    line: string,
+    facts: string,
+    thumb: image,
+}
+
+// A row of "What is sent" (canvas "AI assistant: what is sent", board
+// App): a part of the request, or the user's data left out of it.
+export struct AiSentPart {
+    // Its place in the request (what pick and leave name).
+    index: int,
+    name: string,
+    // "≈ 1.2k tokens", or "left out".
+    meta: string,
+    // 0 EVAnalyzer's (no switch), 1 the user's (a Leave out switch), 2 the
+    // user's but always sent (`why`).
+    leave: int,
+    left-out: bool,
+    // The tip of the switch or of "always".
+    why: string,
+    selected: bool,
+}
+
+export struct AiMessage {
+    // 0 the user's prompt, 1 the model's answer (Markdown), 2 a note of the
+    // app (what a proposal changes, applied, discarded), 3 an error, 4 what
+    // the requests of an answer took ("2 requests · 38.2k in · 4.1k out ·
+    // 12.4 s"), 5 the manual's pages an Ask's answer is made from, 6 the
+    // commands it names.
+    kind: int,
+    text: string,
+    // An answer in parts (empty for the others).
+    blocks: [AiBlock],
+    // 5: the pages, numbered as the answer cites them.
+    sources: [AiSource],
+    // 6: the commands, by category.
+    commands: [AiCommand],
+    // Its turn, counted from 0 (toggle-turn takes it).
+    turn: int,
+    // A prompt: 0 of the latest turn, 1 of a folded turn (one row, the
+    // rest of its turn left out), 2 of an earlier turn unfolded.
+    fold: int,
+    // The prompt of its turn, for what came back ("" for a prompt): pinned
+    // on top while the start of an answer is scrolled out of view.
+    prompt: string,
+    // 4: one line per request (its tip); a folded prompt: the turn's
+    // tokens ("38.2k in · 4.1k out", "" unknown).
+    detail: string,
+    // A prompt's pictures.
+    pictures: [AiPicture],
+}
+
+// One change of a Build proposal, ticked on to take it.
+export struct AiChange {
+    // "Rolling Ball · Radius 50", "Pipeline “Nuclei”", "Classes".
+    text: string,
+    // The pipeline it is in ("" for the classes and modules).
+    pipeline: string,
+    // 0 changed, 1 new, 2 removed.
+    kind: int,
+    on: bool,
+}
+
+// The AI assistant panel (design canvas "LLM in the UI", board B3): beside
+// the Pipelines panel, over the image. Build changes the project's
+// pipelines - the answer is shown in the project as a preview whose changes
+// are ticked off, then applied or discarded; Ask answers a question about
+// EVAnalyzer, image processing or the project.
+export global AiAssistantState {
+    in-out property <bool> open;
+    // 0 Build, 1 Ask.
+    in-out property <int> mode;
+    // The composer's model chip (design canvas "AI panel reading", board
+    // F), per tab: what a Build asks and what an Ask asks.
+    in property <AiModelChoice> build-model;
+    in property <AiModelChoice> ask-model;
+    // Its menu: a section per connection (canvas "several server
+    // connections", chip A) - a Claude one with its models, a server with
+    // its model ("" not set up); the one asked is ticked. A section's
+    // caption stands before its first item ("" none).
+    in property <[string]> model-names;
+    in property <[string]> model-captions;
+    in property <int> model-sections;
+    // Beside each: "strongest", "local · 16k".
+    in property <[string]> model-details;
+    // A request is running (Stop ends it).
+    in property <bool> busy;
+    // While a request runs: the answer's place under the question (kind 7,
+    // canvas "add a found command", board G1) says what happens - the model
+    // ("qwen3:8b"), a Build or an Ask, the manual searched ("4 pages",
+    // "" while searching), what the model got ("about 25.1k tokens"), and
+    // the seconds since sent (counted by the panel).
+    in property <string> waiting-model;
+    in property <bool> waiting-build;
+    in property <bool> waiting-searched;
+    in property <string> waiting-pages;
+    in property <string> waiting-tokens;
+    in-out property <int> waiting-seconds;
+    // What the model does, as it streams: 0 reading, 1 thinking, 2
+    // writing; when it began to think (in waiting-seconds, -1 it didn't)
+    // and how long it thought (-1 not yet); how much it wrote ("210
+    // tokens"); an Ask's answer as written so far.
+    in property <int> waiting-phase;
+    in property <int> waiting-think-from: -1;
+    in property <int> waiting-thought: -1;
+    in property <string> waiting-written;
+    in property <[AiBlock]> waiting-blocks;
+    // The earlier turns (folded or not), then the latest turn on its own:
+    // a new answer scrolls its question to the top.
+    in property <[AiMessage]> messages;
+    in property <[AiMessage]> latest;
+    // A scroll asked for: each new number scrolls once - the latest
+    // question to the top (a prompt sent: its answer is read from there),
+    // or to the end (a note there). Nothing else moves the chat: an
+    // answer finished stays where the user reads.
+    in property <int> scroll-seq;
+    in property <bool> scroll-bottom;
+    // A Build answer waits to be applied or discarded: its changes.
+    in property <bool> proposal;
+    in property <[AiChange]> changes;
+    // What's typed and not sent yet.
+    in-out property <string> draft;
+    // The panel's width as its edge was dragged (0: 300 px), kept with the
+    // other panels (LayoutState.panels-changed); wide: widened for reading
+    // (⤢, not kept).
+    in-out property <int> width-px: 0;
+    in-out property <bool> wide;
+
+    // A command's details shown in the panel in the answer's place (-1:
+    // the answer; Back sets it). `detail-…` say about it: where it is
+    // cited, its page, whether it was added.
+    in-out property <int> detail-id: -1;
+    in property <CommandDef> detail;
+    in property <string> detail-reference;
+    in property <string> detail-url;
+    in property <bool> detail-added;
+    // The command last added and where ("after step 3 · Nuclei"; "":
+    // none) - the bar above the prompt, with Undo.
+    in property <string> added-name;
+    in property <string> added-place;
+
+    // The pictures of the next question (chips over the prompt).
+    in property <[AiPicture]> pictures;
+    // A picture can be added: a model asked, an image shown, fewer than
+    // the most.
+    in property <bool> can-capture: true;
+    // Why not, for the camera's tip ("" when it can).
+    in property <string> capture-off-reason;
+    // The viewer waits for a region to be dragged.
+    in-out property <bool> capturing;
+    // The objects drawn into the picture.
+    in-out property <bool> capture-objects;
+    // Asked before the first picture goes to another computer: to whom.
+    in property <bool> privacy-open;
+    in property <string> privacy-to;
+    callback start-capture();
+    // A region (or the whole view) in image pixels.
+    callback capture(float, float, float, float, bool);
+    callback remove-picture(int);
+    // Send anyway (and don't ask again), or not.
+    callback privacy-answer(bool, bool);
+
+    // "What is sent" (canvas "AI assistant: what is sent", board App): the
+    // requests of the draft before Send, read-only, the user's data with
+    // Leave out switches. Opened by the input's link and the pictures
+    // question; kept only while open.
+    callback show-sent();
+    // The model it goes to and where: "Claude Opus 5.5 · anthropic.com".
+    in property <string> sent-to;
+    // "1 request · ≈ 4.8k tokens · 1 picture".
+    in property <string> sent-summary;
+    // Being put together (the parts aren't there yet).
+    in property <bool> sent-busy;
+    // A Build that first lets the model pick its commands: one label per
+    // request ("Request 1 · choose commands"); none for one request.
+    in property <[string]> sent-requests;
+    in property <int> sent-request;
+    // A request not shown exactly: why ("" if it is).
+    in property <string> sent-not-exact;
+    // The parts, EVAnalyzer's and the user's.
+    in property <[AiSentPart]> sent-ours;
+    in property <[AiSentPart]> sent-yours;
+    // The part shown: its name, what it is, its text (long ones cut),
+    // and a picture's picture.
+    in property <string> sent-name;
+    in property <string> sent-meta;
+    in property <string> sent-about;
+    in property <string> sent-text;
+    in property <bool> sent-left-out;
+    in property <bool> sent-has-picture;
+    in property <image> sent-picture;
+    in property <string> sent-picture-line;
+    // The request as the provider sends it, instead of the parts.
+    in property <bool> sent-raw;
+    callback sent-pick(int);
+    callback sent-leave(int);
+    callback sent-pick-request(int);
+    callback sent-view(bool);
+    // The whole text of the part shown (or the raw request), and of all
+    // requests: for the clipboard.
+    pure callback sent-full-text() -> string;
+    pure callback sent-all-text() -> string;
+    callback sent-save();
+    // Sends the draft as the dialog shows it (the pictures question
+    // counts as answered: the user saw them go).
+    callback sent-send();
+    callback sent-close();
+    callback send(string);
+    callback stop();
+    // A link of an answer clicked: a command's name ("eva:command/12")
+    // opens its details.
+    callback answer-link(string);
+    callback open-command(int);
+    callback add-command(int);
+    // Takes the step last added out again.
+    callback undo-add();
+    callback toggle-change(int);
+    callback apply();
+    callback discard();
+    callback new-chat();
+    // A turn's prompt clicked: its answer folds or unfolds.
+    callback toggle-turn(int);
+    // The model chip's menu: a model (index into model-names) or a
+    // thinking level picked; saved at once.
+    // The tab (0 Build, 1 Ask) and the menu entry or thinking level.
+    callback pick-model(int, int);
+    callback pick-effort(int, int);
+    // The tab's "no model" entry (0 Build: off, 1 Ask: the manual only);
+    // picking a model asks it again.
+    callback pick-none(int);
+}

@@ -193,7 +193,23 @@ impl NativeObject for IndexObj {
             Labels::Values(v) => {
                 let items: Vec<String> = v.iter().map(fmt::index_item_repr).collect();
                 if self.0.levels() > 1 {
-                    return format!("MultiIndex([{}])", items.join(",\n            "));
+                    // As pandas: the names when any level has one, and the
+                    // closing parenthesis on a line of its own.
+                    let names = if self.0.names.iter().any(Option::is_some) {
+                        let names: Vec<String> = self
+                            .0
+                            .names
+                            .iter()
+                            .map(|n| n.as_deref().map_or("None".into(), crate::format::str_repr))
+                            .collect();
+                        format!("names=[{}]", names.join(", "))
+                    } else {
+                        String::new()
+                    };
+                    return format!(
+                        "MultiIndex([{}],\n           {names})",
+                        items.join(",\n            ")
+                    );
                 }
                 format!(
                     "Index([{}], dtype='{}'{name})",
@@ -264,6 +280,10 @@ impl NativeObject for IndexObj {
             "tolist" | "to_list" => Some(Ok(Value::list(self.0.all()))),
             _ => None,
         }
+    }
+
+    fn has_method(&self, name: &str) -> bool {
+        crate::members::has_member(crate::ScriptType::Index, name)
     }
 
     fn as_any(&self) -> &dyn Any {

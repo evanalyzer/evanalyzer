@@ -2250,4 +2250,86 @@ mod tests {
             ])
         );
     }
+
+    /// A dataset step runs on stored objects: a module class in it is
+    /// refused, naming the step and the class.
+    #[test]
+    fn a_dataset_step_in_a_module_may_not_use_a_module_class() {
+        let mut tracker = definition(
+            "TRACK",
+            vec![command_step(
+                4,
+                PipelineCommand::TrackNearestNeighbor(TrackNearestNeighborSettings {
+                    object_class: ObjectClass::Local(1),
+                    ..Default::default()
+                }),
+            )],
+            vec![],
+        );
+        tracker.classes = vec![local_class(1)];
+        let err = expand(&module_step(1, "TRACK", &[]), &[tracker])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("step 4 is a dataset step using the module class L1"),
+            "{err}"
+        );
+    }
+
+    /// A parameter bound to a step the module doesn't have: shown and set
+    /// both say so.
+    #[test]
+    fn a_parameter_bound_to_a_missing_step_is_reported() {
+        let broken = definition(
+            "BROKEN",
+            vec![command_step(
+                1,
+                PipelineCommand::Blur(BlurSettings::default()),
+            )],
+            vec![parameter(1, ParamValue::Int(3), &[(9, "kernel_size")])],
+        );
+        let instance = ModuleInstance {
+            key: "BROKEN".into(),
+            values: BTreeMap::new(),
+        };
+        let err = module_parameters(&instance, std::slice::from_ref(&broken))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains(
+                "parameter \"Parameter 1\" is bound to step 9, which the module doesn't have"
+            ),
+            "{err}"
+        );
+        let mut instance = instance;
+        let err = set_module_parameter(&mut instance, &[broken], &ModuleParamKey("1".into()), "5")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("bound to step 9"), "{err}");
+        assert!(instance.values.is_empty());
+    }
+
+    /// The first class of a value: a number, a text ("L1", "3"), the first
+    /// of a list; nothing for other values or "no class".
+    #[test]
+    fn the_first_class_in_a_value() {
+        assert_eq!(
+            first_class_in(&ParamValue::Int(7)),
+            Some(ObjectClass::Global(7))
+        );
+        assert_eq!(first_class_in(&ParamValue::Int(-1)), None);
+        assert_eq!(
+            first_class_in(&ParamValue::Text("L2, 5".into())),
+            Some(ObjectClass::Local(2))
+        );
+        assert_eq!(
+            first_class_in(&ParamValue::List(vec![
+                ParamValue::Bool(true),
+                ParamValue::Text("4".into()),
+            ])),
+            Some(ObjectClass::Global(4))
+        );
+        assert_eq!(first_class_in(&ParamValue::Bool(true)), None);
+        assert_eq!(first_class_in(&ParamValue::Float(2.0)), None);
+    }
 }

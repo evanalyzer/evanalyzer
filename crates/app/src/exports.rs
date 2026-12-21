@@ -1,6 +1,6 @@
 //! # exports
 //!
-//! The project's exports (`ProjectSettings::exports`, see `docs/exports.md`):
+//! The project's exports (`ProjectSettings::exports`, see `docs/dev/exports.md`):
 //! named recipes of the tables, plate layouts, drawn images and scripts to
 //! write from a run's results.
 //!
@@ -35,9 +35,7 @@ pub(crate) use local::table::table_column_name;
 /// Why a script didn't run: the user hasn't allowed it (its content) on
 /// this computer - `EntryStatus::Skipped` says so in these words.
 pub const NOT_ALLOWED: &str = "not allowed yet on this computer";
-pub use types::{
-    EntryReport, EntryStatus, ExportReport, ExportRun, Interpreters, ScriptPermission,
-};
+pub use types::{EntryReport, EntryStatus, ExportReport, ExportRun, ScriptPermission};
 
 use evanalyzer_cfg::settings::export_settings::ExportSettings;
 

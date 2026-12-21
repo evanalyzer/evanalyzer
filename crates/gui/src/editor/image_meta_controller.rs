@@ -1804,4 +1804,241 @@ mod tests {
         assert_eq!(row.emission_wave_length, 488.0);
         assert!(!row.wavelength_overridden);
     }
+
+    /// Waits for the background read of the format metadata to finish (its
+    /// result goes to the controller; the shown rows are its UI update).
+    fn wait_for_format_meta(controller: &ImageMetaController) -> Vec<(String, String)> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let pairs = controller.format_meta.lock().unwrap().clone();
+            if !pairs.is_empty() || std::time::Instant::now() > deadline {
+                return pairs;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn the_format_metadata_is_read_in_the_background_and_filtered_by_the_search() {
+        let (ui, _ui_state, controller) = with_window(project_with_fixture_image());
+        let meta = ui.global::<ImageMetaData>();
+        meta.set_format_meta_error("old".into());
+        meta.invoke_format_meta_requested();
+        drain_ui_queue();
+        // Loading: the last error and rows are gone.
+        assert!(meta.get_format_meta_loading());
+        assert_eq!(meta.get_format_meta_error(), "");
+
+        let pairs = wait_for_format_meta(&controller);
+        assert!(!pairs.is_empty(), "the OME-TIFF has format metadata");
+
+        // An empty search shows every pair.
+        meta.invoke_format_meta_query_changed("".into());
+        assert_eq!(meta.get_format_meta().row_count(), pairs.len());
+        let first = meta.get_format_meta().row_data(0).unwrap();
+        assert_eq!(
+            (first.key.as_str(), first.value.as_str()),
+            (pairs[0].0.as_str(), pairs[0].1.as_str())
+        );
+
+        // The search matches keys and values, case ignored.
+        let key = pairs[0].0.to_uppercase();
+        meta.invoke_format_meta_query_changed(format!("  {key} ").into());
+        let shown = meta.get_format_meta();
+        assert!(shown.row_count() >= 1);
+        let wanted = pairs[0].0.to_lowercase();
+        for row in shown.iter() {
+            assert!(
+                row.key.to_lowercase().contains(&wanted)
+                    || row.value.to_lowercase().contains(&wanted),
+                "{} = {}",
+                row.key,
+                row.value
+            );
+        }
+        meta.invoke_format_meta_query_changed("no such key or value 🙃".into());
+        assert_eq!(meta.get_format_meta().row_count(), 0);
+    }
+
+    #[test]
+    fn without_an_open_image_the_format_metadata_is_empty() {
+        let (ui, _ui_state, controller) = with_window(Default::default());
+        let meta = ui.global::<ImageMetaData>();
+        meta.invoke_format_meta_requested();
+        drain_ui_queue();
+        assert!(meta.get_format_meta_loading());
+        // The read fails at once: nothing kept.
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(controller.format_meta.lock().unwrap().is_empty());
+        meta.invoke_format_meta_query_changed("".into());
+        assert_eq!(meta.get_format_meta().row_count(), 0);
+    }
+
+    #[test]
+    fn linking_the_rgb_ranges_is_kept_for_the_project() {
+        let (ui, ui_state, _controller) = with_window(project_with_fixture_image());
+        ui.global::<ChannelState>().invoke_rgb_linked_toggled(false);
+        assert!(ui_state.get_project().images.settings.rgb_unlinked);
+        assert!(ui_state.is_dirty());
+        ui.global::<ChannelState>().invoke_rgb_linked_toggled(true);
+        assert!(!ui_state.get_project().images.settings.rgb_unlinked);
+    }
+
+    #[test]
+    fn channels_without_a_wavelength_get_one_only_when_the_setting_is_on() {
+        let path = crate::editor::test_support::fixture_image_path();
+        let (_ui, ui_state, controller) = with_window(project_with_fixture_image());
+        let meta = ui_state.get_image_meta(&path).unwrap();
+        let file_nm: Vec<(i32, f32)> = meta.series[&0]
+            .channels
+            .iter()
+            .map(|(id, c)| (*id, c.emission_wave_length))
+            .collect();
+        // Every channel as if the file gave it no wavelength and the
+        // project chose none.
+        ui_state
+            .get_project_write()
+            .images
+            .settings
+            .channels
+            .clear();
+        let before = ui_state.get_project().images.settings.channels.clone();
+
+        // Off (the default): nothing changes.
+        assert!(
+            !controller
+                .viewport_controller
+                .memory_settings()
+                .color_channels_without_wavelength
+        );
+        controller.assign_missing_wavelengths();
+        assert_eq!(
+            format!("{:?}", ui_state.get_project().images.settings.channels),
+            format!("{before:?}")
+        );
+
+        let mut settings = controller.viewport_controller.memory_settings();
+        settings.color_channels_without_wavelength = true;
+        controller.viewport_controller.set_memory_settings(settings);
+        controller.assign_missing_wavelengths();
+        let project = ui_state.get_project();
+        for (id, nm) in &file_nm {
+            let chosen = project
+                .images
+                .settings
+                .channels
+                .get(id)
+                .and_then(|c| c.emission_wave_length);
+            if *nm <= 1.0 && file_nm.len() > 1 {
+                assert!(chosen.is_some_and(|c| c > 1.0), "channel {id}: {chosen:?}");
+            } else {
+                assert!(chosen.is_none(), "channel {id} has its own: {chosen:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn missing_wavelengths_are_not_assigned_without_an_open_image() {
+        let (_ui, ui_state, controller) = with_window(Default::default());
+        let mut settings = controller.viewport_controller.memory_settings();
+        settings.color_channels_without_wavelength = true;
+        controller.viewport_controller.set_memory_settings(settings);
+        controller.assign_missing_wavelengths();
+        assert!(!ui_state.is_dirty());
+        // An image that can't be read: nothing either.
+        let (_ui, ui_state, controller) =
+            with_window(crate::editor::test_support::project_with_one_image());
+        let mut settings = controller.viewport_controller.memory_settings();
+        settings.color_channels_without_wavelength = true;
+        controller.viewport_controller.set_memory_settings(settings);
+        controller.assign_missing_wavelengths();
+        assert!(!ui_state.is_dirty());
+    }
+
+    #[test]
+    fn file_values_read_as_short_texts() {
+        assert_eq!(pixel_type_text(16, None), "16 bit");
+        assert_eq!(pixel_type_text(16, Some(12)), "16 bit · 12 used");
+        assert_eq!(pixel_type_text(16, Some(16)), "16 bit");
+        assert_eq!(pixel_type_text(16, Some(0)), "16 bit");
+
+        assert_eq!(
+            acquired_text(" 2022-12-15T14:32:07.123Z "),
+            "2022-12-15 14:32"
+        );
+        assert_eq!(acquired_text("2022-12-15"), "2022-12-15");
+
+        assert_eq!(stage_text([None, None, None]), "");
+        assert_eq!(
+            stage_text([Some(1500.0), None, Some(-300.0)]),
+            "x 1.5 · z -0.3 µm"
+        );
+        assert_eq!(
+            stage_text([Some(110_900_000.0), Some(108_530_000.0), None]),
+            "x 110.9 · y 108.53 mm"
+        );
+        assert_eq!(trim_number(2.0, 2), "2");
+        assert_eq!(trim_number(0.80, 2), "0.8");
+        assert_eq!(trim_number(20.0, 0), "20");
+        assert_eq!(format_seconds(1.25), "1.25");
+    }
+
+    #[test]
+    fn a_pyramids_levels_read_as_their_count_and_factors() {
+        use evanalyzer_app::images::{ImageInfo, PyramidInfo};
+        let level = |width| PyramidInfo {
+            width,
+            ..Default::default()
+        };
+        let mut info = ImageInfo::default();
+        info.resolutions.insert(0, level(4096));
+        assert_eq!(levels_text(&info), "");
+        info.resolutions.insert(1, level(2048));
+        info.resolutions.insert(2, level(1024));
+        info.resolutions.insert(3, level(512));
+        assert_eq!(levels_text(&info), "4 · 1, 2, 4, 8×");
+    }
+
+    #[test]
+    fn a_channels_acquisition_values_are_shown_with_units() {
+        use evanalyzer_app::images::{DeviceInfo, FileChannel};
+        let mut c = FileChannel {
+            fluor: " DAPI ".into(),
+            contrast_method: "Fluorescence".into(),
+            excitation_wave_length: 405.0,
+            exposure_s: Some(0.25),
+            detector_gain: Some(1.5),
+            detector_offset: Some(10.0),
+            binning: Some((2, 2)),
+            pinhole_nm: Some(52_500.0),
+            zoom: Some(1.5),
+            detector: DeviceInfo {
+                model: "Orca".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let acq = channel_acq(&c);
+        assert_eq!(acq.fluor, "DAPI");
+        assert_eq!(acq.contrast, "Fluorescence");
+        assert_eq!(acq.excitation, "405 nm");
+        assert_eq!(acq.exposure, "250 ms");
+        assert_eq!(acq.gain, "1.5 · offset 10");
+        assert_eq!(acq.binning, "2 × 2");
+        assert_eq!(acq.pinhole, "52.5 µm");
+        assert_eq!(acq.zoom, "1.5×");
+        assert_eq!(acq.detector, "Orca");
+
+        c.exposure_s = Some(2.5);
+        c.detector_offset = None;
+        c.excitation_wave_length = 0.0;
+        let acq = channel_acq(&c);
+        assert_eq!((acq.exposure.as_str(), acq.gain.as_str()), ("2.5 s", "1.5"));
+        assert_eq!(acq.excitation, "");
+        c.detector_gain = None;
+        c.detector_offset = Some(3.0);
+        assert_eq!(channel_acq(&c).gain, "offset 3");
+        let none = channel_acq(&FileChannel::default());
+        assert!(none.gain.is_empty() && none.exposure.is_empty() && none.binning.is_empty());
+    }
 }

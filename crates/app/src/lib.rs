@@ -32,6 +32,7 @@ pub mod exports;
 pub mod files;
 pub mod images;
 pub mod jobs;
+pub mod llm;
 pub mod memory;
 pub mod modules;
 pub mod number_format;

@@ -21,13 +21,13 @@ chrono = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 regex = { workspace = true }
+image = { workspace = true }
 
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
 libc = { workspace = true }
 
 [dev-dependencies]
 evanalyzer_core = { workspace = true }
-image = { workspace = true }
 tungstenite = { workspace = true }
 rustls = { workspace = true }
 rcgen = { workspace = true }

@@ -733,4 +733,49 @@ mod tests {
     }
 
     use super::*;
+
+    /// Every aggregation's key reads back as it; its label is the user's.
+    #[test]
+    fn aggregation_keys_read_back_and_have_labels() {
+        use super::{Aggregation, aggregation_from_key, aggregation_key, aggregation_label};
+        let all = [
+            (Aggregation::Avg, "avg", "Mean"),
+            (Aggregation::Min, "min", "Min"),
+            (Aggregation::Max, "max", "Max"),
+            (Aggregation::Stddev, "stddev", "Std dev"),
+            (Aggregation::Sum, "sum", "Sum"),
+            (Aggregation::Median, "median", "Median"),
+            (Aggregation::Skewness, "skewness", "Skewness"),
+        ];
+        for (aggregation, key, label) in all {
+            assert_eq!(aggregation_key(&aggregation), key);
+            assert_eq!(aggregation_from_key(key), Some(aggregation.clone()));
+            assert_eq!(aggregation_label(&aggregation), label);
+        }
+        assert_eq!(aggregation_from_key("mean"), None);
+    }
+
+    /// Coloc combinations order the same with `<` as with `cmp`.
+    #[test]
+    fn coloc_columns_compare_partially_as_they_order() {
+        use super::{ColocMatch, Column};
+        use evanalyzer_cfg::core_types::ObjectClass;
+        let a = Column::coloc(
+            ColocMatch::AtLeast,
+            vec![ObjectClass::Global(1)],
+            vec![],
+            false,
+        );
+        let b = Column::coloc(
+            ColocMatch::AtLeast,
+            vec![ObjectClass::Global(2)],
+            vec![],
+            false,
+        );
+        let (Column::Coloc(a), Column::Coloc(b)) = (a, b) else {
+            panic!("coloc columns");
+        };
+        assert_eq!(a.partial_cmp(&b), Some(a.cmp(&b)));
+        assert_eq!(a.partial_cmp(&a), Some(std::cmp::Ordering::Equal));
+    }
 }

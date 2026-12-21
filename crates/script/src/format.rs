@@ -11,6 +11,8 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
+mod printable;
+
 use crate::memory;
 use crate::value::{Value, ViewKind};
 use std::cell::RefCell;
@@ -223,15 +225,9 @@ pub fn str_repr(s: &str) -> String {
     out
 }
 
-/// An approximation of Python's `str.isprintable` for single characters.
+/// Python's `str.isprintable` for one character.
 pub fn is_printable(c: char) -> bool {
-    if c == ' ' {
-        return true;
-    }
-    !(c.is_control()
-        || c.is_whitespace()
-        || matches!(c as u32, 0xad | 0x600..=0x605 | 0x200b..=0x200f | 0x2028..=0x202e | 0x2060..=0x2064 | 0xfeff | 0xd800..=0xdfff | 0xe000..=0xf8ff)
-        || (c as u32) >= 0xf0000)
+    printable::is_printable(c)
 }
 
 /// The shortest repr of a float, as CPython writes it (`0.1`, `1e+16`,
@@ -444,6 +440,11 @@ pub fn format_value(v: &Value, spec: &str) -> Result<String, String> {
             if s.sign.is_some() {
                 return Err("Sign not allowed in string format specifier".into());
             }
+            if s.z {
+                return Err(
+                    "Negative zero coercion (z) not allowed in string format specifier".into(),
+                );
+            }
             if s.alt {
                 return Err("Alternate form (#) not allowed in string format specifier".into());
             }
@@ -553,6 +554,9 @@ fn group_padded(digits: &str, sep: char, every: usize, min: usize, s: &Spec) -> 
 fn format_int(i: i64, s: &Spec) -> Result<String, String> {
     if s.precision.is_some() {
         return Err("Precision not allowed in integer format specifier".into());
+    }
+    if s.z {
+        return Err("Negative zero coercion (z) not allowed in integer format specifier".into());
     }
     if s.ty == Some('c') {
         if s.sign.is_some() {

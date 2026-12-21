@@ -16,7 +16,7 @@ use crate::{
         segmentation::maximum_finder::{
             find_intensity_seeds, watershed_segment_edm, watershed_segment_from_seeds,
         },
-        spartial_transform::edm::DistanceTransform,
+        spatial_transform::edm::DistanceTransform,
     },
     image::ImageContainer,
     pipeline::{pipeline_cache::GlobalPipelineCache, pipeline_context::PipelineContext},
@@ -127,9 +127,11 @@ impl ImageAlgorithm for Watershed {
             return Ok(());
         }
 
-        // Get references to labels. We clone seed_labels because DistanceTransform
-        // will overwrite the context's 'image' slot.
-        let seed_instances = ctx.get_instance_map()?.clone();
+        // The objects before the split, shared (not copied): nothing below
+        // changes the instance map until the result is written - this share
+        // is dropped first, so that write doesn't copy it either.
+        ctx.get_instance_map()?;
+        let seed_instances = Arc::clone(ctx.instance_map.as_ref().expect("checked above"));
 
         // For Intensity seeding, also clone the current grayscale image before
         // it's overwritten below - it's the surface seeds are found on, kept
@@ -224,6 +226,7 @@ impl ImageAlgorithm for Watershed {
             height,
             self.min_object_size.max(0) as usize,
         );
+        drop(seed_instances);
 
         let (_, classes) = ctx.get_segmentation_and_instances_mut(false)?;
         classes.as_slice_mut().copy_from_slice(&final_instances);
@@ -237,7 +240,7 @@ impl ImageAlgorithm for Watershed {
 
     /// Measured by `tests::tile_ram` (see the trait method).
     fn ram_per_tile_pixel(&self) -> f64 {
-        9.0
+        5.0
     }
 
     fn cite(&self) -> Vec<&'static CitationMetadata> {
@@ -1780,6 +1783,245 @@ mod tests {
             "a watershed label outside the input footprint"
         );
     }
+
+    /// FNV-1a over `bytes`, folded into `hash`.
+    fn fnv(hash: &mut u64, bytes: &[u8]) {
+        for &b in bytes {
+            *hash ^= b as u64;
+            *hash = hash.wrapping_mul(0x100_0000_01b3);
+        }
+    }
+
+    /// Sizes of the golden runs: single pixels and lines, widths that are no
+    /// power of two, wider than tall and taller than wide.
+    const GOLDEN_SIZES: [(usize, usize); 12] = [
+        (1, 1),
+        (1, 7),
+        (7, 1),
+        (2, 2),
+        (3, 5),
+        (5, 3),
+        (17, 9),
+        (9, 17),
+        (33, 64),
+        (64, 33),
+        (100, 100),
+        (129, 70),
+    ];
+
+    /// Instance maps of every kind the watershed meets, `w` x `h`, made with
+    /// `seed`: (instances, intensity).
+    fn golden_inputs(w: usize, h: usize, seed: u32) -> Vec<(Vec<u32>, Vec<f32>)> {
+        let n = w * h;
+        let mut rng = Rng(seed.max(1));
+        let mut intensity = vec![0f32; n];
+        for v in intensity.iter_mut() {
+            // Few distinct values: ties and plateaus for the intensity seeds.
+            *v = (rng.range(8) as f32) * 0.25;
+        }
+        let disc = |cx: i64, cy: i64, r: i64, out: &mut Vec<u32>, label: u32| {
+            for y in 0..h as i64 {
+                for x in 0..w as i64 {
+                    if (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r {
+                        out[y as usize * w + x as usize] = label;
+                    }
+                }
+            }
+        };
+        let mut shapes: Vec<Vec<u32>> = Vec::new();
+        shapes.push(vec![0; n]); // empty
+        shapes.push(vec![1; n]); // everything foreground, touching every border
+        let mut one = vec![0; n];
+        one[(h / 2) * w + w / 2] = 1;
+        shapes.push(one); // a single pixel inside
+        let mut corner = vec![0; n];
+        corner[n - 1] = 1;
+        shapes.push(corner); // a single pixel in the corner
+        let mut clumped = vec![0; n];
+        for _ in 0..1 + (n / 300).min(25) {
+            let r = 1 + rng.range(1 + w.min(h) / 4) as i64;
+            disc(rng.range(w) as i64, rng.range(h) as i64, r, &mut clumped, 1);
+        }
+        shapes.push(clumped); // touching discs, some across the border
+        let mut specks = vec![0; n];
+        for _ in 0..1 + n / 40 {
+            specks[rng.range(n)] = 1;
+        }
+        shapes.push(specks); // isolated noise
+        let mut halves = vec![0; n];
+        for y in 0..h {
+            for x in 0..w {
+                halves[y * w + x] = if x < w / 2 { 1 } else { 2 };
+            }
+        }
+        shapes.push(halves); // two different instances touching
+        let mut checker = vec![0; n];
+        for y in 0..h {
+            for x in 0..w {
+                checker[y * w + x] = ((x + y) % 2) as u32;
+            }
+        }
+        shapes.push(checker);
+        let mut lines = vec![0; n];
+        for y in (0..h).step_by(3) {
+            for x in 0..w {
+                lines[y * w + x] = 1 + (y % 2) as u32;
+            }
+        }
+        shapes.push(lines); // 1-px lines, alternating instances
+        let mut dense = vec![0; n];
+        for v in dense.iter_mut() {
+            *v = (rng.range(2)) as u32;
+        }
+        shapes.push(dense); // half of all pixels, randomly
+        let mut border_disc = vec![0; n];
+        disc(0, 0, w.max(h) as i64 * 2 / 3, &mut border_disc, 3);
+        shapes.push(border_disc); // a big disc cut by two borders
+        let mut plateau = vec![0; n];
+        for y in h / 4..(3 * h / 4).max(h / 4 + 1).min(h) {
+            for x in 0..w {
+                plateau[y * w + x] = 1;
+            }
+        }
+        shapes.push(plateau); // a band: a ridge without a single peak
+        shapes.into_iter().map(|s| (s, intensity.clone())).collect()
+    }
+
+    /// Every pixel of the Watershed command's result over the golden inputs,
+    /// both seed sources, tolerances, minimum sizes and smoothing - hashed.
+    /// The constant is the output of the implementation before the RAM work
+    /// of 2026-12-21: a change of any result pixel changes it.
+    #[test]
+    fn watershed_results_stay_bit_identical_on_golden_inputs() {
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        let mut runs = 0usize;
+        for (si, &(w, h)) in GOLDEN_SIZES.iter().enumerate() {
+            let size = ImageSize {
+                width: w,
+                height: h,
+            };
+            for (ii, (instances, intensity)) in
+                golden_inputs(w, h, 7 + si as u32).into_iter().enumerate()
+            {
+                for seed_source in [SeedSource::DistanceMap, SeedSource::Intensity] {
+                    for tolerance in [0.5f32, 2.0] {
+                        for min_object_size in [0, 3] {
+                            for smoothing_sigma in [0.0f32, 1.0] {
+                                let mut ctx = PipelineContext::new_from_image_test(
+                                    Image::<f32, 1>::new(size, intensity.clone()).unwrap(),
+                                )
+                                .unwrap();
+                                ctx.instance_map = Some(std::sync::Arc::new(
+                                    Image::<u32, 1>::new(size, instances.clone()).unwrap(),
+                                ));
+                                Watershed {
+                                    maximum_finder_tolerance: tolerance,
+                                    smoothing_sigma,
+                                    min_object_size,
+                                    seed_source,
+                                }
+                                .execute(&mut ctx, &mut GlobalPipelineCache::default())
+                                .unwrap();
+                                let out = ctx.instance_map.unwrap();
+                                fnv(&mut hash, &[si as u8, ii as u8]);
+                                for v in out.as_slice() {
+                                    fnv(&mut hash, &v.to_le_bytes());
+                                }
+                                runs += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(runs, 12 * 12 * 16);
+        assert_eq!(hash, GOLDEN_COMMAND_HASH, "Watershed results changed");
+    }
+
+    /// The maximum finder on its own, on surfaces no distance map gives:
+    /// few distinct values (ties, plateaus, neighbours higher than the
+    /// maximum they are reached from - the re-sorting branch) and seeds
+    /// placed at random for the seeded flood.
+    #[test]
+    fn maximum_finder_results_stay_bit_identical_on_golden_surfaces() {
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        for (si, &(w, h)) in GOLDEN_SIZES.iter().enumerate() {
+            let n = w * h;
+            for variant in 0..6u32 {
+                let mut rng = Rng(1 + si as u32 * 31 + variant);
+                let levels = [2usize, 4, 9, 40, 200, 1000][variant as usize];
+                let surface: Vec<f32> = (0..n)
+                    .map(|i| {
+                        // Half the variants smooth bumps plus noise, half pure noise.
+                        let base = if variant % 2 == 0 {
+                            let (x, y) = ((i % w) as f32, (i / w) as f32);
+                            3.0 * ((x * 0.3).sin() + (y * 0.25).cos() + 2.0)
+                        } else {
+                            0.0
+                        };
+                        let noise = rng.range(levels) as f32 * 4.0 / levels as f32;
+                        // A sixth background, as in a distance map.
+                        if rng.range(6) == 0 { 0.0 } else { base + noise }
+                    })
+                    .collect();
+                for tolerance in [0.25f32, 0.5, 1.0, 3.0] {
+                    let out = watershed_segment_edm(&surface, w, h, tolerance);
+                    fnv(&mut hash, &[si as u8, variant as u8, 0]);
+                    fnv(&mut hash, &out);
+                }
+                let seeds: Vec<bool> = (0..n).map(|_| rng.range(25) == 0).collect();
+                let out = watershed_segment_from_seeds(&surface, &seeds, w, h);
+                fnv(&mut hash, &[si as u8, variant as u8, 1]);
+                fnv(&mut hash, &out);
+            }
+        }
+        assert_eq!(hash, GOLDEN_FINDER_HASH, "maximum finder results changed");
+    }
+
+    /// The instance map may be shared (e.g. kept for a later step): the
+    /// other holder keeps the map as it was, the pipeline gets the same
+    /// result as without sharing.
+    #[test]
+    fn watershed_leaves_a_shared_instance_map_untouched() {
+        let (w, h) = (64usize, 33usize);
+        let size = ImageSize {
+            width: w,
+            height: h,
+        };
+        let (instances, intensity) = golden_inputs(w, h, 3).swap_remove(4); // clumped discs
+        let run = |share: bool| {
+            let mut ctx = PipelineContext::new_from_image_test(
+                Image::<f32, 1>::new(size, intensity.clone()).unwrap(),
+            )
+            .unwrap();
+            ctx.instance_map = Some(std::sync::Arc::new(
+                Image::<u32, 1>::new(size, instances.clone()).unwrap(),
+            ));
+            let other = share.then(|| std::sync::Arc::clone(ctx.instance_map.as_ref().unwrap()));
+            Watershed {
+                maximum_finder_tolerance: 0.5,
+                smoothing_sigma: 0.0,
+                min_object_size: 0,
+                seed_source: SeedSource::DistanceMap,
+            }
+            .execute(&mut ctx, &mut GlobalPipelineCache::default())
+            .unwrap();
+            if let Some(other) = other {
+                assert_eq!(
+                    other.as_slice(),
+                    instances.as_slice(),
+                    "the other holder's map changed"
+                );
+            }
+            ctx.instance_map.unwrap().as_slice().to_vec()
+        };
+        let alone = run(false);
+        assert_ne!(alone, instances, "the discs must be split");
+        assert_eq!(run(true), alone);
+    }
+
+    const GOLDEN_COMMAND_HASH: u64 = 13824348924009784307;
+    const GOLDEN_FINDER_HASH: u64 = 11687262996024231055;
 
     /// The clumped counterpart: overlapping discs merge into a few large
     /// components, which the watershed splits into more objects.

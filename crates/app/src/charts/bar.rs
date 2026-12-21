@@ -307,4 +307,44 @@ mod tests {
         assert_eq!(drawing.svg.matches("<circle").count(), 5);
         assert!(drawing.svg.contains(">Control<") && drawing.svg.contains("n = 16 images"));
     }
+
+    /// The 95 % interval of two and three values: Student's exact t.
+    #[test]
+    fn small_samples_take_the_exact_t() {
+        assert!(t_975(0).is_nan());
+        assert_eq!(t_975(1), 12.706);
+        assert_eq!(t_975(2), 4.303);
+        assert!((ErrorBar::Ci95.half(1.0, 3) - 4.303 / 3f64.sqrt()).abs() < 1e-9);
+    }
+
+    /// No bars or no room: an empty drawing; long names are turned, and
+    /// without n and dots none are drawn.
+    #[test]
+    fn long_names_are_turned_and_no_room_draws_nothing() {
+        let look = BarLook {
+            y_title: String::new(),
+            error: ErrorBar::Sd,
+            grid: false,
+            dots: false,
+            show_n: false,
+        };
+        let theme = Theme::light();
+        assert!(draw(&[], &look, &theme, 600.0, 400.0).hits.is_empty());
+        let one = [bar("A", 1.0, vec![1.0])];
+        assert!(draw(&one, &look, &theme, 50.0, 400.0).hits.is_empty());
+        let bars: Vec<BarSpec> = (0..12)
+            .map(|i| {
+                bar(
+                    &format!("A rather long condition name {i}"),
+                    i as f64,
+                    vec![1.0],
+                )
+            })
+            .collect();
+        let drawing = draw(&bars, &look, &theme, 400.0, 300.0);
+        assert_eq!(drawing.hits.len(), 12);
+        assert!(drawing.svg.contains("rotate(-50"), "turned names");
+        assert_eq!(drawing.svg.matches("<circle").count(), 0, "no dots");
+        assert!(!drawing.svg.contains("n = "));
+    }
 }

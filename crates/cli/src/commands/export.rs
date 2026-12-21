@@ -852,4 +852,98 @@ mod tests {
             "no 4th channel that was never measured: {header}"
         );
     }
+
+    #[test]
+    fn tracks_cannot_be_grouped() {
+        let db = TempResultsDb::seeded();
+        let out_dir = tempfile::tempdir().unwrap();
+        let mut args = table_args(&db.path, &out_dir.path().join("out.csv"));
+        args.tracks.tracks = true;
+        args.group.group_by = Some(GroupByKind::Class);
+        let err = export_table(args, TableFileFormat::Csv).unwrap_err();
+        assert!(
+            err.to_string().contains("--tracks is a row per track"),
+            "{err}"
+        );
+        assert!(names_in(out_dir.path()).is_empty(), "nothing written");
+    }
+
+    /// The export the flags make: planes, the tracks' speed unit,
+    /// measurements and the wide layout.
+    #[test]
+    fn the_flags_choose_planes_tracks_measurements_and_layout() {
+        let db = TempResultsDb::seeded();
+        let backend = LocalBackend::default();
+        let results = backend.open_results(&db.path).unwrap();
+        let data = |change: &dyn Fn(&mut TableExportArgs)| {
+            let mut args = table_args(&db.path, Path::new("out.csv"));
+            change(&mut args);
+            data_export(&backend, results.as_ref(), &args, TableFileFormat::Csv).unwrap()
+        };
+
+        let planes = data(&|a| {
+            a.filter.t_stacks = Some(crate::args::parse_plane_range("1-3").unwrap());
+            a.filter.z_stacks = Some(crate::args::parse_plane_range("0").unwrap());
+        });
+        let t = planes.planes.t.unwrap();
+        let z = planes.planes.z.unwrap();
+        assert_eq!((t.from, t.to), (1, 3));
+        assert_eq!((z.from, z.to), (0, 0));
+
+        for (kind, unit) in [
+            (SpeedUnitKind::PxFrame, SpeedUnit::PxFrame),
+            (SpeedUnitKind::UmS, SpeedUnit::UmS),
+            (SpeedUnitKind::UmMin, SpeedUnit::UmMin),
+        ] {
+            let tracks = data(&|a| {
+                a.tracks.tracks = true;
+                a.tracks.speed_unit = kind;
+            });
+            assert_eq!(tracks.outputs, [DataOutput::Tracks]);
+            assert_eq!(tracks.tracks.unwrap().speed_unit, unit);
+        }
+
+        let measurements = data(&|a| a.measurements = true);
+        assert_eq!(measurements.outputs, [DataOutput::Measurements]);
+        assert!(measurements.columns.is_none());
+
+        let wide = data(&|a| {
+            a.group.group_by = Some(GroupByKind::Class);
+            a.group.layout = LayoutKind::Wide;
+        });
+        assert_eq!(
+            wide.time_course.unwrap().layout,
+            TimeCourseTableLayout::Wide
+        );
+    }
+
+    #[test]
+    fn every_statistic_and_table_output_has_its_counterpart() {
+        use evanalyzer_app::exports::jobs::TableRows;
+        let all = [
+            (AggKind::Min, ExportAggregation::Min),
+            (AggKind::Max, ExportAggregation::Max),
+            (AggKind::Avg, ExportAggregation::Avg),
+            (AggKind::Median, ExportAggregation::Median),
+            (AggKind::Stdev, ExportAggregation::Stddev),
+            (AggKind::Sum, ExportAggregation::Sum),
+            (AggKind::Q1, ExportAggregation::Q1),
+            (AggKind::Q3, ExportAggregation::Q3),
+        ];
+        for (kind, expected) in all {
+            assert_eq!(aggregation(kind), expected);
+        }
+        assert_eq!(table_rows(DataOutput::Images), TableRows::Image);
+        assert_eq!(table_rows(DataOutput::Groups), TableRows::Group);
+        assert_eq!(table_rows(DataOutput::Folders), TableRows::Folder);
+        assert_eq!(table_rows(DataOutput::ColocPairs), TableRows::ColocPair);
+        assert_eq!(table_rows(DataOutput::Measurements), TableRows::Measurement);
+        assert_eq!(table_rows(DataOutput::Tracks), TableRows::Track);
+        assert_eq!(table_rows(DataOutput::TimeCourse), TableRows::TimePoint);
+        assert_eq!(table_rows(DataOutput::Profile), TableRows::ProfilePosition);
+        assert_eq!(table_rows(DataOutput::Objects), TableRows::Object);
+        assert!(is_table(DataOutput::Objects));
+        assert!(!is_table(DataOutput::Plate));
+        assert!(!is_table(DataOutput::ImageHeatmap));
+    }
 }

@@ -291,6 +291,11 @@ impl MaximumFinder {
 
         // For float EDMs the integer-encoded sort order may be off by this much.
         let max_sorting_error = 1.1 * (SQRT2 / 2.0);
+        // The flood list of both passes below, pixel offsets: below 2^32,
+        // as `max_points` keeps them. Room for every pixel, not zeroed: only
+        // the part the largest flood fills is ever touched (zeroing it would
+        // write all of it, growing it would copy it).
+        let mut p_list: Vec<u32> = Vec::with_capacity(n);
         self.analyze_and_mark_maxima(
             ip,
             &true_heights,
@@ -299,10 +304,14 @@ impl MaximumFinder {
             global_min,
             tolerance,
             max_sorting_error,
+            &mut p_list,
         );
+        // Read by the passes above only: freed before the next buffers come.
+        drop(true_heights);
 
         let mut out = self.make8bit(ip, &types, global_max);
-        self.cleanup_maxima(&mut out, &mut types, &max_points);
+        self.cleanup_maxima(&mut out, &mut types, &max_points, &mut p_list);
+        drop((p_list, types, max_points));
         self.watershed_segment(&mut out);
         self.watershed_post_process(&mut out);
         out
@@ -366,6 +375,8 @@ impl MaximumFinder {
 
     /// Flood-merge maxima within `tolerance`, marking surviving maxima's plateaus
     /// as `MAX_AREA`. Direct port of ImageJ's `analyzeAndMarkMaxima`.
+    /// `p_list`: the flood list's buffer (its content doesn't matter).
+    #[allow(clippy::too_many_arguments)]
     fn analyze_and_mark_maxima(
         &self,
         ip: &[f32],
@@ -375,10 +386,10 @@ impl MaximumFinder {
         _global_min: f32,
         tolerance: f32,
         max_sorting_error: f32,
+        p_list: &mut Vec<u32>,
     ) {
         let (w, h) = (self.width, self.height);
         let n_max = max_points.len();
-        let mut p_list = vec![0usize; w * h];
 
         for i_max in (0..n_max).rev() {
             let mut offset0 = (max_points[i_max] & 0xffff_ffff) as usize;
@@ -390,7 +401,8 @@ impl MaximumFinder {
             let mut v0 = true_heights[offset0];
 
             loop {
-                p_list[0] = offset0;
+                p_list.clear();
+                p_list.push(offset0 as u32);
                 types[offset0] |= EQUAL | LISTED;
                 let mut list_len = 1usize;
                 let mut list_i = 0usize;
@@ -401,7 +413,7 @@ impl MaximumFinder {
                 let mut n_equal = 1i32;
 
                 loop {
-                    let offset = p_list[list_i];
+                    let offset = p_list[list_i] as usize;
                     let x = (offset % w) as i32;
                     let y = (offset / w) as i32;
                     let is_inner = y != 0 && y != h as i32 - 1 && x != 0 && x != w as i32 - 1;
@@ -430,7 +442,7 @@ impl MaximumFinder {
                                     x0 = x2;
                                     y0 = y2;
                                 }
-                                p_list[list_len] = offset2;
+                                p_list.push(offset2 as u32);
                                 list_len += 1;
                                 types[offset2] |= LISTED;
                                 if v2 == v0 {
@@ -451,7 +463,7 @@ impl MaximumFinder {
                 if sorting_error {
                     // a higher maximum was reached: reset and retry from there
                     for &off in p_list.iter().take(list_len) {
-                        types[off] = 0;
+                        types[off as usize] = 0;
                     }
                 } else {
                     let reset_mask = !(if max_possible { LISTED } else { LISTED | EQUAL });
@@ -460,7 +472,7 @@ impl MaximumFinder {
                     let mut min_dist2 = 1e20_f64;
                     let mut nearest_i = 0usize;
                     for list_i in 0..list_len {
-                        let offset = p_list[list_i];
+                        let offset = p_list[list_i] as usize;
                         let x = (offset % w) as i32;
                         let y = (offset / w) as i32;
                         types[offset] &= reset_mask;
@@ -479,7 +491,7 @@ impl MaximumFinder {
                         }
                     }
                     if max_possible {
-                        types[p_list[nearest_i]] |= MAX_POINT;
+                        types[p_list[nearest_i] as usize] |= MAX_POINT;
                     }
                 }
 
@@ -581,10 +593,16 @@ impl MaximumFinder {
 
     /// Flatten eliminated (sub-tolerance) maxima down to their saddle level so the
     /// watershed flood has only "true" maxima to start from. Port of `cleanupMaxima`.
-    fn cleanup_maxima(&self, out: &mut [u8], types: &mut [u8], max_points: &[u64]) {
+    /// `p_list`: the flood list's buffer (its content doesn't matter).
+    fn cleanup_maxima(
+        &self,
+        out: &mut [u8],
+        types: &mut [u8],
+        max_points: &[u64],
+        p_list: &mut Vec<u32>,
+    ) {
         let (w, h) = (self.width, self.height);
         let n_max = max_points.len();
-        let mut p_list = vec![0usize; w * h];
 
         for i_max in (0..n_max).rev() {
             let offset0 = (max_points[i_max] & 0xffff_ffff) as usize;
@@ -593,7 +611,8 @@ impl MaximumFinder {
             }
             let level = out[offset0] as i32;
             let mut lo_level = level + 1;
-            p_list[0] = offset0;
+            p_list.clear();
+            p_list.push(offset0 as u32);
             types[offset0] |= LISTED;
             let mut list_len = 1usize;
             let mut last_len = 1usize;
@@ -603,7 +622,7 @@ impl MaximumFinder {
                 last_len = list_len;
                 let mut list_i = 0usize;
                 loop {
-                    let offset = p_list[list_i];
+                    let offset = p_list[list_i] as usize;
                     let x = (offset % w) as i32;
                     let y = (offset / w) as i32;
                     let is_inner = y != 0 && y != h as i32 - 1 && x != 0 && x != w as i32 - 1;
@@ -619,7 +638,7 @@ impl MaximumFinder {
                             } else if out[offset2] as i32 >= lo_level
                                 && types[offset2] & ELIMINATED == 0
                             {
-                                p_list[list_len] = offset2;
+                                p_list.push(offset2 as u32);
                                 list_len += 1;
                                 types[offset2] |= LISTED;
                             }
@@ -635,11 +654,11 @@ impl MaximumFinder {
                 }
             }
             for &off in p_list.iter().take(list_len) {
-                types[off] &= !LISTED;
+                types[off as usize] &= !LISTED;
             }
             for &off in p_list.iter().take(last_len) {
-                out[off] = lo_level as u8;
-                types[off] |= ELIMINATED;
+                out[off as usize] = lo_level as u8;
+                types[off as usize] |= ELIMINATED;
             }
         }
     }
@@ -647,6 +666,16 @@ impl MaximumFinder {
     /// Level-by-level constrained dilation that grows the 255-regions downhill
     /// without merging, drawing watershed lines. Port of `watershedSegment`.
     fn watershed_segment(&self, ip: &mut [u8]) {
+        // Every coordinate `x | y << shift` is below `height << shift`.
+        if (self.height as u64) << self.int_encode_shift <= 1u64 << 32 {
+            self.watershed_segment_with::<u32>(ip);
+        } else {
+            self.watershed_segment_with::<u64>(ip);
+        }
+    }
+
+    /// [`Self::watershed_segment`] with the coordinates kept as `C`.
+    fn watershed_segment_with<C: Coordinate>(&self, ip: &mut [u8]) {
         let (w, h) = (self.width, self.height);
 
         let mut histogram = [0i32; 256];
@@ -659,7 +688,7 @@ impl MaximumFinder {
             return;
         }
 
-        let mut coordinates = vec![0i64; array_size as usize];
+        let mut coordinates = vec![C::pack(0); array_size as usize];
         let mut highest_value = 0usize;
         let mut max_bin_size = 0i32;
         let mut offset = 0usize;
@@ -682,7 +711,8 @@ impl MaximumFinder {
                 let v = ip[i] as usize;
                 if v > 0 && v < 255 {
                     let off = level_start[v] + level_offset[v];
-                    coordinates[off] = x as i64 | (y as i64) << self.int_encode_shift;
+                    coordinates[off] =
+                        C::pack((x as i64 | (y as i64) << self.int_encode_shift) as u64);
                     level_offset[v] += 1;
                 }
             }
@@ -742,8 +772,7 @@ impl MaximumFinder {
                     let start = level_start[lv];
                     for p in start..start + remaining.max(0) as usize {
                         let xy = coordinates[p];
-                        let x = (xy & self.int_encode_x_mask) as i32;
-                        let y = ((xy & self.int_encode_y_mask) >> self.int_encode_shift) as i32;
+                        let (x, y) = self.decode(xy);
                         let p_offset = (x + y * w as i32) as usize;
                         let mut add_to_next = false;
                         if x == 0 || y == 0 || x == w as i32 - 1 || y == h as i32 - 1 {
@@ -772,14 +801,14 @@ impl MaximumFinder {
 
     /// Dilate one level by one pixel in direction `pass`. Port of `processLevel`.
     #[allow(clippy::too_many_arguments)]
-    fn process_level(
+    fn process_level<C: Coordinate>(
         &self,
         pass: usize,
         ip: &mut [u8],
         fate_table: &[i32; 256],
         level_start: usize,
         level_n_points: i32,
-        coordinates: &mut [i64],
+        coordinates: &mut [C],
         set_point_list: &mut [usize],
     ) -> i32 {
         let (w, h) = (self.width as i32, self.height as i32);
@@ -790,8 +819,7 @@ impl MaximumFinder {
         for i in 0..level_n_points {
             let p = level_start + i as usize;
             let xy = coordinates[p];
-            let x = (xy & self.int_encode_x_mask) as i32;
-            let y = ((xy & self.int_encode_y_mask) >> self.int_encode_shift) as i32;
+            let (x, y) = self.decode(xy);
             let offset = (x + y * w) as usize;
             let mut index = 0usize;
             if y > 0 && ip[offset - self.width] == 255 {
@@ -833,6 +861,14 @@ impl MaximumFinder {
         n_changed
     }
 
+    /// A coordinate's `(x, y)`.
+    fn decode<C: Coordinate>(&self, xy: C) -> (i32, i32) {
+        let xy = xy.unpack() as i64;
+        let x = (xy & self.int_encode_x_mask) as i32;
+        let y = ((xy & self.int_encode_y_mask) >> self.int_encode_shift) as i32;
+        (x, y)
+    }
+
     /// After watershed, set everything that is not a particle (value < 255) to 0.
     fn watershed_post_process(&self, ip: &mut [u8]) {
         for v in ip.iter_mut() {
@@ -858,6 +894,32 @@ impl MaximumFinder {
             7 => x > 0 && y > 0,
             _ => false,
         }
+    }
+}
+
+/// A watershed coordinate `x | y << shift` ([`MaximumFinder::watershed_segment`]):
+/// `u32` when every coordinate of the image fits (half the RAM), else `u64` -
+/// the same value either way.
+trait Coordinate: Copy {
+    fn pack(xy: u64) -> Self;
+    fn unpack(self) -> u64;
+}
+
+impl Coordinate for u32 {
+    fn pack(xy: u64) -> Self {
+        xy as u32
+    }
+    fn unpack(self) -> u64 {
+        self as u64
+    }
+}
+
+impl Coordinate for u64 {
+    fn pack(xy: u64) -> Self {
+        xy
+    }
+    fn unpack(self) -> u64 {
+        self
     }
 }
 
@@ -920,7 +982,7 @@ fn make_fate_table() -> [i32; 256] {
 mod reference_tests {
     use super::*;
     use crate::algos::ImageAlgorithm;
-    use crate::algos::spartial_transform::edm::DistanceTransform;
+    use crate::algos::spatial_transform::edm::DistanceTransform;
     use crate::image::{Image, ImageSize};
     use crate::pipeline::pipeline_cache::GlobalPipelineCache;
     use crate::pipeline::pipeline_context::PipelineContext;
@@ -984,6 +1046,35 @@ mod reference_tests {
             render(actual),
             render(expected)
         );
+    }
+
+    /// The flood keeps its coordinates as `u32` up to 65536 px per side and
+    /// as `u64` beyond: both give the same landscape on the same input.
+    #[test]
+    fn coordinates_as_u32_or_u64_flood_alike() {
+        let mut seed = 99u32;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed
+        };
+        for (w, h) in [(1, 1), (5, 3), (17, 9), (9, 17), (64, 33), (129, 70)] {
+            // Background, seeds (255) and levels 1..=254 with many ties.
+            let landscape: Vec<u8> = (0..w * h)
+                .map(|_| match next() % 12 {
+                    0 => 0,
+                    1 => 255,
+                    v => (v * 20) as u8,
+                })
+                .collect();
+            let mf = MaximumFinder::new(w, h);
+            let mut narrow = landscape.clone();
+            mf.watershed_segment_with::<u32>(&mut narrow);
+            let mut wide = landscape;
+            mf.watershed_segment_with::<u64>(&mut wide);
+            assert_eq!(narrow, wide, "{w} x {h}");
+        }
     }
 
     // Two touching r=4 discs, 6px apart, well inside the image - the canonical
@@ -1426,5 +1517,20 @@ mod intensity_seeding_tests {
             !region1_set.contains(&7),
             "the two seeded regions must be separated by a watershed line, not merged"
         );
+    }
+
+    /// A surface without anything above 0 has no particles, whatever the
+    /// seeds.
+    #[test]
+    fn watershed_segment_from_seeds_on_a_zero_surface_is_empty() {
+        let (width, height) = (5, 3);
+        let mut seeds = vec![false; width * height];
+        seeds[7] = true;
+        for surface in [vec![0.0f32; width * height], vec![-1.0f32; width * height]] {
+            assert_eq!(
+                watershed_segment_from_seeds(&surface, &seeds, width, height),
+                vec![0u8; width * height]
+            );
+        }
     }
 }

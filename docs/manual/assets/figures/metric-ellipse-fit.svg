@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="440" height="230" viewBox="0 0 440 230">
+  <style>
+    .bg { fill: #f7f8fa; stroke: #d8dce1; stroke-width: 1; }
+    .lbl { font: 13px sans-serif; fill: #1f2937; }
+    .lbl-sm { font: 11px sans-serif; fill: #4b5563; }
+    .lbl-bold { font: 13px sans-serif; font-weight: 600; fill: #1f2937; }
+  </style>
+  <defs>
+    <marker id="aB" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563eb"/></marker>
+    <marker id="aO" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#ea580c"/></marker>
+    <marker id="aG" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#16a34a"/></marker>
+    <marker id="aP" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9333ea"/></marker>
+    <marker id="aK" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4b5563"/></marker>
+  </defs>
+<rect class="bg" x="0.5" y="0.5" width="439" height="229" rx="10"/>
+<rect x="118" y="34" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="132" y="34" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="146" y="34" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="90" y="48" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="104" y="48" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="118" y="48" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="132" y="48" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="146" y="48" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="160" y="48" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="62" y="62" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="76" y="62" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="90" y="62" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="104" y="62" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="118" y="62" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="132" y="62" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="146" y="62" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="160" y="62" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="174" y="62" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="48" y="76" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="62" y="76" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="76" y="76" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="90" y="76" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="104" y="76" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="118" y="76" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="132" y="76" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="146" y="76" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="160" y="76" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="174" y="76" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="48" y="90" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="62" y="90" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="76" y="90" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="90" y="90" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="104" y="90" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="118" y="90" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="132" y="90" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="146" y="90" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="160" y="90" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="62" y="104" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="76" y="104" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="90" y="104" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="104" y="104" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="118" y="104" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="132" y="104" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="76" y="118" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="90" y="118" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<rect x="104" y="118" width="14" height="14" fill="#bed0f9" stroke="#87a9f4" stroke-width="1"/>
+<polygon points="184.7,59.8 185.6,63.3 186.0,66.9 185.9,70.6 185.3,74.5 184.1,78.4 182.5,82.3 180.4,86.3 177.8,90.2 174.7,94.0 171.2,97.8 167.3,101.5 163.0,105.0 158.4,108.4 153.5,111.5 148.3,114.5 142.9,117.2 137.3,119.6 131.5,121.8 125.6,123.7 119.7,125.3 113.8,126.5 107.9,127.4 102.1,128.0 96.4,128.2 90.8,128.1 85.5,127.7 80.4,126.9 75.6,125.7 71.1,124.3 67.0,122.5 63.3,120.4 60.0,118.1 57.1,115.5 54.7,112.6 52.8,109.5 51.3,106.2 50.4,102.7 50.0,99.1 50.1,95.4 50.7,91.5 51.9,87.6 53.5,83.7 55.6,79.7 58.2,75.8 61.3,72.0 64.8,68.2 68.7,64.5 73.0,61.0 77.6,57.6 82.5,54.5 87.7,51.5 93.1,48.8 98.7,46.4 104.5,44.2 110.4,42.3 116.3,40.7 122.2,39.5 128.1,38.6 133.9,38.0 139.6,37.8 145.2,37.9 150.5,38.3 155.6,39.1 160.4,40.3 164.9,41.7 169.0,43.5 172.7,45.6 176.0,47.9 178.9,50.5 181.3,53.4 183.2,56.5" fill="none" stroke="#4b5563" stroke-width="2" stroke-dasharray="5 3"/>
+<line x1="51.3" y1="106.2" x2="184.7" y2="59.8" stroke="#111827" stroke-width="2.5"/>
+<line x1="104.5" y1="44.2" x2="131.5" y2="121.8" stroke="#ea580c" stroke-width="2.5"/>
+<line x1="118.0" y1="83.0" x2="176.0" y2="83.0" stroke="#6b7280" stroke-width="1.2" stroke-dasharray="3 3"/>
+<path d="M 158.0 83.0 A 40 40 0 0 0 155.8 69.9" fill="none" stroke="#9333ea" stroke-width="1.8"/>
+<text class="lbl-sm" style="fill:#9333ea" x="198.0" y="87.0" text-anchor="start">angle</text>
+<text class="lbl-bold" x="270.0" y="45.0" text-anchor="start">major = 10.1 px</text>
+<text class="lbl-sm" x="270.0" y="61.0" text-anchor="start">longest axis (black)</text>
+<text class="lbl-bold" style="fill:#ea580c" x="270.0" y="89.0" text-anchor="start">minor = 5.9 px</text>
+<text class="lbl-sm" x="270.0" y="105.0" text-anchor="start">shortest axis (orange)</text>
+<text class="lbl-bold" style="fill:#9333ea" x="270.0" y="133.0" text-anchor="start">angle = -0.33 rad</text>
+<text class="lbl-sm" x="270.0" y="149.0" text-anchor="start">of the major axis to x</text>
+<text class="lbl-bold" x="220" y="200" text-anchor="middle">The ellipse with the same second moments as the mask</text>
+<text class="lbl-sm" x="220" y="216" text-anchor="middle">dashed: the fitted ellipse, centred on the centroid</text>
+</svg>

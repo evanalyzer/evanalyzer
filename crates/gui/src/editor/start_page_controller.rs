@@ -420,4 +420,118 @@ mod tests {
         assert!(missing.missing);
         assert_eq!(missing.meta, "");
     }
+
+    fn live() -> (AppWindow, Arc<UiState>, Arc<StartPageController>) {
+        let ui = crate::editor::test_support::test_ui_window();
+        let ui_state = crate::editor::test_support::ui_state_with_window(&ui, Default::default());
+        let (_, project_controller) = crate::editor::project_controller::tests::make_controller_on(
+            ui.as_weak(),
+            ui_state.clone(),
+        );
+        let controller = Arc::new(StartPageController::new(
+            ui.as_weak(),
+            ui_state.clone(),
+            project_controller,
+        ));
+        controller.attach_callbacks();
+        (ui, ui_state, controller)
+    }
+
+    fn recent(name: &str) -> RecentProject {
+        RecentProject {
+            path: PathBuf::from(format!("/nowhere/{name}.evaproj")),
+            name: name.into(),
+            images: 0,
+            pipelines: 0,
+            opened_at: 0,
+        }
+    }
+
+    #[test]
+    fn the_start_pages_ways_in_hand_on_to_the_toolbar_and_the_images_list() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+        let (ui, _ui_state, _controller) = live();
+        let called = Rc::new(Cell::new(Vec::<&str>::new()));
+        let note = |what: &'static str| {
+            let called = called.clone();
+            move || {
+                let mut all = called.take();
+                all.push(what);
+                called.set(all);
+            }
+        };
+        ui.global::<crate::ImagesListState>()
+            .on_open_images_folder_clicked(note("folder"));
+        let toolbar = ui.global::<crate::ToolbarState>();
+        toolbar.on_new_from_project_template_clicked(note("template"));
+        toolbar.on_connect_clicked(note("connect"));
+        toolbar.on_open_image_clicked(note("image"));
+        toolbar.on_open_file_clicked(note("project"));
+
+        let start = ui.global::<StartState>();
+        start.invoke_open_images_folder();
+        start.invoke_from_template();
+        start.invoke_connect();
+        start.invoke_open_image();
+        start.invoke_open_project();
+        assert_eq!(
+            called.take(),
+            ["folder", "template", "connect", "image", "project"]
+        );
+    }
+
+    #[test]
+    fn recent_projects_are_forgotten_one_by_one_or_all_and_open_last_is_kept() {
+        let (ui, ui_state, _controller) = live();
+        ui_state.update_app_settings(|s| {
+            s.remember_project(recent("b"));
+            s.remember_project(recent("a"));
+        });
+        let names = || -> Vec<String> {
+            ui_state
+                .load_app_settings()
+                .recent_projects
+                .iter()
+                .map(|p| p.name.clone())
+                .collect()
+        };
+        assert_eq!(names(), ["a", "b"]);
+        let start = ui.global::<StartState>();
+        // Not a row: nothing.
+        start.invoke_forget_recent(5);
+        start.invoke_forget_recent(-1);
+        assert_eq!(names(), ["a", "b"]);
+        start.invoke_forget_recent(0);
+        crate::helper::ui_thread::drain_ui_queue();
+        assert_eq!(names(), ["b"]);
+        start.invoke_clear_recent();
+        crate::helper::ui_thread::drain_ui_queue();
+        assert!(names().is_empty());
+
+        start.invoke_open_last_changed(true);
+        assert!(ui_state.load_app_settings().open_last_project);
+        start.invoke_open_last_changed(false);
+        assert!(!ui_state.load_app_settings().open_last_project);
+    }
+
+    #[test]
+    fn a_moved_recent_project_is_located_with_the_file_browser() {
+        let (ui, ui_state, _controller) = live();
+        ui_state.update_app_settings(|s| s.remember_project(recent("moved")));
+        let start = ui.global::<StartState>();
+        let browser = ui.global::<crate::FileBrowserState>();
+        // Not a row: no dialog.
+        start.invoke_locate_recent(3);
+        crate::helper::ui_thread::drain_ui_queue();
+        assert!(!browser.get_visible());
+        start.invoke_locate_recent(0);
+        crate::helper::ui_thread::drain_ui_queue();
+        assert!(browser.get_visible());
+        assert_eq!(browser.get_title(), "Locate the project");
+        // Cancelled: the entry stays.
+        browser.invoke_cancel();
+        crate::helper::ui_thread::drain_ui_queue();
+        assert_eq!(ui_state.load_app_settings().recent_projects.len(), 1);
+    }
 }

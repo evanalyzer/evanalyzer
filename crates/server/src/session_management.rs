@@ -825,6 +825,165 @@ pub(crate) mod tests {
         assert!(sessions.open_or_create_session(&user("alice")).is_err());
         assert!(sessions.state.lock().unwrap().sessions.is_empty());
     }
+    #[test]
+    fn a_worker_that_stopped_frees_its_place_under_max_workers() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut sessions = manager(dir.path());
+        sessions.max_workers = Some(1);
+        let alice = sessions.open_or_create_session(&user("alice")).unwrap();
+        {
+            let mut state = sessions.state.lock().unwrap();
+            let child = state.children.get_mut(&alice.pid).unwrap();
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
+
+        let bob = sessions.open_or_create_session(&user("bob")).unwrap();
+
+        let state = sessions.state.lock().unwrap();
+        assert_eq!(state.sessions.len(), 1, "alice's dead session is dropped");
+        assert_eq!(state.sessions[0].user_id, "id-bob");
+        drop(state);
+        sessions.close_session(&bob.session_token).unwrap();
+    }
+
+    #[test]
+    fn resuming_a_session_whose_worker_died_forgets_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = manager(dir.path());
+        let entry = sessions.open_or_create_session(&user("alice")).unwrap();
+        {
+            let mut state = sessions.state.lock().unwrap();
+            let child = state.children.get_mut(&entry.pid).unwrap();
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
+
+        assert!(sessions.resume_session(&entry.session_token).is_none());
+        assert!(sessions.state.lock().unwrap().sessions.is_empty());
+        let stored: Vec<SessionEntry> =
+            serde_json::from_slice(&fs::read(&sessions.path_to_session_store).unwrap()).unwrap();
+        assert!(stored.is_empty(), "gone from the store too");
+    }
+
+    #[test]
+    fn closing_an_unknown_session_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = manager(dir.path());
+        let entry = sessions.open_or_create_session(&user("alice")).unwrap();
+
+        sessions.close_session("no-such-token").unwrap();
+
+        assert_eq!(sessions.state.lock().unwrap().sessions.len(), 1);
+        assert!(worker_responds(entry.port));
+        sessions.close_session(&entry.session_token).unwrap();
+    }
+
+    #[test]
+    fn scripts_with_only_python_pass_python_but_no_rscript() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut sessions = SessionManagement::with_store(
+            dir.path().join("run/sessions.json"),
+            recording_worker(dir.path()),
+        )
+        .unwrap();
+        sessions.worker_scripts = Some((None, Some(PathBuf::from("/usr/bin/python3"))));
+        let mut alice = user("alice");
+        alice.home = dir.path().to_path_buf();
+
+        let entry = sessions.open_or_create_session(&alice).unwrap();
+
+        let args = fs::read_to_string(dir.path().join("args.txt")).unwrap();
+        let args: Vec<&str> = args.lines().collect();
+        assert!(args.contains(&"--allow-scripts"));
+        let python = args.iter().position(|a| *a == "--python").unwrap();
+        assert_eq!(args[python + 1], "/usr/bin/python3");
+        assert!(!args.contains(&"--rscript"));
+        sessions.close_session(&entry.session_token).unwrap();
+    }
+
+    #[test]
+    fn an_unreadable_session_file_is_ignored_and_rewritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("run/sessions.json");
+        fs::create_dir_all(store.parent().unwrap()).unwrap();
+        fs::write(&store, "this is not json").unwrap();
+
+        let sessions = manager(dir.path());
+
+        assert!(sessions.state.lock().unwrap().sessions.is_empty());
+        let stored: Vec<SessionEntry> = serde_json::from_slice(&fs::read(&store).unwrap()).unwrap();
+        assert!(stored.is_empty(), "replaced by a valid, empty store");
+    }
+
+    #[test]
+    fn a_session_store_that_is_a_folder_cannot_be_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("sessions.json");
+        fs::create_dir_all(store.join("inside")).unwrap();
+
+        // Reading fails (a folder), writing the store over it fails too.
+        assert!(SessionManagement::with_store(store.clone(), fake_worker(dir.path())).is_err());
+        assert!(store.join("inside").is_dir(), "the folder is left alone");
+    }
+
+    #[test]
+    fn a_worker_of_a_unix_account_runs_as_that_account_or_the_server_s() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = manager(dir.path());
+        // This process's own account: as root the worker switches to it,
+        // otherwise it runs as the server's user - the same one here.
+        let me = fs::metadata("/proc/self").unwrap();
+        let alice = User {
+            unix_account: Some(crate::user_management::UnixAccount {
+                uid: me.uid(),
+                gid: me.gid(),
+            }),
+            ..user("alice")
+        };
+
+        let entry = sessions.open_or_create_session(&alice).unwrap();
+
+        assert!(worker_responds(entry.port));
+        sessions.close_session(&entry.session_token).unwrap();
+    }
+
+    #[test]
+    fn a_taken_over_worker_that_cannot_be_stopped_is_still_forgotten() {
+        // Its port answers, but no process has its PID (beyond any
+        // pid_max): `kill` fails and the session goes anyway.
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let entry = SessionEntry {
+            pid: 99_999_999,
+            session_token: "t".into(),
+            user_id: "id-alice".into(),
+            port: listener.local_addr().unwrap().port(),
+            start_date: SystemTime::now(),
+        };
+        let mut state = State {
+            sessions: vec![entry],
+            children: HashMap::new(),
+        };
+
+        let removed = state.remove(0);
+
+        assert_eq!(removed.pid, 99_999_999);
+        assert!(state.sessions.is_empty());
+        assert!(worker_responds(removed.port), "the listener is untouched");
+    }
+
+    #[test]
+    fn tokens_compare_only_when_equal_in_length_and_content() {
+        assert!(constant_time_eq(b"abc", b"abc"));
+        assert!(!constant_time_eq(b"abc", b"abd"));
+        assert!(!constant_time_eq(b"abc", b"ab"));
+        assert!(constant_time_eq(b"", b""));
+        let token = generate_token().unwrap();
+        assert_eq!(token.len(), 48);
+        assert!(token.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(token, generate_token().unwrap());
+    }
 }
 
 #[cfg(test)]

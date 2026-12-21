@@ -5,7 +5,7 @@
 #
 #   evanalyzer server --config /opt/evanalyzer/server.toml
 #
-# Every other key keeps its default - docs/server.toml documents them all.
+# Every other key keeps its default - examples/server.toml documents them all.
 # For your own settings (above all a fixed password) mount a file of your
 # own and pass it with --config instead.
 

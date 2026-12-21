@@ -20,7 +20,7 @@ mod morphology;
 mod object;
 pub(crate) mod script;
 mod segmentation;
-mod spartial_transform;
+mod spatial_transform;
 
 pub use self::ai_segmentation::cellpose::Cellpose;
 pub use self::ai_segmentation::pixel_classifier::PixelClassifier;
@@ -115,7 +115,7 @@ pub use self::object::extract_objects::{ExtractClassMapping, ExtractObjects};
 pub use self::object::grow_regions::{
     GrowChannel, GrowRegions, GrowthOrder, Meeting, Polarity, Smoothing, StopRule,
 };
-pub use self::object::load_annotaed_objects::{AnnotationUse, LoadAnnotatedObjects};
+pub use self::object::load_annotated_objects::{AnnotationUse, LoadAnnotatedObjects};
 pub use self::object::object_math::ObjectMath;
 pub use self::object::object_math::ObjectSetOperation;
 pub use self::object::propagation::Propagation;
@@ -148,8 +148,8 @@ pub use self::segmentation::threshold::ThresholdMethod;
 pub use self::segmentation::threshold::ThresholdValueSource;
 pub use self::segmentation::watershed::SeedSource;
 pub use self::segmentation::watershed::Watershed;
-pub use self::spartial_transform::edm::DistanceTransform;
-pub use self::spartial_transform::translate_image::{Interpolation, Padding, TranslateImage};
+pub use self::spatial_transform::edm::DistanceTransform;
+pub use self::spatial_transform::translate_image::{Interpolation, Padding, TranslateImage};
 pub use evanalyzer_cfg::settings::script_names::keyword_name as script_keyword_name;
 
 use crate::pipeline::pipeline_cache::GlobalPipelineCache;

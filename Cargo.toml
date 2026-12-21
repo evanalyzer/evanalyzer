@@ -19,6 +19,7 @@ evanalyzer_core = { path = "crates/core" }
 evanalyzer_cfg = { path = "crates/cfg" }
 evanalyzer_script = { path = "crates/script" }
 evanalyzer_nn = { path = "crates/nn" }
+evanalyzer_llm = { path = "crates/llm" }
 evanalyzer_app = { path = "crates/app" }
 evanalyzer_gui    = { path = "crates/gui" }
 evanalyzer_cli    = { path = "crates/cli" }
@@ -30,6 +31,7 @@ rustls = { version = "0.23.46", default-features = false, features = ["std", "ri
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem"] }
 ring = "0.17"
 webpki-roots = "1.0.12"
+ureq = { version = "3.3.0", default-features = false, features = ["rustls"] }
 serde-reflection = "0.7.0"
 toml = "1.1.6"
 rpassword = "7.5.5"

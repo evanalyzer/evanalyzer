@@ -146,12 +146,12 @@ pub enum TopCommand {
     /// Start an EVAnalyzer server which manages more evanalyzer worker sessions
     ///
     /// Settings come from the built-in defaults, then the `--config` file,
-    /// then these arguments. `docs/server.toml` documents every setting.
+    /// then these arguments. `examples/server.toml` documents every setting.
     Server {
         /// Configuration file (TOML)
         ///
         /// Users, allowed folders, and the settings below. See
-        /// `docs/server.md`.
+        /// `docs/manual/remote/remote-control.md`.
         #[arg(long, value_name = "FILE")]
         config: Option<std::path::PathBuf>,
 

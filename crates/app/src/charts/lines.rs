@@ -324,4 +324,73 @@ mod tests {
         assert!(drawing.svg.contains("stroke-dasharray"));
         assert!(drawing.svg.contains("highest 18 at 15"));
     }
+
+    /// Faint lines (e.g. each track) under the series, from 0 when asked;
+    /// a legend too long for its line is cut; no values or no room: an
+    /// empty drawing.
+    #[test]
+    fn faint_lines_from_zero_and_a_cut_legend() {
+        let mut with = spec();
+        with.faint = vec![
+            vec![
+                (0.0, Some(5.0)),
+                (5.0, None),
+                (10.0, Some(6.0)),
+                (15.0, Some(7.0)),
+            ],
+            vec![(0.0, Some(4.0)), (15.0, Some(3.0))],
+        ];
+        with.from_zero = true;
+        for i in 0..30 {
+            with.series.push(LineSeries {
+                label: format!("Another long series name {i}"),
+                color: Rgb(0x111111),
+                points: vec![(0.0, Some(20.0), None, None)],
+            });
+        }
+        let drawing = draw(&with, false, Rgb(0x2a6bdf), &Theme::light(), 600.0, 400.0);
+        // The faint runs: one of the first (its gap), and one before; plus
+        // the series' own.
+        assert!(drawing.svg.matches("<polyline").count() >= 2 + 2);
+        assert!(
+            !drawing.svg.contains(">Another long series name 29<"),
+            "cut legend"
+        );
+        // From 0: a tick at 0.
+        assert!(drawing.svg.contains(">0<"), "an axis from 0");
+
+        let theme = Theme::light();
+        assert!(
+            draw(&with, false, Rgb(0), &theme, 60.0, 400.0)
+                .hits
+                .is_empty()
+        );
+        let empty = LinesSpec {
+            series: vec![LineSeries {
+                label: "None".into(),
+                color: Rgb(0),
+                points: vec![(0.0, None, None, None)],
+            }],
+            ..LinesSpec::default()
+        };
+        let drawing = draw(&empty, false, Rgb(0), &theme, 600.0, 400.0);
+        assert!(!drawing.svg.contains("<polyline"));
+    }
+
+    #[test]
+    fn runs_split_at_gaps() {
+        let runs = runs(
+            [
+                None,
+                Some((0.0, 1.0)),
+                None,
+                None,
+                Some((2.0, 3.0)),
+                Some((3.0, 4.0)),
+                None,
+            ]
+            .into_iter(),
+        );
+        assert_eq!(runs, vec![vec![(0.0, 1.0)], vec![(2.0, 3.0), (3.0, 4.0)]]);
+    }
 }

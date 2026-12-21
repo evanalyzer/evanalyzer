@@ -3301,4 +3301,19 @@ mod tests {
         assert_eq!(foreground_count(&ctx), 4);
         Ok(())
     }
+
+    /// The inverse of `PixelUnits::to_relative`: a relative level in each
+    /// unit, and back.
+    #[test]
+    fn from_relative_gives_the_level_in_each_unit() {
+        assert_eq!(from_relative(PixelUnits::Relative, 0.25, 8), 0.25);
+        assert_eq!(from_relative(PixelUnits::Percent, 0.25, 8), 25.0);
+        assert_eq!(from_relative(PixelUnits::Bit, 1.0, 8), 255.0);
+        assert_eq!(from_relative(PixelUnits::Bit, 0.5, 16), 0.5 * 65535.0);
+        for unit in [PixelUnits::Relative, PixelUnits::Percent, PixelUnits::Bit] {
+            let level = from_relative(unit, 0.4, 12);
+            let back = unit.to_relative(level, 12);
+            assert!((back - 0.4).abs() < 1e-6, "{unit:?}: {back}");
+        }
+    }
 }

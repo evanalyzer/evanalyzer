@@ -41,6 +41,7 @@ import { ImagesListState, ImageItemData } from "../api/images_list.slint";
 import { ImageReviewState } from "../api/image_review.slint";
 import { ImageReviewPopover, MarkerFilterRow } from "../editor/image_review_card.slint";
 import { AiLearningState } from "../api/ai_learning.slint";
+import { AiAssistantState } from "../api/ai_assistant.slint";
 import { ResultsBarNav, ResultsBarActions } from "../results/results_bar.slint";
 import { StartState } from "../api/start.slint";
 import { PipelineRunningState } from "../api/pipeline_running.slint";
@@ -1024,6 +1025,25 @@ export component TopBar inherits Rectangle {
                     label: "AI training…";
                     clicked => {
                         AiLearningState.open_requested();
+                    }
+                }
+                // The AI assistant panel (Build | Ask) - a dot while a
+                // Build answer waits in a closed panel.
+                if root.editing: InkIconButton {
+                    size: 30px;
+                    icon: InkIcons.sparkle;
+                    label: "AI assistant";
+                    active: AiAssistantState.open;
+                    clicked => {
+                        AiAssistantState.open = !AiAssistantState.open;
+                    }
+                    if AiAssistantState.proposal && !AiAssistantState.open: Rectangle {
+                        x: parent.width - 9px;
+                        y: 3px;
+                        width: 6px;
+                        height: 6px;
+                        border-radius: 3px;
+                        background: Ink.focus;
                     }
                 }
             }

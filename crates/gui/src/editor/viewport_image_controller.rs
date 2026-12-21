@@ -156,6 +156,7 @@ impl ViewportImageController {
             state.set_max_threads(performance.max_threads.unwrap_or(cores as u32) as i32);
             state.set_max_ram_auto(performance.max_ram_mb.is_none());
             state.set_max_ram_mb(performance.max_ram_mb.unwrap_or(ram_mb) as i32);
+            state.set_ai_cpu_only(performance.ai_cpu_only);
         }
     }
 
@@ -170,6 +171,7 @@ impl ViewportImageController {
             max_threads: (!state.get_max_threads_auto())
                 .then(|| state.get_max_threads().max(1) as u32),
             max_ram_mb: (!state.get_max_ram_auto()).then(|| state.get_max_ram_mb().max(1) as u32),
+            ai_cpu_only: state.get_ai_cpu_only(),
         };
         if performance != self.app_state.performance_settings() {
             self.app_state.save_performance_settings(performance);
@@ -1644,6 +1646,7 @@ mod tests {
         state.set_max_threads(3);
         state.set_max_ram_auto(false);
         state.set_max_ram_mb(6144);
+        state.set_ai_cpu_only(true);
         state.invoke_apply();
         drain_ui_queue();
         assert_eq!(
@@ -1651,12 +1654,14 @@ mod tests {
             PerformanceSettings {
                 max_threads: Some(3),
                 max_ram_mb: Some(6144),
+                ai_cpu_only: true,
             }
         );
 
         state.invoke_load();
         assert!(!state.get_max_threads_auto());
         assert_eq!((state.get_max_threads(), state.get_max_ram_mb()), (3, 6144));
+        assert!(state.get_ai_cpu_only());
 
         state.invoke_reset_to_defaults();
         state.invoke_apply();

@@ -1,7 +1,7 @@
 //! # evanalyzer_script
 //!
 //! The internal script language: a strict subset of Python 3, interpreted
-//! in Rust (docs/script_engine.md). What it runs, CPython runs the
+//! in Rust (docs/dev/script_engine.md). What it runs, CPython runs the
 //! same; what it doesn't support is refused before the run with its line
 //! and a reason, never run differently.
 //!

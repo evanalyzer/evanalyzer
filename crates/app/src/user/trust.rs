@@ -161,13 +161,15 @@ pub fn normalize(path: &Path) -> String {
     for part in path.components() {
         match part {
             Component::CurDir => {}
-            Component::ParentDir => {
-                if matches!(parts.last(), Some(Component::Normal(_))) {
+            Component::ParentDir => match parts.last() {
+                Some(Component::Normal(_)) => {
                     parts.pop();
-                } else if parts.is_empty() {
-                    parts.push(part);
                 }
-            }
+                // A relative path keeps every leading `..`; above the
+                // root is the root.
+                None | Some(Component::ParentDir) => parts.push(part),
+                Some(_) => {}
+            },
             _ => parts.push(part),
         }
     }
@@ -319,5 +321,21 @@ mod tests {
         // A broken file trusts nothing.
         std::fs::write(&path, "{ not json").unwrap();
         assert!(load_trust_from(&path).is_empty());
+    }
+
+    /// `.` dropped, `..` taken back - a leading `..` kept, never past the
+    /// root.
+    #[test]
+    fn paths_are_normalized_on_the_path_alone() {
+        assert_eq!(normalize(Path::new("a/./b/../c")), "a/c");
+        assert_eq!(normalize(Path::new("../x")), "../x");
+        assert_eq!(normalize(Path::new("../../x")), "../../x");
+        assert_eq!(normalize(Path::new("a/../../../x")), "../../x");
+        assert_eq!(normalize(Path::new("scripts/../../x.R")), "../x.R");
+        assert_eq!(normalize(&abs("/a/../../b")), abs("/b").to_string_lossy());
+        assert_eq!(normalize(Path::new("./scripts/a.R")), "scripts/a.R");
+        assert!(is_within("/data/a/x.R", "/data/a"));
+        assert!(!is_within("/data/ab/x.R", "/data/a"));
+        assert!(same_path("/data/a", "/data/a"));
     }
 }

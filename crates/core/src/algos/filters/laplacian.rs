@@ -19,7 +19,7 @@ use macros::CommandsMeta;
 use ndarray::{ArrayView3, ArrayViewMut3};
 use std::sync::Arc;
 
-/// Configuration for the Laplacian edge detection filter.
+/// Highlights edges and fine details with the Laplacian filter.
 ///
 /// The Laplacian is a second-order derivative operator used to find regions of
 /// rapid intensity change. It is particularly effective for detecting edges

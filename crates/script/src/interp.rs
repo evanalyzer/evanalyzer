@@ -935,8 +935,12 @@ impl Interp<'_> {
     ) -> R<Ctl> {
         for h in handlers {
             if let Some(k) = &h.kind {
-                let class = self.eval(f, k)?;
-                if !self.exc_matches(&e, &class)? {
+                // An error in the except clause is one of its own line.
+                let matches = self
+                    .eval(f, k)
+                    .and_then(|class| self.exc_matches(&e, &class))
+                    .map_err(|x| with_line(x, h.span.line))?;
+                if !matches {
                     continue;
                 }
             }
@@ -1825,9 +1829,12 @@ impl Interp<'_> {
                 Err(self.no_attr(v, name))
             }
             Value::Object(o) if let Some(e) = o.refused(&Asked::Attribute(name)) => Err(e.into()),
-            Value::Object(o) => match o.get_attr(name) {
+            Value::Object(o) => match o.get_attr(name).or_else(|| o.clone().get_view(name)) {
                 Some(x) => Ok(x),
-                None => Ok(Value::BoundMethod(Rc::new((v.clone(), Rc::from(name))))),
+                None if o.has_method(name) => {
+                    Ok(Value::BoundMethod(Rc::new((v.clone(), Rc::from(name)))))
+                }
+                None => Err(self.no_attr(v, name)),
             },
             Value::Exception(e) if name == "args" => Ok(Value::tuple(e.args.clone())),
             Value::Type(t) if name == "__name__" => Ok(Value::str(t.name())),

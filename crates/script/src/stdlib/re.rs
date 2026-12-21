@@ -581,6 +581,10 @@ impl NativeObject for Match {
         true
     }
 
+    fn has_method(&self, name: &str) -> bool {
+        ["group", "groups", "groupdict", "start", "end", "span"].contains(&name)
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -826,6 +830,20 @@ impl NativeObject for Pattern {
         args: Args,
     ) -> Option<Result<Value, NativeError>> {
         Some(call(self, ctx, name, args))
+    }
+
+    fn has_method(&self, name: &str) -> bool {
+        [
+            "search",
+            "match",
+            "fullmatch",
+            "findall",
+            "finditer",
+            "sub",
+            "subn",
+            "split",
+        ]
+        .contains(&name)
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -1146,5 +1164,14 @@ mod tests {
             &ignoring_case,
             &recent.get("a+", IGNORECASE).unwrap()
         ));
+    }
+
+    #[test]
+    fn python_replacements_become_rust_ones() {
+        assert_eq!(repl_to_rust(r"\1-\12"), "${1}-${12}");
+        assert_eq!(repl_to_rust(r"\g<name>\g<2>"), "${name}${2}");
+        assert_eq!(repl_to_rust(r"$5 \n\t\\"), "$$5 \n\t\\");
+        assert_eq!(repl_to_rust(r"\q\"), "\\q\\");
+        assert_eq!(repl_to_rust(r"\gx"), "\\gx");
     }
 }

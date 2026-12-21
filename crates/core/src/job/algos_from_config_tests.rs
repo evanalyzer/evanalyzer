@@ -1708,7 +1708,7 @@ fn ai_steps_saved_without_a_piece_size_get_auto() {
 /// Each annotation use setting becomes the same annotation use.
 #[test]
 fn every_annotation_use_setting_converts_to_its_own_variant() {
-    use ObjectLoadAnnotaedObjectsAnnotationUseSettings as S;
+    use ObjectLoadAnnotatedObjectsAnnotationUseSettings as S;
     assert!(matches!(
         AnnotationUse::from(S::OwnPlane),
         AnnotationUse::OwnPlane
@@ -1927,4 +1927,411 @@ fn transform_function_expand_without_overlap_setting_converts_and_clamps_margin(
             _ => panic!("expected ExpandWithoutOverlap"),
         }
     }
+}
+
+// ---- Enum conversions: variants and clamps not covered above ------
+
+#[test]
+fn alignment_fixed_clamps_shift_to_plus_minus_100() {
+    let a: Alignment = MathSubtractReferenceChannelAlignmentSettings::Fixed {
+        dx: 250.0,
+        dy: -0.5,
+    }
+    .into();
+    assert!(matches!(a, Alignment::Fixed { dx, dy } if dx == 100.0 && dy == -0.5));
+    let a: Alignment =
+        MathSubtractReferenceChannelAlignmentSettings::Fixed { dx: -1e6, dy: 1e6 }.into();
+    assert!(matches!(a, Alignment::Fixed { dx, dy } if dx == -100.0 && dy == 100.0));
+}
+
+#[test]
+fn background_rolling_ball_clamps_radius_and_none_converts() {
+    let b: Background =
+        MathSubtractReferenceChannelBackgroundSettings::RollingBall { radius: 0.1 }.into();
+    assert!(matches!(b, Background::RollingBall { radius } if radius == 1.0));
+    let b: Background =
+        MathSubtractReferenceChannelBackgroundSettings::RollingBall { radius: 500.0 }.into();
+    assert!(matches!(b, Background::RollingBall { radius } if radius == 200.0));
+    let b: Background = MathSubtractReferenceChannelBackgroundSettings::None.into();
+    assert!(matches!(b, Background::None));
+}
+
+#[test]
+fn camera_offset_manual_clamps_both_offsets_to_16_bit() {
+    let c: CameraOffset = MathSubtractReferenceChannelCameraOffsetSettings::Manual {
+        target: -5.0,
+        reference: 70_000.0,
+    }
+    .into();
+    assert!(matches!(
+        c,
+        CameraOffset::Manual { target, reference } if target == 0.0 && reference == 65535.0
+    ));
+    let c: CameraOffset = MathSubtractReferenceChannelCameraOffsetSettings::Manual {
+        target: 100.0,
+        reference: 99.5,
+    }
+    .into();
+    assert!(matches!(
+        c,
+        CameraOffset::Manual { target, reference } if target == 100.0 && reference == 99.5
+    ));
+}
+
+#[test]
+fn estimation_scope_tile_and_image_convert() {
+    let s: EstimationScope = MathSubtractReferenceChannelEstimationScopeSettings::Tile.into();
+    assert!(matches!(s, EstimationScope::Tile));
+    let s: EstimationScope = MathSubtractReferenceChannelEstimationScopeSettings::Image.into();
+    assert!(matches!(s, EstimationScope::Image));
+}
+
+#[test]
+fn factor_fixed_and_exposure_ratio_clamp_their_values() {
+    let f: Factor = MathSubtractReferenceChannelFactorSettings::Fixed { factor: 5000.0 }.into();
+    assert!(matches!(f, Factor::Fixed { factor } if factor == 1000.0));
+    let f: Factor = MathSubtractReferenceChannelFactorSettings::Fixed { factor: -1.0 }.into();
+    assert!(matches!(f, Factor::Fixed { factor } if factor == 0.0));
+    let f: Factor = MathSubtractReferenceChannelFactorSettings::ExposureRatio {
+        calibration: 2.0,
+        exposure_target_ms: 0.0,
+        exposure_reference_ms: 2e6,
+    }
+    .into();
+    assert!(matches!(
+        f,
+        Factor::ExposureRatio { calibration, exposure_target_ms, exposure_reference_ms }
+            if calibration == 2.0
+                && exposure_target_ms == 0.001
+                && exposure_reference_ms == 1_000_000.0
+    ));
+}
+
+#[test]
+fn grayscale_method_every_channel_variant_converts() {
+    use FiltersColorToGrayscaleGrayscaleMethodSettings as S;
+    assert!(matches!(
+        GrayscaleMethod::from(S::Red),
+        GrayscaleMethod::Red
+    ));
+    assert!(matches!(
+        GrayscaleMethod::from(S::Green),
+        GrayscaleMethod::Green
+    ));
+    assert!(matches!(
+        GrayscaleMethod::from(S::Blue),
+        GrayscaleMethod::Blue
+    ));
+    assert!(matches!(
+        GrayscaleMethod::from(S::Average),
+        GrayscaleMethod::Average
+    ));
+    assert!(matches!(
+        GrayscaleMethod::from(S::Maximum),
+        GrayscaleMethod::Maximum
+    ));
+    assert!(matches!(
+        GrayscaleMethod::from(S::Darkness),
+        GrayscaleMethod::Darkness
+    ));
+    assert!(matches!(
+        GrayscaleMethod::from(S::Brightness),
+        GrayscaleMethod::Brightness
+    ));
+}
+
+#[test]
+fn growth_order_and_polarity_variants_convert() {
+    assert!(matches!(
+        GrowthOrder::from(ObjectGrowRegionsGrowthOrderSettings::Similarity),
+        GrowthOrder::Similarity
+    ));
+    assert!(matches!(
+        GrowthOrder::from(ObjectGrowRegionsGrowthOrderSettings::Intensity),
+        GrowthOrder::Intensity
+    ));
+    assert!(matches!(
+        Polarity::from(ObjectGrowRegionsPolaritySettings::Dark),
+        Polarity::Dark
+    ));
+    assert!(matches!(
+        Polarity::from(ObjectGrowRegionsPolaritySettings::Bright),
+        Polarity::Bright
+    ));
+}
+
+#[test]
+fn interpolation_and_padding_every_variant_converts() {
+    use SpatialTransformTranslateImageInterpolationSettings as I;
+    use SpatialTransformTranslateImagePaddingSettings as P;
+    assert!(matches!(
+        Interpolation::from(I::Nearest),
+        Interpolation::Nearest
+    ));
+    assert!(matches!(
+        Interpolation::from(I::Linear),
+        Interpolation::Linear
+    ));
+    assert!(matches!(
+        Interpolation::from(I::Cubic),
+        Interpolation::Cubic
+    ));
+    assert!(matches!(Padding::from(P::Replicate), Padding::Replicate));
+    assert!(matches!(Padding::from(P::Reflect), Padding::Reflect));
+    assert!(matches!(Padding::from(P::Constant), Padding::Constant));
+}
+
+#[test]
+fn kernel_shapes_remaining_variants_convert() {
+    use MorphologyMorphologicalTransformationKernelShapesSettings as S;
+    assert!(matches!(KernelShapes::from(S::Disk), KernelShapes::Disk));
+    assert!(matches!(
+        KernelShapes::from(S::Rectangle),
+        KernelShapes::Rectangle
+    ));
+    assert!(matches!(
+        KernelShapes::from(S::Diamond),
+        KernelShapes::Diamond
+    ));
+    assert!(matches!(
+        KernelShapes::from(S::Octagon),
+        KernelShapes::Octagon
+    ));
+    assert!(matches!(KernelShapes::from(S::Star), KernelShapes::Star));
+    assert!(matches!(
+        KernelShapes::from(S::LineHorizontal),
+        KernelShapes::LineHorizontal
+    ));
+    assert!(matches!(
+        KernelShapes::from(S::LineVertical),
+        KernelShapes::LineVertical
+    ));
+    assert!(matches!(
+        KernelShapes::from(S::LineDiagonal45),
+        KernelShapes::LineDiagonal45
+    ));
+    assert!(matches!(
+        KernelShapes::from(S::LineDiagonal135),
+        KernelShapes::LineDiagonal135
+    ));
+}
+
+#[test]
+fn meeting_merge_clamps_valley_to_unit_range() {
+    let m: Meeting = ObjectGrowRegionsMeetingSettings::Merge { max_valley: 3.0 }.into();
+    assert!(matches!(m, Meeting::Merge { max_valley } if max_valley == 1.0));
+    let m: Meeting = ObjectGrowRegionsMeetingSettings::Merge { max_valley: -3.0 }.into();
+    assert!(matches!(m, Meeting::Merge { max_valley } if max_valley == 0.0));
+    let m: Meeting = ObjectGrowRegionsMeetingSettings::Overlap.into();
+    assert!(matches!(m, Meeting::Overlap));
+    let m: Meeting = ObjectGrowRegionsMeetingSettings::Separate.into();
+    assert!(matches!(m, Meeting::Separate));
+}
+
+#[test]
+fn morph_ops_gradient_and_top_hats_convert() {
+    use MorphologyMorphologicalTransformationMorphOpsSettings as S;
+    assert!(matches!(MorphOps::from(S::Gradient), MorphOps::Gradient));
+    assert!(matches!(
+        MorphOps::from(S::WhiteTopHat),
+        MorphOps::WhiteTopHat
+    ));
+    assert!(matches!(
+        MorphOps::from(S::BlackTopHat),
+        MorphOps::BlackTopHat
+    ));
+}
+
+#[test]
+fn output_image_every_variant_converts() {
+    use MathSubtractReferenceChannelOutputImageSettings as S;
+    assert!(matches!(
+        OutputImage::from(S::Residual),
+        OutputImage::Residual
+    ));
+    assert!(matches!(
+        OutputImage::from(S::ScaledReference),
+        OutputImage::ScaledReference
+    ));
+    assert!(matches!(
+        OutputImage::from(S::Significance),
+        OutputImage::Significance
+    ));
+}
+
+#[test]
+fn saturation_manual_clamps_level_and_off_converts() {
+    use MathSubtractReferenceChannelSaturationSettings as S;
+    assert!(matches!(
+        Saturation::from(S::Manual { level: -2.0 }),
+        Saturation::Manual { level } if level == 0.0
+    ));
+    assert!(matches!(
+        Saturation::from(S::Manual { level: 4000.0 }),
+        Saturation::Manual { level } if level == 4000.0
+    ));
+    assert!(matches!(Saturation::from(S::Off), Saturation::Off));
+    assert!(matches!(Saturation::from(S::Auto), Saturation::Auto));
+}
+
+#[test]
+fn sharpness_and_shift_interpolation_variants_convert() {
+    let s: Sharpness =
+        MathSubtractReferenceChannelSharpnessSettings::Auto { max_sigma: 0.0 }.into();
+    assert!(matches!(s, Sharpness::Auto { max_sigma } if max_sigma == 0.5));
+    let s: Sharpness =
+        MathSubtractReferenceChannelSharpnessSettings::Auto { max_sigma: 99.0 }.into();
+    assert!(matches!(s, Sharpness::Auto { max_sigma } if max_sigma == 20.0));
+    let s: Sharpness = MathSubtractReferenceChannelSharpnessSettings::Manual.into();
+    assert!(matches!(s, Sharpness::Manual));
+    assert!(matches!(
+        ShiftInterpolation::from(MathSubtractReferenceChannelShiftInterpolationSettings::Linear),
+        ShiftInterpolation::Linear
+    ));
+    assert!(matches!(
+        ShiftInterpolation::from(MathSubtractReferenceChannelShiftInterpolationSettings::Cubic),
+        ShiftInterpolation::Cubic
+    ));
+}
+
+#[test]
+fn smoothing_gaussian_clamps_sigma_per_unit() {
+    use SizeUnits::{NanoMeter, Pixels};
+    for (sigma, unit, expected) in [
+        (0.0, Pixels, 0.1),
+        (500.0, Pixels, 100.0),
+        (500.0, NanoMeter, 500.0),
+        (2.5, Pixels, 2.5),
+    ] {
+        let s: Smoothing = ObjectGrowRegionsSmoothingSettings::Gaussian { sigma, unit }.into();
+        match s {
+            Smoothing::Gaussian {
+                sigma: got,
+                unit: kept,
+            } => {
+                assert_eq!(got, expected, "{sigma} {unit:?}");
+                assert_eq!(kept, unit);
+            }
+            _ => panic!("expected Gaussian"),
+        }
+    }
+    assert!(matches!(
+        Smoothing::from(ObjectGrowRegionsSmoothingSettings::None),
+        Smoothing::None
+    ));
+}
+
+#[test]
+fn stop_rule_every_variant_clamps_its_value() {
+    use ObjectGrowRegionsStopRuleSettings as S;
+    assert!(matches!(
+        StopRule::from(S::Relative { fraction: 1.5 }),
+        StopRule::Relative { fraction } if fraction == 1.0
+    ));
+    match StopRule::from(S::Tolerance {
+        tolerance: 1e6,
+        unit: PixelUnits::Percent,
+    }) {
+        StopRule::Tolerance { tolerance, unit } => {
+            assert_eq!(tolerance, 65535.0);
+            assert_eq!(unit, PixelUnits::Percent);
+        }
+        _ => panic!("expected Tolerance"),
+    }
+    match StopRule::from(S::Threshold {
+        level: -4.0,
+        unit: PixelUnits::Relative,
+    }) {
+        StopRule::Threshold { level, unit } => {
+            assert_eq!(level, 0.0);
+            assert_eq!(unit, PixelUnits::Relative);
+        }
+        _ => panic!("expected Threshold"),
+    }
+    assert!(matches!(
+        StopRule::from(S::Noise { noise_factor: 300.0 }),
+        StopRule::Noise { noise_factor } if noise_factor == 100.0
+    ));
+}
+
+#[test]
+fn channel_carrying_variants_keep_their_channel() {
+    use evanalyzer_cfg::core_types::ImageChannelIdx;
+    assert!(matches!(
+        SplitPlacement::from(ObjectTransformObjectsSplitPlacementSettings::Even),
+        SplitPlacement::Even
+    ));
+    assert!(matches!(
+        SpotReference::from(AiSegmentationSpotnetSpotReferenceSettings::Channel {
+            channel: ImageChannelIdx(3)
+        }),
+        SpotReference::Channel { channel } if channel == ImageChannelIdx(3)
+    ));
+    assert!(matches!(
+        SpotReference::from(AiSegmentationSpotnetSpotReferenceSettings::None),
+        SpotReference::None
+    ));
+    assert!(matches!(
+        TargetSource::from(MathSubtractReferenceChannelTargetSourceSettings::Channel {
+            channel: ImageChannelIdx(4)
+        }),
+        TargetSource::Channel { channel } if channel == ImageChannelIdx(4)
+    ));
+    assert!(matches!(
+        TargetSource::from(MathSubtractReferenceChannelTargetSourceSettings::CurrentImage),
+        TargetSource::CurrentImage
+    ));
+}
+
+#[test]
+fn wavelet_noise_and_output_variants_convert() {
+    assert!(matches!(
+        WaveletNoise::from(FiltersWaveletSpotsWaveletNoiseSettings::FinestLevel),
+        WaveletNoise::FinestLevel
+    ));
+    assert!(matches!(
+        WaveletNoise::from(FiltersWaveletSpotsWaveletNoiseSettings::PerLevel),
+        WaveletNoise::PerLevel
+    ));
+    assert!(matches!(
+        WaveletOutput::from(FiltersWaveletSpotsWaveletOutputSettings::Intensity),
+        WaveletOutput::Intensity
+    ));
+    assert!(matches!(
+        WaveletOutput::from(FiltersWaveletSpotsWaveletOutputSettings::Product),
+        WaveletOutput::Product
+    ));
+}
+
+#[test]
+fn channel_z_projection_every_variant_converts() {
+    use MathLoadChannelChannelZProjectionSettings as S;
+    assert!(matches!(
+        ChannelZProjection::from(S::Auto),
+        ChannelZProjection::Auto
+    ));
+    assert!(matches!(
+        ChannelZProjection::from(S::None),
+        ChannelZProjection::None
+    ));
+    assert!(matches!(
+        ChannelZProjection::from(S::MaxIntensity),
+        ChannelZProjection::MaxIntensity
+    ));
+    assert!(matches!(
+        ChannelZProjection::from(S::MinIntensity),
+        ChannelZProjection::MinIntensity
+    ));
+    assert!(matches!(
+        ChannelZProjection::from(S::AvgIntensity),
+        ChannelZProjection::AvgIntensity
+    ));
+    assert!(matches!(
+        ChannelZProjection::from(S::SumIntensity),
+        ChannelZProjection::SumIntensity
+    ));
+    assert!(matches!(
+        ChannelZProjection::from(S::TakeTheMiddle),
+        ChannelZProjection::TakeTheMiddle
+    ));
 }

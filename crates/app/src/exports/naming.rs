@@ -1,6 +1,6 @@
 //! # naming
 //!
-//! The names of the files and folders an export writes (`docs/exports.md`
+//! The names of the files and folders an export writes (`docs/dev/exports.md`
 //! §2): automatic per entry, the export's prefix in front, a part per
 //! image, well, folder or class where a table is split, the plane where the
 //! results have several. Pure functions - the runner joins them onto the

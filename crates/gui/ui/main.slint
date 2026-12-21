@@ -35,6 +35,7 @@ import { FileBrowserCrumb, FileBrowserEntry, FileBrowserMode, FileBrowserPlace, 
 import { GlobalShortcuts, DialogShortcuts } from "shortcuts.slint";
 
 import { AboutDialog } from "dialogs/about.slint";
+import { AiSentDialog } from "dialogs/ai_sent_dialog.slint";
 import { ShortcutsHelpDialog } from "dialogs/shortcuts_help_dialog.slint";
 
 import { Appearance, RendererState } from "api/appearance.slint";
@@ -62,6 +63,7 @@ import { QuickExportDialog } from "dialogs/quick_export_dialog.slint";
 import { DeleteExportDialog } from "dialogs/delete_export_dialog.slint";
 import { QuickExportState } from "api/quick_export.slint";
 import { ScriptTrustState, TrustedScriptsState, TrustedFolderRow, TrustedScriptRow } from "api/script_trust.slint";
+import { AiAssistantState, AiBlock, AiCard, AiChange, AiListItem, AiMessage, AiSettingsState } from "api/ai_assistant.slint";
 
 import {
     ConfirmAutoAddClassesDialog,
@@ -214,6 +216,13 @@ export {
     ExportsState,
     ScriptTrustState,
     TrustedScriptsState,
+    AiSettingsState,
+    AiAssistantState,
+    AiBlock,
+    AiCard,
+    AiChange,
+    AiListItem,
+    AiMessage,
     TrustedFolderRow,
     TrustedScriptRow,
     QuickExportState,
@@ -354,6 +363,7 @@ export component AppWindow inherits Window {
                 if (GlobalAppState.active_dialog == DialogType.object-confirm-delete): ConfirmDeleteObjectDialog { }
                 if (GlobalAppState.active_dialog == DialogType.delete-manual-annotations): DeleteManualAnnotationsDialog { }
                 if (GlobalAppState.active_dialog == DialogType.copy-to-manual): CopyToManualDialog { }
+                if (GlobalAppState.active_dialog == DialogType.ai-sent): AiSentDialog { }
                 if (GlobalAppState.active_dialog == DialogType.import-annotations): ImportAnnotationsDialog { }
                 if (GlobalAppState.active_dialog == DialogType.export-annotations): ExportAnnotationsDialog { }
 

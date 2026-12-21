@@ -1515,4 +1515,47 @@ mod tests {
             Some(evanalyzer_cfg::core_types::ObjectId(2))
         );
     }
+
+    #[test]
+    fn the_search_finds_round_objects_class_names_and_compares_both_ways() {
+        use evanalyzer_app::project::classes::ClassificationExt;
+        use evanalyzer_cfg::settings::classification_settings::Class;
+        let mut project = ProjectWithRuntime::default();
+        let nuclei = project.classification.add_class(Class {
+            name: "Nuclei".into(),
+            ..Default::default()
+        });
+        // A circle of radius 10: area ≈ 314, perimeter ≈ 62.8 - round.
+        let mut round = object_with_class(1, 1, false);
+        round.area = 314;
+        round.perimeter = 62.83;
+        round.object_class = [nuclei].into();
+        // A 1 × 100 line: not round.
+        let mut line = object_with_class(2, 2, false);
+        line.area = 100;
+        line.perimeter = 202.0;
+        // No perimeter: never counted as round or not.
+        let mut flat = object_with_class(3, 3, false);
+        flat.area = 5;
+        flat.perimeter = 0.0;
+
+        let shows = |text: &str| {
+            let filter = ObjectFilter::parse(-1, text);
+            [&round, &line, &flat]
+                .iter()
+                .map(|o| filter.matches(o, &project))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shows("circularity > 0.9"), [true, false, false]);
+        assert_eq!(shows("circ <= 0.5"), [false, true, false]);
+        assert_eq!(shows("area <= 100"), [false, true, true]);
+        assert_eq!(shows("area = 314"), [true, false, false]);
+        assert_eq!(shows("NUC"), [true, false, false]);
+        assert_eq!(shows("cytoplasm"), [false, false, false]);
+        // Not a comparison: a class name to look for.
+        assert_eq!(
+            ObjectTerm::parse("area ~ 4"),
+            ObjectTerm::Text("area ~ 4".into())
+        );
+    }
 }

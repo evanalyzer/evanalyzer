@@ -102,6 +102,8 @@ export component InkToast inherits InkPanelSurface {
 export component InkBusy inherits Rectangle {
     in property <length> size: 14px;
     in property <color> tint: Ink.text-dim;
+    /// Not turning (reduce motion).
+    in property <bool> still: false;
 
     width: root.size;
     height: root.size;
@@ -113,7 +115,7 @@ export component InkBusy inherits Rectangle {
         width: root.size;
         height: root.size;
         colorize: root.tint;
-        transform-rotation: 360deg * mod(animation-tick() / 0.9s, 1);
+        transform-rotation: root.still ? 0deg : 360deg * mod(animation-tick() / 0.9s, 1);
     }
 }
 

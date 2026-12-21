@@ -838,4 +838,124 @@ mod tests {
         assert_eq!((window.width, window.height), (MAX_SPECTRUM_SIDE, 10));
         assert_eq!(window.data[0].re, 50.0, "starts 50 pixels in");
     }
+
+    fn stats_of(width: usize, values: &[f32]) -> TileStats {
+        TileStats::of(&Plane {
+            width,
+            height: values.len() / width,
+            values: Cow::Borrowed(values),
+        })
+    }
+
+    /// Two tiles combine exactly: count, mean, squared deviations and the
+    /// extremes (with their counts) of both together.
+    #[test]
+    fn tile_stats_merge_like_one_plane() {
+        let a = stats_of(2, &[1.0, 2.0, 3.0, 8.0]);
+        let b = stats_of(2, &[5.0, 6.0, 1.0, 8.0]);
+        let merged = a.merge(b);
+        let all = [1.0, 2.0, 3.0, 8.0, 5.0, 6.0, 1.0, 8.0];
+        let mean = all.iter().sum::<f64>() / 8.0;
+        let m2: f64 = all.iter().map(|v| (v - mean).powi(2)).sum();
+        assert_eq!(merged.n, 8.0);
+        assert!((merged.mean - mean).abs() < 1e-12);
+        assert!((merged.m2 - m2).abs() < 1e-9, "{} != {m2}", merged.m2);
+        // Both tiles hold the max 8 and the min 1 once each.
+        assert_eq!((merged.max, merged.n_max), (8.0, 2.0));
+        assert_eq!((merged.min, merged.n_min), (1.0, 2.0));
+
+        // Different extremes: the better one with its own count.
+        let c = stats_of(2, &[0.0, 9.0, 9.0, 4.0]);
+        let d = stats_of(2, &[2.0, 3.0, 2.0, 5.0]);
+        let cd = c.merge(d);
+        assert_eq!((cd.max, cd.n_max), (9.0, 2.0));
+        assert_eq!((cd.min, cd.n_min), (0.0, 1.0));
+        let d = stats_of(2, &[2.0, 3.0, 2.0, 5.0]);
+        let c = stats_of(2, &[0.0, 9.0, 9.0, 4.0]);
+        let dc = d.merge(c);
+        assert_eq!((dc.max, dc.n_max), (9.0, 2.0));
+        assert_eq!((dc.min, dc.n_min), (0.0, 1.0));
+    }
+
+    /// An empty tile adds nothing, whichever side it is on; an empty plane
+    /// has no focus score.
+    #[test]
+    fn an_empty_tile_adds_nothing() {
+        let empty = stats_of(1, &[]);
+        assert_eq!(empty.n, 0.0);
+        assert_eq!(empty.focus_score(), None);
+        assert_eq!(empty.percent(1.0), None);
+        let a = stats_of(2, &[1.0, 3.0]);
+        let left = stats_of(1, &[]).merge(stats_of(2, &[1.0, 3.0]));
+        let right = stats_of(2, &[1.0, 3.0]).merge(stats_of(1, &[]));
+        for merged in [left, right] {
+            assert_eq!(merged.n, a.n);
+            assert_eq!(merged.mean, 2.0);
+            assert_eq!(merged.m2, a.m2);
+        }
+    }
+
+    /// A black image's focus score is 0, not NaN.
+    #[test]
+    fn a_black_image_has_a_focus_score_of_0() {
+        assert_eq!(stats_of(2, &[0.0; 4]).focus_score(), Some(0.0));
+        // Variance over mean: m2 / (n mean) = 2 / (2 * 2).
+        assert_eq!(stats_of(2, &[1.0, 3.0]).focus_score(), Some(0.5));
+    }
+
+    /// A colour tile is measured on the mean of its red, green and blue.
+    #[test]
+    fn a_colour_tile_is_measured_on_its_mean_of_the_colours() {
+        let rgb = ImageContainer::F32Rgb(ManagedImage {
+            data: Image::new(
+                ImageSize {
+                    width: 2,
+                    height: 1,
+                },
+                vec![0.3, 0.6, 0.9, 0.0, 0.0, 0.3],
+            )
+            .unwrap(),
+            tile_offset: Point2d { x: 0, y: 0 },
+            plane: None,
+            dimensionality: ImageDimensionality::Planar,
+        });
+        let plane = Plane::of(
+            &rgb,
+            &ImageTile {
+                offset_x: 0,
+                offset_y: 0,
+                width: 2,
+                height: 1,
+            },
+        );
+        let values: Vec<f64> = plane.iter().collect();
+        assert_eq!(values.len(), 2);
+        assert!((values[0] - 0.6).abs() < 1e-6, "{values:?}");
+        assert!((values[1] - 0.1).abs() < 1e-6, "{values:?}");
+    }
+
+    /// Without a plausible bit depth the gray values can't be scaled.
+    #[test]
+    fn an_implausible_bit_depth_is_refused() {
+        for bits in [0u16, 33] {
+            let mut cache = GlobalPipelineCache::default();
+            cache.image_meta.nr_of_bits = bits;
+            let mut ctx = PipelineContext::without_image(
+                std::path::PathBuf::new(),
+                PipelineImageMeta::default(),
+            )
+            .unwrap();
+            let err = MeasureImageQuality {
+                id: "qc".into(),
+                channel: ImageChannelIdx(0),
+            }
+            .execute(&mut ctx, &mut cache)
+            .unwrap_err()
+            .to_string();
+            assert!(
+                err.contains(&format!("implausible bit depth {bits}")),
+                "{err}"
+            );
+        }
+    }
 }

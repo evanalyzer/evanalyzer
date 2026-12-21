@@ -290,7 +290,7 @@ fn run(ui: &AppWindow, id: &str) {
                 return;
             };
             layout.set_mode(WorkspaceMode::Pipelines);
-            panel.set_selected_step_id(idx as i32);
+            panel.invoke_select_step(idx as i32);
             let steps = panel.get_active_commands();
             if let Some(mut step) = steps.row_data(idx)
                 && !step.expanded
@@ -604,5 +604,82 @@ mod tests {
 
         state.invoke_run("action:scheme-dim".into());
         assert_eq!(ui.global::<crate::Ink>().get_scheme(), InkScheme::Dim);
+    }
+
+    #[test]
+    fn the_panel_size_and_dialog_actions_do_what_they_say() {
+        let ui = test_ui_window();
+        let _palette = palette(&ui);
+        let state = ui.global::<CommandPaletteState>();
+        let layout = ui.global::<LayoutState>();
+        let changed = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = changed.clone();
+        layout.on_panels_changed(move || count.set(count.get() + 1));
+
+        layout.set_panels_hidden(true);
+        let cases: [(&str, fn(&LayoutState) -> bool); 5] = [
+            ("action:panel-steps", |l| l.get_steps_open()),
+            ("action:panel-classes", |l| l.get_classes_open()),
+            ("action:panel-image", |l| l.get_image_open()),
+            ("action:panel-objects", |l| l.get_objects_open()),
+            ("action:panel-measurements", |l| l.get_measurements_open()),
+        ];
+        for (id, open) in cases {
+            let before = open(&layout);
+            state.invoke_run(id.into());
+            assert_eq!(open(&layout), !before, "{id}");
+            assert!(!layout.get_panels_hidden(), "{id} shows the panels");
+        }
+        assert_eq!(changed.get(), 5);
+
+        let appearance = ui.global::<Appearance>();
+        appearance.set_size_index(1);
+        state.invoke_run("action:size-bigger".into());
+        assert_eq!(appearance.get_size_index(), 2);
+        state.invoke_run("action:size-smaller".into());
+        assert_eq!(appearance.get_size_index(), 1);
+        state.invoke_run("action:size-reset".into());
+        assert_eq!(appearance.get_size_index(), 0);
+
+        let dialog = || ui.global::<GlobalAppState>().get_active_dialog();
+        state.invoke_run("action:settings".into());
+        assert_eq!(dialog(), DialogType::ProjectSettings);
+        state.invoke_run("action:shortcuts".into());
+        assert_eq!(dialog(), DialogType::ShortcutsHelp);
+
+        // Not an action, not an entry: nothing.
+        let mode = layout.get_mode();
+        state.invoke_run("action:no-such-thing".into());
+        state.invoke_run("no colon".into());
+        state.invoke_run("step:x".into());
+        assert_eq!(layout.get_mode(), mode);
+    }
+
+    #[test]
+    fn add_step_and_an_image_entry_hand_on_to_the_pipeline_and_the_images_list() {
+        let ui = test_ui_window();
+        let _palette = palette(&ui);
+        with_steps(&ui);
+        let panel = ui.global::<PipelinesPanelState>();
+        panel.set_active_pipeline_id(4);
+        let inserted = std::rc::Rc::new(std::cell::Cell::new((-1, -1)));
+        let at = inserted.clone();
+        panel.on_insert_step(move |pipeline, index| at.set((pipeline, index)));
+        let opened = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+        let image = opened.clone();
+        ui.global::<ImagesListState>()
+            .on_image_selected(move |path| *image.borrow_mut() = path.to_string());
+
+        let state = ui.global::<CommandPaletteState>();
+        ui.global::<LayoutState>().set_mode(WorkspaceMode::Images);
+        state.invoke_run("action:add-step".into());
+        assert_eq!(
+            ui.global::<LayoutState>().get_mode(),
+            WorkspaceMode::Pipelines
+        );
+        assert_eq!(inserted.get(), (4, 2), "after the two steps");
+
+        state.invoke_run("image:plate/A01.tif".into());
+        assert_eq!(*opened.borrow(), "plate/A01.tif");
     }
 }

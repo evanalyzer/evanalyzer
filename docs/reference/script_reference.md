@@ -286,7 +286,7 @@ Step in the app: **EdgeDetectionSobel** (Preprocess)
 
 ### enhance_contrast
 
-Configuration for contrast enhancement and histogram manipulation.
+Stretches or equalizes the histogram of an image to use its full intensity range.
 
 This algorithm can perform linear contrast stretching, normalization,
 or histogram equalization to improve the dynamic range of an image.
@@ -404,7 +404,7 @@ Step in the app: **ImageMath** (Preprocess)
 
 ### intensity_transformation
 
-Configuration for adjusting image contrast and brightness.
+Changes the contrast and brightness of an image.
 
 This transformation applies a linear mapping to pixel values.
 In manual mode, the output is typically calculated as:
@@ -424,7 +424,7 @@ Step in the app: **IntensityTransformation** (Preprocess)
 
 ### laplacian
 
-Configuration for the Laplacian edge detection filter.
+Highlights edges and fine details with the Laplacian filter.
 
 The Laplacian is a second-order derivative operator used to find regions of
 rapid intensity change. It is particularly effective for detecting edges
@@ -1143,9 +1143,7 @@ Step in the app: **Watershed** (Instance Segmentation)
 
 ### extract_objects
 
-Represents a bounded object extracted from a labeled image.
-
-A command to extract spatial statistics and bounding boxes from labeled objects.
+Turns the labels of a segmentation into objects, each with its outline, bounding box and object class.
 
 ```python
 eva.extract_objects(img=None, *, class_mapping=[])
@@ -1416,9 +1414,7 @@ Step in the app: **Propagation** (Object)
 
 ### relate_objects
 
-Links objects to the objects they belong to: each child (e.g.
-
-a spot) gets at most one parent of each parent class (e.g. its cell).
+Links objects to the objects they belong to: each child (e.g. a spot) gets at most one parent of each parent class (e.g. its cell).
 
 The results then give per parent the number of its children and the
 mean, median, ... of their measurements, and the parent's values next to

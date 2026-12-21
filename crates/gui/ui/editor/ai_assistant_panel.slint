@@ -1,0 +1,1634 @@
+// Copyright 2026 Joachim Danmayr.
+// Licensed under the PolyForm Noncommercial License 1.0.0.
+
+// editor/ai_assistant_panel.slint
+// The AI assistant (design canvas "LLM in the UI", board B3): beside the
+// Pipelines panel, over the image, so the image and the right panel stay
+// at hand. Build | Ask at the top, the chat, a Build answer's changes to
+// tick off with Apply and Discard, the prompt at the bottom (Enter sends,
+// Shift Enter a new line). Canvas "AI assistant panel: reading and
+// layout": only the latest turn is open, earlier ones fold to their prompt
+// (B); an answer's prompt stays pinned on top while the answer scrolls (A);
+// ⤢ widens the panel for reading, its edge is dragged in the workspace (C).
+import { InsertTargetChip } from "insert_target.slint";
+import { ScrollView } from "std-widgets.slint";
+import { Ink, InkIcons, InkTipZone, InkTipSide, InkPanelHead, InkSegmented, InkButton, InkButtonKind, InkCheckbox, InkHint, InkMarkdownText, InkBusy, InkDivider, InkIconButton, InkChip, InkMenuFrame, InkMenuItem, InkMenuCaption, InkMenuSeparator } from "../ink/ink.slint";
+import { AiAssistantState, AiBlock, AiCard, AiChange, AiCommand, AiModelChoice, AiPicture, AiSettingsState, AiSource } from "../api/ai_assistant.slint";
+import { PickerStyle } from "../api/command_selection.slint";
+import { SectionHeader, CommandRow, CommandDetailBody } from "command_parts.slint";
+import { DialogType, GlobalAppState } from "../api/state.slint";
+import { PipelinesPanelState } from "../api/pipelines.slint";
+import { ViewportMemoryState } from "../api/project_settings.slint";
+
+// A table row of an answer: the command, what it is for, its settings.
+component AnswerCard inherits Rectangle {
+    in property <AiCard> card;
+
+    background: Ink.raised;
+    border-radius: Ink.radius-md;
+    VerticalLayout {
+        padding: 8px;
+        padding-top: 6px;
+        padding-bottom: 7px;
+        spacing: 3px;
+        Text {
+            text: root.card.title;
+            font-weight: 600;
+            wrap: word-wrap;
+            color: Ink.text;
+        }
+        if root.card.detail != "": InkMarkdownText {
+            markdown: root.card.detail;
+            answer: true;
+            default-color: Ink.text-dim;
+            default-font-size: Ink.fs-secondary;
+        }
+        if root.card.settings != "": InkMarkdownText {
+            markdown: root.card.settings;
+            answer: true;
+            default-font-size: Ink.fs-secondary;
+        }
+    }
+}
+
+// A page of the manual an Ask's answer is made from, as a link: the
+// number the answer cites, its title and the section found. Clicked (or
+// Enter / Space): the page opens on the website.
+component SourceLink inherits Rectangle {
+    in property <AiSource> source;
+
+    border-radius: Ink.radius-sm;
+    border-width: keys.has-focus ? 2px : 0px;
+    border-color: Ink.focus;
+    background: touch.has-hover ? Ink.text.transparentize(0.94) : transparent;
+    accessible-role: button;
+    accessible-label: "Open in the manual: " + root.source.title;
+    accessible-action-default => {
+        Platform.open-url(root.source.url);
+    }
+    touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            Platform.open-url(root.source.url);
+        }
+    }
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(e) => {
+            if e.text == " " || e.text == Key.Return {
+                Platform.open-url(root.source.url);
+                return accept;
+            }
+            return reject;
+        }
+    }
+    HorizontalLayout {
+        padding: 4px;
+        padding-left: 6px;
+        padding-right: 6px;
+        spacing: 6px;
+        Text {
+            text: "[" + root.source.number + "]";
+            font-size: Ink.fs-secondary;
+            font-weight: 600;
+            color: Ink.info;
+            vertical-alignment: center;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.source.section == "" ? root.source.title : root.source.title + " · " + root.source.section;
+            font-size: Ink.fs-secondary;
+            color: Ink.text;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        Image {
+            y: (parent.height - self.height) / 2;
+            width: 12px;
+            height: 12px;
+            source: InkIcons.open-external;
+            colorize: Ink.text-mute;
+        }
+    }
+}
+
+// An answer in its parts: space between them, a heading set off, code in
+// a box, a table's rows as cards.
+component AnswerBlocks inherits VerticalLayout {
+    in property <[AiBlock]> blocks;
+    // A command's link clicked ("eva:command/12"): its details.
+    callback link(string);
+
+    spacing: 8px;
+    for b in root.blocks: VerticalLayout {
+        if b.kind == 0: InkMarkdownText {
+            markdown: b.text;
+            answer: true;
+            app-link(url) => {
+                root.link(url);
+            }
+        }
+        // Each item's text indented past its bullet, also where it wraps.
+        if b.kind == 2: VerticalLayout {
+            spacing: 4px;
+            for item in b.items: HorizontalLayout {
+                padding-left: item.level * 14px;
+                spacing: 6px;
+                Text {
+                    min-width: 10px;
+                    text: item.marker;
+                    color: Ink.text-dim;
+                    vertical-alignment: top;
+                }
+                InkMarkdownText {
+                    horizontal-stretch: 1;
+                    markdown: item.text;
+                    answer: true;
+                    app-link(url) => {
+                        root.link(url);
+                    }
+                }
+            }
+        }
+        if b.kind == 1: Text {
+            text: b.text;
+            wrap: word-wrap;
+            font-size: Ink.fs-heading;
+            font-weight: 600;
+            color: Ink.text;
+        }
+        if b.kind == 3: Rectangle {
+            background: Ink.raised;
+            border-radius: Ink.radius-md;
+            VerticalLayout {
+                padding: 8px;
+                Text {
+                    text: b.text;
+                    wrap: word-wrap;
+                    font-family: Ink.font-mono;
+                    font-size: Ink.fs-secondary;
+                    color: Ink.text;
+                }
+            }
+        }
+        if b.kind == 4: VerticalLayout {
+            spacing: 6px;
+            for c in b.cards: AnswerCard {
+                card: c;
+            }
+        }
+    }
+}
+
+// A command's "+": adds it to the pipeline; once added a green ✓, which
+// adds it again. Tab reaches it; Space or Enter presses it.
+component AddCommandButton inherits Rectangle {
+    in property <string> name;
+    in property <bool> added;
+    in property <bool> enabled: true;
+    callback clicked;
+
+    width: 30px;
+    height: 30px;
+    border-radius: 7px;
+    border-width: keys.has-focus ? 2px : 1px;
+    border-color: keys.has-focus ? Ink.focus : root.added ? Ink.ok : Ink.border;
+    background: root.added ? Ink.ok.transparentize(0.85) : ta.has-hover && root.enabled ? Ink.row-hover : Ink.field;
+    opacity: root.enabled ? 1.0 : 0.45;
+    accessible-role: button;
+    accessible-label: (root.added ? "Add again: " : "Add to pipeline: ") + root.name;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if root.enabled {
+            root.clicked();
+        }
+    }
+    Text {
+        text: root.added ? "✓" : "+";
+        color: root.added ? Ink.ok : Ink.text;
+        font-size: Ink.fs-heading;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+    ta := TouchArea {
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            if root.enabled {
+                root.clicked();
+            }
+        }
+    }
+    keys := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(e) => {
+            if e.text == " " || e.text == Key.Return {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    InkTipZone {
+        wanted: ta.has-hover || keys.has-focus;
+        text: !root.enabled ? "Open a pipeline to add to" : root.added ? "Add again" : "Add to pipeline";
+        side: InkTipSide.above;
+    }
+}
+
+// A command of the answer: its row as in Add step, with the number its
+// page is cited by and a "›" - clicked, its details open in the panel -
+// and its "+" beside it.
+component CommandListRow inherits HorizontalLayout {
+    in property <AiCommand> command;
+    in property <bool> can-add;
+    callback open;
+    callback add;
+
+    spacing: 6px;
+    Rectangle {
+        horizontal-stretch: 1;
+        height: PickerStyle.row-h;
+        accessible-role: button;
+        accessible-label: "Details: " + root.command.def.name;
+        accessible-action-default => {
+            root.open();
+        }
+        CommandRow {
+            width: parent.width;
+            cmd: root.command.def;
+            reference: root.command.reference;
+            starrable: false;
+            chevron: true;
+            hover-background: Ink.row-hover;
+            focused: AiAssistantState.detail-id == root.command.def.id || keys.has-focus;
+            clicked => {
+                root.open();
+            }
+        }
+        keys := FocusScope {
+            focus-on-click: false;
+            key-pressed(e) => {
+                if e.text == " " || e.text == Key.Return {
+                    root.open();
+                    return accept;
+                }
+                return reject;
+            }
+        }
+    }
+    AddCommandButton {
+        y: (parent.height - self.height) / 2;
+        name: root.command.def.name;
+        added: root.command.added;
+        enabled: root.can-add;
+        clicked => {
+            root.add();
+        }
+    }
+}
+
+// A button on the dark bar above the prompt.
+component BarButton inherits Rectangle {
+    in property <string> text;
+    callback clicked;
+
+    width: label.preferred-width + 20px;
+    height: 26px;
+    border-radius: 6px;
+    border-width: keys.has-focus ? 2px : 0px;
+    border-color: Ink.focus;
+    background: Ink.panel.transparentize(ta.has-hover ? 0.7 : 0.85);
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => {
+        root.clicked();
+    }
+    label := Text {
+        text: root.text;
+        color: Ink.panel;
+        font-size: Ink.fs-secondary;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(e) => {
+            if e.text == " " || e.text == Key.Return {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+// The pictures sent with a question, as thumbnails; the tip shows each
+// one's name and facts.
+component PromptPictures inherits HorizontalLayout {
+    in property <[AiPicture]> pictures;
+    alignment: start;
+    spacing: 6px;
+    for p in root.pictures: Image {
+        width: 56px;
+        height: 42px;
+        source: p.thumb;
+        image-fit: contain;
+        accessible-role: image;
+        accessible-label: p.name;
+        pic-touch := TouchArea { }
+        InkTipZone {
+            width: 100%;
+            height: 100%;
+            wanted: pic-touch.has-hover;
+            text: p.name;
+            sub: p.facts;
+            side: InkTipSide.below;
+        }
+    }
+}
+
+// Opens "What is sent" for the draft: a link.
+component SentLink inherits Text {
+    callback activated;
+    font-size: Ink.fs-caption;
+    vertical-alignment: center;
+    color: link-touch.has-hover ? Ink.text : Ink.focus;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => {
+        root.activated();
+    }
+    link-touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.activated();
+        }
+    }
+    InkTipZone {
+        width: 100%;
+        height: 100%;
+        wanted: link-touch.has-hover;
+        text: "What is sent";
+        sub: "Every part of the question as the model gets it, before Send. Leave out your own data there.";
+        side: InkTipSide.above;
+    }
+}
+
+// A prompt of an earlier turn as one row: ▸ folded (its answer left out),
+// ▾ unfolded. Clicked: folds or unfolds.
+component TurnRow inherits Rectangle {
+    in property <string> text;
+    in property <bool> open;
+    // The turn's tokens ("38.2k in · 4.1k out"), else "answer".
+    in property <string> detail;
+    // The pictures sent with the prompt: folded a mark with their count,
+    // unfolded the thumbnails under the prompt.
+    in property <[AiPicture]> pictures;
+    callback clicked;
+
+    vertical-stretch: 0;
+    border-radius: 8px;
+    // A faint tint of the text colour: shows on a glass panel too.
+    background: Ink.text.transparentize(touch.has-hover ? 0.92 : 0.96);
+    accessible-role: button;
+    accessible-label: root.open ? "Fold: " + root.text : "Unfold: " + root.text;
+    accessible-action-default => {
+        root.clicked();
+    }
+    touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+    VerticalLayout {
+        padding-left: 6px;
+        padding-right: 8px;
+        padding-top: 7px;
+        padding-bottom: 7px;
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 6px;
+            Image {
+                y: (parent.height - self.height) / 2;
+                width: 14px;
+                height: 14px;
+                source: root.open ? InkIcons.caret-down : InkIcons.caret-right;
+                colorize: Ink.text-dim;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.text;
+                // Folded: one line; unfolded: the whole prompt.
+                wrap: root.open ? word-wrap : no-wrap;
+                overflow: elide;
+                font-size: Ink.fs-secondary;
+                color: Ink.text;
+            }
+            if !root.open && root.pictures.length > 0: HorizontalLayout {
+                spacing: 3px;
+                accessible-role: AccessibleRole.text;
+                accessible-label: root.pictures.length == 1 ? "1 picture" : root.pictures.length + " pictures";
+                Image {
+                    y: (parent.height - self.height) / 2;
+                    width: 12px;
+                    height: 12px;
+                    source: InkIcons.capture;
+                    colorize: Ink.text-mute;
+                }
+                Text {
+                    text: root.pictures.length;
+                    font-size: Ink.fs-caption;
+                    color: Ink.text-mute;
+                    vertical-alignment: center;
+                }
+            }
+            if !root.open: Text {
+                text: root.detail != "" ? root.detail : "answer";
+                font-size: Ink.fs-caption;
+                color: Ink.text-mute;
+                vertical-alignment: center;
+            }
+        }
+        if root.open && root.pictures.length > 0: PromptPictures {
+            padding-left: 20px;
+            pictures: root.pictures;
+        }
+    }
+}
+
+// One step of the waiting slot: pending ○, running ● (pulsing), done ✓.
+component WaitStep inherits HorizontalLayout {
+    // 0 pending, 1 running, 2 done.
+    in property <int> state;
+    in property <string> label;
+    in property <string> detail;
+    spacing: 8px;
+    Rectangle {
+        width: 14px;
+        if root.state == 2: Text {
+            text: "✓";
+            color: Ink.ok;
+            font-weight: 600;
+            font-size: Ink.fs-secondary;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        if root.state == 1: Rectangle {
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: Ink.info;
+            opacity: ViewportMemoryState.reduce_motion ? 1.0 : 0.35 + 0.65 * abs(cos(animation-tick() / 1.4s * 180deg));
+        }
+        if root.state == 0: Rectangle {
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            border-width: 1.5px;
+            border-color: Ink.text-mute;
+        }
+    }
+    Text {
+        horizontal-stretch: 1;
+        text: root.label;
+        font-size: Ink.fs-secondary;
+        font-weight: root.state == 1 ? 500 : 400;
+        color: root.state == 0 ? Ink.text-dim : Ink.text;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.detail != "": Text {
+        text: root.detail;
+        font-size: Ink.fs-secondary;
+        color: Ink.text-dim;
+        vertical-alignment: center;
+    }
+}
+
+// The answer's place under the question while the model works (board
+// G1): who answers, for how long, what is done - the model's phases come
+// as it streams (reading, thinking, writing). An Ask's answer then types
+// in right here (board G3); the finished answer takes its place.
+component WaitingSlot inherits Rectangle {
+    property <bool> build: AiAssistantState.waiting-build;
+    property <int> phase: AiAssistantState.waiting-phase;
+    // The answer's text is coming: shown as it is written, no box.
+    property <bool> typing: !root.build && root.phase == 2 && AiAssistantState.waiting-blocks.length > 0;
+    property <string> doing: AiAssistantState.waiting-model
+        + (root.build ? " is building" : " is answering");
+    property <string> thought: AiAssistantState.waiting-thought >= 0
+        ? "Thought for " + AiAssistantState.waiting-thought + " s" : "";
+    property <float> pulse: ViewportMemoryState.reduce_motion ? 1.0 : 0.55 + 0.45 * abs(cos(animation-tick() / 1.6s * 180deg));
+    background: root.typing ? transparent : Ink.panel.transparentize(0.35);
+    border-width: root.typing ? 0px : 1px;
+    border-color: Ink.info.transparentize(0.6);
+    border-radius: Ink.radius-md;
+    accessible-role: text;
+    accessible-label: root.typing
+        ? "Writing the answer, " + AiAssistantState.waiting-seconds + " seconds"
+        : root.doing + ", " + AiAssistantState.waiting-seconds + " seconds";
+    VerticalLayout {
+        padding: root.typing ? 0px : 10px;
+        padding-left: root.typing ? 0px : 12px;
+        padding-right: root.typing ? 0px : 12px;
+        padding-top: root.typing ? 2px : 10px;
+        spacing: 7px;
+        // The answer as it is written: a small line, then its text.
+        if root.typing: HorizontalLayout {
+            spacing: 8px;
+            InkBusy {
+                y: (parent.height - self.height) / 2;
+                size: 12px;
+                tint: Ink.info;
+                still: ViewportMemoryState.reduce_motion;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: "Writing · " + AiAssistantState.waiting-seconds + " s";
+                font-size: Ink.fs-secondary;
+                color: Ink.text-dim;
+                vertical-alignment: center;
+            }
+            if root.thought != "": Text {
+                text: root.thought;
+                font-size: Ink.fs-secondary;
+                color: Ink.text-dim;
+                vertical-alignment: center;
+            }
+        }
+        if root.typing: AnswerBlocks {
+            blocks: AiAssistantState.waiting-blocks;
+        }
+        if !root.typing: HorizontalLayout {
+            spacing: 8px;
+            InkBusy {
+                y: (parent.height - self.height) / 2;
+                tint: Ink.info;
+                still: ViewportMemoryState.reduce_motion;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.doing;
+                font-weight: 600;
+                color: Ink.text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                text: AiAssistantState.waiting-seconds + " s";
+                font-size: Ink.fs-secondary;
+                color: Ink.text-dim;
+                vertical-alignment: center;
+            }
+        }
+        if !root.typing && !root.build: WaitStep {
+            state: AiAssistantState.waiting-searched ? 2 : 1;
+            label: AiAssistantState.waiting-searched ? "Searched the manual" : "Searching the manual";
+            detail: AiAssistantState.waiting-pages;
+        }
+        if !root.typing: WaitStep {
+            state: root.phase >= 1 ? 2 : root.build || AiAssistantState.waiting-searched ? 1 : 0;
+            label: root.build ? "Reading the pipelines and the commands" : "Reading your question and the pages";
+            detail: AiAssistantState.waiting-tokens;
+        }
+        // Only a model that thinks (and a provider that says so).
+        if !root.typing && root.phase >= 1 && AiAssistantState.waiting-think-from >= 0: WaitStep {
+            state: root.phase == 1 ? 1 : 2;
+            label: root.phase == 1 ? "Thinking" : "Thought";
+            detail: root.phase == 1
+                ? max(0, AiAssistantState.waiting-seconds - AiAssistantState.waiting-think-from) + " s"
+                : AiAssistantState.waiting-thought + " s";
+        }
+        if !root.typing && root.phase == 2: WaitStep {
+            state: 1;
+            label: root.build ? "Writing the project" : "Writing the answer";
+            detail: AiAssistantState.waiting-written;
+        }
+        if !root.typing && root.phase < 2: VerticalLayout {
+            spacing: 6px;
+            padding-top: 2px;
+            // Lines where the text will come, as wide as 92 % and 70 %.
+            HorizontalLayout {
+                Rectangle {
+                    horizontal-stretch: 92;
+                    height: 9px;
+                    border-radius: 5px;
+                    background: Ink.text.transparentize(0.9);
+                    opacity: root.pulse;
+                }
+                Rectangle {
+                    horizontal-stretch: 8;
+                }
+            }
+            HorizontalLayout {
+                Rectangle {
+                    horizontal-stretch: 70;
+                    height: 9px;
+                    border-radius: 5px;
+                    background: Ink.text.transparentize(0.9);
+                    opacity: root.pulse;
+                }
+                Rectangle {
+                    horizontal-stretch: 30;
+                }
+            }
+        }
+    }
+}
+
+// A picture of the next question (canvas "AI assistant: image region
+// capture", board B): its thumbnail, beside it name and size when it is
+// the only one, ✕ takes it out; the tip shows what goes to the model.
+component PictureChip inherits Rectangle {
+    in property <AiPicture> picture;
+    in property <bool> wide;
+    callback remove;
+
+    width: chip-row.preferred-width;
+    height: chip-row.preferred-height;
+    background: Ink.raised;
+    border-radius: Ink.radius-md;
+    border-width: 1px;
+    border-color: chip-touch.has-hover ? Ink.text-faint : Ink.border;
+    chip-touch := TouchArea { }
+    chip-row := HorizontalLayout {
+        padding: 3px;
+        padding-right: 2px;
+        spacing: 6px;
+        Image {
+            width: 56px;
+            height: 42px;
+            source: root.picture.thumb;
+            image-fit: contain;
+            accessible-role: image;
+            accessible-label: root.picture.name;
+        }
+        if root.wide: VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.picture.name;
+                font-size: Ink.fs-secondary;
+                color: Ink.text;
+            }
+            Text {
+                text: root.picture.line;
+                font-size: Ink.fs-caption;
+                color: Ink.text-mute;
+            }
+        }
+        InkIconButton {
+            y: (parent.height - self.height) / 2;
+            size: 22px;
+            icon: InkIcons.close;
+            label: "Remove " + root.picture.name;
+            clicked => {
+                root.remove();
+            }
+        }
+    }
+    InkTipZone {
+        width: 100%;
+        height: 100%;
+        wanted: chip-touch.has-hover;
+        text: root.picture.name;
+        sub: root.picture.facts;
+        side: InkTipSide.above;
+    }
+}
+
+component ChatBubble inherits Rectangle {
+    in property <int> kind;
+    in property <string> text;
+    in property <[AiBlock]> blocks;
+    in property <[AiSource]> sources;
+    in property <[AiCommand]> commands;
+    in property <int> fold;
+    in property <string> prompt;
+    in property <string> detail;
+    // A prompt's pictures, over its text.
+    in property <[AiPicture]> pictures;
+    // The chat's scroll position: the top of what is in view, in the
+    // chat's content (from its top).
+    in property <length> view-top;
+    callback toggle-fold;
+    // Scroll the chat so this content y is at the top.
+    callback scroll-to(length);
+
+    property <bool> mine: root.kind == 0;
+    property <bool> is-row: root.mine && root.fold != 0;
+    // Its prompt pinned while its own top is scrolled out of view.
+    property <bool> pin: root.kind == 1 && root.prompt != "" && root.view-top > root.y + 2px;
+    property <length> pin-h: 30px;
+    vertical-stretch: 0;
+    // The question a white card with a thin border (canvas "AI assistant
+    // panel: reading and layout"), an error tinted.
+    background: root.is-row ? transparent : root.mine ? Ink.panel : root.kind == 3 ? Ink.err-tint : transparent;
+    border-width: root.mine && !root.is-row ? 1px : 0px;
+    border-color: Ink.border;
+    border-radius: root.mine ? Ink.radius-lg : Ink.radius-md;
+
+    // One layout child that is always there: the bubble takes its height
+    // from it (an `if` child gives its parent no height).
+    VerticalLayout {
+        if root.is-row: TurnRow {
+            text: root.text;
+            detail: root.detail;
+            pictures: root.pictures;
+            open: root.fold == 2;
+            clicked => {
+                root.toggle-fold();
+            }
+        }
+        // What the requests took: the tip shows each request.
+        if root.kind == 4: HorizontalLayout {
+            spacing: 6px;
+            Image {
+                y: (parent.height - self.height) / 2;
+                width: 13px;
+                height: 13px;
+                source: InkIcons.info;
+                colorize: Ink.text-mute;
+            }
+            usage-text := Text {
+                horizontal-stretch: 1;
+                text: root.text;
+                font-size: Ink.fs-caption;
+                color: Ink.text-mute;
+                wrap: word-wrap;
+                usage-touch := TouchArea { }
+                InkTipZone {
+                    width: 100%;
+                    height: 100%;
+                    wanted: usage-touch.has-hover;
+                    text: "Per request";
+                    sub: root.detail;
+                    side: InkTipSide.above;
+                }
+            }
+        }
+        // The manual's pages the answer is made from, under a caption.
+        if root.kind == 5: VerticalLayout {
+            spacing: 2px;
+            Text {
+                text: "From the manual";
+                font-size: Ink.fs-caption;
+                font-weight: 600;
+                color: Ink.text-mute;
+            }
+            for source in root.sources: SourceLink {
+                source: source;
+            }
+        }
+        // The answer's place while the model works.
+        if root.kind == 7: WaitingSlot { }
+        // The commands it names, by category as in Add step.
+        if root.kind == 6: VerticalLayout {
+            spacing: 2px;
+            Text {
+                text: "Commands in this answer";
+                font-size: Ink.fs-caption;
+                font-weight: 600;
+                color: Ink.text-mute;
+            }
+            // Where "+" puts them: the cursor in the Pipeline sidebar.
+            HorizontalLayout {
+                padding-top: 2px;
+                padding-bottom: 4px;
+                spacing: 8px;
+                Text {
+                    text: "+ adds to";
+                    font-size: Ink.fs-secondary;
+                    color: Ink.text-dim;
+                    vertical-alignment: center;
+                }
+                InsertTargetChip { }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+            }
+            for c in root.commands: VerticalLayout {
+                spacing: 2px;
+                if c.group-first: SectionHeader {
+                    category: c.def.category;
+                    count: c.group-count;
+                }
+                CommandListRow {
+                    command: c;
+                    can-add: PipelinesPanelState.active-pipeline-id > 0;
+                    open => {
+                        AiAssistantState.open-command(c.def.id);
+                    }
+                    add => {
+                        AiAssistantState.add-command(c.def.id);
+                    }
+                }
+            }
+        }
+        if !root.is-row && root.kind != 4 && root.kind != 5 && root.kind != 6 && root.kind != 7: VerticalLayout {
+            padding: root.mine ? 11px : root.kind == 3 ? 8px : 0px;
+            padding-top: root.mine ? 9px : root.kind == 3 ? 6px : 2px;
+            padding-bottom: root.mine ? 9px : root.kind == 3 ? 6px : 2px;
+            if root.kind == 1: AnswerBlocks {
+                blocks: root.blocks;
+                link(url) => {
+                    AiAssistantState.answer-link(url);
+                }
+            }
+            if root.mine && root.pictures.length > 0: PromptPictures {
+                pictures: root.pictures;
+                padding-bottom: 6px;
+            }
+            if root.kind != 1: Text {
+                text: root.text;
+                wrap: word-wrap;
+                font-size: root.kind == 2 ? Ink.fs-secondary : Ink.fs-body;
+                font-italic: root.kind == 2;
+                color: root.kind == 3 ? Ink.err : root.kind == 2 ? Ink.text-dim : Ink.text;
+            }
+        }
+    }
+
+    // The question this answers, stuck to the top of the view until the
+    // answer's end pushes it out (board A). Inside the panel: no blur of
+    // its own, opaque so the answer doesn't show through.
+    if root.pin: Rectangle {
+        x: -10px;
+        y: clamp(root.view-top - root.y, 0px, max(0px, root.height - root.pin-h));
+        width: root.width + 20px;
+        height: root.pin-h;
+        background: Ink.panel;
+        Rectangle {
+            y: parent.height - 1px;
+            height: 1px;
+            background: Ink.border-soft;
+        }
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 4px;
+            spacing: 8px;
+            Rectangle {
+                y: 7px;
+                width: 3px;
+                height: parent.height - 14px;
+                border-radius: 1.5px;
+                background: Ink.info;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.prompt;
+                overflow: elide;
+                vertical-alignment: center;
+                font-weight: 500;
+                color: Ink.text;
+            }
+            InkIconButton {
+                y: (parent.height - self.height) / 2;
+                size: 24px;
+                icon: InkIcons.caret-up;
+                label: "Go to the question";
+                clicked => {
+                    // The question is the row above the answer.
+                    root.scroll-to(max(0px, root.y - 80px));
+                }
+            }
+        }
+    }
+}
+
+component ChangeRow inherits HorizontalLayout {
+    in property <AiChange> change;
+    callback toggled;
+
+    spacing: 6px;
+    InkCheckbox {
+        y: 1px;
+        checked: root.change.on;
+        toggled => {
+            root.toggled();
+        }
+    }
+    Rectangle {
+        width: 16px;
+        Text {
+            text: root.change.kind == 1 ? "+" : root.change.kind == 2 ? "−" : "~";
+            font-weight: 700;
+            color: root.change.kind == 1 ? Ink.ok : root.change.kind == 2 ? Ink.err : Ink.info;
+        }
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        Text {
+            text: root.change.text;
+            wrap: word-wrap;
+            font-size: Ink.fs-secondary;
+            color: root.change.on ? Ink.text : Ink.text-mute;
+        }
+        if root.change.pipeline != "": Text {
+            text: root.change.pipeline;
+            font-size: Ink.fs-caption;
+            color: Ink.text-mute;
+            overflow: elide;
+        }
+    }
+}
+
+export component AiAssistantPanel inherits VerticalLayout {
+    callback close;
+
+    // Build changes the pipeline that is open.
+    property <bool> can-build: PipelinesPanelState.active-pipeline-id > 0;
+    // Build is asked for but can't run: Ask instead, the switch tells why.
+    // AI switched off: Ask only searches the manual.
+    property <int> mode: root.can-build ? AiAssistantState.mode : 1;
+    // The model chip of the tab shown.
+    property <AiModelChoice> model: root.mode == 0 ? AiAssistantState.build-model : AiAssistantState.ask-model;
+
+    // ⤢ only where widening gives more room.
+    in property <bool> can-widen;
+
+    InkPanelHead {
+        title: "AI assistant";
+        has-more: false;
+        action-icon: AiAssistantState.wide ? InkIcons.collapse : InkIcons.expand;
+        action-label: AiAssistantState.wide ? "Narrower" : root.can-widen ? "Wider for reading" : "";
+        action => {
+            AiAssistantState.wide = !AiAssistantState.wide;
+        }
+        close => {
+            root.close();
+        }
+    }
+
+    HorizontalLayout {
+        padding: 10px;
+        padding-bottom: 6px;
+        spacing: 8px;
+        InkSegmented {
+            horizontal-stretch: 1;
+            equal: true;
+            label: "What the assistant does";
+            model: ["Build", "Ask"];
+            selected: root.mode;
+            disabled-index: root.can-build ? -1 : 0;
+            disabled-why: "Open a pipeline to build";
+            tips: ["Changes the pipelines as you describe it", "Answers questions about EVAnalyzer, image processing and this project"];
+            picked(i) => {
+                AiAssistantState.mode = i;
+            }
+        }
+        InkButton {
+            kind: InkButtonKind.quiet;
+            small: true;
+            text: "New chat";
+            enabled: AiAssistantState.messages.length + AiAssistantState.latest.length > 0 && !AiAssistantState.busy;
+            tip: "Forgets the conversation";
+            clicked => {
+                AiAssistantState.new-chat();
+            }
+        }
+    }
+
+    InkDivider { }
+
+    // Scrolls only when the controller asks (`scroll-seq`): a prompt sent
+    // brings its question to the top - its answer types in under it and
+    // is read from there, so the answer finishing moves nothing; a note
+    // at the end scrolls there. Folding a turn changes nothing.
+    property <int> scroll-seq: AiAssistantState.scroll-seq;
+    changed scroll-seq => {
+        if AiAssistantState.scroll-bottom {
+            chat.content-y = min(0px, chat.visible-height - chat.content-height);
+        } else {
+            chat.content-y = -max(0px, min(latest.y - 4px, chat.content-height - chat.visible-height));
+        }
+    }
+    // The waiting slot's seconds.
+    Timer {
+        interval: 1s;
+        running: AiAssistantState.busy;
+        triggered => {
+            AiAssistantState.waiting-seconds += 1;
+        }
+    }
+
+    Rectangle {
+        vertical-stretch: 1;
+        chat := ScrollView {
+            width: parent.width;
+            height: parent.height;
+            // Hidden, not removed, while a command's details show: Back
+            // finds the answer where it was.
+            visible: AiAssistantState.detail-id < 0;
+            VerticalLayout {
+                padding: 10px;
+                spacing: 10px;
+                // The messages at their own height, from the top - not
+                // stretched over a short chat.
+                alignment: start;
+                if AiAssistantState.messages.length == 0 && AiAssistantState.latest.length == 0: InkHint {
+                    wrap: word-wrap;
+                    text: root.mode == 0 && root.model.off
+                        ? "Build changes the pipelines as you describe it, with an AI model: choose one in the chip below - Claude (with an API key) or a server like a local Ollama, set up in Settings › AI assistant."
+                        : root.mode == 0
+                        ? "Describe what the pipeline should do or what to change, e.g. “Count nuclei in DAPI and measure the GFP intensity inside them.” The answer is shown as a preview in your pipelines; tick off what to keep."
+                        : root.model.off
+                        ? "Search this manual, e.g. “How do I separate touching nuclei?” - the matching pages and their commands are shown, nothing is sent anywhere. For answers by an AI model, choose one in the chip below."
+                        : "Ask about EVAnalyzer, image processing or this project, e.g. “Why does my threshold miss the dim cells?”";
+                }
+                for m in AiAssistantState.messages: ChatBubble {
+                    kind: m.kind;
+                    text: m.text;
+                    blocks: m.blocks;
+                    sources: m.sources;
+                    commands: m.commands;
+                    fold: m.fold;
+                    prompt: m.prompt;
+                    detail: m.detail;
+                    pictures: m.pictures;
+                    view-top: -chat.content-y;
+                    toggle-fold => {
+                        AiAssistantState.toggle-turn(m.turn);
+                    }
+                    scroll-to(y) => {
+                        chat.content-y = -min(y, max(0px, chat.content-height - chat.visible-height));
+                    }
+                }
+                // The latest turn (its prompt, what came back), apart so a new
+                // answer can scroll to it.
+                latest := VerticalLayout {
+                    spacing: 10px;
+                    for m in AiAssistantState.latest: ChatBubble {
+                        kind: m.kind;
+                        text: m.text;
+                        blocks: m.blocks;
+                        sources: m.sources;
+                        commands: m.commands;
+                        fold: m.fold;
+                        prompt: m.prompt;
+                        detail: m.detail;
+                        pictures: m.pictures;
+                        view-top: -chat.content-y - latest.y;
+                        scroll-to(y) => {
+                            chat.content-y = -min(latest.y + y, max(0px, chat.content-height - chat.visible-height));
+                        }
+                    }
+                }
+            }
+        }
+
+        // A command's details in the answer's place (canvas "AI assistant:
+        // add a found command to the pipeline", board F): Back, the
+        // details as in Add step, where "+" puts it and Add.
+        if AiAssistantState.detail-id >= 0: ScrollView {
+            width: parent.width;
+            height: parent.height;
+            VerticalLayout {
+                padding: 10px;
+                spacing: 10px;
+                alignment: start;
+                HorizontalLayout {
+                    alignment: start;
+                    InkButton {
+                        kind: InkButtonKind.quiet;
+                        small: true;
+                        text: "← Back to answer";
+                        clicked => {
+                            AiAssistantState.detail-id = -1;
+                        }
+                    }
+                }
+                // Inside the panel: a faint tint, no blur of its own; the
+                // stripe in the category's colour.
+                Rectangle {
+                    background: Ink.text.transparentize(0.95);
+                    border-radius: Ink.radius-md;
+                    clip: true;
+                    HorizontalLayout {
+                        Rectangle {
+                            width: 3px;
+                            background: PickerStyle.cmd-color(AiAssistantState.detail);
+                        }
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 10px;
+                            // Its name, its category as a tag, what it does.
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Rectangle {
+                                    width: 8px;
+                                    Rectangle {
+                                        width: 8px;
+                                        height: 8px;
+                                        border-radius: 2px;
+                                        background: PickerStyle.cmd-color(AiAssistantState.detail);
+                                    }
+                                }
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: AiAssistantState.detail.name;
+                                    color: Ink.text;
+                                    font-size: Ink.fs-title;
+                                    font-weight: 600;
+                                    wrap: word-wrap;
+                                    vertical-alignment: center;
+                                }
+                                Rectangle {
+                                    y: (parent.height - self.height) / 2;
+                                    height: 20px;
+                                    width: tag.preferred-width + 14px;
+                                    border-radius: 10px;
+                                    background: PickerStyle.cmd-color(AiAssistantState.detail).transparentize(0.85);
+                                    tag := Text {
+                                        text: PickerStyle.cat-name(AiAssistantState.detail.category);
+                                        color: Ink.text;
+                                        font-size: Ink.fs-caption;
+                                        font-weight: 600;
+                                    }
+                                }
+                            }
+                            InkMarkdownText {
+                                markdown: AiAssistantState.detail.summary;
+                            }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                alignment: start;
+                                if AiAssistantState.detail-url != "": InkButton {
+                                    small: true;
+                                    text: "Open full manual ↗";
+                                    clicked => {
+                                        Platform.open-url(AiAssistantState.detail-url);
+                                    }
+                                }
+                                if AiAssistantState.detail-reference != "": Text {
+                                    text: "Cited as [" + AiAssistantState.detail-reference + "]";
+                                    font-size: Ink.fs-secondary;
+                                    color: Ink.text-dim;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            InkDivider { }
+                            CommandDetailBody {
+                                cmd: AiAssistantState.detail;
+                            }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Goes to";
+                        font-size: Ink.fs-secondary;
+                        color: Ink.text-dim;
+                        vertical-alignment: center;
+                    }
+                    InsertTargetChip { }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
+                }
+                InkButton {
+                    kind: InkButtonKind.primary;
+                    text: AiAssistantState.detail-added ? "Add again" : "Add to pipeline";
+                    enabled: PipelinesPanelState.active-pipeline-id > 0;
+                    disabled-reason: "Open a pipeline to add to";
+                    clicked => {
+                        AiAssistantState.add-command(AiAssistantState.detail-id);
+                    }
+                }
+            }
+        }
+    }
+
+    // Only as tall as its rows (at most the 160 px list): the answer above
+    // keeps the rest of the panel.
+    if AiAssistantState.proposal: VerticalLayout {
+        vertical-stretch: 0;
+        InkDivider { }
+        VerticalLayout {
+            padding: 10px;
+            spacing: 6px;
+            Text {
+                text: "Preview in your pipelines · keep what is ticked";
+                font-size: Ink.fs-caption;
+                color: Ink.text-dim;
+            }
+            ScrollView {
+                vertical-stretch: 0;
+                max-height: 160px;
+                preferred-height: changes.preferred-height;
+                changes := VerticalLayout {
+                    spacing: 6px;
+                    for c[i] in AiAssistantState.changes: ChangeRow {
+                        change: c;
+                        toggled => {
+                            AiAssistantState.toggle-change(i);
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                InkButton {
+                    text: "Discard";
+                    clicked => {
+                        AiAssistantState.discard();
+                    }
+                }
+                InkButton {
+                    kind: InkButtonKind.primary;
+                    text: "Apply";
+                    clicked => {
+                        AiAssistantState.apply();
+                    }
+                }
+            }
+        }
+    }
+
+    // The prompt as one card (canvas "AI assistant panel: reading and
+    // layout", board F): the text, below it the model chip, the hint and
+    // the send button (Stop while a request runs).
+    VerticalLayout {
+        padding: 10px;
+        padding-top: 6px;
+        spacing: 6px;
+        // The command last added, with Undo - in the answer and in a
+        // command's details.
+        if AiAssistantState.added-name != "": Rectangle {
+            background: Ink.text;
+            border-radius: Ink.radius-md;
+            accessible-role: text;
+            accessible-label: "Added " + AiAssistantState.added-name + " " + AiAssistantState.added-place;
+            HorizontalLayout {
+                padding: 5px;
+                padding-left: 10px;
+                spacing: 8px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: "Added " + AiAssistantState.added-name + " " + AiAssistantState.added-place;
+                    color: Ink.panel;
+                    font-size: Ink.fs-secondary;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                    accessible-role: none;
+                }
+                BarButton {
+                    y: (parent.height - self.height) / 2;
+                    text: "Undo";
+                    clicked => {
+                        AiAssistantState.undo-add();
+                    }
+                }
+            }
+        }
+        // Before the first picture goes to another computer (board C2).
+        if AiAssistantState.privacy-open: Rectangle {
+            height: privacy-col.preferred-height;
+            background: Ink.raised;
+            border-radius: Ink.radius-lg;
+            border-width: 1px;
+            border-color: Ink.border;
+            privacy-col := VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
+                Text {
+                    text: "Send pictures of the image to " + AiAssistantState.privacy-to + "?";
+                    font-weight: 600;
+                    color: Ink.text;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: "The pictures leave this computer. Don't send patient or unpublished data unless your institution allows it. A model on this computer (Ollama) keeps them here.";
+                    font-size: Ink.fs-secondary;
+                    color: Ink.text-dim;
+                    wrap: word-wrap;
+                }
+                remember := InkCheckbox {
+                    text: "Don't ask again for this connection";
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    // The pictures and all else that goes, before deciding.
+                    SentLink {
+                        text: "Show what is sent";
+                        activated => {
+                            root.show-sent();
+                        }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
+                    InkButton {
+                        text: "Cancel";
+                        kind: InkButtonKind.quiet;
+                        clicked => {
+                            AiAssistantState.privacy-answer(false, false);
+                        }
+                    }
+                    InkButton {
+                        text: "Send";
+                        kind: InkButtonKind.primary;
+                        clicked => {
+                            AiAssistantState.privacy-answer(true, remember.checked);
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle {
+            background: Ink.field;
+            border-radius: Ink.radius-lg;
+            border-width: 1px;
+            border-color: input.has-focus ? Ink.focus : Ink.border;
+            VerticalLayout {
+                padding: 10px;
+                padding-top: 8px;
+                padding-bottom: 8px;
+                spacing: 6px;
+                if AiAssistantState.pictures.length > 0: HorizontalLayout {
+                    alignment: start;
+                    spacing: 6px;
+                    for p[i] in AiAssistantState.pictures: PictureChip {
+                        picture: p;
+                        wide: AiAssistantState.pictures.length == 1;
+                        remove => {
+                            AiAssistantState.remove-picture(i);
+                        }
+                    }
+                }
+                FocusScope {
+                    // Grows with the text up to five lines, then scrolls.
+                    height: clamp(input.preferred-height, 36px, 104px);
+                    capture-key-pressed(e) => {
+                        if e.text == Key.Return && !e.modifiers.shift {
+                            root.send();
+                            return accept;
+                        }
+                        reject
+                    }
+                    TouchArea {
+                        mouse-cursor: MouseCursor.text;
+                        clicked => {
+                            input.focus();
+                        }
+                    }
+                    Text {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        height: parent.height;
+                        visible: input.text == "";
+                        text: root.mode == 0 ? "What should the pipeline do?" : root.model.off ? "Search the manual" : "Ask a question";
+                        font-size: Ink.fs-body;
+                        color: Ink.text-faint;
+                        vertical-alignment: top;
+                        accessible-role: none;
+                    }
+                    Rectangle {
+                        clip: true;
+                        input := TextInput {
+                            // How far the text is scrolled up (<= 0).
+                            property <length> scroll-y: 0px;
+                            y: min(0px, max(parent.height - self.height, self.scroll-y));
+                            width: parent.width;
+                            height: max(parent.height, self.preferred-height);
+                            wrap: word-wrap;
+                            single-line: false;
+                            text <=> AiAssistantState.draft;
+                            enabled: !AiAssistantState.busy;
+                            font-size: Ink.fs-body;
+                            color: Ink.text;
+                            selection-background-color: Ink.focus-ring;
+                            selection-foreground-color: Ink.text;
+                            accessible-label: root.mode == 0 ? "What should the pipeline do?" : root.model.off ? "Search the manual" : "Ask a question";
+                            cursor-position-changed(pos) => {
+                                if pos.y + self.scroll-y < 0px {
+                                    self.scroll-y = -pos.y;
+                                } else if pos.y + self.scroll-y > parent.height - 18px {
+                                    self.scroll-y = parent.height - 18px - pos.y;
+                                }
+                            }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    // The model asked and its thinking level; the menu
+                    // switches both.
+                    model-chip := InkChip {
+                        y: (parent.height - self.height) / 2;
+                        text: root.model.off && root.mode == 1 ? "Manual only" : root.model.label == "" ? "Choose a model" : root.model.label;
+                        caret: true;
+                        opacity: AiAssistantState.busy ? 0.45 : 1.0;
+                        clicked => {
+                            if !AiAssistantState.busy {
+                                model-menu.show();
+                            }
+                        }
+                    }
+                    // A region of the image as a picture (board A1); not
+                    // without a model.
+                    if !root.model.off: InkIconButton {
+                        y: (parent.height - self.height) / 2;
+                        size: 28px;
+                        icon: InkIcons.capture;
+                        label: "Add image region";
+                        active: AiAssistantState.capturing;
+                        enabled: AiAssistantState.can-capture && !AiAssistantState.busy;
+                        disabled-reason: AiAssistantState.capture-off-reason;
+                        tip-side: InkTipSide.above;
+                        clicked => {
+                            if AiAssistantState.capturing {
+                                AiAssistantState.capturing = false;
+                            } else {
+                                AiAssistantState.start-capture();
+                            }
+                        }
+                    }
+                    // What the question sends, before Send (canvas "AI
+                    // assistant: what is sent").
+                    if !root.model.off: InkIconButton {
+                        y: (parent.height - self.height) / 2;
+                        size: 28px;
+                        icon: InkIcons.sent;
+                        label: "What is sent";
+                        enabled: AiAssistantState.draft != "" && !AiAssistantState.busy;
+                        disabled-reason: AiAssistantState.busy ? "While the model answers" : "Type a question first";
+                        tip-side: InkTipSide.above;
+                        clicked => {
+                            root.show-sent();
+                        }
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        horizontal-alignment: right;
+                        text: AiAssistantState.proposal ? "Discards the preview" : "Enter sends";
+                        font-size: Ink.fs-caption;
+                        color: Ink.text-mute;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    send-button := Rectangle {
+                        property <bool> can: AiAssistantState.busy || AiAssistantState.draft != "";
+                        width: 28px;
+                        height: 28px;
+                        border-radius: 7px;
+                        background: !self.can ? Ink.raised : send-touch.has-hover ? Ink.primary-hover : Ink.primary;
+                        accessible-role: button;
+                        accessible-label: AiAssistantState.busy ? "Stop" : root.mode == 0 ? "Build" : "Ask";
+                        accessible-enabled: self.can;
+                        accessible-action-default => {
+                            root.send-or-stop();
+                        }
+                        Image {
+                            width: 14px;
+                            height: 14px;
+                            source: AiAssistantState.busy ? InkIcons.stop : InkIcons.send;
+                            colorize: send-button.can ? Ink.on-primary : Ink.text-faint;
+                        }
+                        send-touch := TouchArea {
+                            mouse-cursor: send-button.can ? MouseCursor.pointer : MouseCursor.default;
+                            clicked => {
+                                root.send-or-stop();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    function send-or-stop() {
+        if AiAssistantState.busy {
+            AiAssistantState.stop();
+        } else {
+            root.send();
+        }
+    }
+
+    // Above the chip: padding 8, a caption (24) per connection, models × 28,
+    // separators (9) between sections and before thinking and AI
+    // settings…, the thinking block 62, AI settings… 28.
+    // And "Manual only" (28) with its separator (9).
+    property <length> model-menu-h: 8px + AiAssistantState.model-sections * 24px + AiAssistantState.model-names.length * 28px + (AiAssistantState.model-sections + 2) * 9px + 62px + 28px + 28px;
+    model-menu := PopupWindow {
+        x: model-chip.absolute-position.x - root.absolute-position.x;
+        y: model-chip.absolute-position.y - root.absolute-position.y - root.model-menu-h - 8px;
+        close-policy: close-on-click-outside;
+        InkMenuFrame {
+            menu-width: 264px;
+            open-y: model-chip.absolute-position.y - root.model-menu-h - 8px;
+            for name[i] in AiAssistantState.model-names: VerticalLayout {
+                // A section per connection: a line between, its name.
+                if i > 0 && AiAssistantState.model-captions[i] != "": InkMenuSeparator { }
+                if AiAssistantState.model-captions[i] != "": HorizontalLayout {
+                    padding-left: 4px;
+                    InkMenuCaption {
+                        text: AiAssistantState.model-captions[i];
+                    }
+                }
+                InkMenuItem {
+                    text: name == "" ? "Not set up" : name;
+                    detail: AiAssistantState.model-details[i];
+                    enabled: name != "";
+                    checked: !root.model.off && i == root.model.selected;
+                    clicked => {
+                        AiAssistantState.pick-model(root.mode, i);
+                        model-menu.close();
+                    }
+                }
+            }
+            InkMenuSeparator { }
+            // No model: a question only searches this manual, Build is off.
+            InkMenuItem {
+                text: root.mode == 0 ? "Off" : "Manual only";
+                detail: root.mode == 0 ? "no Build" : "no AI";
+                checked: root.model.off;
+                clicked => {
+                    AiAssistantState.pick-none(root.mode);
+                    model-menu.close();
+                }
+            }
+            InkMenuSeparator { }
+            VerticalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-top: 4px;
+                padding-bottom: 8px;
+                spacing: 6px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: "Thinking";
+                        font-size: Ink.fs-secondary;
+                        font-weight: 600;
+                        color: Ink.text;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.model.off ? "no model asked" : root.model.effort-enabled ? "more: better, slower, costlier" : "set by the model on the server";
+                        font-size: Ink.fs-caption;
+                        color: Ink.text-mute;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+                InkSegmented {
+                    equal: true;
+                    label: "Thinking";
+                    model: ["Low", "Medium", "High", "Max"];
+                    // Off (the server's model decides): none chosen.
+                    selected: root.model.effort-enabled && !root.model.off ? root.model.effort : -1;
+                    enabled: root.model.effort-enabled && !root.model.off;
+                    picked(i) => {
+                        AiAssistantState.pick-effort(root.mode, i);
+                    }
+                }
+            }
+            InkMenuSeparator { }
+            InkMenuItem {
+                icon: InkIcons.settings;
+                text: "AI settings…";
+                clicked => {
+                    model-menu.close();
+                    AiSettingsState.focus-ai = true;
+                    GlobalAppState.active-dialog = DialogType.project-settings;
+                }
+            }
+        }
+    }
+
+    // "What is sent" for the question as Send would send it: Build or Ask
+    // as the switch shows.
+    function show-sent() {
+        AiAssistantState.mode = root.mode;
+        AiAssistantState.show-sent();
+    }
+
+    function send() {
+        if AiAssistantState.busy || AiAssistantState.draft == "" {
+            return;
+        }
+        AiAssistantState.mode = root.mode;
+        AiAssistantState.send(AiAssistantState.draft);
+    }
+
+    init => {
+        input.focus();
+    }
+}

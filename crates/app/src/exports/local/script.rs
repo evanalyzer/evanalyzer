@@ -224,3 +224,30 @@ fn files_below(dir: &Path) -> Vec<PathBuf> {
     found.sort();
     found
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The last bytes, from a character boundary, marked as cut.
+    #[test]
+    fn the_tail_of_a_text_starts_at_a_character() {
+        assert_eq!(tail("short", 10), "short");
+        assert_eq!(tail("abcdef", 3), "…def");
+        // 'é' is two bytes: a cut inside it starts after it.
+        assert_eq!(tail("aéb", 2), "…b");
+    }
+
+    #[test]
+    fn every_file_below_a_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("x/y")).unwrap();
+        std::fs::write(dir.path().join("x/y/b.csv"), "").unwrap();
+        std::fs::write(dir.path().join("a.csv"), "").unwrap();
+        assert_eq!(
+            files_below(dir.path()),
+            [dir.path().join("a.csv"), dir.path().join("x/y/b.csv")]
+        );
+        assert!(files_below(&dir.path().join("none")).is_empty());
+    }
+}

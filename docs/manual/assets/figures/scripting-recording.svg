@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="250" viewBox="0 0 640 250">
+  <style>
+    .bg { fill: #f7f8fa; stroke: #d8dce1; stroke-width: 1; }
+    .sm { font: 11px sans-serif; fill: #4b5563; }
+    .b { font: 13px sans-serif; font-weight: 600; fill: #1f2937; }
+    .code { font: 11px monospace; fill: #1f2937; }
+    .box { fill: #ffffff; stroke: #6b7280; stroke-width: 1.5; }
+  </style>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#4b5563"/></marker>
+  </defs>
+<rect class="bg" x="0.5" y="0.5" width="639" height="249" rx="10"/>
+<text class="b" x="20" y="28">1. The script</text>
+<text class="sm" x="20" y="44">runs once, before any image is opened</text>
+<rect class="box" x="20" y="60" width="200" height="136" rx="6"/>
+<text class="code" x="32" y="92">for i in range(3):</text>
+<text class="code" x="32" y="112" xml:space="preserve" style="fill:#2563eb">    eva.gaussian_blur()</text>
+<text class="code" x="32" y="152" style="fill:#16a34a">eva.threshold(...)</text>
+<line x1="226" y1="128" x2="256" y2="128" stroke="#4b5563" stroke-width="1.5" marker-end="url(#a)"/>
+<text class="b" x="264" y="28">2. Its commands</text>
+<text class="sm" x="264" y="44">take the place of the step</text>
+<rect x="264" y="60" width="130" height="25" rx="5" fill="#2563eb" fill-opacity="0.12" stroke="#2563eb" stroke-width="1.5"/>
+<text x="329" y="77" text-anchor="middle" class="sm" style="fill:#2563eb">Gaussian Blur</text>
+<line x1="329" y1="86" x2="329" y2="96" stroke="#4b5563" stroke-width="1.5" marker-end="url(#a)"/>
+<rect x="264" y="97" width="130" height="25" rx="5" fill="#2563eb" fill-opacity="0.12" stroke="#2563eb" stroke-width="1.5"/>
+<text x="329" y="114" text-anchor="middle" class="sm" style="fill:#2563eb">Gaussian Blur</text>
+<line x1="329" y1="123" x2="329" y2="133" stroke="#4b5563" stroke-width="1.5" marker-end="url(#a)"/>
+<rect x="264" y="134" width="130" height="25" rx="5" fill="#2563eb" fill-opacity="0.12" stroke="#2563eb" stroke-width="1.5"/>
+<text x="329" y="151" text-anchor="middle" class="sm" style="fill:#2563eb">Gaussian Blur</text>
+<line x1="329" y1="160" x2="329" y2="170" stroke="#4b5563" stroke-width="1.5" marker-end="url(#a)"/>
+<rect x="264" y="171" width="130" height="25" rx="5" fill="#16a34a" fill-opacity="0.12" stroke="#16a34a" stroke-width="1.5"/>
+<text x="329" y="188" text-anchor="middle" class="sm" style="fill:#16a34a">Threshold</text>
+<line x1="400" y1="128" x2="430" y2="128" stroke="#4b5563" stroke-width="1.5" marker-end="url(#a)"/>
+<text class="b" x="438" y="28">3. The analysis</text>
+<text class="sm" x="438" y="44">runs them on every image</text>
+<rect class="box" x="438" y="66" width="54" height="36" rx="3" style="fill:#1f2937"/><circle cx="452" cy="78" r="4" fill="#e5e7eb"/><circle cx="474" cy="90" r="5" fill="#9ca3af"/>
+<line x1="498" y1="84" x2="536" y2="84" stroke="#4b5563" stroke-width="1.5" marker-end="url(#a)"/>
+<rect class="box" x="544" y="66" width="54" height="36" rx="3"/><circle cx="558" cy="78" r="4" fill="#16a34a"/><circle cx="580" cy="90" r="5" fill="#16a34a"/>
+<rect class="box" x="438" y="110" width="54" height="36" rx="3" style="fill:#1f2937"/><circle cx="457" cy="122" r="4" fill="#e5e7eb"/><circle cx="470" cy="134" r="5" fill="#9ca3af"/>
+<line x1="498" y1="128" x2="536" y2="128" stroke="#4b5563" stroke-width="1.5" marker-end="url(#a)"/>
+<rect class="box" x="544" y="110" width="54" height="36" rx="3"/><circle cx="563" cy="122" r="4" fill="#16a34a"/><circle cx="576" cy="134" r="5" fill="#16a34a"/>
+<rect class="box" x="438" y="154" width="54" height="36" rx="3" style="fill:#1f2937"/><circle cx="462" cy="166" r="4" fill="#e5e7eb"/><circle cx="466" cy="178" r="5" fill="#9ca3af"/>
+<line x1="498" y1="172" x2="536" y2="172" stroke="#4b5563" stroke-width="1.5" marker-end="url(#a)"/>
+<rect class="box" x="544" y="154" width="54" height="36" rx="3"/><circle cx="568" cy="166" r="4" fill="#16a34a"/><circle cx="572" cy="178" r="5" fill="#16a34a"/>
+<text class="sm" x="320" y="228" text-anchor="middle">No Python runs while the images are analysed, so a script is as fast as the same steps.</text>
+</svg>

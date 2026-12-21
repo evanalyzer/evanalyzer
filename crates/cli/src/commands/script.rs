@@ -89,4 +89,41 @@ mod tests {
                 .starts_with("No problems")
         );
     }
+
+    fn check(file: &std::path::Path, pipeline: bool) -> Result<(), super::InternalErrors> {
+        super::run_check(
+            crate::args::ScriptCheckArgs {
+                file: file.to_path_buf(),
+                pipeline,
+            },
+            &evanalyzer_app::backend::local::LocalBackend::default(),
+        )
+    }
+
+    #[test]
+    fn a_script_file_passes_or_fails_its_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let good = dir.path().join("plot.py");
+        std::fs::write(&good, "import pandas as pd\nprint(pd.read_csv('a.csv'))\n").unwrap();
+        check(&good, false).unwrap();
+
+        let step = dir.path().join("step.py");
+        std::fs::write(&step, "import evanalyzer as eva\n").unwrap();
+        check(&step, true).unwrap();
+        // pandas is no pipeline module: as a Script step's script it fails.
+        let err = check(&good, true).unwrap_err().to_string();
+        assert!(err.contains("plot.py"), "{err}");
+        assert!(err.contains("can't run"), "{err}");
+    }
+
+    #[test]
+    fn a_script_that_is_no_text_or_missing_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let binary = dir.path().join("binary.py");
+        std::fs::write(&binary, [0xff, 0xfe, 0x00, 0x80]).unwrap();
+        let err = check(&binary, false).unwrap_err().to_string();
+        assert!(err.contains("is not UTF-8 text"), "{err}");
+
+        assert!(check(&dir.path().join("missing.py"), false).is_err());
+    }
 }

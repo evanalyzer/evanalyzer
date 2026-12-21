@@ -242,3 +242,39 @@ fn texts_different_in_every_row_stay_as_they_are() {
         );
     }
 }
+
+/// Numbers before a text become the texts they were written as; a column
+/// of `True`/`False` is one byte a row.
+#[test]
+fn a_column_turns_to_texts_at_its_first_text() {
+    let mut b = TableBuilder::new(["f", "i", "b", "m", "f"].map(String::from).to_vec());
+    for row in [
+        [N(1.5), N(1.0), T("True"), No, No],
+        [No, N(2.0), T("False"), N(3.0), No],
+        [T("x"), T("a"), T("True"), N(4.5), No],
+        [N(2.5), N(7.0), T("False"), T("y"), No],
+    ] {
+        for c in row {
+            match c {
+                No => b.missing(),
+                T(t) => b.text(t),
+                N(v) => b.number(v),
+            }
+        }
+    }
+    let t = b.finish();
+    assert_eq!(t.names(), ["f", "i", "b", "m", "f.1"]);
+    assert_eq!(t.rows(), 4);
+    assert_eq!(t.bytes(), 3 * 4 * size_of::<crate::Value>() + 4 + 4 * 8);
+    let s = |r: &[&str]| r.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        t.first_rows(9),
+        [
+            s(&["1.5", "1", "True", "", ""]),
+            s(&["", "2", "False", "3", ""]),
+            s(&["x", "a", "True", "4.5", ""]),
+            s(&["2.5", "7", "False", "y", ""]),
+        ]
+    );
+    assert!(t.first_rows(0).is_empty());
+}

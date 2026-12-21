@@ -317,6 +317,10 @@ impl NativeObject for AxesObj {
         Some(axes_call(ctx, &self.state, &self.fig, &self.ax, name, args))
     }
 
+    fn has_method(&self, name: &str) -> bool {
+        crate::members::has_member(crate::ScriptType::Axes, name)
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -451,6 +455,10 @@ impl NativeObject for AxesArray {
             })),
             _ => Err(no_attr("ndarray", name)),
         })
+    }
+
+    fn has_method(&self, name: &str) -> bool {
+        crate::members::has_member(crate::ScriptType::AxesArray, name)
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -687,6 +695,10 @@ impl NativeObject for FigureObj {
         args: Args,
     ) -> Option<Result<Value, NativeError>> {
         Some(figure_call(ctx, &self.state, &self.fig, name, args))
+    }
+
+    fn has_method(&self, name: &str) -> bool {
+        crate::members::has_member(crate::ScriptType::Figure, name)
     }
 
     fn as_any(&self) -> &dyn Any {

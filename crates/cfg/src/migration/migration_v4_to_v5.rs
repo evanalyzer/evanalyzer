@@ -3,7 +3,7 @@
 //! Migrates a [`ProjectSettings`](crate::settings::project_settings::ProjectSettings)
 //! document from schema version 4 to version 5.
 //!
-//! Version 5 adds the project's exports (`exports`, see `docs/exports.md`).
+//! Version 5 adds the project's exports (`exports`, see `docs/dev/exports.md`).
 //! Nothing in a version 4 file changes: the step exists so that an app that
 //! doesn't know exports refuses a version 5 file instead of opening it and
 //! saving it back without them.

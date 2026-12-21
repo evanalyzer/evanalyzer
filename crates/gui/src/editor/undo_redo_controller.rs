@@ -95,7 +95,7 @@ impl UndoRedoController {
     /// object's classification) is a separate sync call that only fires on
     /// selection changes, so it goes stale after a restore until the user
     /// re-selects the item. Refresh those explicitly too.
-    fn refresh_all_panels(self: &Arc<Self>) {
+    pub(crate) fn refresh_all_panels(self: &Arc<Self>) {
         self.image_list_controller.sync_image_list_to_slint();
         self.project_settings_controller
             .sync_project_settings_to_slint();
@@ -106,6 +106,8 @@ impl UndoRedoController {
         self.object_list_controller
             .sync_selected_object_to_slint(false);
         self.viewport_controller.trigger_image_redraw_objects();
+        // The code editor shows its step's script as it is now.
+        self.pipelines_controller.follow_script_editor();
 
         if let Some(ui) = self.ui.upgrade() {
             let active_pipeline_id = ui.global::<PipelinesPanelState>().get_active_pipeline_id();
@@ -121,7 +123,7 @@ impl UndoRedoController {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::editor::histogram_controller::HistogramController;
     use crate::editor::image_meta_controller::ImageMetaController;
@@ -139,6 +141,15 @@ mod tests {
         ui: slint::Weak<AppWindow>,
     ) -> (Arc<UiState>, Arc<UndoRedoController>) {
         let ui_state = test_ui_state_with_project(project_with_one_image());
+        let controller = controller_for(ui, ui_state.clone());
+        (ui_state, controller)
+    }
+
+    /// An undo/redo controller with every panel's controller, for `ui_state`.
+    pub(crate) fn controller_for(
+        ui: slint::Weak<AppWindow>,
+        ui_state: Arc<UiState>,
+    ) -> Arc<UndoRedoController> {
         let viewport_controller = Arc::new(ViewportController::new(
             ui.clone(),
             ui_state.clone(),
@@ -196,7 +207,7 @@ mod tests {
             object_list_controller.clone(),
             viewport_controller.clone(),
         ));
-        let controller = Arc::new(UndoRedoController::new(
+        Arc::new(UndoRedoController::new(
             ui,
             ui_state.clone(),
             image_list_controller,
@@ -205,8 +216,7 @@ mod tests {
             pipelines_controller,
             object_list_controller,
             viewport_controller,
-        ));
-        (ui_state, controller)
+        ))
     }
 
     /// `refresh_all_panels` fans out to every other controller's Slint sync

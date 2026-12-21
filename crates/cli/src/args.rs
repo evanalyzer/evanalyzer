@@ -24,7 +24,7 @@ pub enum CliCommand {
     #[command(subcommand)]
     Jobs(JobsSubCommand),
     /// A project's exports: the tables, images and scripts written from a
-    /// run's results (docs/exports.md)
+    /// run's results (docs/dev/exports.md)
     #[command(subcommand)]
     Export(ExportSubCommand),
     /// Train a classifier or a deep-learning network from a project's
@@ -36,6 +36,82 @@ pub enum CliCommand {
     /// Python scripts of exports and Script steps
     #[command(subcommand)]
     Script(ScriptSubCommand),
+    /// Create or change a project's pipelines with an LLM: Claude, or a
+    /// local model (docs/manual/ai-assistant/overview.md)
+    #[command(subcommand)]
+    Llm(LlmSubCommand),
+}
+
+#[derive(Subcommand)]
+pub enum LlmSubCommand {
+    /// A project built as the prompt asks: the --project changed (steps
+    /// and pipelines may be added, removed or replaced), else a new one;
+    /// written to --out
+    Build(LlmRunArgs),
+    /// An answer to a question about EVAnalyzer or image processing,
+    /// printed; with --project the model sees it too. Nothing is changed
+    Ask(LlmRunArgs),
+    /// The AI connections, their settings and which have an API key
+    List,
+    /// The models an OpenAI-compatible connection's server offers (the
+    /// saved one is marked with *), one per line
+    Models(LlmModelsArgs),
+    /// Store the API key of a connection, read from the input (not an
+    /// argument: it would stay in the shell history)
+    SetKey(LlmKeyArgs),
+}
+
+#[derive(Args)]
+pub struct LlmRunArgs {
+    /// What the model should do or answer, e.g. "count DAPI nuclei and
+    /// measure their GFP intensity"
+    #[arg(long)]
+    pub prompt: String,
+    /// The project as it is now: build changes it, ask answers about it
+    #[arg(long)]
+    pub project: Option<PathBuf>,
+    /// build: where the project is written (.evaproj); an existing file is
+    /// not overwritten
+    #[arg(long)]
+    pub out: Option<PathBuf>,
+    /// The AI connection by its name or id (default: the one ask or build
+    /// is set to ask, see `llm list`)
+    #[arg(long)]
+    pub connection: Option<String>,
+    /// The model instead of the connection's saved one
+    #[arg(long)]
+    pub model: Option<String>,
+    /// An example project shown to the model; its description is the
+    /// example's prompt. Can be given several times
+    #[arg(long = "example")]
+    pub examples: Vec<PathBuf>,
+    /// More to know, e.g. the pixel size or what was tried before
+    #[arg(long, default_value = "")]
+    pub context: String,
+    /// Print the chat that would be sent instead of sending it (its size
+    /// goes to stderr)
+    #[arg(long)]
+    pub print_prompt: bool,
+}
+
+#[derive(Args)]
+pub struct LlmModelsArgs {
+    /// The AI connection by its name or id (default: the one in use)
+    #[arg(long)]
+    pub connection: Option<String>,
+    /// Ask this address instead of the connection's, up to its version,
+    /// e.g. https://openrouter.ai/api/v1
+    #[arg(long)]
+    pub url: Option<String>,
+}
+
+#[derive(Args)]
+pub struct LlmKeyArgs {
+    /// The AI connection the key is for, by its name or id (see `llm list`)
+    pub connection: String,
+    /// Delete the stored key instead
+    #[arg(long)]
+    pub remove: bool,
 }
 
 #[derive(Subcommand)]

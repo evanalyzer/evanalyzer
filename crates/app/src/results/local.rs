@@ -23,7 +23,7 @@ pub(crate) mod test_support;
 
 pub use results_charts::ResultCharts;
 pub use results_generator::ResultsGenerator;
-pub(crate) use results_generator::class_display_label;
+pub(crate) use results_generator::{class_display_label, coloc_detail_parts};
 
 use crate::backend::ExportProgressFn;
 use crate::results::{

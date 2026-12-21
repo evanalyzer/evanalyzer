@@ -26,8 +26,12 @@ use crate::{
 use std::rc::Rc;
 use std::sync::Arc;
 
+pub mod ai_assistant_controller;
 pub mod ai_learning_controller;
 pub(crate) mod ai_learning_features;
+pub(crate) mod ai_pictures;
+pub(crate) mod ai_sent;
+pub mod ai_settings_controller;
 pub mod annotations_controller;
 pub mod classification_controller;
 pub mod code_editor_controller;
@@ -97,6 +101,8 @@ pub struct Editor {
     start_page_controller: Arc<start_page_controller::StartPageController>,
     exports_controller: Arc<exports_controller::ExportsController>,
     trusted_scripts_controller: Arc<trusted_scripts_controller::TrustedScriptsController>,
+    ai_settings_controller: Arc<ai_settings_controller::AiSettingsController>,
+    ai_assistant_controller: Arc<ai_assistant_controller::AiAssistantController>,
 }
 
 impl Editor {
@@ -280,11 +286,23 @@ impl Editor {
                 ui.clone(),
                 app_state.clone(),
             ));
+        let ai_settings_controller = Arc::new(ai_settings_controller::AiSettingsController::new(
+            ui.clone(),
+            app_state.clone(),
+        ));
+        let ai_assistant_controller =
+            Arc::new(ai_assistant_controller::AiAssistantController::new(
+                ui.clone(),
+                app_state.clone(),
+                undo_redo_controller.clone(),
+            ));
 
         Self {
             start_page_controller,
             exports_controller,
             trusted_scripts_controller,
+            ai_settings_controller,
+            ai_assistant_controller,
             connection_controller,
             code_editor_controller,
             command_palette_controller,
@@ -316,6 +334,8 @@ impl Editor {
         self.start_page_controller.attach_callbacks();
         self.exports_controller.attach_callbacks();
         self.trusted_scripts_controller.attach_callbacks();
+        self.ai_settings_controller.attach_callbacks();
+        self.ai_assistant_controller.attach_callbacks();
         self.histogram_controller.attach_callbacks();
         self.viewport_image_controller.attach_callbacks();
         self.image_meta_controller.attach_callbacks();

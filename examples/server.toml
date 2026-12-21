@@ -1,0 +1,140 @@
+# EVAnalyzer server configuration - complete example.
+#
+#   evanalyzer server --config /etc/evanalyzer/server.toml
+#
+# Every key is optional: the values below are the defaults unless noted, so
+# a real config only needs the lines that differ. Command-line arguments
+# (--listen, --data-dir, --log-level) override this file. Misspelled or
+# unknown keys stop the server with an error. Changes apply on restart.
+#
+# The reference for each key is the doc comment of its field in
+# crates/server/src/config.rs; the guide is docs/manual/remote/remote-control.md. This file is
+# parsed by the server's tests, so it always matches the code.
+
+# Address and port to accept clients on. 127.0.0.1 = this machine only;
+# 0.0.0.0:7400 accepts connections from every network.
+listen = "127.0.0.1:7400"
+
+# Folder the server keeps everything it creates in:
+#   tls/          the self-signed certificate (keep it: same fingerprint)
+#   sessions.json the running workers, so a restarted server finds them again
+#   single-user/  the single user's default home
+# Absolute path. Default: /var/lib/evanalyzer for a system service (root on
+# Linux), otherwise ~/.evanalyzer/server (Linux) or ~/evanalyzer/server
+# (macOS, Windows) of the server's account.
+# data_dir = "/var/lib/evanalyzer"
+
+# What the server and its workers log: error, warn, info, debug, trace, off,
+# or per module, e.g. "info,evanalyzer_core=debug".
+log_level = "info"
+
+[users]
+# Who may log in:
+#   "single" - one account, configured in [users.single]
+#   "linux"  - this machine's system users, see [users.linux]
+#   "file"   - the accounts listed in a users file, see [users.file]
+source = "single"
+
+# Folders every user's worker may read and write, unless the account sets
+# its own allowed_dirs. {home} stands for the user's home folder.
+default_allowed_dirs = ["{home}"]
+
+[users.single]
+# Login name. Can be changed at any time: the account's internal id is fixed.
+username = "admin"
+# The password, hashed: create one with `evanalyzer hash-password`. Other
+# formats: see "Passwords" in docs/manual/remote/remote-control.md. Default: none - the server
+# makes up a random password at every start and prints it to the console.
+# password = "$argon2id$v=19$m=19456,t=2,p=1$..."
+# Home folder: the worker's working directory, where it keeps the user's
+# settings and templates. Absolute path. Default: a folder of its own,
+# created on start - <data_dir>/single-user. With the default allowed_dirs
+# it is all the worker may read and write.
+# home = "/srv/evanalyzer/admin"
+# Default: users.default_allowed_dirs.
+# allowed_dirs = ["{home}", "/data/microscopy"]
+
+[users.linux]
+# Passwords are checked against the shadow file (the server needs root or
+# the shadow group); home, uid and gid come from the passwd file. Run as
+# root, the server starts each worker as its user's system account.
+shadow_file = "/etc/shadow"
+passwd_file = "/etc/passwd"
+group_file = "/etc/group"
+# Accounts with a lower uid (system accounts) can't log in; root never can.
+min_uid = 1000
+# Only members of these groups (primary group or listed in the group file)
+# can log in. Default: empty, every account from min_uid on.
+# allowed_groups = ["evanalyzer"]
+
+# Per-user exceptions to users.default_allowed_dirs:
+# [users.linux.overrides.alice]
+# allowed_dirs = ["{home}", "/data/shared"]
+
+[users.file]
+# The users file - required for source = "file". Format: see
+# examples/server-users.toml. Keep it readable by the server only (chmod 600).
+# path = "/etc/evanalyzer/users.toml"
+
+[tls]
+# Encrypt client connections: clients connect with wss:// instead of ws://.
+# Turn it off only when something else encrypts (reverse proxy, VPN, SSH
+# tunnel) or for tests on this machine - otherwise passwords and data cross
+# the network readable. Workers are always reached unencrypted on 127.0.0.1.
+enabled = true
+# Certificate chain and private key (PEM), e.g. from Let's Encrypt or your
+# organisation's CA - clients then need no fingerprint. Both or neither.
+# Default: a self-signed certificate the server creates on first start in
+# <data_dir>/tls and keeps there, so its fingerprint stays the same.
+# cert = "/etc/evanalyzer/cert.pem"
+# key = "/etc/evanalyzer/key.pem"
+
+[workers]
+# Each logged-in user gets a worker process. It stops by itself once no
+# client has been connected and no analysis has run for this many minutes;
+# the user's next login starts a new one. A running analysis keeps it alive
+# however long it takes - logging out or losing the connection doesn't stop
+# it. At least 1.
+idle_timeout_minutes = 120
+# Where workers run AI models (Cellpose-SAM, StarDist, U-Net): "auto"
+# (every GPU, else the CPU), "cpu", or GPU numbers like "0,2".
+#ai_devices = "auto"
+# Parallel AI inferences per GPU, at least 1. Raise it for GPUs with memory
+# to spare; a GPU that runs out of memory goes back down by itself.
+#gpu_slots = 1
+# Most CPU cores each worker uses (the analysis, AI models, the results
+# database), at least 1 - each logged-in user has a worker, so the server
+# uses up to this many per user. Default: all of them.
+#max_threads = 8
+# Most RAM in MB each worker plans with: caches, threads and the results
+# database are sized as if the computer had no more. Not a hard limit on
+# every allocation. Default: the computer's (or the container's limit).
+#max_ram_mb = 16384
+# An analysis running longer than this many minutes is cancelled, so one
+# user's analysis can't take the machine for good. Default: no limit -
+# whole slides can take hours.
+#max_job_minutes = 720
+# Exports may run their R / Python scripts (docs/dev/exports.md). A script is
+# code from a project that runs as the user's account in their worker, so
+# it is off unless allowed here.
+allow_scripts = false
+# The interpreters for those scripts. Default: Rscript / python3 from the
+# workers' PATH.
+#rscript = "/usr/bin/Rscript"
+#python = "/usr/bin/python3"
+
+[limits]
+# Not set: no limit.
+# At most this many workers (= users working at the same time). A login that
+# would start one more is refused with "try again later"; users whose worker
+# runs already can always log in.
+# max_workers = 20
+# At most this many logged-in client connections at once, all users together
+# (one GUI or CLI is one connection).
+# max_connections = 100
+# At most this many connections that aren't logged in yet. Each has 10 s to
+# log in (messages up to 64 KiB until then); further ones are refused, so
+# connections that never log in can't use up the server. After 5 wrong
+# passwords from one address its next tries wait 1 s, then 2, 4, ... up to
+# 5 min. Default 32.
+# max_pending_logins = 32

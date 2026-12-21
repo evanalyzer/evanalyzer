@@ -180,24 +180,7 @@ impl ResultsGenerator {
         // with only coloc-class columns selected (no measurement to resolve)
         // or vice versa, list rows are built the same as when the flag is
         // off.
-        let mut coloc_class_columns: Vec<ObjectClass> = Vec::new();
-        for column in &ordered_columns {
-            let classes: &[ObjectClass] = match column {
-                Column::ColocCount(class) => std::slice::from_ref(class),
-                Column::Coloc(c) => &c.with,
-                _ => &[],
-            };
-            for class in classes {
-                if !coloc_class_columns.contains(class) {
-                    coloc_class_columns.push(*class);
-                }
-            }
-        }
-        let metric_columns: Vec<Column> = ordered_columns
-            .iter()
-            .filter(|c| is_resolvable_metric(c))
-            .cloned()
-            .collect();
+        let (coloc_class_columns, metric_columns) = coloc_detail_parts(&ordered_columns);
         let details_active = filter.with_coloc_details
             && !coloc_class_columns.is_empty()
             && !metric_columns.is_empty();
@@ -1254,6 +1237,34 @@ pub(super) fn is_resolvable_metric(column: &Column) -> bool {
             | Column::IntensityMin(_)
             | Column::IntensityMax(_)
     ) || is_value_column(column)
+}
+
+/// What `ListFilter::with_coloc_details` resolves on the partners, from
+/// the sorted columns: every class of a coloc column (`ColocCount`, a
+/// combination's `Coloc` - each class once) and every plain measurement
+/// (see [`is_resolvable_metric`]). The rows then carry a cell per class and
+/// measurement, class by class, after the asked-for columns - none unless
+/// there are both.
+pub(crate) fn coloc_detail_parts(ordered_columns: &[Column]) -> (Vec<ObjectClass>, Vec<Column>) {
+    let mut coloc_class_columns: Vec<ObjectClass> = Vec::new();
+    for column in ordered_columns {
+        let classes: &[ObjectClass] = match column {
+            Column::ColocCount(class) => std::slice::from_ref(class),
+            Column::Coloc(c) => &c.with,
+            _ => &[],
+        };
+        for class in classes {
+            if !coloc_class_columns.contains(class) {
+                coloc_class_columns.push(*class);
+            }
+        }
+    }
+    let metric_columns: Vec<Column> = ordered_columns
+        .iter()
+        .filter(|c| is_resolvable_metric(c))
+        .cloned()
+        .collect();
+    (coloc_class_columns, metric_columns)
 }
 
 /// An empty, unstyled cell - also the filler for a class block with no

@@ -619,4 +619,41 @@ mod tests {
         let short = fit("ch2@ in-cell-spots coloc ch1and3", 60.0, &theme);
         assert!(short.ends_with('…') && theme.text_width(&short) <= 60.0 + theme.font_size);
     }
+
+    /// Values far below the axis are counted at its bottom edge too; a log
+    /// axis spans decades.
+    #[test]
+    fn far_values_below_are_counted_and_log_axes_span_decades() {
+        let boxes = [spec(
+            "a",
+            10.0,
+            12.0,
+            14.0,
+            8.0,
+            18.0,
+            vec![-5000.0, -6000.0, -7000.0],
+        )];
+        let drawing = draw(&boxes, &look(), &Theme::light(), 400.0, 300.0);
+        assert!(
+            drawing.svg.contains("<polygon"),
+            "a mark for the values below"
+        );
+        assert!(drawing.svg.contains(">3</text>"), "their number");
+
+        let mut log = look();
+        log.log = true;
+        let boxes = [spec("a", 10.0, 100.0, 1000.0, 2.0, 5000.0, vec![])];
+        let drawing = draw(&boxes, &log, &Theme::light(), 400.0, 300.0);
+        assert!(drawing.svg.contains(">1000<") || drawing.svg.contains(">1 000<"));
+    }
+
+    /// Room for no count at all: as short as it gets, millions as "M",
+    /// nothing where not even a letter fits.
+    #[test]
+    fn counts_shorten_to_millions_or_nothing() {
+        let theme = Theme::light();
+        assert_eq!(count_label(12_345_678, "", 30.0, &theme), "12M");
+        assert_eq!(count_label(7, "", 0.5, &theme), "");
+        assert_eq!(fit("abc", 0.5, &theme), "");
+    }
 }

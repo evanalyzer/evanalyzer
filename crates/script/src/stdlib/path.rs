@@ -355,6 +355,28 @@ impl NativeObject for PathObj {
         Some(self.method(ctx, name, args))
     }
 
+    fn has_method(&self, name: &str) -> bool {
+        [
+            "exists",
+            "is_file",
+            "is_dir",
+            "read_text",
+            "write_text",
+            "mkdir",
+            "iterdir",
+            "glob",
+            "rglob",
+            "with_suffix",
+            "with_name",
+            "with_stem",
+            "joinpath",
+            "relative_to",
+            "as_posix",
+            "is_absolute",
+        ]
+        .contains(&name)
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }

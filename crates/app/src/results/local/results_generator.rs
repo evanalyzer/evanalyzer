@@ -88,6 +88,7 @@ mod sql;
 mod tests;
 
 // What the views share, reachable here (and in `tests`) as before.
+pub(crate) use self::list::coloc_detail_parts;
 pub(crate) use self::sql::class_display_label;
 use self::{list::*, sql::*};
 pub(super) use self::{

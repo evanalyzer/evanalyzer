@@ -478,3 +478,159 @@ impl Host for ExportHost<'_> {
         &mut self.no_downcast
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Runs `code` with `dir/in` as `--input`, `dir/out` as `--output`,
+    /// `dir` as the working folder.
+    fn run_in(dir: &Path, code: &str, cancel: bool) -> Executed {
+        let input = dir.join("in");
+        std::fs::create_dir_all(&input).unwrap();
+        let cancel = AtomicBool::new(cancel);
+        execute(dir, code, "out", &input, &dir.join("out"), &cancel, true).unwrap()
+    }
+
+    /// Folders and files below its folders: made, listed, checked and read;
+    /// a warning goes to the log with its line.
+    #[test]
+    fn a_script_uses_folders_and_files_below_its_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("in/sub")).unwrap();
+        std::fs::write(dir.path().join("in/b.txt"), "hello").unwrap();
+        std::fs::write(dir.path().join("in/a.txt"), "x").unwrap();
+        std::fs::write(dir.path().join("in/t.csv"), "a\n1\n2\n").unwrap();
+        let done = run_in(
+            dir.path(),
+            r#"
+import os
+import warnings
+from pathlib import Path
+print(os.listdir("in"))
+print(os.path.isdir("in/sub"), os.path.isfile("in/b.txt"), os.path.exists("in/none"))
+print(Path("in/b.txt").read_text())
+import pandas as pd
+print(len(pd.read_csv("in/t.csv")))
+os.makedirs("./out/./deep/er", exist_ok=True)
+Path("out/deep/er/x.txt").write_text("y")
+warnings.warn("careful")
+"#,
+            false,
+        );
+        assert_eq!(done.outcome, Outcome::Done, "{}", done.log);
+        let lines: Vec<&str> = done.log.lines().collect();
+        assert_eq!(lines[0], "['a.txt', 'b.txt', 'sub', 't.csv']");
+        assert_eq!(lines[1], "True True False");
+        assert_eq!(lines[2], "hello");
+        assert_eq!(lines[3], "2");
+        assert!(
+            done.log.contains("line 12: UserWarning: careful"),
+            "{}",
+            done.log
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("out/deep/er/x.txt")).unwrap(),
+            "y"
+        );
+    }
+
+    /// Listing or making a folder outside its folders is refused.
+    #[test]
+    fn folders_outside_the_sandbox_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let done = run_in(dir.path(), "import os\nos.makedirs('in/x')", false);
+        let Outcome::Failed(why) = done.outcome else {
+            panic!("{:?}", done.outcome)
+        };
+        assert!(why.contains("writes only below its --output"), "{why}");
+        assert!(!dir.path().join("in/x").exists());
+
+        let done = run_in(dir.path(), "import os\nprint(os.listdir('.'))", false);
+        let Outcome::Failed(why) = done.outcome else {
+            panic!("{:?}", done.outcome)
+        };
+        assert!(why.contains("reads only below its --input"), "{why}");
+        // Not there: as Python says it.
+        let done = run_in(dir.path(), "import os\nos.listdir('in/none')", false);
+        let Outcome::Failed(why) = done.outcome else {
+            panic!("{:?}", done.outcome)
+        };
+        assert!(why.contains("[Errno 2]"), "{why}");
+    }
+
+    /// Code that doesn't compile fails with its problems, nothing run.
+    #[test]
+    fn code_with_problems_fails_before_it_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let done = run_in(dir.path(), "print(\n", false);
+        let Outcome::Failed(why) = done.outcome else {
+            panic!("{:?}", done.outcome)
+        };
+        assert!(why.starts_with("the script has problems: "), "{why}");
+        assert!(done.log.is_empty());
+        assert!(done.variables.is_empty());
+    }
+
+    /// Cancelled: the run ends as cancelled, not failed.
+    #[test]
+    fn a_cancelled_run_ends_as_cancelled() {
+        let dir = tempfile::tempdir().unwrap();
+        let done = run_in(dir.path(), "while True:\n    pass", true);
+        assert_eq!(done.outcome, Outcome::Cancelled);
+    }
+
+    /// The variables after a test run: a table by its size, a long value
+    /// cut to one line, the detail at most `DETAIL_LINES` lines.
+    #[test]
+    fn variables_show_a_tables_size_and_cut_long_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let done = run_in(
+            dir.path(),
+            r#"
+import pandas as pd
+table = pd.DataFrame({"a": list(range(100))})
+one = pd.DataFrame({"a": [1]})
+text = "x" * 500
+n = 3
+"#,
+            false,
+        );
+        assert_eq!(done.outcome, Outcome::Done, "{}", done.log);
+        let var = |name: &str| {
+            done.variables
+                .iter()
+                .find(|v| v.name == name)
+                .unwrap_or_else(|| panic!("{name} in {:?}", done.variables))
+        };
+        assert_eq!(var("table").value, "100 rows");
+        assert!(var("table").detail.lines().count() <= DETAIL_LINES + 1);
+        assert_eq!(var("one").value, "1 row");
+        let text = &var("text").value;
+        assert!(text.ends_with('…'), "{text}");
+        assert_eq!(text.chars().count(), 201);
+        assert_eq!(var("n").value, "3");
+        assert_eq!(var("n").type_name, "int");
+    }
+
+    #[test]
+    fn paths_are_resolved_without_the_file_system_where_nothing_exists() {
+        assert_eq!(lexical(Path::new("a/./b/../c")), PathBuf::from("a/c"));
+        let nowhere = Path::new("no-such-folder-here/x/y");
+        assert_eq!(real(nowhere), nowhere);
+    }
+
+    #[test]
+    fn io_errors_are_named_as_python_names_them() {
+        use std::io::{Error, ErrorKind};
+        let e = os_error(Error::from(ErrorKind::NotFound), "a.csv");
+        assert_eq!(e.kind, ExcKind::FileNotFoundError);
+        assert_eq!(e.message, "[Errno 2] No such file or directory: 'a.csv'");
+        let e = os_error(Error::from(ErrorKind::PermissionDenied), "a.csv");
+        assert_eq!(e.kind, ExcKind::PermissionError);
+        assert_eq!(e.message, "[Errno 13] Permission denied: 'a.csv'");
+        let e = os_error(Error::other("broken"), "a.csv");
+        assert_eq!(e.kind, ExcKind::OSError);
+        assert_eq!(e.message, "broken: 'a.csv'");
+    }
+}

@@ -55,7 +55,7 @@ import {
 import { InkPopupSurface } from "../ink/ink.slint";
 
 import { FocusModeButton } from "pipeline_focus.slint";
-import { PipelineRow, InsertBar } from "pipeline_rows.slint";
+import { PipelineRow, InsertGap } from "pipeline_rows.slint";
 import { StepNoteField } from "step_note.slint";
 import { CommandPaletteState } from "../api/command_palette.slint";
 import {
@@ -806,18 +806,6 @@ component ScalarControls inherits Rectangle {
                         root.script-token = CodeEditorState.token-counter;
                         root.changed("draft-target:" + p.value);
                         CodeEditorState.open(p.display-name, p.value, root.script-token, CodeEditorUse.pipeline-script);
-                    }
-                }
-            }
-            property <int> result-token: CodeEditorState.result-token;
-            changed result-token => {
-                if (self.result-token == root.script-token && root.script-token >= 0) {
-                    root.script-token = -1;
-                    root.changed(CodeEditorState.result-text);
-                    // "Apply and run" from the top bar's Run.
-                    if CodeEditorState.run-after-apply {
-                        CodeEditorState.run-after-apply = false;
-                        PipelinesPanelState.run-all();
                     }
                 }
             }
@@ -2339,9 +2327,12 @@ component StepRow inherits Rectangle {
     // Selected (what the step shortcuts act on): every list's lifted row
     // with a ring and a semibold name; hovered `row-hover`.
     property <bool> selected: PipelinesPanelState.selected-step-id == root.idx;
+    // Just added by the AI assistant: a blue ring for a moment (no
+    // animation: it is there, then it isn't).
+    property <bool> flashed: PipelinesPanelState.flash-step == root.idx;
     background: root.paused-here ? Ink.warn.with-alpha(0.18) : step.expanded ? Ink.panel : root.selected ? Ink.row-lift : head-ta.has-hover ? Ink.row-hover : transparent;
-    border-width: step.expanded || root.selected || root.paused-next ? 1px : 0px;
-    border-color: root.paused-next ? Ink.warn : step.expanded ? (root.selected ? Ink.text-faint : Ink.border) : Ink.row-lift-ring;
+    border-width: root.flashed ? 2px : step.expanded || root.selected || root.paused-next ? 1px : 0px;
+    border-color: root.flashed ? Ink.focus : root.paused-next ? Ink.warn : step.expanded ? (root.selected ? Ink.text-faint : Ink.border) : Ink.row-lift-ring;
     border-radius: Ink.radius-md;
     clip: true;
 
@@ -2360,7 +2351,7 @@ component StepRow inherits Rectangle {
                 focus-on-click: false;
                 changed has-focus => {
                     if self.has-focus {
-                        PipelinesPanelState.selected-step-id = root.idx;
+                        PipelinesPanelState.select-step(root.idx);
                     }
                 }
                 key-pressed(e) => {
@@ -2379,7 +2370,7 @@ component StepRow inherits Rectangle {
                 // arrow - the row's width is for the name and values).
                 mouse-cursor: pointer;
                 clicked => {
-                    PipelinesPanelState.selected-step-id = root.idx;
+                    PipelinesPanelState.select-step(root.idx);
                     root.toggle-expanded();
                 }
 
@@ -2532,7 +2523,7 @@ component StepRow inherits Rectangle {
                                 }
                                 mark-ta := TouchArea {
                                     clicked => {
-                                        PipelinesPanelState.selected-step-id = root.idx;
+                                        PipelinesPanelState.select-step(root.idx);
                                         root.toggle-expanded();
                                     }
                                 }
@@ -2555,6 +2546,23 @@ component StepRow inherits Rectangle {
                                 colorize: Ink.text-faint;
                                 accessible-role: text;
                                 accessible-label: "Settings pinned to Tuning";
+                            }
+
+                            // In the AI assistant's preview: changed or new.
+                            if step.ai-mark > 0: Rectangle {
+                                y: (parent.height - self.height) / 2;
+                                height: 16px;
+                                width: ai-text.preferred-width + 10px;
+                                border-radius: 8px;
+                                background: Ink.info-tint;
+                                accessible-role: text;
+                                accessible-label: step.ai-mark == 2 ? "New in the AI preview" : "Changed in the AI preview";
+                                ai-text := Text {
+                                    text: step.ai-mark == 2 ? "AI new" : "AI changed";
+                                    font-size: Ink.fs-caption;
+                                    font-weight: 600;
+                                    color: Ink.info;
+                                }
                             }
 
                             // The checks' problems and a model file that
@@ -3222,6 +3230,15 @@ export component PipelinesPanel inherits Rectangle {
     property <int> list-rows-max: 6;
     property <string> run-count: "\{PipelinesPanelState.enabled-pipeline-count} of \{PipelinesPanelState.pipelines.length} run";
 
+    // A step the AI assistant just added stays ringed this long.
+    Timer {
+        interval: 1600ms;
+        running: PipelinesPanelState.flash-step >= 0;
+        triggered => {
+            PipelinesPanelState.flash-step = -1;
+        }
+    }
+
     // ⌃ / ⌄: the pipelines area or the collapsed head; with no pipeline
     // the body lists them anyway - a new one then.
     function toggle-list() {
@@ -3374,23 +3391,34 @@ export component PipelinesPanel inherits Rectangle {
                             // The insert lines above each row and below the
                             // last, in a layer above all rows - the next row
                             // would cover them.
-                            for p[i] in PipelinesPanelState.pipelines: InsertBar {
+                            // No cursor here: only the pill adds.
+                            for p[i] in PipelinesPanelState.pipelines: InsertGap {
                                 y: 5px + i * root.pipeline-row-h;
                                 height: 0px;
-                                reach: 6px;
+                                reach: 2px;
                                 dot-x: 12px;
-                                tag: "New pipeline · \{i + 1}";
-                                insert => {
+                                has-cursor: false;
+                                pill-text: "+ New pipeline here";
+                                add-label: "New pipeline";
+                                place: i == 0 ? "at the top" : "after " + PipelinesPanelState.pipelines[i - 1].name;
+                                // The tray clips: the top line's pill below it.
+                                pill-shift: i == 0 ? 6px : 0px;
+                                add => {
                                     PipelinesPanelState.insert-pipeline(i);
                                 }
                             }
-                            if PipelinesPanelState.pipelines.length > 0: InsertBar {
+                            if PipelinesPanelState.pipelines.length > 0: InsertGap {
                                 y: 5px + PipelinesPanelState.pipelines.length * root.pipeline-row-h;
                                 height: 0px;
-                                reach: 6px;
+                                reach: 2px;
                                 dot-x: 12px;
-                                tag: "New pipeline · \{PipelinesPanelState.pipelines.length + 1}";
-                                insert => {
+                                has-cursor: false;
+                                pill-text: "+ New pipeline here";
+                                add-label: "New pipeline";
+                                place: "at the end";
+                                // The tray clips: the pill above the line.
+                                pill-shift: -6px;
+                                add => {
                                     PipelinesPanelState.insert-pipeline(PipelinesPanelState.pipelines.length);
                                 }
                             }
@@ -3723,12 +3751,16 @@ export component PipelinesPanel inherits Rectangle {
                     }
                 }
 
-                if PipelinesPanelState.active-commands.length > 0 && !PipelinesPanelState.steps-read-only: InsertBar {
+                if PipelinesPanelState.active-commands.length > 0 && !PipelinesPanelState.steps-read-only: InsertGap {
                     height: 8px;
                     reach: 0px;
                     dot-x: 20px;
-                    tag: "Insert step · 1";
-                    insert => {
+                    is-cursor: PipelinesPanelState.insert-after < 0;
+                    place: "at the start";
+                    place-cursor => {
+                        PipelinesPanelState.place-cursor(-1);
+                    }
+                    add => {
                         PipelinesPanelState.insert-step(PipelinesPanelState.active-pipeline-id, -1);
                     }
                 }
@@ -3832,14 +3864,18 @@ export component PipelinesPanel inherits Rectangle {
                         }
                     }
 
-                    if !PipelinesPanelState.steps-read-only && !(cmd.section >= 0 && cmd.section-folded): InsertBar {
+                    if !PipelinesPanelState.steps-read-only && !(cmd.section >= 0 && cmd.section-folded): InsertGap {
                         height: 8px;
                         // The step number (the breakpoint's circle) starts
-                        // 8 px into the 34 px line: 5 px stay off it.
-                        reach: 5px;
+                        // 8 px into the 34 px line: the reach stays off it.
+                        reach: 2px;
                         dot-x: 20px;
-                        tag: "Insert step · \{i + 2}";
-                        insert => {
+                        is-cursor: PipelinesPanelState.insert-after == i;
+                        place: "after step " + cmd.step-id + " · " + cmd.name;
+                        place-cursor => {
+                            PipelinesPanelState.place-cursor(i);
+                        }
+                        add => {
                             PipelinesPanelState.insert-step(PipelinesPanelState.active-pipeline-id, i);
                         }
                     }
@@ -3905,8 +3941,9 @@ export component PipelinesPanel inherits Rectangle {
                     small: true;
                     icon: InkIcons.add;
                     text: "Add step";
+                    tip: "Adds " + PipelinesPanelState.cursor-place() + " - where the blue cursor is. Click between two steps to move it.";
                     clicked => {
-                        PipelinesPanelState.insert-step(PipelinesPanelState.active-pipeline-id, PipelinesPanelState.active-commands.length);
+                        PipelinesPanelState.insert-step(PipelinesPanelState.active-pipeline-id, PipelinesPanelState.insert-after);
                     }
                 }
 

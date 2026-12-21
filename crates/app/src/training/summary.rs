@@ -174,4 +174,70 @@ mod tests {
         );
         assert!(line.contains("Validation"), "{line}");
     }
+
+    fn network(check: evanalyzer_cfg::core_types::NetworkCheck) -> String {
+        describe_training_stats(&evanalyzer_cfg::core_types::TrainingStats::Network {
+            epochs_run: 10,
+            total_epochs: 20,
+            final_train_loss: 0.5,
+            final_val_loss: Some(0.6),
+            check,
+        })
+    }
+
+    /// Scored on held-back areas: the kept epoch, what it found and how
+    /// often wrongly; with several sets the F1 of each and their mean.
+    #[test]
+    fn a_scored_network_names_its_kept_epoch_and_the_sets() {
+        use evanalyzer_cfg::core_types::{HeldBackCount, NetworkCheck};
+        let one = network(NetworkCheck::Scored {
+            epoch: 4,
+            annotated: 10,
+            found: 9,
+            matched: 8,
+            sets: vec![],
+        });
+        assert_eq!(
+            one,
+            "10/20 epoch(s), final train loss 0.5000; kept epoch 5: found 8 of 10 \
+             held-back object(s), 1 wrongly."
+        );
+        let sets = vec![
+            HeldBackCount {
+                annotated: 4,
+                found: 4,
+                matched: 4,
+            },
+            HeldBackCount {
+                annotated: 2,
+                found: 0,
+                matched: 0,
+            },
+        ];
+        let several = network(NetworkCheck::Scored {
+            epoch: 0,
+            annotated: 6,
+            found: 4,
+            matched: 4,
+            sets,
+        });
+        assert!(
+            several.ends_with(" F1 per set: set 1 1.00, set 2 0.00 (mean 0.50)."),
+            "{several}"
+        );
+    }
+
+    #[test]
+    fn an_unchecked_network_says_why() {
+        use evanalyzer_cfg::core_types::NetworkCheck;
+        assert_eq!(
+            network(NetworkCheck::Off),
+            "10/20 epoch(s), final train loss 0.5000; not checked on held-back areas."
+        );
+        let few = network(NetworkCheck::TooFewImages { images: 1 });
+        assert!(
+            few.ends_with("not checked: 1 image(s) - draw a validation area to check it."),
+            "{few}"
+        );
+    }
 }

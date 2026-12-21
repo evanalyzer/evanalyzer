@@ -500,8 +500,21 @@ pub fn eq(a: &Value, b: &Value) -> bool {
             lx == ly && (lx == 0 || (x.0 == y.0 && (lx == 1 || x.2 == y.2)))
         }
         (Value::Exception(x), Value::Exception(y)) => Rc::ptr_eq(x, y),
+        (Value::Object(_), _) | (_, Value::Object(_)) => a.is(b) || object_eq(a, b),
         _ => a.is(b),
     }
+}
+
+/// `a == b` where one is a native object, by its own `==` (two equal
+/// paths) - as long as that is a plain truth: an object answering with an
+/// object (a Series of comparisons) is only equal to itself.
+fn object_eq(a: &Value, b: &Value) -> bool {
+    let answer = match (a, b) {
+        (Value::Object(o), _) => o.compare(CmpOp::Eq, b, false),
+        (_, Value::Object(o)) => o.compare(CmpOp::Eq, a, true),
+        _ => None,
+    };
+    matches!(answer, Some(Ok(Value::Bool(true))))
 }
 
 fn seq_eq(x: &[Value], y: &[Value]) -> bool {

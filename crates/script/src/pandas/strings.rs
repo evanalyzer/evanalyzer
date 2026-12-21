@@ -97,6 +97,10 @@ impl NativeObject for StrAccessor {
         Some(self.slice(lower, upper, step))
     }
 
+    fn has_method(&self, name: &str) -> bool {
+        crate::members::has_member(crate::ScriptType::StringMethods, name)
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }

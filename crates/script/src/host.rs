@@ -560,6 +560,21 @@ pub trait NativeObject: Any {
         None
     }
 
+    /// `obj.name` for an attribute that is a view of the object itself, so
+    /// that writing to it changes the object (`s.loc[k] = v`); asked when
+    /// [`Self::get_attr`] has no such attribute. `None`: no such view.
+    fn get_view(self: Rc<Self>, _name: &str) -> Option<Value> {
+        None
+    }
+
+    /// Whether `obj.name` is a method, read without a call, when
+    /// [`Self::get_attr`] has no such attribute: `false` makes reading it an
+    /// AttributeError, as in Python. The default (every name may be one)
+    /// leaves the answer to the call.
+    fn has_method(&self, _name: &str) -> bool {
+        true
+    }
+
     /// `obj.name = value`; `None`: the attribute can't be set.
     fn set_attr(&self, _name: &str, _value: &Value) -> Option<Result<(), NativeError>> {
         None

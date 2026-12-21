@@ -105,6 +105,12 @@ export global CommandPickerState {
     callback remove-module(int);
     callback remove-unused-modules();
     callback cancel();
+    // A command's details as `detail` has them for the selected one (its
+    // RAM on the shown image, what to cite) - for the AI assistant.
+    callback describe(int) -> CommandDef;
+    // The module library's modules (the templates folders) as the picker
+    // lists them - for the AI assistant's suggestions.
+    callback library-modules() -> [CommandDef];
 }
 
 export global PickerStyle {

@@ -13,7 +13,7 @@
 //! Cellpose's PyTorch names (`encoder.blocks.{i}.attn.qkv.weight`, ...,
 //! `network::CellposeSamNet::load`), the relative-position tables SAM's
 //! sizes (resized on loading) - the file loads into Cellpose's own `CPSAM`
-//! as it is. Written by `docs/convert_cellpose_sam.py`.
+//! as it is. Written by `tools/convert_cellpose_sam.py`.
 //!
 //! Any change in this file (a field, a name, a serde attribute) is a
 //! breaking change of the file format: either old files still read as
@@ -110,7 +110,7 @@ impl CellposeSamConfig {
 mod tests {
     use super::*;
 
-    /// The JSON shipped model files carry (`docs/convert_cellpose_sam.py`
+    /// The JSON shipped model files carry (`tools/convert_cellpose_sam.py`
     /// writes it): changing it breaks them - change this test only with
     /// `ARCH_VERSION`.
     #[test]

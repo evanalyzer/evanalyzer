@@ -9,8 +9,20 @@
 
 use super::recent::{RecentProject, RecentServer};
 use crate::results::SpeedUnit;
+use evanalyzer_core::ai_devices::AiDeviceSelection;
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// The interpreters exports' scripts run with - a setting of the computer
+/// (or server), never of the project.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Interpreters {
+    /// `Rscript`; unset: `Rscript` from the `PATH`.
+    pub r: Option<PathBuf>,
+    /// `python`; unset: `python3` (`python` on Windows) from the `PATH`.
+    pub python: Option<PathBuf>,
+}
 
 /// Persisted, per-user application preferences (as opposed to project
 /// settings, which travel with the project file).
@@ -35,7 +47,7 @@ pub struct AppSettings {
     /// Where the interpreters for exports' scripts are on this computer
     /// (unset: from the `PATH`).
     #[serde(default)]
-    pub script_interpreters: crate::exports::Interpreters,
+    pub script_interpreters: Interpreters,
 
     /// Show every step's advanced settings without expanding them.
     #[serde(default)]
@@ -94,6 +106,12 @@ pub struct AppSettings {
     /// Performance) - read at startup; `--max-threads` / `--max-ram` win.
     #[serde(default)]
     pub performance: PerformanceSettings,
+
+    /// The LLM backends for creating and changing pipelines (see
+    /// [`LlmSettings`](super::llm::LlmSettings)). Their API keys are in
+    /// `llm_keys.json`, not here.
+    #[serde(default)]
+    pub llm: super::llm::LlmSettings,
 
     /// How big the GUI draws buttons and text (EVA › View › Size) - this
     /// computer's, as it is about its screen, so the GUI keeps it in this
@@ -178,6 +196,10 @@ pub struct PerformanceSettings {
     /// Most RAM in MB EVAnalyzer plans with (caches, threads, results
     /// database) - not a hard limit on every allocation.
     pub max_ram_mb: Option<u32>,
+    /// AI models (Cellpose-SAM, StarDist, U-Net) only on the CPU, never on
+    /// a graphics card - e.g. one whose memory another program (a local
+    /// Ollama) needs. `false`: on the discrete GPUs, if there are any.
+    pub ai_cpu_only: bool,
 }
 
 impl PerformanceSettings {
@@ -192,6 +214,16 @@ impl PerformanceSettings {
             max_threads: max_threads.or(self.max_threads.map(|n| n as usize)),
             max_ram_mb: max_ram_mb.or(self.max_ram_mb.map(u64::from)),
         }
+    }
+
+    /// Where AI models run: the command line's `--ai-devices` where given,
+    /// else the CPU with [`Self::ai_cpu_only`], else every discrete GPU.
+    pub fn ai_devices(&self, command_line: Option<AiDeviceSelection>) -> AiDeviceSelection {
+        command_line.unwrap_or(if self.ai_cpu_only {
+            AiDeviceSelection::Cpu
+        } else {
+            AiDeviceSelection::Auto
+        })
     }
 }
 
@@ -221,6 +253,9 @@ pub struct PanelSettings {
     /// The step notes on a second line under the name (EVA › View); off,
     /// a mark after the name with the note on hover.
     pub step_notes: bool,
+    /// The AI assistant's width in pixels (its edge dragged); 0: the
+    /// default.
+    pub ai_assistant_width: u16,
 }
 
 /// When the image's navigator (the mini-map) shows.
@@ -252,6 +287,7 @@ impl Default for PanelSettings {
             navigator: NavigatorMode::Auto,
             step_values_below: false,
             step_notes: true,
+            ai_assistant_width: 0,
         }
     }
 }
@@ -514,12 +550,11 @@ impl Default for ViewportMemorySettings {
     }
 }
 
-/// Persisted, per-user application preferences (as opposed to project
-/// settings, which travel with the project file).
+/// Who the user is: written as the author into projects they create.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UserInformation {
-    /// First name of the user
+    /// Full name of the user, as written in the project's authors
     pub full_name: String,
 
     /// Organization of the user
@@ -557,6 +592,7 @@ mod tests {
         let saved = PerformanceSettings {
             max_threads: Some(4),
             max_ram_mb: Some(8192),
+            ..Default::default()
         };
         let limits = saved.with_overrides(None, None);
         assert_eq!(
@@ -595,12 +631,35 @@ mod tests {
             performance: PerformanceSettings {
                 max_threads: Some(6),
                 max_ram_mb: None,
+                ai_cpu_only: true,
             },
             ..Default::default()
         })
         .unwrap();
         let back: AppSettings = serde_json::from_str(&json).unwrap();
         assert_eq!(back.performance.max_threads, Some(6));
+        assert!(back.performance.ai_cpu_only);
+    }
+
+    /// AI models: on the GPUs unless the setting keeps them on the CPU;
+    /// the command line's `--ai-devices` wins either way.
+    #[test]
+    fn ai_devices_from_the_setting_and_the_command_line() {
+        let gpu = PerformanceSettings::default();
+        let cpu = PerformanceSettings {
+            ai_cpu_only: true,
+            ..Default::default()
+        };
+        assert_eq!(gpu.ai_devices(None), AiDeviceSelection::Auto);
+        assert_eq!(cpu.ai_devices(None), AiDeviceSelection::Cpu);
+        assert_eq!(
+            cpu.ai_devices(Some(AiDeviceSelection::Gpus(vec![1]))),
+            AiDeviceSelection::Gpus(vec![1])
+        );
+        assert_eq!(
+            gpu.ai_devices(Some(AiDeviceSelection::Cpu)),
+            AiDeviceSelection::Cpu
+        );
     }
 
     /// The automatic undo history leaves a full analysis on every core its

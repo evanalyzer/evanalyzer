@@ -10,6 +10,8 @@ import { LayoutState } from "../api/layout.slint";
 import { ImageMetaData } from "../api/image_meta.slint";
 import { PipelinesPanelState } from "../api/pipelines.slint";
 import { ResultsState } from "../api/results.slint";
+import { AiAssistantState } from "../api/ai_assistant.slint";
+import { InkButton, InkButtonKind, InkCheckbox, InkPanelSurface } from "../ink/ink.slint";
 
 import { Navigator } from "viewport_navigator.slint";
 import { StackBar, StackSteps } from "viewport_stack_bar.slint";
@@ -1028,6 +1030,195 @@ export component Viewport inherits Rectangle {
                 if !self.dragged {
                     ViewportObjectState.compare-swapped = !ViewportObjectState.compare-swapped;
                 }
+            }
+        }
+    }
+
+    // The AI assistant's region capture (canvas "AI assistant: image region
+    // capture", A1): a rectangle dragged over the image, then "Add to
+    // question" makes it a picture of the question; "Whole view" takes
+    // what is in view. Over everything, so no tool reacts meanwhile; Esc
+    // or Cancel leaves.
+    if AiAssistantState.capturing && !root.split-mode && !root.volume-on: cap := Rectangle {
+        property <length> ax;
+        property <length> ay;
+        property <length> bx;
+        property <length> by;
+        property <bool> dragging;
+        property <bool> drawn;
+        property <bool> some: self.dragging || self.drawn;
+        property <length> rx: min(self.ax, self.bx);
+        property <length> ry: min(self.ay, self.by);
+        property <length> rw: abs(self.bx - self.ax);
+        property <length> rh: abs(self.by - self.ay);
+        property <color> dim: #00000080;
+        x: 0;
+        y: 0;
+        width: root.xy-w;
+        height: root.xy-h;
+
+        function add() {
+            AiAssistantState.capture(root.image_x(self.rx), root.image_y(self.ry), self.rw / ViewportState.zoom_factor / 1px, self.rh / ViewportState.zoom_factor / 1px, false);
+        }
+
+        // Dimmed around the rectangle (all of it before one is drawn).
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: cap.width;
+            height: cap.some ? cap.ry : cap.height;
+            background: cap.dim;
+        }
+        if cap.some: Rectangle {
+            x: 0;
+            y: cap.ry + cap.rh;
+            width: cap.width;
+            height: max(0px, cap.height - cap.ry - cap.rh);
+            background: cap.dim;
+        }
+        if cap.some: Rectangle {
+            x: 0;
+            y: cap.ry;
+            width: cap.rx;
+            height: cap.rh;
+            background: cap.dim;
+        }
+        if cap.some: Rectangle {
+            x: cap.rx + cap.rw;
+            y: cap.ry;
+            width: max(0px, cap.width - cap.rx - cap.rw);
+            height: cap.rh;
+            background: cap.dim;
+        }
+        TouchArea {
+            mouse-cursor: MouseCursor.crosshair;
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                    cap.ax = self.mouse-x;
+                    cap.ay = self.mouse-y;
+                    cap.bx = self.mouse-x;
+                    cap.by = self.mouse-y;
+                    cap.dragging = true;
+                    cap.drawn = false;
+                }
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && cap.dragging {
+                    cap.dragging = false;
+                    cap.drawn = cap.rw >= 6px && cap.rh >= 6px;
+                }
+            }
+            moved => {
+                if cap.dragging {
+                    cap.bx = clamp(self.mouse-x, 0px, cap.width);
+                    cap.by = clamp(self.mouse-y, 0px, cap.height);
+                }
+            }
+        }
+        if cap.some: Rectangle {
+            x: cap.rx;
+            y: cap.ry;
+            width: cap.rw;
+            height: cap.rh;
+            border-width: 1.5px;
+            border-color: #FFFFFF;
+        }
+        // Its size in image pixels, above it (inside at the top edge).
+        if cap.some: InkPanelSurface {
+            x: clamp(cap.rx, 4px, max(4px, cap.width - self.width - 4px));
+            y: cap.ry >= 30px ? cap.ry - 26px : cap.ry + 4px;
+            width: size-text.preferred-width + 16px;
+            height: 22px;
+            border-radius: Ink.radius-sm;
+            size-text := Text {
+                text: round(cap.rw / ViewportState.zoom_factor / 1px) + " × " + round(cap.rh / ViewportState.zoom_factor / 1px) + " px";
+                font-size: Ink.fs-caption;
+                color: Ink.text;
+                vertical-alignment: center;
+            }
+        }
+        // What to do, at the top.
+        // Between the floating panels, not under them.
+        InkPanelSurface {
+            x: root.inset-left + max(0px, (cap.width - root.inset-left - root.inset-right - self.width) / 2);
+            y: 12px;
+            width: hint-row.preferred-width;
+            height: hint-row.preferred-height;
+            hint-row := HorizontalLayout {
+                padding: 6px;
+                padding-left: 14px;
+                spacing: 12px;
+                Text {
+                    text: "Drag over the image to pick a region";
+                    color: Ink.text;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: "Esc cancels";
+                    font-size: Ink.fs-caption;
+                    color: Ink.text-mute;
+                    vertical-alignment: center;
+                }
+                InkButton {
+                    text: "Whole view";
+                    small: true;
+                    clicked => {
+                        AiAssistantState.capture(root.image_x(0px), root.image_y(0px), root.xy-w / ViewportState.zoom_factor / 1px, root.xy-h / ViewportState.zoom_factor / 1px, true);
+                    }
+                }
+                InkButton {
+                    text: "Cancel";
+                    small: true;
+                    kind: InkButtonKind.quiet;
+                    clicked => {
+                        AiAssistantState.capturing = false;
+                    }
+                }
+            }
+        }
+        // Under the rectangle once drawn (above it at the bottom edge).
+        if cap.drawn: InkPanelSurface {
+            property <length> below: cap.ry + cap.rh + 10px;
+            x: clamp(cap.rx, root.inset-left + 8px, max(root.inset-left + 8px, cap.width - root.inset-right - self.width - 8px));
+            y: self.below + self.height <= cap.height - 8px ? self.below : max(8px, cap.ry - self.height - 34px);
+            width: bar-row.preferred-width;
+            height: bar-row.preferred-height;
+            bar-row := HorizontalLayout {
+                padding: 6px;
+                padding-left: 12px;
+                spacing: 10px;
+                InkCheckbox {
+                    text: "Objects";
+                    tip: "Draw the objects into the picture";
+                    checked: AiAssistantState.capture-objects;
+                    toggled(on) => {
+                        AiAssistantState.capture-objects = on;
+                    }
+                }
+                InkButton {
+                    text: "Add to question";
+                    small: true;
+                    kind: InkButtonKind.primary;
+                    clicked => {
+                        cap.add();
+                    }
+                }
+            }
+        }
+        FocusScope {
+            width: 0px;
+            height: 0px;
+            init => {
+                self.focus();
+            }
+            key-pressed(e) => {
+                if e.text == Key.Escape {
+                    AiAssistantState.capturing = false;
+                    return accept;
+                }
+                if e.text == Key.Return && cap.drawn {
+                    cap.add();
+                    return accept;
+                }
+                reject
             }
         }
     }

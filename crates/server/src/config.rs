@@ -6,10 +6,10 @@
 //! (see [`ServerConfig::with_overrides`]). Unknown keys are an error, so a
 //! misspelled setting can't silently fall back to its default.
 //!
-//! These doc comments are the reference for every key; `docs/server.toml`
-//! and `docs/server-users.toml` are complete, commented examples (parsed by
+//! These doc comments are the reference for every key; `examples/server.toml`
+//! and `examples/server-users.toml` are complete, commented examples (parsed by
 //! this module's tests, so they can't drift from the code), and
-//! `docs/server.md` explains how the pieces fit together.
+//! `docs/manual/remote/remote-control.md` explains how the pieces fit together.
 //!
 //! **Author:** Joachim Danmayr
 //! **Date:** 2026-10-10
@@ -620,14 +620,14 @@ mod tests {
 
     #[test]
     fn the_documented_example_files_are_valid() {
-        // docs/server.toml documents every key - if it stops parsing, the
+        // examples/server.toml documents every key - if it stops parsing, the
         // docs and the code disagree.
-        let config = parse(include_str!("../../../docs/server.toml")).unwrap();
+        let config = parse(include_str!("../../../examples/server.toml")).unwrap();
         assert_eq!(config.users.source, UserSource::Single);
 
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("users.toml");
-        std::fs::write(&path, include_str!("../../../docs/server-users.toml")).unwrap();
+        std::fs::write(&path, include_str!("../../../examples/server-users.toml")).unwrap();
         let users = FileUsers::load(&path, &["{home}".into()]).unwrap();
         for name in ["alice", "bob", "carol"] {
             assert!(
@@ -921,7 +921,7 @@ mod tests {
         use crate::user_management::AuthenticationStatus;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("users.toml");
-        std::fs::write(&path, include_str!("../../../docs/server-users.toml")).unwrap();
+        std::fs::write(&path, include_str!("../../../examples/server-users.toml")).unwrap();
         let mut config = ServerConfig::default();
         config.users.source = UserSource::File;
         config.users.file.path = Some(path);
@@ -945,5 +945,82 @@ mod tests {
 
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
         assert!(error.to_string().contains("users.file.path"), "{error}");
+    }
+
+    #[test]
+    fn job_minutes_and_pending_logins_must_be_at_least_one() {
+        let error = parse("[workers]\nmax_job_minutes = 0").unwrap_err();
+        assert!(error.contains("workers.max_job_minutes"), "{error}");
+        let error = parse("[limits]\nmax_pending_logins = 0").unwrap_err();
+        assert!(error.contains("limits.max_pending_logins"), "{error}");
+        let error = parse("[limits]\nmax_connections = 0").unwrap_err();
+        assert!(error.contains("max_connections"), "{error}");
+        assert!(parse("[workers]\nmax_job_minutes = 1\n[limits]\nmax_pending_logins = 1").is_ok());
+    }
+
+    #[test]
+    fn a_single_user_home_that_cannot_be_created_names_the_setting() {
+        let dir = tempfile::tempdir().unwrap();
+        // The data folder is a file: no home can be made in it.
+        let file = dir.path().join("data");
+        std::fs::write(&file, "").unwrap();
+        let mut config = ServerConfig {
+            data_dir: Some(file),
+            ..Default::default()
+        };
+        config.users.single.password = Some("plain:pw".into());
+
+        let Err(error) = config.user_management() else {
+            panic!("expected an error");
+        };
+
+        let error = error.to_string();
+        assert!(
+            error.contains("Cannot create the single user's home"),
+            "{error}"
+        );
+        assert!(error.contains("users.single.home"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_users_file_readable_by_others_still_loads() {
+        use crate::user_management::AuthenticationStatus;
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("users.toml");
+        std::fs::write(&path, include_str!("../../../examples/server-users.toml")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let mut config = ServerConfig::default();
+        config.users.source = UserSource::File;
+        config.users.file.path = Some(path.clone());
+
+        // Only a warning: the logins work.
+        let users = config.user_management().unwrap();
+
+        assert!(matches!(
+            users.login("bob".into(), "correct horse".into()),
+            AuthenticationStatus::Authenticated(_)
+        ));
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o644,
+            "the file is left as it is"
+        );
+    }
+
+    #[test]
+    fn a_missing_users_file_is_an_error_naming_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = ServerConfig::default();
+        config.users.source = UserSource::File;
+        config.users.file.path = Some(dir.path().join("nobody.toml"));
+
+        let Err(error) = config.user_management() else {
+            panic!("expected an error");
+        };
+
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        assert!(error.to_string().contains("nobody.toml"), "{error}");
     }
 }

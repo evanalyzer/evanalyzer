@@ -12,6 +12,7 @@
 
 mod builtin_docs;
 mod format;
+mod host;
 mod lexer;
 mod matplotlib;
 mod members;

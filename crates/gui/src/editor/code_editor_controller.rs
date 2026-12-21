@@ -993,4 +993,189 @@ mod tests {
         state.invoke_save_as("x = 1".into(), "t".into());
         assert_eq!(state.get_notice(), "");
     }
+
+    #[test]
+    fn the_export_and_chart_editors_keep_an_undo_history_of_their_own() {
+        let ui = attached_state();
+        let export = ui.global::<crate::ExportEditorState>();
+        export.invoke_reset_history("a".into());
+        export.invoke_track("ab".into(), 2, false);
+        let chart = ui.global::<crate::ScriptChartState>();
+        chart.invoke_reset_history("x".into());
+        chart.invoke_track("xy".into(), 2, false);
+
+        let e = export.invoke_undo();
+        assert_eq!((e.text.as_str(), e.changed), ("a", true));
+        assert!(!export.invoke_undo().changed);
+        assert_eq!(export.invoke_redo().text, "ab");
+        assert!(!export.invoke_redo().changed);
+
+        // The chart's history is not the export editor's.
+        let e = chart.invoke_undo();
+        assert_eq!((e.text.as_str(), e.changed), ("x", true));
+        assert!(!chart.invoke_undo().changed);
+        assert_eq!(chart.invoke_redo().text, "xy");
+        assert!(!chart.invoke_redo().changed);
+        // The main editor's history stays empty.
+        assert!(!ui.global::<CodeEditorState>().invoke_undo().changed);
+    }
+
+    #[test]
+    fn replace_all_without_a_match_leaves_the_text() {
+        let ui = attached_state();
+        let state = ui.global::<CodeEditorState>();
+        let r = state.invoke_replace_all("abc".into(), "zz".into(), true, false, "y".into(), 1);
+        assert_eq!(r.count, 0);
+        assert!(!r.edit.changed);
+        assert_eq!((r.edit.text.as_str(), r.edit.cursor), ("abc", 1));
+        let e = state.invoke_replace("abc".into(), "zz".into(), true, false, "y".into(), 0, 3);
+        assert!(!e.changed);
+    }
+
+    #[test]
+    fn the_bracket_quote_and_line_keys_edit_the_text() {
+        let ui = attached_state();
+        let state = ui.global::<CodeEditorState>();
+        for (action, expected) in [
+            (CodeAction::OpenBracket, "a = []"),
+            (CodeAction::OpenBrace, "a = {}"),
+            (CodeAction::DoubleQuote, "a = \"\""),
+            (CodeAction::SingleQuote, "a = ''"),
+        ] {
+            let e = state.invoke_edit("a = ".into(), 4, 4, action);
+            assert!(e.changed, "{action:?}");
+            assert_eq!(e.text, expected, "{action:?}");
+            assert_eq!(e.cursor, 5, "{action:?}");
+        }
+        let e = state.invoke_edit("a\nb".into(), 0, 0, CodeAction::MoveDown);
+        assert_eq!((e.text.as_str(), e.changed), ("b\na", true));
+        let e = state.invoke_edit("a\nb".into(), 0, 0, CodeAction::DuplicateLines);
+        assert_eq!((e.text.as_str(), e.changed), ("a\na\nb", true));
+        let e = state.invoke_edit("a\nb".into(), 0, 0, CodeAction::DeleteLines);
+        assert_eq!((e.text.as_str(), e.changed), ("b", true));
+        // A key the controller has no meaning for is left to the TextInput.
+        let e = state.invoke_edit("ab".into(), 0, 2, CodeAction::Backspace);
+        assert!(!e.changed);
+    }
+
+    #[test]
+    fn a_chart_script_completes_the_tables_columns_and_has_no_savefig() {
+        let ui = attached_state();
+        ui.global::<crate::LayoutState>()
+            .set_mode(crate::WorkspaceMode::Results);
+        let chart = ui.global::<crate::ScriptChartState>();
+        let column = |name: &str| crate::ScriptTableColumn {
+            name: name.into(),
+            cells: ModelRc::default(),
+        };
+        chart.set_table(ModelRc::new(VecModel::from(vec![
+            column("area_px"),
+            column("class"),
+        ])));
+        // A value ticked since the run, and one already in the table.
+        chart.set_columns(ModelRc::new(VecModel::from(vec![
+            SharedString::from("circularity"),
+            SharedString::from("class"),
+        ])));
+        let state = ui.global::<CodeEditorState>();
+        let text = "import pandas as pd\ndf = pd.read_csv(\"chart.csv\")\ndf[\"";
+        let items = state.invoke_complete(text.into(), text.len() as i32, true);
+        let labels: Vec<String> = items.iter().map(|i| i.label.to_string()).collect();
+        assert_eq!(labels, ["area_px", "class", "circularity"]);
+
+        // The chart's functions come from the export script's API, without
+        // `savefig` (a chart is saved with *Save chart*).
+        let text = "import matplotlib.pyplot as plt\nplt.savef";
+        let items = state.invoke_complete(text.into(), text.len() as i32, true);
+        assert!(
+            items.iter().all(|i| i.label != "savefig"),
+            "{:?}",
+            items
+                .iter()
+                .map(|i| i.label.to_string())
+                .collect::<Vec<_>>()
+        );
+
+        // The export script's editor (modal) is open: the export API.
+        ui.global::<crate::ExportEditorState>().set_is_open(true);
+        let text = "import pandas as pd\ndf = pd.read_csv(\"chart.csv\")\ndf[\"";
+        let items = state.invoke_complete(text.into(), text.len() as i32, true);
+        assert!(items.iter().all(|i| i.label != "circularity"));
+    }
+
+    #[test]
+    fn a_pipeline_script_completes_the_projects_channels() {
+        let ui = crate::editor::test_support::test_ui_window();
+        let app_state = crate::editor::test_support::ui_state_with_window(
+            &ui,
+            crate::editor::test_support::project_with_one_image(),
+        );
+        CodeEditorController::new(ui.as_weak(), Some(app_state)).attach_callbacks();
+        let state = ui.global::<CodeEditorState>();
+        let text = "import evanalyzer as eva\neva.image_math(second_image_address=";
+        let items = state.invoke_complete(text.into(), text.len() as i32, false);
+        let labels: Vec<String> = items.iter().map(|i| i.label.to_string()).collect();
+        assert!(
+            labels.contains(&"\"scratchpad\"".to_string())
+                && labels.contains(&"\"channel:0\"".to_string())
+                && labels.contains(&"\"channel:1\"".to_string()),
+            "{labels:?}"
+        );
+        let ch1 = items.iter().find(|i| i.label == "\"channel:1\"").unwrap();
+        assert!(ch1.detail.contains("Ch1"), "{}", ch1.detail);
+    }
+
+    #[test]
+    fn the_code_size_and_the_editors_width_are_saved_as_settings() {
+        let ui = crate::editor::test_support::test_ui_window();
+        let app_state = crate::editor::test_support::ui_state_with_window(&ui, Default::default());
+        app_state.update_app_settings(|s| {
+            s.editor.font_size = 15;
+            s.editor.width = 640;
+        });
+        CodeEditorController::new(ui.as_weak(), Some(app_state.clone())).attach_callbacks();
+        let state = ui.global::<CodeEditorState>();
+        assert_eq!((state.get_font_size(), state.get_width_px()), (15, 640));
+
+        state.invoke_font_size_changed(18);
+        state.invoke_width_changed(900);
+        let editor = app_state.load_app_settings().editor;
+        assert_eq!((editor.font_size, editor.width), (18, 900));
+        // Out of range values are clamped, not wrapped.
+        state.invoke_font_size_changed(-4);
+        state.invoke_width_changed(1_000_000);
+        let editor = app_state.load_app_settings().editor;
+        assert_eq!((editor.font_size, editor.width), (0, u16::MAX));
+    }
+
+    #[test]
+    fn save_as_writes_a_python_file_in_the_projects_scripts_folder() {
+        let dir = tempfile::TempDir::new().unwrap();
+        std::fs::create_dir(dir.path().join("scripts")).unwrap();
+        let mut project = evanalyzer_app::project::ProjectWithRuntime::default();
+        project.tmp_settings.current_project = Some(dir.path().join("p.evaproj"));
+        let ui = crate::editor::test_support::test_ui_window();
+        let app_state = crate::editor::test_support::ui_state_with_window(&ui, project);
+        CodeEditorController::new(ui.as_weak(), Some(app_state)).attach_callbacks();
+        let state = ui.global::<CodeEditorState>();
+        state.invoke_save_as("x = 1\n".into(), "My Script".into());
+        crate::helper::ui_thread::drain_ui_queue();
+        let browser = ui.global::<crate::FileBrowserState>();
+        assert!(browser.get_visible());
+        // The dialog opens in the project's scripts folder.
+        assert!(
+            browser.get_current_path().ends_with("scripts"),
+            "{}",
+            browser.get_current_path()
+        );
+        let target = dir.path().join("scripts").join("mine.py");
+        crate::editor::test_support::choose_file(&ui, &target);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !target.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let written = std::fs::read_to_string(&target).unwrap();
+        assert!(written.contains("x = 1"), "{written}");
+        assert_eq!(written, export::python_file("x = 1\n"));
+    }
 }

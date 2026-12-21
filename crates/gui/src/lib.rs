@@ -17,7 +17,7 @@ use evanalyzer_app::images::ImageSource;
 use evanalyzer_app::project::{AppHandle, Frontend};
 use evanalyzer_app::project::{ProjectOwner, ProjectWithRuntime};
 use evanalyzer_app::user::{ColorScheme, InterfaceSize};
-use evanalyzer_cfg::core_types::InternalErrors;
+use evanalyzer_cfg::core_types::{InternalErrors, PipelineId, StepId};
 pub use file_browser::{FileBrowser, FileMode, FileRequest};
 use slint::ComponentHandle;
 use std::path::{Path, PathBuf};
@@ -96,6 +96,10 @@ pub struct UiState {
     /// "Redo" could later resurrect a state that no longer follows from what
     /// the user just did.
     force_next_checkpoint: AtomicBool,
+    /// The steps the AI assistant's preview changed or added, marked in
+    /// their rows until the proposal is applied or discarded.
+    ai_marks:
+        Mutex<std::collections::HashMap<(PipelineId, StepId), evanalyzer_app::llm::proposal::Mark>>,
     /// The user's remembered preferences, loaded once from the backend (the
     /// worker's user folder in remote mode) and saved back there on every
     /// change - kept here so reading one doesn't cost a round trip.
@@ -160,6 +164,7 @@ impl UiState {
             )),
             last_checkpoint_at: Mutex::new(Instant::now()),
             force_next_checkpoint: AtomicBool::new(false),
+            ai_marks: Mutex::default(),
             app_settings: Mutex::new(app_settings),
             local_backend,
             image_states_listener: Mutex::new(None),
@@ -428,6 +433,11 @@ impl UiState {
 
     /// Puts `server` first in this computer's list of recent servers.
     pub fn remember_server(&self, server: evanalyzer_app::user::RecentServer) {
+        // As `save_viewport_memory_settings`: the cached preferences too.
+        self.app_settings
+            .lock()
+            .unwrap()
+            .remember_server(server.clone());
         let result = self
             .local_backend
             .load_app_settings()
@@ -524,6 +534,34 @@ impl UiState {
         }
     }
 
+    /// The AI assistant's settings - always this computer's: the AI is
+    /// asked from here, with this computer's key, also when connected to a
+    /// server.
+    pub fn llm_settings(&self) -> evanalyzer_app::user::LlmSettings {
+        self.local_backend
+            .load_app_settings()
+            .map(|settings| settings.llm)
+            .unwrap_or_default()
+    }
+
+    /// Saves the AI assistant's settings on this computer.
+    pub fn save_llm_settings(&self, llm: evanalyzer_app::user::LlmSettings) {
+        // As `save_viewport_memory_settings`: the cached preferences too -
+        // else the next other preference saved writes the old AI settings
+        // back (the provider and server were lost after a Build).
+        self.app_settings.lock().unwrap().llm = llm.clone();
+        let result = self
+            .local_backend
+            .load_app_settings()
+            .and_then(|mut settings| {
+                settings.llm = llm;
+                self.local_backend.save_app_settings(&settings)
+            });
+        if let Err(e) = result {
+            log::warn!("Could not save the AI assistant settings: {e}");
+        }
+    }
+
     /// The file dialog's places: the folders the user added are kept in the
     /// user settings.
     pub fn attach_file_browser(self: &Arc<Self>, ui: &AppWindow) {
@@ -606,6 +644,32 @@ impl UiState {
     /// follows the last (a drawn shape, a brush stroke).
     pub fn begin_undo_step(&self) {
         self.force_next_checkpoint.store(true, Ordering::Relaxed);
+    }
+
+    /// Forgets the redo steps - a discarded AI preview can't come back.
+    pub fn forget_redo(&self) {
+        self.redo_stack.lock().expect("Poisoned").clear();
+        self.push_undo_redo_state_to_ui();
+    }
+
+    /// Marks the steps of the AI assistant's preview (empty: none).
+    pub fn set_ai_marks(
+        &self,
+        marks: std::collections::HashMap<(PipelineId, StepId), evanalyzer_app::llm::proposal::Mark>,
+    ) {
+        *self.ai_marks.lock().expect("Poisoned") = marks;
+    }
+
+    /// How the AI preview marks the steps of `pipeline`: 1 changed, 2 new.
+    pub fn ai_marks_of(&self, pipeline: PipelineId) -> std::collections::HashMap<StepId, i32> {
+        use evanalyzer_app::llm::proposal::Mark;
+        self.ai_marks
+            .lock()
+            .expect("Poisoned")
+            .iter()
+            .filter(|((p, _), _)| *p == pipeline)
+            .map(|((_, s), m)| (*s, if *m == Mark::New { 2 } else { 1 }))
+            .collect()
     }
 
     /// Forgets every undo/redo step - when another project replaces the
@@ -1356,6 +1420,8 @@ pub(crate) fn apply_panels(ui: &AppWindow, ui_state: &UiState) {
     });
     layout.set_step_values_below(panels.step_values_below);
     layout.set_step_notes(panels.step_notes);
+    ui.global::<AiAssistantState>()
+        .set_width_px(i32::from(panels.ai_assistant_width));
 }
 
 fn panels_from_ui(ui: &AppWindow) -> evanalyzer_app::user::PanelSettings {
@@ -1380,6 +1446,10 @@ fn panels_from_ui(ui: &AppWindow) -> evanalyzer_app::user::PanelSettings {
         },
         step_values_below: layout.get_step_values_below(),
         step_notes: layout.get_step_notes(),
+        ai_assistant_width: ui
+            .global::<AiAssistantState>()
+            .get_width_px()
+            .clamp(0, i32::from(u16::MAX)) as u16,
     }
 }
 
@@ -1981,6 +2051,28 @@ mod ui_state_tests {
 
         assert_eq!(ui_state.viewport_memory_settings(), viewport);
         assert_eq!(ui_state.load_app_settings().viewport, viewport);
+    }
+
+    /// The AI settings and the recent servers are saved past the cached
+    /// preferences: another preference saved later keeps them.
+    #[test]
+    fn saving_another_preference_keeps_ai_settings_and_servers() {
+        let ui_state = test_ui_state();
+        let mut llm = ui_state.llm_settings();
+        llm.build = Some(evanalyzer_app::user::LlmChoice::of("ollama"));
+        llm.connections[1].name = "Lab GPU".into();
+        ui_state.save_llm_settings(llm.clone());
+        let server = evanalyzer_app::user::RecentServer {
+            url: "ws://lab:7400".into(),
+            user: "alice".into(),
+            fingerprint: None,
+        };
+        ui_state.remember_server(server.clone());
+
+        ui_state.update_app_settings(|settings| settings.color_scheme = ColorScheme::Dim);
+
+        assert_eq!(ui_state.llm_settings(), llm);
+        assert_eq!(ui_state.recent_servers(), vec![server]);
     }
 
     #[test]

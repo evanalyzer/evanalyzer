@@ -209,4 +209,34 @@ mod tests {
         let one = Scale::nice(4.0, 4.0, 5, false);
         assert!(one.min < 4.0 && one.max > 4.0);
     }
+
+    /// Not a range of numbers: 0 to 1; a log axis of one decade still
+    /// spans one; an exact scale of one value gets room around it.
+    #[test]
+    fn degenerate_ranges_still_make_an_axis() {
+        let scale = Scale::nice(f64::NAN, 3.0, 5, false);
+        assert_eq!((scale.min, scale.max, scale.log), (0.0, 1.0, false));
+        let scale = Scale::nice(10.0, 10.0, 5, true);
+        assert!(scale.log);
+        assert_eq!((scale.min, scale.max), (10.0, 100.0));
+        let scale = Scale::exact(4.0, 4.0, 5);
+        assert_eq!((scale.min, scale.max), (3.5, 4.5));
+        // Only at 0 a linear range gets ±1.
+        let zero = Scale::nice(0.0, 0.0, 4, false);
+        assert!(zero.min < 0.0 && zero.max > 0.0);
+    }
+
+    #[test]
+    fn steps_are_nice_and_their_labels_as_precise_as_needed() {
+        assert_eq!(nice_step(0.0), 1.0);
+        assert_eq!(nice_step(f64::INFINITY), 1.0);
+        assert_eq!(nice_step(3.0), 5.0);
+        assert_eq!(nice_step(0.22), 0.25);
+        assert_eq!(nice_step(7.0), 10.0);
+        assert_eq!(step_decimals(0.25), Some(2));
+        assert_eq!(step_decimals(0.001_234_567_8), None);
+        assert_eq!(tick_label(1.5e-9, None), format_number(1.5e-9));
+        assert_eq!(tick_label(2.0, Some(0)), format_number(2.0));
+        assert_eq!(tick_label(2.0, Some(1)), "2.0");
+    }
 }

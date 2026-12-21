@@ -445,7 +445,7 @@
       }
     },
     "LaplacianSettings": {
-      "description": "Configuration for the Laplacian edge detection filter.\n\nThe Laplacian is a second-order derivative operator used to find regions of\nrapid intensity change. It is particularly effective for detecting edges\nand fine details, though it is highly sensitive to noise.",
+      "description": "Highlights edges and fine details with the Laplacian filter.\n\nThe Laplacian is a second-order derivative operator used to find regions of\nrapid intensity change. It is particularly effective for detecting edges\nand fine details, though it is highly sensitive to noise.",
       "type": "object",
       "properties": {
         "kernelSize": {

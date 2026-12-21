@@ -144,8 +144,6 @@ pub enum Ty {
     BuiltinFunction,
     Module,
     Type,
-    Iterator,
-    DictView,
     Ellipsis,
     Exc(ExcKind),
     /// A host object's type, by its name.
@@ -169,8 +167,6 @@ impl Ty {
             Ty::BuiltinFunction => "builtin_function_or_method",
             Ty::Module => "module",
             Ty::Type => "type",
-            Ty::Iterator => "iterator",
-            Ty::DictView => "dict_view",
             Ty::Ellipsis => "ellipsis",
             Ty::Exc(k) => k.name(),
             Ty::Native(n) => n,
@@ -336,8 +332,8 @@ impl Value {
             Value::Type(_) => Ty::Type,
             Value::Exception(e) => Ty::Exc(e.kind),
             Value::Module(_) => Ty::Module,
-            Value::Iterator(_) => Ty::Iterator,
-            Value::DictView(_) => Ty::DictView,
+            // `list_iterator`, `dict_keys`, ...: each kind is a type of its own.
+            Value::Iterator(_) | Value::DictView(_) => Ty::Native(Rc::from(self.type_name())),
             Value::Object(o) => Ty::Native(Rc::from(o.type_name())),
             Value::Ellipsis => Ty::Ellipsis,
             Value::Cell(_) | Value::Unbound => Ty::NoneType,

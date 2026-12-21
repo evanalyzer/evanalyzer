@@ -789,6 +789,36 @@ mod tests {
     use std::thread;
     use sysinfo::{ProcessesToUpdate, System, get_current_pid};
 
+    /// The file's own metadata: tag pairs, a document (the OME-XML) only
+    /// by its length; a negative series is the first.
+    #[test]
+    fn format_metadata_lists_the_files_own_metadata() {
+        let reader = ImageReader::new(
+            Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/multi-channel-4D-series.ome.tif"
+            )),
+            ReadMode::Default,
+        )
+        .unwrap();
+        let pairs = reader.format_metadata(0).unwrap();
+        let value = |key: &str| {
+            pairs
+                .iter()
+                .find(|(k, _)| k == key)
+                .map(|(_, v)| v.as_str())
+        };
+        assert_eq!(value("ImageWidth"), Some("439"));
+        assert_eq!(value("ImageLength"), Some("167"));
+        assert_eq!(value("BitsPerSample"), Some("8"));
+        let xml = value("OME-XML").expect("the OME-XML document");
+        assert!(
+            xml.starts_with("(document, ") && xml.ends_with(" characters)"),
+            "{xml}"
+        );
+        assert_eq!(reader.format_metadata(-3).unwrap(), pairs);
+    }
+
     #[test]
     fn checked_tile_buffer_size_computes_the_plain_product_for_ordinary_dimensions() {
         let size = checked_tile_buffer_size(1920, 1080, 3, 1).unwrap();

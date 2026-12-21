@@ -1573,3 +1573,60 @@ pub enum SpeedUnit {
     UmPerMin,
     UmPerS,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_incomplete_run_warns_why() {
+        assert_eq!(RunStatus::Finished.warning(), None);
+        assert_eq!(RunStatus::Unknown.warning(), None);
+        assert!(
+            RunStatus::NotFinished
+                .warning()
+                .unwrap()
+                .contains("has not finished")
+        );
+        assert!(
+            RunStatus::Cancelled
+                .warning()
+                .unwrap()
+                .contains("cancelled")
+        );
+        let failed = RunStatus::Failed("disk full".into()).warning().unwrap();
+        assert!(failed.contains("stopped with an error"), "{failed}");
+        assert!(failed.ends_with("(disk full)"), "{failed}");
+    }
+
+    /// The drift at a time point: none before the first, the last one
+    /// after a gap or the end.
+    #[test]
+    fn drift_is_taken_from_the_last_time_point_with_one() {
+        let drift = [(2, 1.0, 2.0), (5, 3.0, 4.0)];
+        assert_eq!(drift_at(&drift, 2), (1.0, 2.0));
+        assert_eq!(drift_at(&drift, 0), (1.0, 2.0));
+        assert_eq!(drift_at(&drift, 3), (1.0, 2.0));
+        assert_eq!(drift_at(&drift, 9), (3.0, 4.0));
+        assert_eq!(drift_at(&[], 3), (0.0, 0.0));
+    }
+
+    #[test]
+    fn object_values_count_their_objects() {
+        assert!(ObjectValues::Numbers(Vec::new()).is_empty());
+        assert!(!ObjectValues::Singles(vec![1.0]).is_empty());
+        let texts = ObjectValues::Texts {
+            texts: vec!["a".into()],
+            rows: vec![Some(0), None],
+        };
+        assert_eq!(texts.len(), 2);
+        assert!(ObjectValues::Ids(String::new()).is_empty());
+    }
+
+    #[test]
+    fn lineage_events_have_labels() {
+        assert_eq!(LineageEvent::None.label(), "");
+        assert_eq!(LineageEvent::Division.label(), "Division");
+        assert_eq!(LineageEvent::Fusion.label(), "Fusion");
+    }
+}

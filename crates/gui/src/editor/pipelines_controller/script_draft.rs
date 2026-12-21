@@ -31,16 +31,16 @@ const DRAFT_DEBOUNCE_MS: u64 = 600;
 /// The step setting the code editor edits, and its draft.
 #[derive(Debug, Clone)]
 pub(super) struct ScriptDraft {
-    pipeline_id: u32,
+    pub(super) pipeline_id: u32,
     /// The opened module the step is in (its definition's key).
-    module: Option<String>,
-    step_id: StepId,
-    param: String,
+    pub(super) module: Option<String>,
+    pub(super) step_id: StepId,
+    pub(super) param: String,
     /// The text to preview; `None` until it was edited.
-    source: Option<String>,
+    pub(super) source: Option<String>,
     /// [`code_signature`] of the text the preview last got (at first the
     /// applied one): an edit that keeps it runs nothing.
-    signature: String,
+    pub(super) signature: String,
     /// The step's place in the run (pipeline, path - see `BreakPlace`):
     /// where its line breakpoints are and where it shows without a Show
     /// of the user's; `None` in a module opened to edit (no one use).

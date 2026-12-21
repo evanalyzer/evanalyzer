@@ -555,4 +555,165 @@ mod tests {
             TableRows::Track
         );
     }
+
+    /// An over-time chart: its lines as the export's, the median alone or
+    /// the mean with its SD.
+    #[test]
+    fn an_over_time_chart_keeps_its_lines_and_statistics() {
+        let over_time = |lines: TimeCourseLines, median: bool| {
+            table_of(entry_from_view(&view(
+                "charts",
+                json!({ "chart": { "kind": "overTime", "column": "area_px",
+                    "timeLines": serde_json::to_value(lines).unwrap(), "timeMedian": median } }),
+            )))
+        };
+        let table = over_time(TimeCourseLines::Image, true);
+        assert_eq!(table.aggregations, vec![ExportAggregation::Median]);
+        assert_eq!(table.time_course.unwrap().lines, TimeCourseLineKind::Image);
+        let table = over_time(TimeCourseLines::Class, false);
+        assert_eq!(
+            table.aggregations,
+            vec![ExportAggregation::Avg, ExportAggregation::Stddev]
+        );
+        assert_eq!(table.time_course.unwrap().lines, TimeCourseLineKind::Class);
+        for lines in [TimeCourseLines::Group, TimeCourseLines::Folder] {
+            assert_eq!(
+                over_time(lines, false).time_course.unwrap().lines,
+                TimeCourseLineKind::Group
+            );
+        }
+    }
+
+    /// A profile chart is the profile of its measurement, its lines kept.
+    #[test]
+    fn a_profile_chart_is_the_profile_of_its_measurement() {
+        for (lines, kind) in [
+            (ProfileLines::Class, ProfileLineKind::Class),
+            (ProfileLines::Image, ProfileLineKind::Image),
+            (ProfileLines::Group, ProfileLineKind::Group),
+            (ProfileLines::All, ProfileLineKind::All),
+        ] {
+            let entry = entry_from_view(&view(
+                "charts",
+                json!({ "chart": { "kind": "profile", "profileKey": "sholl_01/intersections",
+                    "profileLines": serde_json::to_value(lines).unwrap() } }),
+            ));
+            let Some(ExportEntry::Data(data)) = &entry else {
+                panic!("a data export");
+            };
+            assert_eq!(data.outputs, [DataOutput::Profile]);
+            let table = table_of(entry);
+            assert_eq!(table.rows, TableRows::ProfilePosition);
+            let profile = table.profile.unwrap();
+            assert_eq!(profile.key, "sholl_01/intersections");
+            assert_eq!(profile.lines, kind);
+        }
+        // No measurement picked: the key is left empty (the check names it).
+        let table = table_of(entry_from_view(&view(
+            "charts",
+            json!({ "chart": { "kind": "profile" } }),
+        )));
+        assert_eq!(table.profile.unwrap().key, "");
+    }
+
+    /// A boxplot per image is a table of images, of all of them.
+    #[test]
+    fn a_boxplot_per_image_is_a_table_of_images() {
+        let table = table_of(entry_from_view(&view(
+            "charts",
+            json!({ "chart": { "kind": "boxplot", "perImage": true, "column": "area_px", "class": 2 } }),
+        )));
+        assert_eq!(table.rows, TableRows::Image);
+        assert_eq!(table.columns, Some(vec!["area_px".to_string()]));
+        assert_eq!(table.classes, Some(vec![2]));
+        assert_eq!(table.images, ImageScope::All);
+        // Without a column: the defaults.
+        let table = table_of(entry_from_view(&view(
+            "charts",
+            json!({ "chart": { "kind": "histogram" } }),
+        )));
+        assert_eq!(table.rows, TableRows::Object);
+        assert_eq!(table.columns, None);
+    }
+
+    /// The traced trees' values are measurements.
+    #[test]
+    fn trees_are_a_measurement_table() {
+        let entry = entry_from_view(&view("trees", json!({})));
+        let Some(ExportEntry::Data(data)) = &entry else {
+            panic!("a data export");
+        };
+        assert_eq!(data.outputs, [DataOutput::Measurements]);
+        assert_eq!(table_of(entry).rows, TableRows::Measurement);
+    }
+
+    /// Every aggregation of the List carries over; none: the mean.
+    #[test]
+    fn a_lists_aggregations_carry_over_or_default_to_the_mean() {
+        let all = [
+            Aggregation::Avg,
+            Aggregation::Min,
+            Aggregation::Max,
+            Aggregation::Stddev,
+            Aggregation::Sum,
+            Aggregation::Median,
+            Aggregation::Skewness,
+        ];
+        let table = table_of(entry_from_view(&view(
+            "list",
+            json!({ "list": { "rowsPerImage": true,
+                "aggregations": serde_json::to_value(all).unwrap() } }),
+        )));
+        assert_eq!(
+            table.aggregations,
+            vec![
+                ExportAggregation::Avg,
+                ExportAggregation::Min,
+                ExportAggregation::Max,
+                ExportAggregation::Stddev,
+                ExportAggregation::Sum,
+                ExportAggregation::Median,
+                ExportAggregation::Skewness,
+            ]
+        );
+        let table = table_of(entry_from_view(&view(
+            "list",
+            json!({ "list": { "rowsPerImage": true, "aggregations": [] } }),
+        )));
+        assert_eq!(table.aggregations, vec![ExportAggregation::Avg]);
+        let table = table_of(entry_from_view(&view(
+            "list",
+            json!({ "list": { "images": "disabled" } }),
+        )));
+        assert_eq!(table.images, ImageScope::LeftOut);
+    }
+
+    /// The plate's colour scheme is the heatmap's.
+    #[test]
+    fn a_plates_colours_are_the_heatmaps() {
+        use crate::results::ColorSchema;
+        for (schema, colors) in [
+            (ColorSchema::Excel, HeatmapColors::Excel),
+            (ColorSchema::Viridis, HeatmapColors::Viridis),
+            (ColorSchema::Plasma, HeatmapColors::Plasma),
+            (ColorSchema::Inferno, HeatmapColors::Inferno),
+            (ColorSchema::Cividis, HeatmapColors::Cividis),
+            (ColorSchema::Coolwarm, HeatmapColors::Coolwarm),
+            (ColorSchema::RedBlue, HeatmapColors::RedBlue),
+            (ColorSchema::YlGnBu, HeatmapColors::YlGnBu),
+            (ColorSchema::Haline, HeatmapColors::Haline),
+            (ColorSchema::Algae, HeatmapColors::Algae),
+            (ColorSchema::Thermal, HeatmapColors::Thermal),
+        ] {
+            let entry = entry_from_view(&view(
+                "plate",
+                json!({ "plate": { "colorSchema": serde_json::to_value(schema).unwrap() } }),
+            ));
+            let Some(ExportEntry::Data(data)) = entry else {
+                panic!("a data export");
+            };
+            assert_eq!(data.outputs, [DataOutput::Plate]);
+            assert_eq!(data.heatmap.colors, colors);
+        }
+    }
 }

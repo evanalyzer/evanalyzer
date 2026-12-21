@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="396" viewBox="0 0 720 396" role="img" aria-labelledby="t d">
+  <title id="t">Download size of open models in Ollama and the graphics memory of common GPUs</title>
+  <desc id="d">Bars: qwen3:8b 5.2 GB, qwen3.5:9b 6.6 GB, gemma4:12b 7.7 GB, gpt-oss:20b 14 GB, qwen3.6:27b 18 GB, gemma4:31b 19 GB, qwen3.6:35b 23 GB, gpt-oss:120b 65 GB. Dashed lines at 8, 16, 24, 48 and 80 GB of graphics memory. The context needs memory on top.</desc>
+  <style>
+    .bg { fill: #f7f8fa; stroke: #d8dce1; stroke-width: 1; }
+    .lbl { font: 12px sans-serif; fill: #1f2937; }
+    .lbl-mono { font: 12px monospace; fill: #1f2937; }
+    .lbl-sm { font: 11px sans-serif; fill: #4b5563; }
+    .lbl-bold { font: 13px sans-serif; font-weight: 600; fill: #1f2937; }
+    .tier { stroke: #9ca3af; stroke-width: 1; stroke-dasharray: 4 4; }
+    .axis { stroke: #9ca3af; stroke-width: 1; }
+    .bar { fill: #2563eb; }
+    .halo { paint-order: stroke; stroke: #f7f8fa; stroke-width: 4px; stroke-linejoin: round; }
+  </style>
+  <rect class="bg" x="0.5" y="0.5" width="719" height="395" rx="10"/>
+  <text class="lbl-bold" x="360" y="26" text-anchor="middle">Download size of a model - it must fit in the GPU's memory, with its context</text>
+  <line class="tier" x1="238.0" y1="62" x2="238.0" y2="334"/>
+  <text class="lbl-sm" x="238.0" y="56" text-anchor="middle">8 GB</text>
+  <line class="tier" x1="286.0" y1="62" x2="286.0" y2="334"/>
+  <text class="lbl-sm" x="286.0" y="56" text-anchor="middle">16 GB</text>
+  <line class="tier" x1="334.0" y1="62" x2="334.0" y2="334"/>
+  <text class="lbl-sm" x="334.0" y="56" text-anchor="middle">24 GB</text>
+  <line class="tier" x1="478.0" y1="62" x2="478.0" y2="334"/>
+  <text class="lbl-sm" x="478.0" y="56" text-anchor="middle">48 GB</text>
+  <line class="tier" x1="670.0" y1="62" x2="670.0" y2="334"/>
+  <text class="lbl-sm" x="670.0" y="56" text-anchor="middle">80 GB</text>
+  <text class="lbl-sm" x="182" y="56" text-anchor="end">GPU memory</text>
+  <text class="lbl-mono" x="182" y="91.0" text-anchor="end">qwen3:8b</text>
+  <path class="bar" d="M190 78.0 h27.2 a4 4 0 0 1 4 4 v10 a4 4 0 0 1 -4 4 h-27.2 z"/>
+  <text class="lbl halo" x="227.2" y="91.0">5.2 GB</text>
+  <text class="lbl-sm halo" x="278.4" y="91.0">default, text only</text>
+  <text class="lbl-mono" x="182" y="123.0" text-anchor="end">qwen3.5:9b</text>
+  <path class="bar" d="M190 110.0 h35.6 a4 4 0 0 1 4 4 v10 a4 4 0 0 1 -4 4 h-35.6 z"/>
+  <text class="lbl halo" x="235.6" y="123.0">6.6 GB</text>
+  <text class="lbl-sm halo" x="286.8" y="123.0">pictures</text>
+  <text class="lbl-mono" x="182" y="155.0" text-anchor="end">gemma4:12b</text>
+  <path class="bar" d="M190 142.0 h42.2 a4 4 0 0 1 4 4 v10 a4 4 0 0 1 -4 4 h-42.2 z"/>
+  <text class="lbl halo" x="242.2" y="155.0">7.7 GB</text>
+  <text class="lbl-sm halo" x="293.4" y="155.0">pictures</text>
+  <text class="lbl-mono" x="182" y="187.0" text-anchor="end">gpt-oss:20b</text>
+  <path class="bar" d="M190 174.0 h80.0 a4 4 0 0 1 4 4 v10 a4 4 0 0 1 -4 4 h-80.0 z"/>
+  <text class="lbl halo" x="280.0" y="187.0">14 GB</text>
+  <text class="lbl-sm halo" x="324.0" y="187.0">text only</text>
+  <text class="lbl-mono" x="182" y="219.0" text-anchor="end">qwen3.6:27b</text>
+  <path class="bar" d="M190 206.0 h104.0 a4 4 0 0 1 4 4 v10 a4 4 0 0 1 -4 4 h-104.0 z"/>
+  <text class="lbl halo" x="304.0" y="219.0">18 GB</text>
+  <text class="lbl-sm halo" x="348.0" y="219.0">pictures</text>
+  <text class="lbl-mono" x="182" y="251.0" text-anchor="end">gemma4:31b</text>
+  <path class="bar" d="M190 238.0 h110.0 a4 4 0 0 1 4 4 v10 a4 4 0 0 1 -4 4 h-110.0 z"/>
+  <text class="lbl halo" x="310.0" y="251.0">19 GB</text>
+  <text class="lbl-sm halo" x="354.0" y="251.0">pictures</text>
+  <text class="lbl-mono" x="182" y="283.0" text-anchor="end">qwen3.6:35b</text>
+  <path class="bar" d="M190 270.0 h134.0 a4 4 0 0 1 4 4 v10 a4 4 0 0 1 -4 4 h-134.0 z"/>
+  <text class="lbl halo" x="334.0" y="283.0">23 GB</text>
+  <text class="lbl-sm halo" x="378.0" y="283.0">pictures</text>
+  <text class="lbl-mono" x="182" y="315.0" text-anchor="end">gpt-oss:120b</text>
+  <path class="bar" d="M190 302.0 h386.0 a4 4 0 0 1 4 4 v10 a4 4 0 0 1 -4 4 h-386.0 z"/>
+  <text class="lbl halo" x="586.0" y="315.0">65 GB</text>
+  <text class="lbl-sm halo" x="630.0" y="315.0">text only</text>
+  <line class="axis" x1="190" y1="62" x2="190" y2="334"/>
+  <text class="lbl-sm" x="20" y="358">Sizes of the default download (4-bit) from ollama.com/library. A 32k context needs about 1-5 GB more,</text>
+  <text class="lbl-sm" x="20" y="374">half with OLLAMA_KV_CACHE_TYPE=q8_0. A model that doesn't fit runs partly on the CPU - many times slower.</text>
+</svg>

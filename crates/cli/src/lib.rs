@@ -17,8 +17,8 @@ mod overrides;
 mod table;
 
 pub use args::{
-    CliCommand, ExportSubCommand, JobsSubCommand, ProjectSubCommand, ResultsSubCommand,
-    TrustSubCommand,
+    CliCommand, ExportSubCommand, JobsSubCommand, LlmSubCommand, ProjectSubCommand,
+    ResultsSubCommand, TrustSubCommand,
 };
 
 use evanalyzer_app::backend::Backend;
@@ -81,5 +81,113 @@ pub fn run(command: CliCommand, backend: &dyn Backend) -> Result<(), InternalErr
         CliCommand::Script(args::ScriptSubCommand::Check(check_args)) => {
             commands::script::run_check(check_args, backend)
         }
+        // Keys and settings are this computer's: the model is asked from
+        // here, also with --remote (whose files the project is read from).
+        CliCommand::Llm(llm_sub_command) => commands::llm::run(
+            llm_sub_command,
+            backend,
+            &evanalyzer_app::user::folder::get_user_folder(),
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+    use evanalyzer_app::backend::local::LocalBackend;
+
+    #[derive(Parser)]
+    struct Cli {
+        #[command(subcommand)]
+        command: CliCommand,
+    }
+
+    fn parse(args: &[&str]) -> CliCommand {
+        Cli::try_parse_from(std::iter::once("cli").chain(args.iter().copied()))
+            .unwrap_or_else(|e| panic!("{args:?}: {e}"))
+            .command
+    }
+
+    /// Every command reaches its handler: with files that aren't there,
+    /// each fails naming what it couldn't read - none of them succeeds by
+    /// doing nothing.
+    #[test]
+    fn every_command_is_run_by_its_handler() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let backend = LocalBackend::default().with_home(home.path()).unwrap();
+        let missing = dir.path().join("missing.evaproj");
+        let missing = missing.to_str().unwrap();
+        let db = dir.path().join("missing.evadb");
+        let db = db.to_str().unwrap();
+        let out = dir.path().join("out.csv");
+        let out = out.to_str().unwrap();
+        let script = dir.path().join("missing.py");
+        let script = script.to_str().unwrap();
+        let settings = dir.path().join("missing.json");
+        let settings = settings.to_str().unwrap();
+        for args in [
+            vec!["analyze", "--project", missing],
+            vec!["project", "info", "--project", missing],
+            vec!["project", "validate", "--project", missing],
+            vec!["project", "cite", "--project", missing],
+            vec!["results", "view", "--db", db],
+            vec!["results", "columns", "--db", db],
+            vec!["results", "export", "csv", "--db", db, "--out", out],
+            vec!["results", "export", "parquet", "--db", db, "--out", out],
+            vec!["jobs", "attach"],
+            vec!["export", "list", "--project", missing],
+            vec!["export", "view", "Tables", "--project", missing],
+            vec!["export", "run", "Tables", "--project", missing],
+            vec!["script", "check", script],
+            vec![
+                "train",
+                "classifier",
+                "--project",
+                missing,
+                "--settings",
+                settings,
+            ],
+            vec![
+                "train",
+                "network",
+                "--project",
+                missing,
+                "--settings",
+                settings,
+            ],
+        ] {
+            let result = run(parse(&args), &backend);
+            assert!(result.is_err(), "{args:?} succeeded");
+        }
+        assert!(!std::path::Path::new(out).exists(), "nothing written");
+    }
+
+    #[test]
+    fn commands_that_need_nothing_succeed() {
+        let home = tempfile::tempdir().unwrap();
+        let backend = LocalBackend::default().with_home(home.path()).unwrap();
+        run(parse(&["jobs", "list"]), &backend).unwrap();
+        run(parse(&["export", "trust", "list"]), &backend).unwrap();
+
+        // `project new` is left out: it reads the author from this
+        // computer's real settings.
+        let file = commands::test_support::TempProjectFile::new(&Default::default());
+        run(
+            parse(&["project", "info", "--project", file.path.to_str().unwrap()]),
+            &backend,
+        )
+        .unwrap();
+        run(
+            parse(&[
+                "project",
+                "validate",
+                "--project",
+                file.path.to_str().unwrap(),
+            ]),
+            &backend,
+        )
+        .unwrap();
     }
 }

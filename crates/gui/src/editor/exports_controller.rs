@@ -1,7 +1,7 @@
 //! # exports_controller
 //!
 //! The Exports tab (`ui/exports/exports_view.slint`): the project's exports
-//! (`ProjectSettings::exports`, `docs/exports.md`), the one being edited,
+//! (`ProjectSettings::exports`, `docs/dev/exports.md`), the one being edited,
 //! its entries, and running it on the project's newest analysis. Every edit
 //! goes into the project (undoable, marks it unsaved) and pushes the state
 //! back; an undo or redo of the exports pushes it again.

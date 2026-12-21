@@ -12,6 +12,7 @@ pub(crate) mod common;
 pub mod export;
 pub mod exports;
 pub mod jobs;
+pub mod llm;
 pub mod project;
 pub mod script;
 #[cfg(test)]

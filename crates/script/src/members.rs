@@ -376,6 +376,27 @@ const FIGURE_ATTRIBUTES: &[Row] = &[
     ("number", "The figure's number.", None),
 ];
 
+/// Whether objects of a type have a member of this name - what
+/// [`type_members`] lists, found without making the list.
+pub(crate) fn has_member(of: ScriptType, name: &str) -> bool {
+    let named = |signature: &str| signature.split('(').next() == Some(name);
+    let rows = |rows: &[Row]| rows.iter().any(|(signature, ..)| named(signature));
+    let calls = |calls: &[Call]| calls.iter().any(|(call, ..)| *call == name);
+    match of {
+        ScriptType::Figure => calls(FIGURE_CALLS) || rows(FIGURE_ATTRIBUTES),
+        ScriptType::Axes => calls(AXES_CALLS) || rows(AXES_ATTRIBUTES),
+        ScriptType::DataFrameGroupBy | ScriptType::SeriesGroupBy => {
+            GROUP.iter().any(|(signature, _)| named(signature)) || rows(GROUP_OTHER)
+        }
+        ScriptType::AxesArray => rows(AXES_ARRAY),
+        ScriptType::DataFrame => rows(DATA_FRAME),
+        ScriptType::Series => rows(SERIES_ROWS),
+        ScriptType::StringMethods => rows(STRINGS),
+        ScriptType::Index => rows(INDEX_ROWS),
+        ScriptType::Array => rows(ARRAY_ROWS),
+    }
+}
+
 /// Every member of every type, in the order of [`ScriptType::ALL`]. Made
 /// when asked for; nothing is kept.
 pub fn type_members() -> Vec<TypeMember> {

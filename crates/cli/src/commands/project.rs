@@ -244,7 +244,7 @@ pub fn run_validate(args: ValidateArgs, backend: &dyn Backend) -> Result<(), Int
 fn problem_place(settings: &ProjectSettings, problem: &ModuleProblem) -> String {
     if let Some((pipeline_id, step_id)) = problem.step {
         let Some(pipeline) = settings.pipelines.iter().find(|p| p.id == pipeline_id) else {
-            return format!("pipeline {pipeline_id}");
+            return format!("pipeline {}", pipeline_id.0);
         };
         let position = pipeline.steps.iter().position(|s| s.id == step_id);
         return match position {
@@ -603,5 +603,114 @@ mod tests {
             assert!(err.to_string().contains("already exists"), "{err}");
         }
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "keep me");
+    }
+
+    /// `info` lists a project's name, classes and pipelines, and says when
+    /// its image root can't be found - as text and as JSON.
+    #[test]
+    fn info_shows_name_pipelines_and_an_unreachable_root() {
+        let mut settings = measuring_project("coloc");
+        settings.meta.name = "Nuclei count".into();
+        settings.images.root = Some("/nonexistent/images".into());
+        settings
+            .images
+            .list
+            .insert(std::path::PathBuf::from("a.tif"), ImageEntry::default());
+        settings.pipelines[0].enabled = false;
+        let file = TempProjectFile::new(&settings);
+        for json in [false, true] {
+            run(ProjectInfoArgs {
+                project: file.path.clone(),
+                json,
+            })
+            .unwrap();
+        }
+        // Its image is looked for under the root.
+        let Err(InternalErrors::InvalidArgument(msg)) = validate_with(&file, &[]) else {
+            panic!("the image under the missing root must be missing");
+        };
+        assert!(msg.contains("1 of 1 image(s)"), "{msg}");
+    }
+
+    /// Templates and modules validate on their own: `--set` is for
+    /// projects only, `--image` for templates only.
+    #[test]
+    fn validate_keeps_set_to_projects_and_image_to_templates() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = run_validate(ValidateArgs {
+            project: dir.path().to_path_buf(),
+            image: None,
+            set: vec!["Nuclei.1.id=x".into()],
+        })
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("--set only changes a project"),
+            "{err}"
+        );
+
+        let file = TempProjectFile::new(&ProjectSettings::default());
+        let err = run_validate(ValidateArgs {
+            project: file.path.clone(),
+            image: Some(dir.path().join("img.tif")),
+            set: Vec::new(),
+        })
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("--image is for templates"),
+            "{err}"
+        );
+    }
+
+    /// A folder is checked as templates: one without any is an error.
+    #[test]
+    fn validate_checks_a_folder_as_templates() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = run_validate(ValidateArgs {
+            project: dir.path().to_path_buf(),
+            image: None,
+            set: Vec::new(),
+        })
+        .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("no .evatemplate or .evamodule files"),
+            "{err}"
+        );
+    }
+
+    /// Problems are placed as the GUI names them.
+    #[test]
+    fn a_problem_is_placed_at_its_step_pipeline_module_or_project() {
+        use evanalyzer_cfg::core_types::PipelineId;
+        let settings = measuring_project("coloc");
+        let problem = |step, module: Option<&str>| ModuleProblem {
+            severity: Severity::Warning,
+            module: module.map(str::to_string),
+            step,
+            message: "x".into(),
+            parameters: Vec::new(),
+            fix: None,
+            detail: String::new(),
+        };
+        let place = |p: ModuleProblem| problem_place(&settings, &p);
+        assert_eq!(
+            place(problem(Some((PipelineId(1), StepId(1))), None)),
+            "pipeline “Nuclei”, step 1"
+        );
+        assert_eq!(
+            place(problem(Some((PipelineId(1), StepId::UNASSIGNED)), None)),
+            "pipeline “Nuclei”"
+        );
+        assert_eq!(
+            place(problem(Some((PipelineId(1), StepId(99))), None)),
+            "pipeline “Nuclei”"
+        );
+        // A pipeline that isn't there: by its number.
+        assert_eq!(
+            place(problem(Some((PipelineId(7), StepId(1))), None)),
+            "pipeline 7"
+        );
+        assert_eq!(place(problem(None, Some("SEGMENT"))), "module “SEGMENT”");
+        assert_eq!(place(problem(None, None)), "project");
     }
 }

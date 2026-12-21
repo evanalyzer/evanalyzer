@@ -227,4 +227,96 @@ mod tests {
         .to_string();
         assert!(error.contains("cert.pem"), "{error}");
     }
+
+    #[test]
+    fn a_missing_key_file_is_reported_with_its_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let generated = rcgen::generate_simple_self_signed(vec!["server.lab".to_string()]).unwrap();
+        let cert = dir.path().join("c.pem");
+        fs::write(&cert, generated.cert.pem()).unwrap();
+        let error = load(
+            &TlsConfig {
+                cert: Some(cert),
+                key: Some(dir.path().join("missing-key.pem")),
+                ..TlsConfig::default()
+            },
+            &dir.path().join("unused"),
+        )
+        .err()
+        .unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        let error = error.to_string();
+        assert!(error.starts_with("Cannot read"), "{error}");
+        assert!(error.contains("missing-key.pem"), "{error}");
+    }
+
+    #[test]
+    fn a_key_that_is_no_key_names_the_certificate() {
+        let dir = tempfile::tempdir().unwrap();
+        let generated = rcgen::generate_simple_self_signed(vec!["server.lab".to_string()]).unwrap();
+        let (cert, key) = (dir.path().join("c.pem"), dir.path().join("k.pem"));
+        fs::write(&cert, generated.cert.pem()).unwrap();
+        // Well-formed PEM, but its bytes are no private key.
+        fs::write(
+            &key,
+            "-----BEGIN PRIVATE KEY-----\nAAAAAAAA\n-----END PRIVATE KEY-----\n",
+        )
+        .unwrap();
+        let error = load(
+            &TlsConfig {
+                cert: Some(cert),
+                key: Some(key),
+                ..TlsConfig::default()
+            },
+            &dir.path().join("unused"),
+        )
+        .err()
+        .unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        let error = error.to_string();
+        assert!(error.starts_with("TLS certificate"), "{error}");
+        assert!(error.contains("c.pem"), "{error}");
+    }
+
+    #[test]
+    fn a_self_signed_folder_that_cannot_be_created_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a-file");
+        fs::write(&file, "").unwrap();
+        let error = load(&TlsConfig::default(), &file.join("tls"))
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.starts_with("Cannot create"), "{error}");
+        assert!(error.contains("for the TLS certificate"), "{error}");
+    }
+
+    #[test]
+    fn only_one_of_certificate_and_key_falls_back_to_the_self_signed_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let tls_dir = dir.path().join("tls");
+        let tls = load(
+            &TlsConfig {
+                cert: Some(dir.path().join("ignored.pem")),
+                key: None,
+                ..TlsConfig::default()
+            },
+            &tls_dir,
+        )
+        .unwrap()
+        .unwrap();
+        let pem = fs::read(tls_dir.join(CERT_FILE)).unwrap();
+        let der = CertificateDer::pem_slice_iter(&pem)
+            .next()
+            .unwrap()
+            .unwrap();
+        assert_eq!(tls.fingerprint, fingerprint(&der));
+    }
+
+    #[test]
+    fn a_fingerprint_is_the_sha256_in_hex_pairs() {
+        // SHA-256 of nothing.
+        assert!(fingerprint(b"").starts_with("E3:B0:C4:42:98:FC"));
+        assert_eq!(fingerprint(b"x").split(':').count(), 32);
+    }
 }

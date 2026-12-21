@@ -495,4 +495,36 @@ mod tests {
         assert_eq!(quantile_of_counts(&counts, 0.25), Some(2.5));
         assert_eq!(quantile_of_counts(&[], 0.5), None);
     }
+
+    /// Without a plausible bit depth the gray values can't be scaled.
+    #[test]
+    fn an_implausible_bit_depth_is_refused() {
+        let step = MeasureImageIntensity {
+            id: "i".into(),
+            channel: ImageChannelIdx(0),
+        };
+        for bits in [0u16, 64] {
+            let mut cache = cache_with_gray_tiles(&[&[1.0]]);
+            cache.image_meta.nr_of_bits = bits;
+            let err = run(&step, &mut cache).unwrap_err().to_string();
+            assert!(
+                err.contains(&format!("implausible bit depth {bits}")),
+                "{err}"
+            );
+            assert!(cache.measurements.measurements.is_empty());
+        }
+    }
+
+    #[test]
+    fn it_measures_the_whole_image() {
+        let step = MeasureImageIntensity {
+            id: "i".into(),
+            channel: ImageChannelIdx(0),
+        };
+        assert!(step.measures());
+        assert_eq!(step.name(), "Measure Image Intensity");
+        assert!(matches!(step.execution_scope(), ExecutionScope::WholeImage));
+        assert_eq!(step.cite().len(), 1);
+        assert_eq!(step.measurement_outputs().len(), 9);
+    }
 }

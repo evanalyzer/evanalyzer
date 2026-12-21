@@ -387,6 +387,118 @@ mod tests {
         );
     }
 
+    /// Every geometry metric is the object's own measurement, in the
+    /// order asked; intensity metrics pick their statistic of the channel,
+    /// ring metrics the ring's average (0 for a channel without a ring).
+    #[test]
+    fn compute_object_features_maps_every_metric_to_its_measurement() {
+        use bitvec::prelude::*;
+        let mut intensities = IndexMap::new();
+        intensities.insert(
+            1,
+            Intensity {
+                sum_intensity: 80.0,
+                min_intensity: 2.0,
+                max_intensity: 18.0,
+                avg_intensity: 10.0,
+                std_intensity: 3.0,
+                median_intensity: 9.0,
+                lower_quartile_intensity: 6.0,
+                upper_quartile_intensity: 14.0,
+                mad_intensity: 2.5,
+                ..Default::default()
+            },
+        );
+        // A 4 x 2 rectangle at (1, 1).
+        let (xs, ys): (Vec<u64>, Vec<u64>) = (1..5u64)
+            .flat_map(|x| (1..3u64).map(move |y| (x, y)))
+            .unzip();
+        let object = Object::new(ObjectInit {
+            area: 8,
+            bbox: [1, 1, 4, 2],
+            mask_data: bitvec![u64, Lsb0; 1; 8],
+            sum_x: xs.iter().sum(),
+            sum_y: ys.iter().sum(),
+            sum_x2: xs.iter().map(|x| x * x).sum(),
+            sum_y2: ys.iter().map(|y| y * y).sum(),
+            sum_xy: xs.iter().zip(&ys).map(|(x, y)| x * y).sum(),
+            touches_edge: false,
+            intensities,
+            ..Default::default()
+        });
+        let mut ring = IndexMap::new();
+        ring.insert(
+            1,
+            Intensity {
+                avg_intensity: 4.0,
+                ..Default::default()
+            },
+        );
+        let spec = AiLearningObjectFeatureSettings {
+            metrics: vec![
+                ObjectMetric::Perimeter,
+                ObjectMetric::Circularity,
+                ObjectMetric::Solidity,
+                ObjectMetric::AspectRatio,
+                ObjectMetric::Roundness,
+                ObjectMetric::Compactness,
+                ObjectMetric::FeretDiameter,
+                ObjectMetric::MinFeretDiameter,
+                ObjectMetric::EllipseMajor,
+                ObjectMetric::EllipseMinor,
+                ObjectMetric::EllipseAngle,
+                ObjectMetric::Eccentricity,
+                ObjectMetric::TouchesEdge,
+                ObjectMetric::IntensityMin(1),
+                ObjectMetric::IntensityMax(1),
+                ObjectMetric::IntensityStd(1),
+                ObjectMetric::IntensityMedian(1),
+                ObjectMetric::IntensityLowerQuartile(1),
+                ObjectMetric::IntensityUpperQuartile(1),
+                ObjectMetric::IntensityMad(1),
+                ObjectMetric::RingIntensityAvg(1),
+                ObjectMetric::RingContrast(1),
+                ObjectMetric::RingIntensityAvg(2),
+            ],
+            ..Default::default()
+        };
+        let features = compute_object_features(&object, &ring, &spec);
+        let perimeter = object.get_perimeter();
+        let ellipse = object.get_ellipse();
+        let expected = [
+            perimeter,
+            object.circularity(),
+            object.get_solidity(),
+            object.get_aspect_ratio(),
+            object.get_roundness(perimeter),
+            object.get_compactness(perimeter),
+            object.get_feret_diameter(),
+            object.get_min_feret_diameter(),
+            ellipse.major,
+            ellipse.minor,
+            ellipse.angle,
+            ellipse.eccentricity,
+            0.0,
+            2.0,
+            18.0,
+            3.0,
+            9.0,
+            6.0,
+            14.0,
+            2.5,
+            4.0,
+            10.0 - 4.0,
+            0.0,
+        ];
+        assert_eq!(features.len(), expected.len());
+        for (i, (got, want)) in features.iter().zip(expected).enumerate() {
+            assert_eq!(got.to_bits(), want.to_bits(), "metric {i}: {got} != {want}");
+        }
+        // The rectangle is longer than wide.
+        assert!(features[6] > features[7], "{features:?}");
+        assert!(features[8] > features[9], "{features:?}");
+    }
+
     // -- resolve_label ---------------------------------------------------------
 
     fn class_label(id: u32, name: &str) -> ObjectClassLabel {

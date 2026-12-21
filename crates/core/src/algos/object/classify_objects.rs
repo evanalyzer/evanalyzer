@@ -1820,4 +1820,145 @@ mod tests {
             "{error}"
         );
     }
+
+    /// A filled `w` x `h` rectangle with its moments (for the ellipse).
+    fn rectangle_with_moments(w: u32, h: u32) -> Object {
+        let (mut sx, mut sy, mut sxx, mut syy, mut sxy) = (0u64, 0u64, 0u64, 0u64, 0u64);
+        for y in 0..h as u64 {
+            for x in 0..w as u64 {
+                sx += x;
+                sy += y;
+                sxx += x * x;
+                syy += y * y;
+                sxy += x * y;
+            }
+        }
+        let area = (w * h) as usize;
+        Object::new(ObjectInit {
+            id: ObjectId(1),
+            bbox: [0, 0, w - 1, h - 1],
+            mask_data: BitVec::<u64, Lsb0>::repeat(true, area),
+            area,
+            sum_x: sx,
+            sum_y: sy,
+            sum_x2: sxx,
+            sum_y2: syy,
+            sum_xy: sxy,
+            ..Default::default()
+        })
+    }
+
+    fn unit_pixels() -> PixelSizes {
+        PixelSizes {
+            px_size_x: 1.0,
+            px_size_y: 1.0,
+            px_size_z: 1.0,
+        }
+    }
+
+    /// The open defaults keep every object; each shape range rejects an
+    /// object just outside it and keeps one just inside.
+    #[test]
+    fn each_shape_range_rejects_an_object_just_outside_it() {
+        let object = rectangle_with_moments(6, 2);
+        let px = unit_pixels();
+        let open = ClassifyObjects::default();
+        assert!(open.matches_criteria(&object, &px));
+
+        let solidity = object.get_solidity();
+        let aspect = object.get_aspect_ratio();
+        let eccentricity = object.get_ellipse().eccentricity;
+        assert!(aspect > 1.5, "a 6 x 2 box is elongated: {aspect}");
+        assert!(eccentricity > 0.5, "{eccentricity}");
+        type Change = Box<dyn Fn(&mut ClassifyObjects)>;
+        let outside: Vec<(&str, Change)> = vec![
+            (
+                "solidity",
+                Box::new(move |c| c.max_solidity = solidity - 0.01),
+            ),
+            (
+                "solidity",
+                Box::new(move |c| c.min_solidity = solidity + 0.01),
+            ),
+            (
+                "aspect",
+                Box::new(move |c| c.max_aspect_ratio = aspect - 0.01),
+            ),
+            (
+                "aspect",
+                Box::new(move |c| c.min_aspect_ratio = aspect + 0.01),
+            ),
+            (
+                "eccentricity",
+                Box::new(move |c| c.max_eccentricity = eccentricity - 0.01),
+            ),
+            (
+                "eccentricity",
+                Box::new(move |c| c.min_eccentricity = eccentricity + 0.01),
+            ),
+        ];
+        for (what, change) in outside {
+            let mut cmd = ClassifyObjects::default();
+            change(&mut cmd);
+            assert!(!cmd.matches_criteria(&object, &px), "{what}");
+        }
+        let mut inside = ClassifyObjects::default();
+        inside.min_solidity = solidity - 0.01;
+        inside.max_solidity = solidity + 0.01;
+        inside.min_aspect_ratio = aspect - 0.01;
+        inside.max_aspect_ratio = aspect + 0.01;
+        inside.min_eccentricity = eccentricity - 0.01;
+        inside.max_eccentricity = eccentricity + 0.01;
+        assert!(inside.matches_criteria(&object, &px));
+    }
+
+    /// An object touching the edge is kept only when that's allowed.
+    #[test]
+    fn an_edge_object_is_rejected_unless_allowed() {
+        let mut object = rectangle_with_moments(3, 3);
+        object.touches_edge = true;
+        let px = unit_pixels();
+        let mut cmd = ClassifyObjects::default();
+        assert!(cmd.matches_criteria(&object, &px));
+        cmd.allow_edge_touching = false;
+        assert!(!cmd.matches_criteria(&object, &px));
+        object.touches_edge = false;
+        assert!(cmd.matches_criteria(&object, &px));
+    }
+
+    /// Min and Max compare the object's darkest and brightest pixel; a Bit
+    /// threshold is a gray value of the image's bit depth.
+    #[test]
+    fn min_and_max_intensity_filters_compare_the_extreme_pixels() {
+        let mut object = rectangle_with_moments(2, 2);
+        object.intensities.insert(
+            0,
+            crate::Intensity {
+                min_intensity: 10.0 / 255.0,
+                max_intensity: 200.0 / 255.0,
+                avg_intensity: 100.0 / 255.0,
+                ..Default::default()
+            },
+        );
+        let filter = |metric, comparison, threshold| IntensityFilter {
+            channel: ImageChannelIdx(0),
+            metric,
+            comparison,
+            threshold,
+            unit: PixelUnits::Bit,
+        };
+        use IntensityComparison::{Above, Below};
+        assert!(filter(IntensityMetric::Min, Above, 5.0).matches(&object, 8));
+        assert!(!filter(IntensityMetric::Min, Above, 20.0).matches(&object, 8));
+        assert!(filter(IntensityMetric::Max, Above, 150.0).matches(&object, 8));
+        assert!(!filter(IntensityMetric::Max, Above, 210.0).matches(&object, 8));
+        assert!(filter(IntensityMetric::Max, Below, 210.0).matches(&object, 8));
+        // In 16 bit, 150 is a much smaller fraction: the max is above it too,
+        // and the min (10/255 = 0.039) is above 150/65535.
+        assert!(filter(IntensityMetric::Min, Above, 150.0).matches(&object, 16));
+        // No measurement of channel 1: never matches.
+        let mut other = filter(IntensityMetric::Max, Below, 1e9);
+        other.channel = ImageChannelIdx(1);
+        assert!(!other.matches(&object, 8));
+    }
 }

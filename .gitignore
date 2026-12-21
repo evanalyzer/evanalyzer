@@ -22,7 +22,7 @@ lcov.info
 /coverage-summary.txt
 
 # release.yml's local packaging output, if the release steps are ever run
-# outside CI (see docs/releasing.md).
+# outside CI (see docs/dev/releasing.md).
 /dist/
 /evanalyzer-*.tar.gz
 /evanalyzer-*.zip
@@ -58,3 +58,5 @@ CLAUDE.local.md
 # 3D reference images (Fiji samples, ...), local only - licences unchecked.
 tests/3D/
 tests/SVI_InSerum
+# Screenshot tool (tools/screenshots): throw-away home, app log, check shots.
+/.cache/

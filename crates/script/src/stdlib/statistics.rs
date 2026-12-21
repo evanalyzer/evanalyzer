@@ -327,12 +327,18 @@ pub(super) fn module() -> ModuleDef {
             if n > MAX_QUANTILES {
                 return Err(stats_error(&format!("n must be at most {MAX_QUANTILES}")));
             }
-            let (xs, _) = numbers(ctx, &a[0])?;
+            let (xs, all_int) = numbers(ctx, &a[0])?;
             let data = sorted(xs);
             let ld = data.len() as i64;
             if ld < 2 {
                 if ld == 1 {
-                    return Ok(Value::list(vec![Value::Float(data[0]); (n - 1) as usize]));
+                    // The one value itself, as Python gives it: an int stays one.
+                    let only = if all_int {
+                        Value::Int(data[0] as i64)
+                    } else {
+                        Value::Float(data[0])
+                    };
+                    return Ok(Value::list(vec![only; (n - 1) as usize]));
                 }
                 return Err(stats_error("must have at least one data point"));
             }

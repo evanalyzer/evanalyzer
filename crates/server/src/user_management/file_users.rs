@@ -2,7 +2,7 @@
 //!
 //! Accounts listed in a users file (`users.source = "file"`), independent of
 //! the machine's system users. A TOML file with one `[[user]]` table per
-//! account - `docs/server-users.toml` is a complete example:
+//! account - `examples/server-users.toml` is a complete example:
 //!
 //! ```toml
 //! [[user]]
@@ -292,5 +292,58 @@ mod tests {
              [[user]]\nid = \"2\"\nname = \"robert\"\npassword = \"{HASH}\"\nhome = \"/srv/bob\"\n"
         ))
         .unwrap()
+    }
+
+    #[test]
+    fn a_users_file_is_read_from_disk_and_its_problems_name_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing.toml");
+        let error = FileUsers::load(&missing, &[]).err().unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        assert!(
+            error.to_string().starts_with("Cannot read users file"),
+            "{error}"
+        );
+        assert!(error.to_string().contains("missing.toml"), "{error}");
+
+        let broken = dir.path().join("broken.toml");
+        std::fs::write(
+            &broken,
+            "[[user]]\nname = \"\"\nid = \"1\"\npassword = \"plain:x\"\nhome = \"/srv/x\"\n",
+        )
+        .unwrap();
+        let error = FileUsers::load(&broken, &[]).err().unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        let error = error.to_string();
+        assert!(error.starts_with("Invalid users file"), "{error}");
+        assert!(error.contains("broken.toml"), "{error}");
+        assert!(error.contains("empty name"), "{error}");
+
+        let good = dir.path().join("users.toml");
+        std::fs::write(
+            &good,
+            "[[user]]\nname = \"dana\"\nid = \"7\"\npassword = \"plain:pw\"\nhome = \"/srv/dana\"\n",
+        )
+        .unwrap();
+        let users = FileUsers::load(&good, &["{home}".into(), "/data".into()]).unwrap();
+        let AuthenticationStatus::Authenticated(dana) = users.login("dana".into(), "pw".into())
+        else {
+            panic!("expected a login");
+        };
+        assert_eq!(dana.user_id, "7");
+        assert_eq!(
+            dana.allowed_dirs,
+            [PathBuf::from("/srv/dana"), PathBuf::from("/data")]
+        );
+    }
+
+    #[test]
+    fn a_users_file_without_users_lets_nobody_in() {
+        let users = users("").unwrap();
+        assert!(users.users.is_empty());
+        assert!(matches!(
+            users.login("alice".into(), "".into()),
+            AuthenticationStatus::PasswordWrong
+        ));
     }
 }
