@@ -801,55 +801,81 @@ Guiding principles:
 - The model is replaceable (cloud API today, local or on-premise model later).
 - Every AI change is a normal, undoable edit.
 
----
+Status 2026-12-21: the assistant panel (Ask + Build) is built in crate `llm` and
+`gui/src/editor/ai_assistant_controller.rs`, user docs in `docs/manual/ai-assistant/`.
+Built and no longer listed below: Claude + OpenAI-compatible connections side by side
+(Ollama, llama.cpp, vLLM, LM Studio, OpenAI, OpenRouter), a model per tab, streamed
+thinking + answer, Stop; Ask answers from the manual with source cards, command links and
+"+" at the insertion cursor (undoable); Build as a preview in the project with changed
+steps marked, a tick per change, Apply/Discard, one undo step, up to three tries when the
+project doesn't load; preview of everything sent before Send; pictures of the image (with
+objects drawn, only when the user adds one); tokens, cache and time per request; AI can be
+switched off. API key in a key file (not the OS keychain, decided).
 
-## Phase 1: Foundations (useful even without AI)
+## Later (roadmap): Build run-and-check loop
 
-- [x] Fix the license inconsistency: README/LICENSE say AGPL-3.0 + commercial,
-      `crates/cfg/examples/check_templates.rs` says PolyForm Noncommercial 1.0.0. - done: README and LICENSE say PolyForm Noncommercial 1.0.0 (checked 2026-10-26)
+New feature, planned for later (2026-12-21). Design canvas
+https://claude.ai/artifact/PeLFNpB9XGRVaftM87xdxG (overview, boards A-D). Today Build only
+checks that the project loads; it never sees what its pipeline finds.
+
+Flow: request → model builds → loads? (as today, up to 3 tries, not counted as rounds) →
+preview run on the image → numbers back → model answers DONE or a changed project (back to
+the run) → preview as today (ticks, Apply/Discard, one undo step).
+
+- [ ] Preview run of the built project after it loads, on your computer. The check numbers come
+      from that run only (not saved in the results, no Measure step needed).
+- [ ] Check report to the model (board B), numbers only, ≈ 300 tokens a round: image size and
+      pixel size; per step its result (e.g. threshold level, objects kept/removed by a filter
+      and why); per class count, area µm² median/p10/p90/min/max, circularity, objects on
+      the border; per channel the median of object means, p10-p90 and outside objects; the
+      user's request; "DONE + one sentence, or the complete changed project". Never pixels,
+      paths or other images' results. Shown as a part "Check numbers" in What is sent.
+- [ ] Rounds in the answer (board A): each round a row with status (running / changed the
+      project / done / step failed / stopped), headline numbers, the model's note, run time,
+      tokens and time, "Numbers" opens the report. The viewer shows each round's objects.
+      Stop at any moment. Open: A1 every round as a row vs A2 only the last one (A1 proposed).
+- [ ] Switch (board C): rounds Off/1/3/5 (default up to 3), check on "This image", picture of
+      the result (objects drawn on the checked area) off by default. Open: C1 in the Build
+      chip menu, chip shows "check ×3", kept per tab (proposed) vs C2 only in AI settings.
+- [ ] Ends (board D): DONE → preview = last round. A failed step goes back like the numbers and
+      counts as a round; none ran → error, no preview. Stopped → preview = last finished
+      round (before round 1: the unchecked build, as today). Limit without DONE: open, D1 keep
+      the last round + "Check 2 more rounds" (proposed) vs D2 pick a round.
+- [ ] Whole slide: only the visible area, always level 0 (numbers match a real run), larger
+      than 4096² px → the centre 4096²; the model is told it is a part.
+- [ ] Later: check on this image + 2 more of the list.
+- [ ] Measure before/after (CLAUDE.local.md): nothing of the loop runs or is kept when the
+      check is Off; no extra RAM in idle.
+
+## Traceability
+
+- [ ] Save prompt + model name + the Build answer's pipeline in the project, so results stay
+      traceable (which steps came from a model).
+
+## Trust and validation
+
+- [ ] Reference image set with ground truth (nuclei, cells, spots, 2D and 3D).
+- [ ] Benchmark: given a prompt, does the AI-built pipeline reach a target accuracy?
+- [ ] Run the benchmark in CI for prompt, reference and model changes.
+
+## Foundations (useful even without AI)
+
 - [ ] Move overlay rendering (`crates/gui/src/editor/results_overlay.rs`,
       `object_render.rs`) into core so it can run without the GUI.
 - [ ] CLI: `evanalyzer render-overlay <project> --image <name> --out overlay.png`.
-- [ ] CLI: `evanalyzer preview <project> --image <name> --json`
-      (run the pipeline on one image, print summary stats).
-- [ ] CLI: `evanalyzer template validate <file.evatemplate>` using the real serde types
-      (reuse the logic from `check_templates`).
-- [ ] Keep `docs/reference/project_template.schema.json` generated in CI so it never drifts from the code.
-- [ ] Add documentation per pipeline command aimed at both humans and models:
-      purpose, typical order, parameter ranges, common mistakes
-      (e.g. "raise watershed tolerance if objects are over-split").
+- [ ] CLI: summary numbers of a preview run as JSON (`project validate --image` already runs
+      a preview; add the numbers of the run-and-check loop as output).
+- [ ] Command docs for humans and models: "When to use" is in 31 of 73 command pages; add it
+      plus typical order, parameter ranges and common mistakes
+      (e.g. "raise watershed tolerance if objects are over-split") to the rest.
+- [x] Template/module check with the real serde types: `project validate` takes
+      .evatemplate/.evamodule files and folders (replaced `check_templates`).
+- [x] `docs/reference/*.schema.json` can't drift: `crates/cfg/build/json_schema_builder.rs`
+      writes them on every build.
+- [x] License inconsistency fixed: README and LICENSE say PolyForm Noncommercial 1.0.0
+      (checked 2026-10-26).
 
-## Phase 2: Shared tool layer
-
-One Rust module, used by both the chat panel and the MCP server.
-
-- [ ] `get_schema`: the pipeline/template schema (or a compact version of it).
-- [ ] `get_project_info`: channels, image count, image size, pixel size, z/t dimensions.
-      No file names or paths by default.
-- [ ] `get_pipeline` / `set_pipeline`: read and replace the steps of one pipeline.
-- [ ] `validate_pipeline`: return precise, human-readable errors.
-- [ ] `run_preview`: run on one image, return summary statistics only:
-  - [ ] object count per class
-  - [ ] size histogram (min, median, max, percentiles)
-  - [ ] intensity summary per channel
-  - [ ] objects touching the border
-  - [ ] objects removed per filter/classify step
-- [ ] `render_overlay`: return a PNG. Disabled for cloud models unless the user enables it.
-- [ ] Log every tool call with its input and result (for debugging and transparency).
-
-## Phase 3: Chat panel in the GUI (Option A)
-
-- [ ] Chat panel next to the pipeline editor.
-- [ ] Model backend abstraction: Claude API first, later local/on-premise models.
-- [ ] Settings: API key (stored in the OS keychain), model choice, endpoint URL.
-- [ ] Agent loop: send prompt + tool definitions, execute tool calls locally, repeat
-      until the model answers, with a maximum number of steps.
-- [ ] Pipeline editor updates live when `set_pipeline` is called.
-- [ ] Undo/redo for every AI change. Show a diff of what changed.
-- [ ] Clear indicator of what is sent to the cloud (prompt, settings, statistics, images yes/no).
-- [ ] "Share overlay with AI" toggle, off by default, per message or per session.
-
-## Phase 4: Structured user feedback
+## Structured user feedback
 
 Lets the user act as the AI's eyes without sending pixels.
 
@@ -859,26 +885,24 @@ Lets the user act as the AI's eyes without sending pixels.
 - [ ] Quick buttons for common problems: over-segmentation, under-segmentation,
       background detected, dim objects missed.
 
-## Phase 5: MCP server (Option B)
+## MCP server (later, optional)
 
-- [ ] `evanalyzer mcp` subcommand: local MCP server over stdio, wrapping the tool layer.
+- [ ] `evanalyzer mcp` subcommand: local MCP server over stdio, tools: schema, project info
+      (channels, image count, size, pixel size, z/t - no file names or paths by default),
+      get/set pipeline, validate, preview numbers, render overlay.
 - [ ] Connect to the running GUI so changes appear live (or work on a project file headless).
 - [ ] Optional: expose the same tools over HTTP from `crates/server`,
       using its existing TLS, users and sessions.
 - [ ] Setup docs for Claude Desktop / Claude Code.
-
-## Phase 6: Trust and validation
-
-- [ ] Reference image set with ground truth (nuclei, cells, spots, 2D and 3D).
-- [ ] Benchmark: given a prompt, does the AI-built pipeline reach a target accuracy?
-- [ ] Run the benchmark in CI for template and tool changes.
-- [ ] Save prompt + final pipeline + model name in the project, so results stay traceable.
+- [ ] Log every tool call with its input and result (for debugging and transparency).
 
 ## Later
 
 - [ ] Local/on-premise vision model that can check overlays itself (no data leaves the institute).
-- [ ] Suggest existing templates from `evanalyzer-templates` before building from scratch.
-- [ ] Explain an existing pipeline in plain language ("what does this pipeline do?").
+- [ ] Explain an existing pipeline in plain language ("what does this pipeline do?") - first
+      test how well Ask does it today (it knows the open pipeline and step).
+- [x] Suggest existing modules before building from scratch: Ask lists and recommends the
+      module library's matching modules (2026-12-16).
 
 ## Feature gaps vs. ilastik / CellProfiler / QuPath (2026-10-26)
 Clean room: ilastik, QuPath and TrackMate are GPL - papers and user docs only, never their code. CellProfiler, Cellpose and StarDist are BSD - porting allowed, CellProfiler as numeric reference. Order for our target users (detection, relations, coloc on WSI): H-DAB → annotation ROI/tools → live pixel classifier → LAP tracker → Zernike/radial distribution. Effort numbers are rough estimates.
