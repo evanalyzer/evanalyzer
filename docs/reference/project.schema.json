@@ -7575,6 +7575,19 @@
           ]
         },
         {
+          "description": "MinError as ImageJ's threshold dialog computes it (`log10` instead of `ln`):\nthe same thresholds as ImageJ, for pipelines moved from ImageJ.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "MIN_ERROR_IMAGE_J"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
           "description": "Zack's algorithm. Geometric method best for skewed histograms with a single clear peak.",
           "type": "object",
           "properties": {

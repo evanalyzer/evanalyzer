@@ -36,6 +36,10 @@ pub enum ThresholdMethod {
     Li,
     /// An iterative version of Kittler and Illingworth's minimum error thresholding.
     MinError,
+    /// MinError as ImageJ's threshold dialog computes it (`log10` instead of `ln`):
+    /// the same thresholds as ImageJ, for pipelines moved from ImageJ.
+    #[cmdsmeta(display_name = "Min Error ImageJ")]
+    MinErrorImageJ,
     /// Zack's algorithm. Geometric method best for skewed histograms with a single clear peak.
     Triangle,
     /// Tsai's method. Preserves the moments of the original image in the binary result.
@@ -564,7 +568,8 @@ fn last_value_in_bin(k: usize, min: f32, max: f32) -> f32 {
 fn compute_auto_threshold(method: &ThresholdMethod, hist: &[f32; 256]) -> usize {
     match method {
         ThresholdMethod::Li => thresh_li(hist),
-        ThresholdMethod::MinError => thresh_min_error(hist),
+        ThresholdMethod::MinError => thresh_min_error(hist, f64::ln),
+        ThresholdMethod::MinErrorImageJ => thresh_min_error(hist, f64::log10),
         ThresholdMethod::Triangle => thresh_triangle(hist),
         ThresholdMethod::Moments => thresh_moments(hist),
         ThresholdMethod::Huang => thresh_huang(hist),
@@ -815,7 +820,15 @@ fn thresh_li(hist: &[f32; 256]) -> usize {
 /// returns `floor(g)` of the final root. Stops early (keeping the current
 /// cut) when a class is empty or has zero variance - the normal model is
 /// undefined there - or the quadratic has no real root.
-fn thresh_min_error(hist: &[f32; 256]) -> usize {
+///
+/// `log` is the logarithm in the quadratic's constant term: `ln` as the
+/// method requires (`MinError`), or `log10` (`MinErrorImageJ`), which gives
+/// the thresholds of ImageJ's threshold dialog - checked against ImageJ's
+/// results only (its MinError is GPL code, not read). The `log10` variant is
+/// not the paper's method: its search can stop where the error criterion
+/// is no minimum. It still keeps the current cut when it fails, as ImageJ's
+/// dialog does (ImageJ's Auto Threshold plugin returns the mean instead).
+fn thresh_min_error(hist: &[f32; 256], log: fn(f64) -> f64) -> usize {
     if let Err(t) = splittable_range(hist) {
         return t;
     }
@@ -848,7 +861,7 @@ fn thresh_min_error(hist: &[f32; 256]) -> usize {
         // a·g² + b·g + c = 0, from expanding the equal-density condition.
         let qa = 1.0 / v1 - 1.0 / v2;
         let qb = -2.0 * (m1 / v1 - m2 / v2);
-        let qc = m1 * m1 / v1 - m2 * m2 / v2 + (v1 / v2).ln() - 2.0 * (w1 / w2).ln();
+        let qc = m1 * m1 / v1 - m2 * m2 / v2 + log(v1 / v2) - 2.0 * log(w1 / w2);
         // Glasbey (1993): the new cut is the root `(w₁ + √(w₁² − w₀w₂)) / w₀`
         // of `w₀g² − 2w₁g + w₂ = 0` (here `qa = w₀`, `qb = −2w₁`, `qc = w₂`);
         // the iteration ends when the quadratic has no real root.
@@ -1589,6 +1602,7 @@ fn method_citations(method: &ThresholdMethod) -> &'static [&'static CitationMeta
         ThresholdMethod::None | ThresholdMethod::Manual => &[],
         ThresholdMethod::Li => &[&LI, &LI_TAM],
         ThresholdMethod::MinError => &[&MIN_ERROR, &GLASBEY],
+        ThresholdMethod::MinErrorImageJ => &[&MIN_ERROR, &GLASBEY, &CitationMetadata::IMAGEJ],
         ThresholdMethod::Triangle => &[&TRIANGLE],
         ThresholdMethod::Moments => &[&MOMENTS, &GLASBEY],
         ThresholdMethod::Huang => &[&HUANG],
@@ -1615,6 +1629,7 @@ mod tests {
         vec![
             ThresholdMethod::Li,
             ThresholdMethod::MinError,
+            ThresholdMethod::MinErrorImageJ,
             ThresholdMethod::Triangle,
             ThresholdMethod::Moments,
             ThresholdMethod::Huang,
@@ -1687,9 +1702,14 @@ mod tests {
         assert!(keys(&ThresholdMethod::None).is_empty());
         assert!(keys(&ThresholdMethod::Manual).is_empty());
         assert_eq!(keys(&robust), ["mcquin2018cellprofiler"]);
-        let expected: [&[&str]; 17] = [
+        let expected: [&[&str]; 18] = [
             &["li1993minimum", "li1998iterative"],
             &["kittler1986minimum", "glasbey1993analysis"],
+            &[
+                "kittler1986minimum",
+                "glasbey1993analysis",
+                "schneider2012imagej",
+            ],
             &["zack1977automatic"],
             &["tsai1985moment", "glasbey1993analysis"],
             &["huang1995image"],
@@ -1957,7 +1977,8 @@ mod tests {
         for (name, bin) in [
             ("otsu", thresh_otsu(&hist)),
             ("li", thresh_li(&hist)),
-            ("min_error", thresh_min_error(&hist)),
+            ("min_error", thresh_min_error(&hist, f64::ln)),
+            ("min_error_imagej", thresh_min_error(&hist, f64::log10)),
             ("triangle", thresh_triangle(&hist)),
             ("moments", thresh_moments(&hist)),
             ("huang", thresh_huang(&hist)),
@@ -2106,6 +2127,7 @@ mod tests {
                 },
             ),
             ("MinError", ThresholdMethod::MinError),
+            ("MinErrorImageJ", ThresholdMethod::MinErrorImageJ),
             ("Triangle", ThresholdMethod::Triangle),
             ("Moments", ThresholdMethod::Moments),
             ("Huang", ThresholdMethod::Huang),
@@ -2352,7 +2374,86 @@ mod tests {
     /// `g ≈ 81.2`, so the iteration settles on bin 81. ImageJ reports 80.
     #[test]
     fn test_min_error_matches_reference() {
-        assert_eq!(thresh_min_error(&bimodal_reference_histogram()), 81);
+        assert_eq!(
+            thresh_min_error(&bimodal_reference_histogram(), f64::ln),
+            81
+        );
+    }
+
+    /// Histograms built from formulas, with the thresholds ImageJ 1.54
+    /// (Fiji, `setAutoThreshold("MinError")` on an 8-bit image holding
+    /// exactly these counts, bins = gray levels) gave for them - including
+    /// the two ways its search fails ("NaN, not converging": a class without
+    /// variance; "not converging": no real root), where it keeps the cut it
+    /// reached. `MinError` (`ln`) for comparison.
+    #[test]
+    fn min_error_imagej_matches_imagej() {
+        let g = |i: f64, m: f64, s: f64| (-0.5 * ((i - m) / s).powi(2)).exp();
+        let from = |f: &dyn Fn(f64) -> f64| -> [f32; 256] {
+            std::array::from_fn(|i| f(i as f64).round() as f32)
+        };
+        let sqrt_2pi = (2.0 * std::f64::consts::PI).sqrt();
+        let cases: [(&str, [f32; 256], usize, usize); 7] = [
+            ("reference", bimodal_reference_histogram(), 80, 81),
+            (
+                "two gaussians",
+                from(&|i| 1000.0 * g(i, 60.0, 12.0) + 400.0 * g(i, 150.0, 25.0)),
+                90,
+                93,
+            ),
+            (
+                "skewed, zero variance",
+                from(&|i| 1e4 * (i / 20.0).powf(1.5) * (-i / 20.0).exp()),
+                1,
+                105,
+            ),
+            (
+                "skewed, no real root",
+                from(&|i| 1e4 * (i / 15.0).powf(2.5) * (-i / 15.0).exp()),
+                3,
+                111,
+            ),
+            (
+                "sparse spots",
+                from(&|i| 1e5 * g(i, 30.0, 5.0) + 100.0 * g(i, 200.0, 10.0)),
+                30,
+                88,
+            ),
+            (
+                "bright spots",
+                from(&|i| 1e4 * g(i, 40.0, 8.0) + 3000.0 * g(i, 230.0, 6.0)),
+                148,
+                148,
+            ),
+            (
+                // Issue #80: dim background, uneven (log-normal) cells on 69 %.
+                "uneven cells",
+                from(&|i| {
+                    let back = 0.31 * g(i, 8.0, 3.0) / (3.0 * sqrt_2pi);
+                    let x = i - 20.0;
+                    let cell = if x <= 0.0 {
+                        0.0
+                    } else {
+                        0.69 * (-0.5 * ((x.ln() - 3.7) / 0.8).powi(2)).exp() / (x * 0.8 * sqrt_2pi)
+                    };
+                    1e5 * (back + cell)
+                }),
+                13,
+                124,
+            ),
+        ];
+        for (name, hist, imagej, ln) in cases {
+            assert_eq!(
+                compute_auto_threshold(&ThresholdMethod::MinErrorImageJ, &hist),
+                imagej,
+                "{name}"
+            );
+            assert_eq!(
+                compute_auto_threshold(&ThresholdMethod::MinError, &hist),
+                ln,
+                "{name}"
+            );
+        }
     }
 
     /// Peak at bin 20 (the lowest bin with the maximal count), line to the

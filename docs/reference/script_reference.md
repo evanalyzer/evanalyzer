@@ -1011,7 +1011,7 @@ Each entry of `thresholds`:
 
 | Key | Type | Default | Range / choices | Description |
 |---|---|---|---|---|
-| `method` | choice | `"manual"` | `"none"`, `"manual"`, `"li"`, `"min_error"`, `"triangle"`, `"moments"`, `"huang"`, `"intermodes"`, `"iso_data"`, `"max_entropy"`, `"mean"`, `"minimum"`, `"otsu"`, `"percentile"`, `"renyi_entropy"`, `"shanbhag"`, `"yen"`, `"robust_background"` | The algorithm to use (Manual or Automatic). |
+| `method` | choice | `"manual"` | `"none"`, `"manual"`, `"li"`, `"min_error"`, `"min_error_image_j"`, `"triangle"`, `"moments"`, `"huang"`, `"intermodes"`, `"iso_data"`, `"max_entropy"`, `"mean"`, `"minimum"`, `"otsu"`, `"percentile"`, `"renyi_entropy"`, `"shanbhag"`, `"yen"`, `"robust_background"` | The algorithm to use (Manual or Automatic). |
 | `min_threshold` | number | `0` | 0 to 65535 | The lower intensity bound. Used directly in `Manual` mode, or as a floor for auto-methods. |
 | `max_threshold` | number | `65535` | 0 to 65535 | The upper intensity bound. Used directly in `Manual` mode, or as a ceiling for auto-methods. |
 | `unit` | choice | `"bit"` | `"bit"`, `"%"`, `"rel"` | Unit used for the threshold value.<br>bit: 0 - 255/65535 %: 0 - 100.0 rel: 0 - 1.0 |

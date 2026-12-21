@@ -1592,6 +1592,7 @@ fn threshold_method_every_remaining_variant_converts() {
         (S::Manual, ThresholdMethod::Manual),
         (S::Li, ThresholdMethod::Li),
         (S::MinError, ThresholdMethod::MinError),
+        (S::MinErrorImageJ, ThresholdMethod::MinErrorImageJ),
         (S::Triangle, ThresholdMethod::Triangle),
         (S::Moments, ThresholdMethod::Moments),
         (S::Huang, ThresholdMethod::Huang),

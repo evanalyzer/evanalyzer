@@ -1799,6 +1799,14 @@ pub enum SegmentationThresholdThresholdMethodSettings {
     /// An iterative version of Kittler and Illingworth's minimum error thresholding.
     #[serde(alias = "min-error", alias = "minError", alias = "min_error")]
     MinError,
+    /// MinError as ImageJ's threshold dialog computes it (`log10` instead of `ln`):
+    /// the same thresholds as ImageJ, for pipelines moved from ImageJ.
+    #[serde(
+        alias = "min-error-image-j",
+        alias = "minErrorImageJ",
+        alias = "min_error_image_j"
+    )]
+    MinErrorImageJ,
     /// Zack's algorithm. Geometric method best for skewed histograms with a single clear peak.
     #[serde(alias = "triangle")]
     Triangle,

@@ -901,6 +901,9 @@ impl From<SegmentationThresholdThresholdMethodSettings> for ThresholdMethod {
             SegmentationThresholdThresholdMethodSettings::Manual => ThresholdMethod::Manual,
             SegmentationThresholdThresholdMethodSettings::Li => ThresholdMethod::Li,
             SegmentationThresholdThresholdMethodSettings::MinError => ThresholdMethod::MinError,
+            SegmentationThresholdThresholdMethodSettings::MinErrorImageJ => {
+                ThresholdMethod::MinErrorImageJ
+            }
             SegmentationThresholdThresholdMethodSettings::Triangle => ThresholdMethod::Triangle,
             SegmentationThresholdThresholdMethodSettings::Moments => ThresholdMethod::Moments,
             SegmentationThresholdThresholdMethodSettings::Huang => ThresholdMethod::Huang,
