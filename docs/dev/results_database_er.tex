@@ -1,0 +1,309 @@
+% Entity-relationship model of the evanalyzer results database
+% (DuckDB file written by an analysis run, results schema version 2;
+% source of truth: CREATE_TABLES in crates/core/src/storage/duckdb.rs).
+%
+% Compile on its own:  pdflatex results_database_er.tex
+% Use in a document:   \usepackage{standalone} (or copy the preamble lines
+%                      between the markers) and \input{results_database_er}
+%                      inside a figure; or include the compiled PDF with
+%                      \includegraphics.
+\documentclass[tikz,border=8pt]{standalone}
+
+% ---- preamble: copy from here ------------------------------------------
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usetikzlibrary{shapes.multipart,positioning,calc}
+
+\definecolor{erhead}{RGB}{214,228,245}
+\definecolor{errun}{RGB}{230,230,230}
+\definecolor{ertype}{RGB}{110,110,110}
+\definecolor{erlink}{RGB}{40,70,140}
+
+\tikzset{
+  entity/.style={
+    draw, rectangle split, rectangle split parts=2,
+    rectangle split part fill={#1,white},
+    inner sep=3pt, font=\ttfamily\scriptsize, align=left},
+  entity/.default=erhead,
+  rel/.style={draw=erlink, thick},
+  logical/.style={draw=erlink, thick, dashed},
+  relname/.style={font=\ttfamily\tiny, text=erlink, fill=white,
+    inner sep=1pt, align=center},
+  card/.style={font=\sffamily\scriptsize\bfseries, text=erlink, inner sep=1.5pt},
+}
+
+% Table name (header part of an entity node).
+\newcommand{\ertable}[1]{\textbf{\sffamily\small #1}}
+% One column: \erpk primary key (enforced), \erid unique id (not enforced),
+% \erfk logical reference to another table, \ercol any other column.
+\newcommand{\erpk}[2]{\underline{\textbf{\detokenize{#1}}} & \textcolor{ertype}{\detokenize{#2}}\\}
+\newcommand{\erid}[2]{\textbf{\detokenize{#1}} & \textcolor{ertype}{\detokenize{#2}}\\}
+\newcommand{\erfk}[2]{\textit{\detokenize{#1}} & \textcolor{ertype}{\detokenize{#2}}\\}
+\newcommand{\ercol}[2]{\detokenize{#1} & \textcolor{ertype}{\detokenize{#2}}\\}
+\newenvironment{ercols}{\begin{tabular}{@{}l@{\hspace{1.2em}}l@{}}}{\end{tabular}}
+% ---- preamble: copy to here --------------------------------------------
+
+\begin{document}
+\begin{tikzpicture}[node distance=1.2cm]
+
+% ===================== column A: images, channels, classes =============
+\node[entity, anchor=north west] (images) at (0,0) {
+  \ertable{images}
+  \nodepart{two}
+  \begin{ercols}
+  \ercol{image_name}{VARCHAR}
+  \erpk{image_rel_path}{VARCHAR}
+  \ercol{successful}{BOOLEAN}
+  \ercol{error_message}{VARCHAR}
+  \ercol{disabled}{BOOLEAN}
+  \ercol{disabled_reason}{VARCHAR}
+  \ercol{disabled_by}{VARCHAR}
+  \ercol{width}{UINTEGER}
+  \ercol{height}{UINTEGER}
+  \ercol{c_stacks}{UINTEGER}
+  \ercol{z_stacks}{UINTEGER}
+  \ercol{t_stacks}{UINTEGER}
+  \ercol{t_stacks_analyzed}{INTEGER[]}
+  \ercol{z_stacks_analyzed}{INTEGER[]}
+  \ercol{frame_interval_s}{DOUBLE}
+  \ercol{note}{VARCHAR}
+  \ercol{marker}{UTINYINT}
+  \end{ercols}
+};
+
+\node[entity, below=of images.south west, anchor=north west] (channels) {
+  \ertable{image\_channels}
+  \nodepart{two}
+  \begin{ercols}
+  \erfk{image_rel_path}{VARCHAR}
+  \erid{channel}{UINTEGER}
+  \ercol{name}{VARCHAR}
+  \ercol{emission_wavelength_nm}{DOUBLE}
+  \end{ercols}
+};
+
+\node[entity, below=of channels.south west, anchor=north west] (classes) {
+  \ertable{classes}
+  \nodepart{two}
+  \begin{ercols}
+  \erpk{class_id}{INTEGER}
+  \ercol{name}{VARCHAR}
+  \ercol{color}{UINTEGER}
+  \end{ercols}
+};
+
+% ===================== column B: objects ===============================
+\node[entity, anchor=north west] (objects) at ([xshift=3.6cm]images.north east) {
+  \ertable{objects}
+  \nodepart{two}
+  \begin{ercols}
+  \erid{object_id}{UUID}
+  \ercol{image_name}{VARCHAR}
+  \erfk{image_rel_path}{VARCHAR}
+  \erfk{c_stack}{INTEGER}
+  \ercol{z_stack}{INTEGER}
+  \ercol{t_stack}{INTEGER}
+  \ercol{ndim}{UTINYINT}
+  \ercol{seg_class_name}{VARCHAR}
+  \erfk{seg_class_id}{INTEGER}
+  \ercol{object_class_name}{VARCHAR}
+  \erfk{object_class_id}{INTEGER[]}
+  \erfk{parent_ids}{MAP(INTEGER, UUID)}
+  \erfk{coloc_partner_ids}{MAP(INTEGER, UUID[])}
+  \ercol{track_id}{UBIGINT}
+  \erfk{parent_track_ids}{UBIGINT[]}
+  \ercol{centroid_[x|y|z]_px}{DOUBLE}
+  \ercol{centroid_[x|y|z]_nm}{DOUBLE}
+  \ercol{bbox_center_[x|y|z]_px}{DOUBLE}
+  \ercol{bbox_center_[x|y|z]_nm}{DOUBLE}
+  \ercol{bbox_[x|y|z]min_px}{UINTEGER}
+  \ercol{bbox_[x|y|z]max_px}{UINTEGER}
+  \ercol{bbox_[x|y|z]min_nm}{DOUBLE}
+  \ercol{bbox_[x|y|z]max_nm}{DOUBLE}
+  \ercol{area_px}{UBIGINT}
+  \ercol{area_nm2}{DOUBLE}
+  \ercol{volume_px}{UBIGINT}
+  \ercol{volume_nm3}{DOUBLE}
+  \ercol{perimeter_[px|nm]}{DOUBLE}
+  \ercol{surface_area_nm2}{DOUBLE}
+  \ercol{circularity, solidity}{DOUBLE}
+  \ercol{aspect_ratio, roundness}{DOUBLE}
+  \ercol{compactness, eccentricity}{DOUBLE}
+  \ercol{major_axis_[px|nm]}{DOUBLE}
+  \ercol{minor_axis_[px|nm]}{DOUBLE}
+  \ercol{major_axis_angle}{DOUBLE}
+  \ercol{feret_diameter_[px|nm]}{DOUBLE}
+  \ercol{min_feret_[px|nm]}{DOUBLE}
+  \ercol{touches_edge}{BOOLEAN}
+  \ercol{touches_z_edge}{BOOLEAN}
+  \ercol{pixel_size_[x|y|z]_nm}{DOUBLE}
+  \ercol{image_bit_depth}{UTINYINT}
+  \ercol{intensity_[sum|mean]_gray}{DOUBLE[]}
+  \ercol{intensity_[min|max|std]_gray}{DOUBLE[]}
+  \ercol{intensity_median_gray}{DOUBLE[]}
+  \ercol{intensity_lower_quartile_gray}{DOUBLE[]}
+  \ercol{intensity_upper_quartile_gray}{DOUBLE[]}
+  \ercol{intensity_mad_gray}{DOUBLE[]}
+  \erfk{measurement_values}{DOUBLE[]}
+  \ercol{mask}{BLOB}
+  \end{ercols}
+};
+
+% ===================== column C: measurements ==========================
+\node[entity, anchor=north west] (measurements) at ([xshift=4.6cm]objects.north east) {
+  \ertable{measurements}
+  \nodepart{two}
+  \begin{ercols}
+  \ercol{image_name}{VARCHAR}
+  \erfk{image_rel_path}{VARCHAR}
+  \ercol{z_stack}{INTEGER}
+  \ercol{t_stack}{INTEGER}
+  \ercol{region}{VARCHAR}
+  \erfk{object_id}{UUID}
+  \erfk{related_object_id}{UUID}
+  \ercol{object_class_name}{VARCHAR}
+  \erfk{object_class_id}{INTEGER[]}
+  \erfk{track_id}{UBIGINT}
+  \ercol{step}{VARCHAR}
+  \ercol{measurement}{VARCHAR}
+  \ercol{unit}{VARCHAR}
+  \erfk{key}{VARCHAR}
+  \ercol{value}{DOUBLE}
+  \ercol{position}{DOUBLE}
+  \end{ercols}
+};
+
+% ===================== column D: measurement_info, run =================
+\node[entity, anchor=north west] (info) at ([xshift=3.2cm]measurements.north east) {
+  \ertable{measurement\_info}
+  \nodepart{two}
+  \begin{ercols}
+  \erpk{key}{VARCHAR}
+  \ercol{measurement}{VARCHAR}
+  \ercol{step}{VARCHAR}
+  \ercol{unit}{VARCHAR}
+  \ercol{target}{VARCHAR}
+  \ercol{range_min}{DOUBLE}
+  \ercol{range_max}{DOUBLE}
+  \ercol{aggregatable}{BOOLEAN}
+  \erfk{object_index}{INTEGER}
+  \ercol{related_objects}{BOOLEAN}
+  \ercol{profile}{BOOLEAN}
+  \end{ercols}
+};
+
+\node[entity=errun, below=1.8cm of info.south west, anchor=north west] (run) {
+  \ertable{run} {\sffamily\tiny (one row per file)}
+  \nodepart{two}
+  \begin{ercols}
+  \ercol{schema_version}{INTEGER}
+  \ercol{status}{VARCHAR}
+  \ercol{title}{VARCHAR}
+  \ercol{short_description}{VARCHAR}
+  \ercol{description}{VARCHAR}
+  \ercol{app_version}{VARCHAR}
+  \ercol{author_full_name}{VARCHAR[]}
+  \ercol{author_organization}{VARCHAR[]}
+  \ercol{message}{VARCHAR}
+  \ercol{started_at}{TIMESTAMP}
+  \ercol{finished_at}{TIMESTAMP}
+  \end{ercols}
+};
+
+% ===================== relationships ===================================
+% images 1 -- n objects
+\draw[rel] ([yshift=-1.0cm]images.north east) coordinate (a)
+  -- (a -| objects.west)
+  node[relname, pos=0.5, above=1pt] {image\_rel\_path};
+\node[card, above right] at (a) {1};
+\node[card, above left] at (a -| objects.west) {n};
+
+% images 1 -- n image_channels
+\draw[rel] (images.south) -- (channels.north)
+  node[relname, pos=0.5, right=2pt] {image\_rel\_path};
+\node[card, below right] at (images.south) {1};
+\node[card, above right] at (channels.north) {n};
+
+% image_channels -- objects (channel = c_stack, list position of intensity_*)
+\draw[logical] (channels.east) -- (channels.east -| objects.west)
+  node[relname, pos=0.5, above=1pt] {channel = c\_stack\\[-1pt]
+    intensity\_*[channel+1]};
+
+% classes 1 -- n objects
+\draw[rel] (classes.east) -- (classes.east -| objects.west)
+  node[relname, pos=0.5, above=1pt] {seg\_class\_id\\[-1pt]object\_class\_id[]};
+\node[card, above right] at (classes.east) {1};
+\node[card, above left] at (classes.east -| objects.west) {n};
+
+% classes 1 -- n measurements (under objects)
+\coordinate (lowline) at ([yshift=-0.9cm]objects.south);
+\draw[rel] (classes.south) |- (lowline) -| (measurements.south)
+  node[relname, pos=0.75, right=2pt] {object\_class\_id[]};
+\node[card, below right] at (classes.south) {1};
+\node[card, below right] at (measurements.south) {n};
+
+% images 1 -- n measurements (over objects)
+\coordinate (topline) at ([yshift=1.0cm]objects.north);
+\draw[rel] (images.north) |- (topline) -| ([xshift=-1.2cm]measurements.north)
+  node[relname, pos=0.25, above=1pt] {image\_rel\_path};
+\node[card, above right] at (images.north) {1};
+\node[card, above right] at ([xshift=-1.2cm]measurements.north) {n};
+
+% measurement_info 1 -- n measurements
+\draw[rel] ([yshift=-1.4cm]info.north west) coordinate (b)
+  -- (b -| measurements.east)
+  node[relname, pos=0.5, above=1pt] {key};
+\node[card, above left] at (b) {1};
+\node[card, above right] at (b -| measurements.east) {n};
+
+% measurement_info -- objects.measurement_values[object_index]
+\coordinate (topline2) at ([xshift=1.6cm, yshift=1.8cm]objects.north);
+\draw[logical] (info.north) |- (topline2)
+  node[relname, pos=0.75, above=1pt]
+    {object\_index = position in objects.measurement\_values[]}
+  -- ([xshift=1.6cm]objects.north);
+
+% objects 1 -- n measurements
+\draw[rel] ([yshift=-1.6cm]measurements.north west) coordinate (c)
+  -- (c -| objects.east)
+  node[relname, pos=0.5, above=1pt] {object\_id};
+\node[card, above left] at (c) {n};
+\node[card, above right] at (c -| objects.east) {1};
+
+\draw[rel] ([yshift=-2.6cm]measurements.north west) coordinate (d)
+  -- (d -| objects.east)
+  node[relname, pos=0.5, above=1pt] {related\_object\_id};
+\node[card, above left] at (d) {n};
+\node[card, above right] at (d -| objects.east) {0..1};
+
+\draw[logical] ([yshift=-3.6cm]measurements.north west) coordinate (e)
+  -- (e -| objects.east)
+  node[relname, pos=0.5, above=1pt] {track\_id\\[-1pt](same image)};
+
+% objects self relations (Relate Objects, colocalization, tracking)
+\foreach \y/\txt/\cards in {
+    6.0/{parent\_ids\\[-1pt]class $\to$ parent}/{n : 1},
+    4.2/{coloc\_partner\_ids\\[-1pt]class $\to$ partners}/{n : m},
+    2.4/{parent\_track\_ids\\[-1pt]$\to$ track\_id}/{n : m}} {
+  \draw[logical] ([yshift=\y cm]objects.south east) -- ++(0.9,0)
+    -- ++(0,-0.9) node[relname, pos=0.5, right=3pt] {\txt\\[-1pt]\cards}
+    -- ++(-0.9,0);
+}
+
+% ===================== legend ==========================================
+\node[draw, rounded corners=2pt, font=\sffamily\scriptsize, align=left,
+      anchor=north west, inner sep=5pt]
+  at ([yshift=-1.2cm]run.south west) {
+  \textbf{Legend}\\[2pt]
+  {\ttfamily\underline{\textbf{col}}}\ primary key (enforced)\\
+  {\ttfamily\textbf{col}}\ identifier (unique, not enforced)\\
+  {\ttfamily\textit{col}}\ refers to another table (no FK constraint)\\[2pt]
+  \tikz[baseline=-0.6ex]\draw[rel] (0,0) -- (0.6,0);\ key relationship\\
+  \tikz[baseline=-0.6ex]\draw[logical] (0,0) -- (0.6,0);\ list / map / position link\\[2pt]
+  {\ttfamily [a|b]}\ one column per alternative,\\
+  \quad e.g.\ {\ttfamily perimeter\_[px|nm]} $=$\\
+  \quad {\ttfamily perimeter\_px, perimeter\_nm}
+};
+
+\end{tikzpicture}
+\end{document}
