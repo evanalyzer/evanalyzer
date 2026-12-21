@@ -2847,6 +2847,8 @@ graphics driver).
 | StarDist post-processing, 2048² tile, 590,000 candidates | 280 MB (was 1,494 MB) | 2026-11-04 | AI steps per thread and StarDist's candidates |
 | One U-Net / StarDist inference on a 4096² slide tile, CPU (above the model) | 2048² pieces: StarDist 2.4 GB, U-Net 32 / 64 filters 3.1 / 5.8 GB, joyful-pig 7.4 GB (was 6.3 / 10.6 / ~21 / 25.2 GB); 1024² pieces (8-16 GB computers): 1.3 / 1.2 GB; up to 2048² whole: 1.6 / 2.7 / 5.4 / 6.4 GB | 2026-11-04 | AI models: RAM per inference |
 | Script step (Python) in a pipeline, 1 thread: 32 images 1024² / one 8192² image | 120-147 MB / 520-521 MB (as Rhai) | 2026-12-11 | Script step: Python instead of Rhai |
+| Real app, default settings (software renderer): start page / project open, idle | 82-83 / 90-91 MB (private 12 MB) | 2026-12-21 | The real app's RAM: idle and one image opened |
+| Real app, one image opened: 768² / 2048² (4 ch) / whole slide 9343 x 27143 (5 ch) | 141-142 / 150-187 / 214-215 MB, peak 162 / 198 / 299 MB | 2026-12-21 | The real app's RAM: idle and one image opened |
 
 Temp disk space for the image cache's spill: see "Whole slide: one unnamed spill
 file" - up to width × height × channels × 4 bytes per plane when RAM is short.
@@ -3507,3 +3509,106 @@ Points of one scatter: 20,000 drawn in 0.2 s, 50,000 in 0.5 s, 200,000 in 2.0 s 
 project, software renderer): controllers ready after about 10 ms before and after; idle
 anonymous RAM 10.96 MB before, 11.08 MB after. A histogram of 5.6 million objects is on screen
 after 5.6 s, of 15,175 image rows after 0.1 s.
+
+## The real app's RAM: idle and one image opened (2026-12-21)
+
+Before merging `llm-integration`: `main` (`eee1aa1f`) against the branch (`9564f8d3`), both
+release builds, the real app under Xvfb with the default settings of a new installation
+(software renderer, window 1440 x 900, fresh `HOME`), 3 rounds alternated, 10 s pauses. RSS
+read from `/proc/<pid>/status` 12 s after the start and 20 s after clicking the first image;
+"private" = `RssAnon` (what the process really owns - the rest are pages of the program file
+and libraries, shared with the page cache). Images: `/data/ev_plate` (768², 4 channels,
+16-bit), the same upscaled to 2048², `tests/haut` (9343 x 27143, 5 channels, pyramid).
+
+| | `main` | branch |
+|---|---|---|
+| Start page, idle | 77-78 MB (private 11 MB) | 82-83 MB (private 12 MB) |
+| Project open, idle | 86-87 MB (11-12) | 90-91 MB (12) |
+| 768² image open | 139 MB (57-58), peak 158 | 141-142 MB (57-58), peak 161-162 |
+| 2048² image open | 148-169 MB (66-87), peak 183 | 150-187 MB (67-87), peak 185-198 |
+| Whole slide open (3 % zoom) | 211-212 MB (130), peak 295-297 | 214-215 MB (130-131), peak 298-299 |
+| Window on screen | 61-79 ms | 58-74 ms |
+
+The branch costs +4-5 MB RSS, nearly all of it pages of the larger program (+6 MB code, +2 MB
+manual and figures for the AI assistant, read only when used); private RAM +0.5-1 MB.
+
+Where it goes (heaptrack, debug build; `/proc/<pid>/smaps`):
+
+- **Idle (~80-90 MB):** 60-75 MB are pages of the program file (304 MB, 218 MB of it code),
+  5 MB the window's frame (shared memory), ~3 MB the app's own heap. 7.5 MB private belong to
+  the program file: the loader's relocations (`.rela.dyn` 12 MB) write all of `.data.rel.ro`
+  (7 MB) at every start (position-independent executable).
+- **768² image (heap ~39 MB):** object layer 10 MB (an RGBA buffer of the view plus 256 px
+  margin - also when the image has no object to draw), overview 8 MB (4 x 1024² u16: the
+  768² image scaled *up* to 1024), sharp view's cells 3.5 MB + the view assembled from them
+  4.5 MB, the two rendered frames 6.5 MB, reader 2 MB. Peak +16 MB: the upscaled overview as f32.
+- **2048² image (heap ~46 MB):** object layer 10 MB, overview 8 MB, cells 6 MB + assembled
+  view 8 MB, frames 6 MB, reader 2.8 MB. Peak: 4 rows of cells read at once, each block
+  decoded to full-resolution f32 before every 2nd pixel is kept (64 MB).
+- **Whole slide (heap ~55 MB):** the overview 30 MB - 1024 px wide but 2975 px tall for this
+  portrait slide (5 x 1024 x 2975 u16); frames 10 MB; reader 8 MB. Peak: the overview's level
+  as f32 (79 MB) and scaled as f32 (61 MB) before it is compacted to u16.
+
+**Freed but kept:** glibc keeps much of the freed peak. `malloc_trim(0)` on the running app
+(gdb) 20 s after the image opened:
+
+| | before | after trim |
+|---|---|---|
+| 768² | 141 MB (private 57) | 136 MB (52) |
+| 2048², 4 runs | 161-173 MB (77-89) | 143-144 MB (59-60) |
+| Whole slide, 2 runs | 214-217 MB (130-133) | 160-162 MB (77) |
+
+That is also why the 2048² runs spread by ~20 MB in both builds: the same work, the freed
+blocks kept or not. The app trims only when its caches are emptied (another project), not
+after an image is opened.
+
+### Preview and analysis of a 2048² image (2026-12-21)
+
+Same images (2048², 4 channels, 16-bit, 32 MB in the file), the demo project's four pipelines
+(three spot pipelines: Rolling Ball, Blur x2, Threshold, Connected Components, Watershed,
+Extract, Classify; one Colocalize), release build of `9564f8d3`.
+
+| | Time | RAM |
+|---|---|---|
+| App: preview of all four pipelines (Pipelines mode) | 1.8-1.9 s wall, 1.6-1.7 s CPU | 226-228 MB after (private 136), peak 315-317 MB; after `malloc_trim` 168-169 MB |
+| CLI `analyze`, 1 image, 1 thread | 1.6-1.7 s | peak 234 MB (the program alone: 29 MB) |
+| CLI `analyze`, 8 images, 1 thread | 13.1-13.2 s | peak 255-257 MB |
+| CLI `analyze`, 8 images, 4 threads | 3.9-4.0 s | peak 711-741 MB (~160 MB per image in work) |
+| numpy/scipy script of the same steps (reference, 1 thread) | 3.0 s per image | peak 314-324 MB (Python alone 58 MB) |
+| Fiji (latest, own Java, default memory), headless macro of the same steps on the 3 spot channels, 1 image | 5.9 s wall, 9.9 s CPU (start included) | peak 593 MB |
+
+Heap of one image in work (heaptrack, debug CLI; zeroed buffers count in full there, in RSS
+only once written): the input as f32, all 4 channels 64 MB; the pipeline's context per
+pipeline 48 MB (work image, segmentation and instance map, zeroed); Blur 16 MB; Watershed 16 MB
+copy + maximum finder 56 MB (a `usize` list over all pixels 32 MB, heights 16 MB); DuckDB 4 MB.
+
+### Watershed with less RAM (2026-12-21)
+
+Same results bit for bit (new golden tests: every pixel of 2,304 command runs and 504 maximum
+finder runs hashed, the hashes recorded before the change; the re-sorting, elimination and
+next-level branches are all reached). What changed: the instance map is shared instead of
+copied; the maximum finder's flood list is one `u32` list for both passes, reserved but not
+zeroed (was two `usize` lists of every pixel, zeroed); the sub-pixel heights are freed after
+the flood; the watershed's coordinates are `u32` up to 65536 px per side (`u64` beyond).
+
+RAM per tile pixel (`tests::tile_ram`, counting allocator): **9.00 → 5.00 bytes**
+(`ram_per_tile_pixel` 9 → 5).
+
+The real CLI, 2048² 4-channel images, the demo project's 4 pipelines, old and new release
+alternated, 3 rounds, 10 s pauses:
+
+| | old | new |
+|---|---|---|
+| 1 image, 1 thread | 1.77-1.99 s, peak 231-232 MB | 1.77-1.84 s, peak 218-219 MB |
+| 8 images, 1 thread | 13.86-14.33 s, peak 248-253 MB | 13.88-14.35 s, peak 239-258 MB |
+| 8 images, 4 threads | 3.83-4.32 s, peak 681-713 MB | 3.85-4.05 s, peak 645-651 MB |
+
+Watershed alone (the ignored `repro_*_watershed_timing` tests, release, one core, 8 rounds
+alternated), best of 8, old → new: clumped discs 200 / 1,000 / 4,000 / 12,000 / 30,000:
+68.3 → 62.1, 83.0 → 82.1, 160.3 → 159.2, 298.4 → 297.0, 377.3 → 375.3 ms; noise specks 200 /
+1,000 / 4,000 / 12,000 / 30,000 / 80,000: 58.3 → 49.3, 53.8 → 51.0, 59.4 → 56.5, 71.1 → 68.5,
+93.2 → 91.2, **149.8 → 153.2 ms (+2.2 %, median +4.7 %)**.
+
+Tried first: a zeroed `u32` list of every pixel - 3-8 % slower (glibc serves 16 MB from its
+heap, so `calloc` clears all of it; the old 32 MB list came fresh from the system, untouched
+pages free); a list growing with the flood - a single image's peak +11 MB.
