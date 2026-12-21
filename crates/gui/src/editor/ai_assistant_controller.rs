@@ -313,7 +313,7 @@ impl Chat {
     /// The latest turn's message of `kind` moved to its end: the pages
     /// and commands come before the answer, and stay under it once it is
     /// there.
-    fn to_end(&mut self, kind: i32) {
+    fn move_to_end(&mut self, kind: i32) {
         let start = self
             .shown
             .iter()
@@ -369,7 +369,8 @@ fn task_of(mode: i32) -> Task {
 /// What came back from the model.
 enum Answer {
     Built {
-        project: ProjectSettings,
+        /// Boxed: a whole project is far larger than the other answer.
+        project: Box<ProjectSettings>,
         note: String,
         requests: Requests,
     },
@@ -1482,7 +1483,7 @@ impl AiAssistantController {
                     (Mode::Build, Some(generator)) => generator
                         .build_streamed(&request, &mut on)
                         .map(|built| Answer::Built {
-                            project: built.project,
+                            project: Box::new(built.project),
                             note: built.note,
                             requests: built.requests,
                         }),
@@ -1680,7 +1681,7 @@ impl AiAssistantController {
                     }
                     chat.note_usage(turn, requests);
                     let current = self.app_state.get_project().settings.clone();
-                    let proposal = Proposal::new(current, project);
+                    let proposal = Proposal::new(current, *project);
                     if proposal.is_empty() {
                         chat.shown
                             .push((NOTE, "The answer changes nothing.".into()));
@@ -1692,8 +1693,8 @@ impl AiAssistantController {
                 }
             };
             // The commands and the pages under the answer (or its error).
-            chat.to_end(COMMANDS);
-            chat.to_end(SOURCES);
+            chat.move_to_end(COMMANDS);
+            chat.move_to_end(SOURCES);
             preview
         };
         if let Some((proposal, ticked)) = preview {
