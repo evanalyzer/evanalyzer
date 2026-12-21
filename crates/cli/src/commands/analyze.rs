@@ -887,4 +887,173 @@ mod tests {
         }
         None
     }
+
+    /// The export run at the end of `analyze` sees the whole run, the
+    /// relations included: its children counts are the same as those of
+    /// `export run` on the same results afterwards - and not 0.
+    #[test]
+    fn the_export_after_analysis_counts_the_children_like_a_later_export_run() {
+        use evanalyzer_cfg::core_types::{
+            ImageAddress, ObjectClass, PipelineId, SegmentationClass,
+        };
+        use evanalyzer_cfg::settings::pipeline_command::PipelineCommand as C;
+        use evanalyzer_cfg::settings::pipeline_command_settings::{
+            ConnectedComponentsSettings, ExtractClassMappingSettings, ExtractObjectsSettings,
+            RelateObjectsSettings, SegmentationThresholdThresholdMethodSettings,
+            ThresholdEntrySettings, ThresholdSettings,
+        };
+        use evanalyzer_cfg::settings::pipeline_settings::{
+            PipelineSettings, PipelineStepSettings, StepContent,
+        };
+        const CELL: u32 = 2;
+        const SPOT: u32 = 3;
+
+        let step = |content| PipelineStepSettings {
+            id: evanalyzer_cfg::core_types::StepId::UNASSIGNED,
+            enabled: true,
+            content: StepContent::Command(content),
+            note: String::new(),
+        };
+        // Threshold -> Connected Components -> Extract Objects into `class`.
+        let pipeline = |id, method, class, mut more: Vec<PipelineStepSettings>| {
+            let mut steps = vec![
+                step(C::Threshold(ThresholdSettings {
+                    id: String::new(),
+                    thresholds: vec![ThresholdEntrySettings {
+                        segmentation_class: SegmentationClass(1),
+                        method,
+                        ..Default::default()
+                    }],
+                })),
+                step(C::ConnectedComponents(
+                    ConnectedComponentsSettings::default(),
+                )),
+                step(C::ExtractObjects(ExtractObjectsSettings {
+                    class_mapping: vec![ExtractClassMappingSettings {
+                        segmentation_class: SegmentationClass(1),
+                        object_class: ObjectClass::Global(class),
+                    }],
+                    ..Default::default()
+                })),
+            ];
+            steps.append(&mut more);
+            PipelineSettings {
+                id: PipelineId(id),
+                name: format!("pipeline {id}"),
+                description: None,
+                image_source: ImageAddress::Channel(0),
+                enabled: true,
+                steps,
+                sections: Vec::new(),
+            }
+        };
+        let mut settings = ProjectSettings::default();
+        settings.classification = serde_json::from_value(serde_json::json!({ "classes": [
+            { "id": CELL, "color": "#FF0000", "name": "Cell", "notes": "" },
+            { "id": SPOT, "color": "#00FF00", "name": "Spot", "notes": "" }
+        ] }))
+        .unwrap();
+        // The whole image is one cell (the full manual range), the spots are
+        // the bright parts (Li) - all of them inside the cell.
+        settings.pipelines = vec![
+            pipeline(
+                1,
+                SegmentationThresholdThresholdMethodSettings::Manual,
+                CELL,
+                Vec::new(),
+            ),
+            pipeline(
+                2,
+                SegmentationThresholdThresholdMethodSettings::Li,
+                SPOT,
+                vec![step(C::RelateObjects(RelateObjectsSettings {
+                    child_classes: vec![ObjectClass::Global(SPOT)],
+                    parent_classes: vec![ObjectClass::Global(CELL)],
+                    ..Default::default()
+                }))],
+            ),
+        ];
+        settings.exports = serde_json::from_value(serde_json::json!([
+            { "id": 1, "name": "Cells", "runAfterAnalysis": true, "entries": [
+                { "kind": "DATA", "outputs": ["OBJECTS"], "classes": [CELL],
+                  "children": [{ "parent": CELL, "child": SPOT }] }
+            ] }
+        ]))
+        .unwrap();
+
+        let file = TempProjectFile::new(&settings);
+        let images_dir = file.path.parent().unwrap().join("images");
+        std::fs::create_dir_all(&images_dir).unwrap();
+        let fixture_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests");
+        std::fs::copy(
+            fixture_dir.join("multi-channel-4D-series.ome.tif"),
+            images_dir.join("a.ome.tif"),
+        )
+        .unwrap();
+        std::fs::copy(
+            fixture_dir.join("slice_Z0_C0_T0.tif"),
+            images_dir.join("b.tif"),
+        )
+        .unwrap();
+
+        // Two threads: the images are written by the workers, the export
+        // after them reads in this thread.
+        run(AnalyzeArgs {
+            project: file.path.clone(),
+            images: Some(images_dir),
+            threads: Some(2),
+            job_name: Some("children".into()),
+            set: Vec::new(),
+            exports: Vec::new(),
+            no_exports: false,
+            allow_scripts: false,
+        })
+        .expect("analyze");
+        let evadb = find_evadb(&file.path.parent().unwrap().join("results")).unwrap();
+        let after_analysis =
+            std::fs::read_to_string(evadb.parent().unwrap().join("objects.csv")).unwrap();
+
+        let out = tempfile::tempdir().unwrap();
+        crate::commands::exports::run_run(
+            crate::args::ExportRunArgs {
+                export: "Cells".into(),
+                project: file.path.clone(),
+                results: Some(evadb.clone()),
+                output: Some(out.path().to_path_buf()),
+                allow_scripts: false,
+                no_scripts: false,
+            },
+            &LocalBackend::default(),
+        )
+        .expect("export run");
+        let later = std::fs::read_to_string(out.path().join("objects.csv")).unwrap();
+
+        // The children count of every cell row, by object id.
+        let counts = |csv: &str| -> Vec<(String, u64)> {
+            let mut lines = csv.lines();
+            let header: Vec<&str> = lines.next().unwrap().split(',').collect();
+            let at = |name: &str| {
+                header
+                    .iter()
+                    .position(|h| *h == name)
+                    .unwrap_or_else(|| panic!("no column {name}: {header:?}"))
+            };
+            let (id, count) = (at("object_id"), at("children_2_3_count"));
+            let mut counts: Vec<(String, u64)> = lines
+                .map(|line| {
+                    let cells: Vec<&str> = line.split(',').collect();
+                    (cells[id].to_string(), cells[count].parse().unwrap())
+                })
+                .collect();
+            counts.sort();
+            counts
+        };
+        let after_analysis = counts(&after_analysis);
+        assert_eq!(after_analysis.len(), 2, "a cell per image");
+        assert!(
+            after_analysis.iter().all(|(_, n)| *n > 0),
+            "every cell has its spots: {after_analysis:?}"
+        );
+        assert_eq!(after_analysis, counts(&later));
+    }
 }
