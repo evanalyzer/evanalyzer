@@ -160,31 +160,95 @@ impl Spread {
             return Some(spread);
         }
         let variance = variance(values);
-        if values.len() <= SORT_UP_TO {
+        // Sorted (in place), then read: a comparison sort for few values, a
+        // radix sort for more (half the time of selecting the four values
+        // each, the same numbers).
+        if values.len() <= COMPARISON_SORT_UP_TO {
             values.sort_unstable_by(f32::total_cmp);
-            let sorted = &*values;
-            let median = quantile(sorted.len(), 0.5, |i| sorted[i] as f64);
-            return Some(Self {
-                std: variance.sqrt(),
-                median,
-                lower_quartile: quantile(sorted.len(), 0.25, |i| sorted[i] as f64),
-                upper_quartile: quantile(sorted.len(), 0.75, |i| sorted[i] as f64),
-                mad: median_distance(sorted, median),
-            });
+        } else {
+            radix_sort(values);
         }
-        // Bigger objects: only the few values needed, picked out in linear
-        // time (sorting every object's values cost a pipeline ~20 %).
-        let median = selected_quantile(values, 0.5, f32::total_cmp, |v| *v as f64);
-        let lower_quartile = selected_quantile(values, 0.25, f32::total_cmp, |v| *v as f64);
-        let upper_quartile = selected_quantile(values, 0.75, f32::total_cmp, |v| *v as f64);
-        let mut distances: Vec<f64> = values.iter().map(|v| (*v as f64 - median).abs()).collect();
+        let sorted = &*values;
+        let n = sorted.len();
+        let median = quantile(n, 0.5, |i| sorted[i] as f64);
+        // NaN and infinities sort to the ends: with them the distances are
+        // put in order as `total_cmp` orders them (as before, not walked).
+        let mad =
+            if values.len() > SORT_UP_TO && !(sorted[0].is_finite() && sorted[n - 1].is_finite()) {
+                let mut distances: Vec<f64> =
+                    sorted.iter().map(|v| (*v as f64 - median).abs()).collect();
+                selected_quantile(&mut distances, 0.5, f64::total_cmp, |v| *v)
+            } else {
+                median_distance(sorted, median)
+            };
         Some(Self {
             std: variance.sqrt(),
             median,
-            lower_quartile,
-            upper_quartile,
-            mad: selected_quantile(&mut distances, 0.5, f64::total_cmp, |v| *v),
+            lower_quartile: quantile(n, 0.25, |i| sorted[i] as f64),
+            upper_quartile: quantile(n, 0.75, |i| sorted[i] as f64),
+            mad,
         })
+    }
+}
+
+/// Up to this many values a comparison sort is faster than [`radix_sort`].
+const COMPARISON_SORT_UP_TO: usize = 256;
+
+/// Sorts `values` in [`f32::total_cmp`] order: least significant byte first,
+/// on keys that order as unsigned integers the way `total_cmp` orders the
+/// floats (sign flipped, negatives' bits inverted) - linear time, 4 bytes
+/// per value of scratch. The keys live in `values` itself (as bits) while
+/// it sorts; a byte all keys share is skipped.
+fn radix_sort(values: &mut [f32]) {
+    let key = |v: f32| {
+        let bits = v.to_bits();
+        if bits >> 31 == 1 {
+            !bits
+        } else {
+            bits | 1 << 31
+        }
+    };
+    let n = values.len();
+    let mut counts = [[0u32; 256]; 4];
+    for v in values.iter_mut() {
+        let k = key(*v);
+        for (byte, count) in counts.iter_mut().enumerate() {
+            count[(k >> (8 * byte) & 0xff) as usize] += 1;
+        }
+        *v = f32::from_bits(k);
+    }
+    let mut scratch = vec![0f32; n];
+    let (mut from, mut to) = (&mut *values, &mut scratch[..]);
+    let mut in_scratch = false;
+    for (byte, count) in counts.iter().enumerate() {
+        if count.iter().any(|c| *c as usize == n) {
+            continue;
+        }
+        let mut next = [0u32; 256];
+        let mut start = 0;
+        for (next, c) in next.iter_mut().zip(count) {
+            *next = start;
+            start += c;
+        }
+        for v in from.iter() {
+            let bin = (v.to_bits() >> (8 * byte) & 0xff) as usize;
+            to[next[bin] as usize] = *v;
+            next[bin] += 1;
+        }
+        std::mem::swap(&mut from, &mut to);
+        in_scratch = !in_scratch;
+    }
+    // Back from the keys - into `values`, wherever the last pass left them
+    // (copies keep a float's bits, NaN-looking keys included).
+    let unkey = |k: u32| f32::from_bits(if k >> 31 == 1 { k & !(1 << 31) } else { !k });
+    if in_scratch {
+        for (v, k) in values.iter_mut().zip(&scratch) {
+            *v = unkey(k.to_bits());
+        }
+    } else {
+        for v in values.iter_mut() {
+            *v = unkey(v.to_bits());
+        }
     }
 }
 
@@ -216,6 +280,11 @@ impl Spread {
         let mut count = vec![0u32; bins];
         let mut value = vec![0f32; bins];
         for v in values {
+            // `min`/`max` skip NaN, its level would lie before the first:
+            // NaN isn't a gray value (the caller sorts).
+            if v.is_nan() {
+                return None;
+            }
             let b = level(*v) - first;
             if count[b] == 0 {
                 value[b] = *v;
@@ -305,7 +374,8 @@ impl Spread {
     }
 }
 
-/// Up to this many values are sorted; more are selected from.
+/// Up to this many values are sorted straight away; more are first counted
+/// in a histogram ([`Spread::from_histogram`]).
 const SORT_UP_TO: usize = 32;
 
 /// [`quantile`] of `values` (not sorted, more than one; reordered), the
@@ -556,7 +626,8 @@ impl IntensityAccumulator {
     ) {
         // At most this many values per channel: room for them at once, not
         // grown step by step (one allocation instead of ~log2(n)).
-        let pixels = mask.count_ones().min(LIST_UP_TO);
+        let ones = mask.count_ones();
+        let pixels = ones.min(LIST_UP_TO);
         let cap = self.cap;
         let entry = self
             .channels
@@ -566,6 +637,29 @@ impl IntensityAccumulator {
             entry
                 .values
                 .reserve(pixels.saturating_sub(entry.values.len()));
+            // The usual case: all the mask's values stay listed (no counts,
+            // no cap reached), so each only lists and adds up - what `push`
+            // does then, without its other cases.
+            let limit = cap.map_or(LIST_UP_TO, |cap| cap.min(LIST_UP_TO));
+            if entry.values.len() + ones < limit {
+                let ChannelSums {
+                    sum,
+                    min,
+                    max,
+                    values,
+                    not_all_whole,
+                    ..
+                } = entry;
+                tile_values(mask, bbox, tile, earlier, |value| {
+                    *sum += value as f64;
+                    *min = min.min(value);
+                    *max = max.max(value);
+                    values.push(value);
+                    let level = value as usize;
+                    *not_all_whole |= !(level as f32 == value && level < GRAY_LEVELS);
+                });
+                return;
+            }
         }
         tile_values(mask, bbox, tile, earlier, |value| entry.push(value, cap));
     }
@@ -1204,19 +1298,30 @@ pub(crate) mod tests {
         assert_eq!(Spread::of(&mut [], 0.0), None);
     }
 
-    /// Sorting (small objects) and selecting (bigger ones) give the same.
+    /// Sorting few values and the ways for more (histogram, radix sort)
+    /// give the same.
     #[test]
-    fn selecting_gives_the_same_as_sorting() {
+    fn more_values_give_the_same_as_sorting() {
         let mut seed = 7u64;
         let mut next = || {
             seed = seed
                 .wrapping_mul(6364136223846793005)
                 .wrapping_add(1442695040888963407);
-            // Few distinct values: ties, as in 8-bit images.
-            ((seed >> 33) % 40) as f32 / 255.0
+            seed >> 33
         };
-        for n in [33usize, 34, 35, 36, 50, 101, 1000] {
-            let values: Vec<f32> = (0..n).map(|_| next()).collect();
+        // Few distinct values (ties, as in 8-bit images) and fractional ones
+        // of a float image (past the histogram: radix sorted).
+        let mut cases: Vec<Vec<f32>> = Vec::new();
+        for n in [33usize, 34, 35, 36, 50, 101, 256, 257, 1000, 5000] {
+            cases.push((0..n).map(|_| (next() % 40) as f32 / 255.0).collect());
+            cases.push(
+                (0..n)
+                    .map(|_| (next() % 100_000) as f32 / 7919.0 - 3.0)
+                    .collect(),
+            );
+        }
+        for values in cases {
+            let n = values.len();
             let mean = values.iter().map(|v| *v as f64).sum::<f64>() / n as f64;
             let selected = Spread::of(&mut values.clone(), mean).unwrap();
             let mut sorted = values.clone();
@@ -1235,6 +1340,89 @@ pub(crate) mod tests {
             );
             assert_eq!(selected.mad, median_distance(&sorted, median), "n {n}");
         }
+    }
+
+    /// With NaN or infinite values the spread is the one selecting gave
+    /// (the distances in `total_cmp` order).
+    #[test]
+    fn nan_and_infinite_values_spread_as_before() {
+        for special in [f32::NAN, -f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            for n in [40usize, 300] {
+                let mut values: Vec<f32> = (0..n).map(|i| (i % 13) as f32 * 0.5).collect();
+                values[3] = special;
+                values[n - 2] = special;
+                let mean = values.iter().map(|v| *v as f64).sum::<f64>() / n as f64;
+                let spread = Spread::of(&mut values.clone(), mean).unwrap();
+                // The old way: every value selected.
+                let mut v = values.clone();
+                let median = selected_quantile(&mut v, 0.5, f32::total_cmp, |v| *v as f64);
+                let lower = selected_quantile(&mut v, 0.25, f32::total_cmp, |v| *v as f64);
+                let upper = selected_quantile(&mut v, 0.75, f32::total_cmp, |v| *v as f64);
+                let mut d: Vec<f64> = v.iter().map(|v| (*v as f64 - median).abs()).collect();
+                let mad = selected_quantile(&mut d, 0.5, f64::total_cmp, |v| *v);
+                let same =
+                    |a: f64, b: f64| a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan());
+                assert!(same(spread.median, median), "{special} {n}");
+                assert!(same(spread.lower_quartile, lower), "{special} {n}");
+                assert!(same(spread.upper_quartile, upper), "{special} {n}");
+                assert!(same(spread.mad, mad), "{special} {n}: {} {mad}", spread.mad);
+            }
+        }
+    }
+
+    /// A NaN pixel among values above 0 (the histogram's first level past
+    /// NaN's) panicked: such values are sorted, NaN last.
+    #[test]
+    fn a_nan_pixel_among_positive_values_is_sorted() {
+        let mut values: Vec<f32> = (0..40).map(|i| 0.25 + (i % 7) as f32 / 255.0).collect();
+        values[5] = f32::NAN;
+        let spread = Spread::of(&mut values, f64::NAN).unwrap();
+        assert!(spread.median.is_finite());
+        let mut values: Vec<f32> = (0..40).map(|i| 10.0 + (i % 7) as f32).collect();
+        values[5] = f32::NAN;
+        assert!(
+            Spread::of(&mut values, f64::NAN)
+                .unwrap()
+                .median
+                .is_finite()
+        );
+    }
+
+    /// The radix sort orders as `total_cmp`: negatives, both zeros,
+    /// infinities, NaN, ties, and bytes every key shares.
+    #[test]
+    fn the_radix_sort_orders_as_total_cmp() {
+        let special = [
+            f32::NAN,
+            -f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            0.0,
+            -0.0,
+            f32::MIN_POSITIVE,
+            -f32::MIN_POSITIVE,
+            f32::MAX,
+            f32::MIN,
+            1.0,
+            -1.0,
+            0.5,
+        ];
+        let mut values: Vec<f32> = (0..600).map(|i| special[i * 7 % special.len()]).collect();
+        values.extend((0..600).map(|i| (i % 97) as f32 * 0.25 - 12.0));
+        let mut expected = values.clone();
+        expected.sort_by(f32::total_cmp);
+        radix_sort(&mut values);
+        let bits = |v: &[f32]| v.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+        assert_eq!(bits(&values), bits(&expected));
+        // All the same but the lowest byte (three of four passes skipped).
+        let mut values: Vec<f32> = (0..300u32)
+            .rev()
+            .map(|i| f32::from_bits(0x3f80_0000 | i % 256))
+            .collect();
+        let mut expected = values.clone();
+        expected.sort_by(f32::total_cmp);
+        radix_sort(&mut values);
+        assert_eq!(bits(&values), bits(&expected));
     }
 
     /// The histogram (big objects of 8- or 16-bit images) gives the same as

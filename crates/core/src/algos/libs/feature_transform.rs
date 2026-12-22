@@ -48,24 +48,39 @@ pub(crate) fn nearest_features(
     is_feature: impl Fn(usize, usize) -> bool,
 ) -> NearestFeatures {
     // (row, column) per pixel, row -1: no candidate (yet).
-    let mut ft: Vec<[i32; 2]> = vec![[-1, 0]; width * height];
-    let mut line: Vec<[i32; 2]> = Vec::with_capacity(width.max(height));
-    let mut envelope: Vec<usize> = Vec::with_capacity(width.max(height));
-    let mut copy: Vec<[i32; 2]> = Vec::with_capacity(width.max(height));
+    let mut ft: Vec<[i32; 2]> = Vec::with_capacity(width * height);
+    let mut envelope: Vec<usize> = Vec::with_capacity(width);
+    let mut copy: Vec<[i32; 2]> = Vec::with_capacity(width);
 
     // Along the rows of each column (SciPy's d = 0): the column's features.
-    for x in 0..width {
-        line.clear();
-        line.extend((0..height).map(|y| {
-            if is_feature(x, y) {
+    // On a column all candidates lie on the line, so SciPy's pass there is
+    // the nearest feature in the column, a tie to the upper one (each stays
+    // on the envelope; the earlier wins a tie) - here worked out row by row
+    // for all columns at once (the memory in order, not one column at a
+    // time across all rows): down, the nearest feature above (or on) each
+    // pixel, then up, the one below if it is nearer.
+    for y in 0..height {
+        let above = y.checked_sub(1).map(|a| a * width);
+        for x in 0..width {
+            let candidate = if is_feature(x, y) {
                 [y as i32, x as i32]
             } else {
-                [-1, 0]
+                above.map_or([-1, 0], |a| ft[a + x])
+            };
+            ft.push(candidate);
+        }
+    }
+    let mut below: Vec<i32> = vec![-1; width];
+    for y in (0..height).rev() {
+        let row = &mut ft[y * width..(y + 1) * width];
+        let y = y as i32;
+        for (x, (candidate, below)) in row.iter_mut().zip(below.iter_mut()).enumerate() {
+            let up = candidate[0];
+            if up == y {
+                *below = up;
+            } else if *below >= 0 && (up < 0 || *below - y < y - up) {
+                *candidate = [*below, x as i32];
             }
-        }));
-        voronoi_ft(&mut line, [0, x as i32], 0, &mut envelope, &mut copy);
-        for (y, f) in line.iter().enumerate() {
-            ft[y * width + x] = *f;
         }
     }
     // Along each row (d = 1): the nearest of its columns' candidates.
@@ -195,6 +210,53 @@ mod tests {
                     "pixel ({x}, {y})"
                 );
             }
+        }
+    }
+
+    /// The column pass gives what SciPy's `_VoronoiFT` down each column
+    /// gives (the original way: column by column), ties included.
+    #[test]
+    fn the_column_pass_is_scipys() {
+        let mut seed = 3u64;
+        let mut next = || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            seed >> 33
+        };
+        for (width, height, every) in [(1, 1, 1), (5, 9, 3), (31, 40, 7), (64, 17, 2), (13, 50, 40)]
+        {
+            let features: Vec<bool> = (0..width * height).map(|_| next() % every == 0).collect();
+            let is_feature = |x: usize, y: usize| features[y * width + x];
+            // The reference: SciPy's column pass, then its row pass.
+            let mut expected = vec![[-1i32, 0]; width * height];
+            let (mut g, mut f) = (Vec::new(), Vec::new());
+            for x in 0..width {
+                let mut line: Vec<[i32; 2]> = (0..height)
+                    .map(|y| {
+                        if is_feature(x, y) {
+                            [y as i32, x as i32]
+                        } else {
+                            [-1, 0]
+                        }
+                    })
+                    .collect();
+                voronoi_ft(&mut line, [0, x as i32], 0, &mut g, &mut f);
+                for (y, c) in line.iter().enumerate() {
+                    expected[y * width + x] = *c;
+                }
+            }
+            for y in 0..height {
+                voronoi_ft(
+                    &mut expected[y * width..(y + 1) * width],
+                    [y as i32, 0],
+                    1,
+                    &mut g,
+                    &mut f,
+                );
+            }
+            let ft = nearest_features(width, height, is_feature);
+            assert_eq!(ft.ft, expected, "{width}x{height}");
         }
     }
 
