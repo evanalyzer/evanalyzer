@@ -403,6 +403,9 @@ impl JobExecutor {
         let completed = AtomicUsize::new(0);
 
         progress.send(ProgressEvent::Started { total }).ok();
+        if total > 1 {
+            self.result_storage.begin_run(total, parallelism);
+        }
 
         let result = pool.install(|| {
             if self.skip_image_phase {

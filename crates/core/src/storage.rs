@@ -84,6 +84,13 @@ pub trait PipelineResultExporter: Send + Sync {
         Ok(())
     }
 
+    /// Called once before a run analyses several images (`images`, on
+    /// `threads` workers) - a storage may then write them in groups instead
+    /// of one by one; [`Self::finish_run`] ends the run. Not called for one
+    /// image, a dataset-steps-only run or a writer used outside a run.
+    /// Default no-op.
+    fn begin_run(&self, _images: usize, _threads: usize) {}
+
     /// Called once when the run is over, with how it ended - so storage can
     /// tell a complete run from a cancelled, failed or interrupted one
     /// (a crash or a killed process never gets here). Default no-op.
