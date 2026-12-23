@@ -158,13 +158,12 @@ impl RankFilter {
     /// left edge of each kernel row and puts in the new right edge (2 × 7
     /// counts for radius 3, not all 37 values ranked), and the median moves
     /// from where it was - 256 coarse levels skip the empty runs. The same
-    /// values as [`Self::process_gathered`], bit for bit; rows in parallel.
+    /// values as [`Self::process_gathered`], bit for bit.
     fn process_histogram<const C: usize>(
         &self,
         img: &Image<f32, C>,
         levels: &GrayLevels,
     ) -> Result<Image<f32, C>, InternalErrors> {
-        use rayon::prelude::*;
         let (line_radii, k_radius, _) = get_kernel_geometry(self.radius);
         let k_height = (2 * k_radius + 1) as usize;
         let kr = k_radius as usize;
@@ -172,15 +171,16 @@ impl RankFilter {
         let src_data = img.as_slice();
         let mut out_image = Image::<f32, C>::new(img.size(), vec![0.0f32; width * height * C])?;
         let cache_width = width + 2 * kr;
+        // The rows as gray levels (`NO_LEVEL`: NaN), converted once per row
+        // (every value written again), and the window - for all rows.
+        let mut local_cache = vec![0u32; cache_width * k_height];
+        let mut window = SlidingMedian::new();
 
         out_image
             .as_slice_mut()
-            .par_chunks_mut(width * C)
+            .chunks_mut(width * C)
             .enumerate()
             .for_each(|(y, out_row)| {
-                // The rows as gray levels (`NO_LEVEL`: NaN), converted once.
-                let mut local_cache = vec![0u32; cache_width * k_height];
-                let mut window = SlidingMedian::new();
                 for c in 0..C {
                     // The kernel's rows around `y` (clamped), padded left and
                     // right with the edge values - as `process_gathered`.
@@ -253,7 +253,6 @@ impl RankFilter {
         // Process each channel (Marginal filtering) - channel `c` of the
         // interleaved pixels (`C` values each), as the output is written.
         for c in 0..C {
-            // For parallel loop: (0..img_height).into_par_iter().for_each(|y| {
             for y in 0..height {
                 let mut window = Vec::with_capacity(n_points);
 
@@ -1057,10 +1056,6 @@ mod tests {
             radius: 3.0,
             filter_type: RankFilterType::Median,
         };
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(1)
-            .build()
-            .unwrap();
         for (name, sorted) in [
             ("gathered", false),
             ("histogram", true),
@@ -1068,13 +1063,11 @@ mod tests {
             ("histogram", true),
         ] {
             let start = std::time::Instant::now();
-            pool.install(|| {
-                if sorted {
-                    std::hint::black_box(filter.process_image(&img).unwrap());
-                } else {
-                    std::hint::black_box(filter.process_gathered(&img).unwrap());
-                }
-            });
+            if sorted {
+                std::hint::black_box(filter.process_image(&img).unwrap());
+            } else {
+                std::hint::black_box(filter.process_gathered(&img).unwrap());
+            }
             println!(
                 "{name:<9} {size}² one thread: {:.2} s",
                 start.elapsed().as_secs_f64()

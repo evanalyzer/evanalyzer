@@ -14,8 +14,6 @@ use crate::algos::{ExecutionScope, GlobalPipelineCache, ImageAlgorithm, Pipeline
 use crate::image::ImageContainer;
 use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors};
 use macros::CommandsMeta;
-use rayon::iter::{IndexedParallelIterator, IntoParallelRefMutIterator, ParallelIterator};
-use rayon::slice::ParallelSlice;
 
 /// How the red, green and blue of a pixel become one gray value.
 #[derive(CommandsMeta, Debug, Clone, Copy, PartialEq)]
@@ -113,8 +111,8 @@ impl ImageAlgorithm for ColorToGrayscale {
         let method = self.method;
         output
             .as_slice_mut()
-            .par_iter_mut()
-            .zip(input.as_slice().par_chunks_exact(3))
+            .iter_mut()
+            .zip(input.as_slice().as_chunks::<3>().0)
             .for_each(|(out, rgb)| *out = method.gray(rgb));
 
         ctx.swap()

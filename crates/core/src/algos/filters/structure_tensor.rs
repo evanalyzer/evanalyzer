@@ -17,8 +17,6 @@ use crate::{
 };
 use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors};
 use macros::CommandsMeta;
-use rayon::iter::IntoParallelRefMutIterator;
-use rayon::prelude::*;
 use std::sync::Arc;
 
 /// The specific calculation to extract from the Structure Tensor.
@@ -123,14 +121,13 @@ impl ImageAlgorithm for StructureTensor {
         let mut jyy = Image::<f32, 1>::new(size, vec![0.0; size.width * size.height])?;
         let mut jxy = Image::<f32, 1>::new(size, vec![0.0; size.width * size.height])?;
 
-        // Use Rayon to compute all three components in parallel across all CPU cores
-        // This is cache-friendly because dx/dy are read once and stay in L1/L2 cache
+        // All three components in one pass: dx/dy are read once.
         jxx.as_slice_mut()
-            .par_iter_mut()
-            .zip(jyy.as_slice_mut().par_iter_mut())
-            .zip(jxy.as_slice_mut().par_iter_mut())
-            .zip(gx.as_slice().par_iter())
-            .zip(gy.as_slice().par_iter())
+            .iter_mut()
+            .zip(jyy.as_slice_mut().iter_mut())
+            .zip(jxy.as_slice_mut().iter_mut())
+            .zip(gx.as_slice().iter())
+            .zip(gy.as_slice().iter())
             .for_each(|((((out_xx, out_yy), out_xy), &val_x), &val_y)| {
                 *out_xx = val_x * val_x;
                 *out_yy = val_y * val_y;
@@ -172,10 +169,10 @@ impl ImageAlgorithm for StructureTensor {
         let s_jyy = jyy.as_slice();
         let s_jxy = jxy.as_slice();
 
-        // Compute λ1 or λ2 (or Coherence) in a single parallel pass
+        // Compute λ1 or λ2 (or Coherence) in a single pass
         output
             .as_slice_mut()
-            .par_iter_mut()
+            .iter_mut()
             .enumerate()
             .for_each(|(i, val)| {
                 let ixx = s_jxx[i];

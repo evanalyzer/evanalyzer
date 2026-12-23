@@ -17,9 +17,6 @@ use crate::{
 };
 use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors};
 use macros::CommandsMeta;
-use rayon::iter::{
-    IndexedParallelIterator, IntoParallelRefIterator, IntoParallelRefMutIterator, ParallelIterator,
-};
 use std::sync::Arc;
 
 /// A filter that computes the Gaussian-weighted standard deviation of a local neighborhood.
@@ -101,8 +98,8 @@ impl ImageAlgorithm for WeightedDeviation {
         let mut mean_sq = if let ImageContainer::F32Gray(input) = ctx.image.as_ref() {
             let mut ms = Image::<f32, 1>::new(size, vec![0.0; size.width * size.height])?;
             ms.as_slice_mut()
-                .par_iter_mut()
-                .zip(input.as_slice().par_iter())
+                .iter_mut()
+                .zip(input.as_slice().iter())
                 .for_each(|(out, &src)| {
                     *out = src * src;
                 });
@@ -141,7 +138,7 @@ impl ImageAlgorithm for WeightedDeviation {
 
             output
                 .as_slice_mut()
-                .par_iter_mut()
+                .iter_mut()
                 .enumerate()
                 .for_each(|(i, val)| {
                     let m = s_mean[i];
