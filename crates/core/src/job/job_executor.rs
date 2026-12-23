@@ -534,6 +534,13 @@ impl JobExecutor {
             }
         });
 
+        // Every image's results written now; ones that couldn't be (a batch
+        // run writes in groups) fail the run like a failed image.
+        let result = match (result, self.result_storage.end_images()) {
+            (result, Ok(())) => result,
+            (Ok(()), Err(lost)) => Err(lost),
+            (Err(e), Err(lost)) => Err(InternalErrors::Internal(format!("{e}; {lost}"))),
+        };
         // Only on complete results: a step over all images must not see a
         // partial set (a failed or cancelled image).
         let result = result.and_then(|()| self.run_dataset_steps(&progress, &cancel));

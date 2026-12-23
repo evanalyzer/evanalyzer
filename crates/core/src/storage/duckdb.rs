@@ -466,7 +466,8 @@ struct GroupLimits {
 /// commits). 8 images: one commit of ~20 ms instead of 16 of ~3 ms - as fast
 /// as 32 (measured 4, 8, 32 on 512 x 512 images), whose open transaction
 /// raised the peak RAM. 1 s: the results window shows a running batch's
-/// images at most 1 s late; 64 MB: what a group keeps for a retry.
+/// images at most 1 s late; 64 MB: what a group keeps in RAM until it is
+/// written.
 const GROUP_LIMITS: GroupLimits = GroupLimits {
     images: 8,
     time: Duration::from_secs(1),
@@ -477,20 +478,20 @@ const GROUP_LIMITS: GroupLimits = GroupLimits {
 /// transaction a batch run writes into.
 ///
 /// In a batch run (see [`PipelineResultExporter::begin_run`]) the exports
-/// and image rows don't commit one by one: they go into one open
-/// transaction, committed once full ([`GroupLimits`]) and before anything
+/// and image rows aren't written one by one: they are kept in a group and
+/// written together once it is full ([`GroupLimits`]) or before anything
 /// else uses the connection ([`DuckDbExporter::lock_conn`]: reads, the
-/// dataset steps, the channels, the end of the run). Each write is also kept
-/// until its group is committed:
+/// dataset steps, the channels, the end of the run) - in one transaction,
+/// all objects with one appender, all measurements with one, all image rows
+/// with one statement (DuckDB's cost per append and statement, not per row,
+/// held the lock most of a run). Writing into a group only keeps the write.
 ///
-/// - a write that fails rolls the group back, the group's earlier writes
-///   are written again, each in a transaction of its own, and the failing
-///   one is reported failed (its image, as without a group);
-/// - a commit that fails, too: then every write of the group is written
-///   again in a transaction of its own. A write that fails even so is
-///   lost: its image is named in the run's message and the run is recorded
-///   as failed ([`PipelineResultExporter::finish_run`]) - its image was
-///   reported done already.
+/// A group that can't be written (or committed) is rolled back and each of
+/// its writes is written again in a transaction of its own. A write that
+/// fails even so is lost: an image whose objects weren't written gets its
+/// row as failed (with the error, as without a group), and its image is
+/// named in the run's error ([`PipelineResultExporter::end_images`],
+/// [`PipelineResultExporter::finish_run`]) - it was reported done already.
 ///
 /// So an image's objects and colocalization rows land together or not at
 /// all, also in a group, and a failed image doesn't take the others with it.
@@ -498,7 +499,7 @@ const GROUP_LIMITS: GroupLimits = GroupLimits {
 /// the images being written.
 struct Writer {
     conn: ResultsConnection,
-    /// The open group transaction - `None` when none is open.
+    /// The open group - `None` when none is open.
     group: Option<Group>,
     /// The images written again on their own that failed even so.
     lost: Vec<String>,
@@ -507,10 +508,10 @@ struct Writer {
     group_commit: Duration,
 }
 
-/// The open group transaction of a [`Writer`].
+/// The open group of a [`Writer`]: its writes, not written yet.
 struct Group {
     started: Instant,
-    /// What went into it, in order - to write it again.
+    /// What went into it, in order.
     writes: Vec<PendingWrite>,
     /// Image rows (finished images) in it.
     images: usize,
@@ -572,6 +573,41 @@ impl PendingWrite {
     }
 }
 
+/// Writes `writes` on `conn` (in the transaction open there) as
+/// [`PendingWrite::apply`] does each, but each table at once: the objects
+/// with one appender, the descriptions in order, the measurements with one
+/// appender, the image rows with one statement - the same rows.
+fn write_group(conn: &Connection, writes: &[PendingWrite]) -> Result<(), InternalErrors> {
+    let exports = || {
+        writes.iter().filter_map(|write| match write {
+            PendingWrite::Export {
+                objects,
+                measurements,
+                describe,
+                ..
+            } => Some((objects, measurements, describe)),
+            PendingWrite::ImageRow(_) => None,
+        })
+    };
+    append_batches(conn, "objects", exports().flat_map(|e| e.0.iter().cloned()))?;
+    for (_, _, describe) in exports() {
+        describe_measurements(conn, describe)?;
+    }
+    append_batches(
+        conn,
+        "measurements",
+        exports().flat_map(|e| e.1.iter().cloned()),
+    )?;
+    let rows: Vec<&ImageRow> = writes
+        .iter()
+        .filter_map(|write| match write {
+            PendingWrite::ImageRow(row) => Some(row),
+            PendingWrite::Export { .. } => None,
+        })
+        .collect();
+    ImageRow::insert_all(conn, &rows)
+}
+
 impl Writer {
     fn new(conn: ResultsConnection) -> Self {
         Self {
@@ -583,56 +619,56 @@ impl Writer {
         }
     }
 
-    /// Writes `write` into the open group (opening one if none is) and
-    /// commits the group once it is full. Returns the time a commit took
-    /// (zero: none). A failing `write` isn't written: the group is rolled
-    /// back and its earlier writes are written again, each on its own.
+    /// Keeps `write` in the open group (opening one if none is) and writes
+    /// the group once it is full. Returns the time that took (zero: not
+    /// full).
     fn write_in_group(
         &mut self,
         write: PendingWrite,
         limits: GroupLimits,
         described: &Mutex<HashSet<String>>,
-    ) -> Result<Duration, InternalErrors> {
-        if self.group.is_none() {
-            self.conn
-                .execute_batch("BEGIN TRANSACTION")
-                .map_err(|e| InternalErrors::Io(e.to_string()))?;
-            self.group = Some(Group {
-                started: Instant::now(),
-                writes: Vec::new(),
-                images: 0,
-                bytes: 0,
-            });
-        }
-        if let Err(e) = write.apply(&self.conn) {
-            self.replay_group(described);
-            return Err(e);
-        }
-        let group = self.group.as_mut().expect("a group is open");
+    ) -> Duration {
+        let group = self.group.get_or_insert_with(|| Group {
+            started: Instant::now(),
+            writes: Vec::new(),
+            images: 0,
+            bytes: 0,
+        });
         group.bytes += write.bytes();
         group.images += usize::from(matches!(write, PendingWrite::ImageRow(_)));
         group.writes.push(write);
         let full = group.images >= limits.images
             || group.bytes >= limits.bytes
             || group.started.elapsed() >= limits.time;
-        Ok(match full {
+        match full {
             true => self.commit_group(described),
             false => Duration::ZERO,
-        })
+        }
     }
 
-    /// Commits the open group, if one is; a commit that fails writes the
-    /// group's writes again, each on its own. Returns the time it took.
+    /// Writes and commits the open group, if one is; a group that can't be
+    /// written is written again, each write on its own. Returns the time it
+    /// took.
     fn commit_group(&mut self, described: &Mutex<HashSet<String>>) -> Duration {
-        let Some(group) = self.group.take() else {
+        let Some(group) = &self.group else {
             return Duration::ZERO;
         };
         let start = Instant::now();
-        match self.conn.execute_batch("COMMIT") {
+        let io = |e: duckdb::Error| InternalErrors::Io(e.to_string());
+        // The group stays open while it is written: a panic halfway leaves it
+        // to `replay_group` (see `DuckDbExporter::lock_writer`).
+        let written = self
+            .conn
+            .execute_batch("BEGIN TRANSACTION")
+            .map_err(io)
+            .and_then(|()| write_group(&self.conn, &group.writes))
+            .and_then(|()| self.conn.execute_batch("COMMIT").map_err(io));
+        let group = self.group.take().expect("the group is open");
+        match written {
             Ok(()) => mark_described(described, &group.writes),
             Err(e) => {
                 log::warn!(
-                    "Database: a group of {} write(s) could not be committed ({e}) - writing \
+                    "Database: a group of {} write(s) could not be written ({e}) - writing \
                      them again, each on its own",
                     group.writes.len()
                 );
@@ -656,10 +692,26 @@ impl Writer {
     }
 
     /// Writes each of `writes` in a transaction of its own; one that fails
-    /// is lost (its image in `lost`).
+    /// is lost (its image in `lost`), and the row of an image whose export
+    /// was lost is written as failed, with the error - as an export that
+    /// failed without a group made its image fail.
     fn write_one_by_one(&mut self, writes: Vec<PendingWrite>, described: &Mutex<HashSet<String>>) {
         let io = |e: duckdb::Error| InternalErrors::Io(e.to_string());
+        // The images whose export was lost, and why.
+        let mut failed: Vec<(String, String)> = Vec::new();
         for write in writes {
+            let write = match write {
+                PendingWrite::ImageRow(mut row) if row.successful => {
+                    if let Some((_, error)) =
+                        failed.iter().find(|(image, _)| *image == row.image_rel)
+                    {
+                        row.successful = false;
+                        row.error = Some(error.clone());
+                    }
+                    PendingWrite::ImageRow(row)
+                }
+                write => write,
+            };
             let written = self
                 .conn
                 .execute_batch("BEGIN TRANSACTION")
@@ -674,6 +726,9 @@ impl Writer {
                         "Database: the results of {} could not be written: {e}",
                         write.image()
                     );
+                    if matches!(write, PendingWrite::Export { .. }) {
+                        failed.push((write.image().to_string(), e.to_string()));
+                    }
                     if !self.lost.iter().any(|image| image == write.image()) {
                         self.lost.push(write.image().to_string());
                     }
@@ -681,6 +736,15 @@ impl Writer {
             }
         }
     }
+}
+
+/// The run's error for the images `lost` (see [`Writer`]).
+fn lost_note(lost: &[String]) -> String {
+    format!(
+        "the results of {} image(s) could not be written: {}",
+        lost.len(),
+        lost.join(", ")
+    )
 }
 
 /// The measurements `writes` described are in `measurement_info` now.
@@ -834,31 +898,48 @@ impl ImageRow {
         }
     }
 
+    /// Inserts `rows` with one statement (DuckDB's cost is per statement:
+    /// ~1 ms for one row).
+    fn insert_all(conn: &Connection, rows: &[&ImageRow]) -> Result<(), InternalErrors> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let tuple = "(?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS INTEGER[]), CAST(? AS INTEGER[]), ?, ?, ?, ?, ?, ?)";
+        let sql = format!(
+            "INSERT INTO images (image_name, image_rel_path, successful, error_message, width, height, c_stacks, z_stacks, t_stacks, t_stacks_analyzed, z_stacks_analyzed, frame_interval_s, disabled, disabled_reason, disabled_by, note, marker) VALUES {}",
+            vec![tuple; rows.len()].join(", ")
+        );
+        let disabled: Vec<bool> = rows.iter().map(|r| r.disabled_by.is_some()).collect();
+        let mut values: Vec<&dyn duckdb::ToSql> = Vec::with_capacity(rows.len() * 17);
+        for (row, disabled) in rows.iter().zip(&disabled) {
+            values.extend([
+                &row.image_name as &dyn duckdb::ToSql,
+                &row.image_rel,
+                &row.successful,
+                &row.error,
+                &row.width,
+                &row.height,
+                &row.c_stacks,
+                &row.z_stacks,
+                &row.t_stacks,
+                &row.t_stacks_analyzed,
+                &row.z_stacks_analyzed,
+                &row.frame_interval_s,
+                disabled,
+                &row.disabled_reason,
+                &row.disabled_by,
+                &row.note,
+                &row.marker,
+            ]);
+        }
+        conn.prepare_cached(&sql)
+            .and_then(|mut statement| statement.execute(values.as_slice()))
+            .map(|_| ())
+            .map_err(|e| InternalErrors::Io(e.to_string()))
+    }
+
     fn insert(&self, conn: &Connection) -> Result<(), InternalErrors> {
-        conn.execute(
-            "INSERT INTO images (image_name, image_rel_path, successful, error_message, width, height, c_stacks, z_stacks, t_stacks, t_stacks_analyzed, z_stacks_analyzed, frame_interval_s, disabled, disabled_reason, disabled_by, note, marker) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS INTEGER[]), CAST(? AS INTEGER[]), ?, ?, ?, ?, ?, ?)",
-            params![
-                self.image_name,
-                self.image_rel,
-                self.successful,
-                self.error,
-                self.width,
-                self.height,
-                self.c_stacks,
-                self.z_stacks,
-                self.t_stacks,
-                self.t_stacks_analyzed,
-                self.z_stacks_analyzed,
-                self.frame_interval_s,
-                self.disabled_by.is_some(),
-                self.disabled_reason,
-                self.disabled_by,
-                self.note,
-                self.marker
-            ],
-        )
-        .map(|_| ())
-        .map_err(|e| InternalErrors::Io(e.to_string()))
+        Self::insert_all(conn, &[self])
     }
 }
 
@@ -2597,6 +2678,16 @@ impl PipelineResultExporter for DuckDbExporter {
         }
     }
 
+    /// Writes the open group; the images whose results it lost (see
+    /// [`Writer`]) fail the run - before the dataset steps see them.
+    fn end_images(&self) -> Result<(), InternalErrors> {
+        let lost = std::mem::take(&mut self.lock_conn().lost);
+        match lost.is_empty() {
+            true => Ok(()),
+            false => Err(InternalErrors::Internal(lost_note(&lost))),
+        }
+    }
+
     fn finish_run(&self, outcome: &Result<(), InternalErrors>) -> Result<(), InternalErrors> {
         let (status, message) = match outcome {
             Ok(()) => ("finished", None),
@@ -2614,17 +2705,13 @@ impl PipelineResultExporter for DuckDbExporter {
                 .unwrap_or_else(|e| e.into_inner())
                 .summary(conn.groups, conn.group_commit)
         );
-        // Images of a group that couldn't be written (see `Writer`): the
-        // run failed, though they were reported done.
+        // Images of a group that couldn't be written (see `Writer`) since
+        // `end_images`: the run failed, though they were reported done.
         let lost = std::mem::take(&mut conn.lost);
         let (status, message) = match lost.is_empty() {
             true => (status, message),
             false => {
-                let note = format!(
-                    "the results of {} image(s) could not be written: {}",
-                    lost.len(),
-                    lost.join(", ")
-                );
+                let note = lost_note(&lost);
                 log::error!("Database: {note}");
                 let message = match message {
                     Some(message) => format!("{message}; {note}"),
@@ -2694,7 +2781,7 @@ impl PipelineResultExporter for DuckDbExporter {
             let mut writer = self.lock_writer();
             let lock_wait = lock_start.elapsed();
             let write_start = Instant::now();
-            let commit = writer.write_in_group(write, self.group_limits, &self.described)?;
+            let commit = writer.write_in_group(write, self.group_limits, &self.described);
             let write = write_start.elapsed();
             drop(writer);
             self.note_export(cache, object_count, start, build, lock_wait, write, commit);
@@ -2785,7 +2872,7 @@ impl PipelineResultExporter for DuckDbExporter {
                 PendingWrite::ImageRow(row),
                 self.group_limits,
                 &self.described,
-            )?;
+            );
             (lock_wait, write_start.elapsed())
         } else {
             let conn = self.lock_conn();
@@ -3561,14 +3648,87 @@ mod tests {
         let exporter = batch_exporter(&path, 100);
         write_image(&exporter, "a.tif", 10);
         exporter.export(&cache_with_objects("b.tif", 10)).unwrap();
-        // A second row for a.tif breaks the key of `images`.
-        let again = exporter.finalize_image(Path::new("a.tif"), &summary(&[0], &[0]), None);
-        assert!(again.is_err());
+        // A second row for a.tif breaks the key of `images` - found when
+        // the group is written.
+        exporter
+            .finalize_image(Path::new("a.tif"), &summary(&[0], &[0]), None)
+            .unwrap();
         write_image(&exporter, "c.tif", 10);
-        exporter.finish_run(&Ok(())).unwrap();
+        let lost = exporter.end_images().unwrap_err().to_string();
+        assert!(
+            lost.contains("1 image(s)") && lost.contains("a.tif"),
+            "{lost}"
+        );
+        exporter
+            .finish_run(&Err(InternalErrors::Internal(lost)))
+            .unwrap();
 
         assert_eq!((object_count(&path), image_rows(&path)), (30, 2));
-        assert_eq!(run_row(&exporter).0, "finished");
+        let (status, message, _) = run_row(&exporter);
+        assert_eq!(status, "failed");
+        // Named once: `end_images` handed the lost image on.
+        assert_eq!(message.unwrap().matches("a.tif").count(), 1);
+    }
+
+    /// The objects of an image that can't be written: its row is written
+    /// as failed, with the error, the others' results are all written, and
+    /// the run fails naming it.
+    #[test]
+    fn an_export_that_cannot_be_written_fails_its_image_and_the_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("results.evadb");
+        let exporter = batch_exporter(&path, 100);
+        write_image(&exporter, "a.tif", 10);
+        // Objects that don't fit the table.
+        let wrong = RecordBatch::try_from_iter([(
+            "x",
+            Arc::new(duckdb::arrow::array::Int32Array::from(vec![1]))
+                as duckdb::arrow::array::ArrayRef,
+        )])
+        .unwrap();
+        exporter.lock_writer().write_in_group(
+            PendingWrite::Export {
+                image: "b.tif".to_string(),
+                objects: Some(wrong),
+                measurements: Vec::new(),
+                describe: Vec::new(),
+            },
+            exporter.group_limits,
+            &exporter.described,
+        );
+        exporter
+            .finalize_image(Path::new("b.tif"), &summary(&[0], &[0]), None)
+            .unwrap();
+        write_image(&exporter, "c.tif", 10);
+        let lost = exporter.end_images().unwrap_err().to_string();
+        assert!(lost.contains("b.tif") && !lost.contains("a.tif"), "{lost}");
+        assert_eq!(exporter.end_images().ok(), Some(()), "reported once");
+
+        assert_eq!((object_count(&path), image_rows(&path)), (20, 3));
+        let (successful, error): (bool, Option<String>) = shared_connection(&path)
+            .unwrap()
+            .query_row(
+                "SELECT successful, error_message FROM images WHERE image_rel_path = 'b.tif'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert!(!successful);
+        assert!(error.is_some_and(|e| !e.is_empty()));
+    }
+
+    /// The end of the images writes the open group, so the dataset steps
+    /// see every image.
+    #[test]
+    fn the_end_of_the_images_writes_the_open_group() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("results.evadb");
+        let exporter = batch_exporter(&path, 100);
+        write_image(&exporter, "a.tif", 10);
+        write_image(&exporter, "b.tif", 5);
+        assert_eq!((object_count(&path), image_rows(&path)), (0, 0));
+        exporter.end_images().unwrap();
+        assert_eq!((object_count(&path), image_rows(&path)), (15, 2));
     }
 
     /// A write that fails also on its own (after a group couldn't be
@@ -3601,8 +3761,10 @@ mod tests {
         let exporter = batch_exporter(&path, 100);
         write_image(&exporter, "a.tif", 10);
         let half = cache_with_objects("half.tif", 5);
+        // Halfway through writing the group (`commit_group`).
         let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let writer = exporter.conn.lock().unwrap();
+            writer.conn.execute_batch("BEGIN TRANSACTION").unwrap();
             let batch = exporter
                 .next_object_batch(
                     &half,
