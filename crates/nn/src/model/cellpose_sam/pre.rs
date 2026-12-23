@@ -72,14 +72,13 @@ pub(super) fn resize_bilinear(
     from: (usize, usize),
     to: (usize, usize),
 ) -> Cow<'_, [f32]> {
-    use rayon::prelude::*;
     if from == to {
         return Cow::Borrowed(gray);
     }
     let ((sw, sh), (dw, dh)) = (from, to);
     let columns: Vec<(usize, usize, f32)> = (0..dw).map(|x| source(x, sw, dw)).collect();
     let mut out = vec![0.0f32; dw * dh];
-    out.par_chunks_mut(dw).enumerate().for_each(|(y, row)| {
+    out.chunks_mut(dw).enumerate().for_each(|(y, row)| {
         let (y0, y1, wy) = source(y, sh, dh);
         let (top, bottom) = (&gray[y0 * sw..(y0 + 1) * sw], &gray[y1 * sw..(y1 + 1) * sw]);
         for (value, &(x0, x1, wx)) in row.iter_mut().zip(&columns) {

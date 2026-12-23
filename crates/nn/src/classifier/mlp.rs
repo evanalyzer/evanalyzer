@@ -25,7 +25,6 @@ use burn::nn::loss::CrossEntropyLossConfig;
 use burn::optim::{AdamConfig, GradientsParams};
 use burn::tensor::activation::{relu, sigmoid, softmax, tanh};
 use burn::tensor::{Device, Int, Tensor, TensorData};
-use rayon::prelude::*;
 use std::sync::OnceLock;
 
 /// Rows per block of a prediction - a block's layer outputs are what is
@@ -419,14 +418,15 @@ impl Classifier for Mlp {
     }
 
     /// The class and its softmax probability, in blocks of
-    /// [`PREDICT_CHUNK_ROWS`] in parallel.
+    /// [`PREDICT_CHUNK_ROWS`] one after the other (a batch run already uses
+    /// every thread for its own image).
     fn predict(&self, rows: &[f32], n_features: usize) -> Result<Predictions, NnError> {
         if self.check_rows(rows, n_features)? == 0 {
             return Ok(Predictions::default());
         }
         let network = self.network()?;
         let blocks = rows
-            .par_chunks(PREDICT_CHUNK_ROWS * n_features)
+            .chunks(PREDICT_CHUNK_ROWS * n_features)
             .map(|block| {
                 let scores = self.scores(network, block);
                 let classes = read_classes(scores.clone().argmax(1))?;
@@ -452,7 +452,7 @@ impl Classifier for Mlp {
         }
         let network = self.network()?;
         let blocks = rows
-            .par_chunks(PREDICT_CHUNK_ROWS * n_features)
+            .chunks(PREDICT_CHUNK_ROWS * n_features)
             .map(|block| read_classes(self.scores(network, block).argmax(1)))
             .collect::<Result<Vec<_>, NnError>>()?;
         Ok(blocks.concat())
