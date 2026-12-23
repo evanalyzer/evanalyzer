@@ -1235,13 +1235,12 @@ impl Object {
     /// Measures every object of `objects` (into its `intensities`) as
     /// [`Self::measure_intensities`] does one by one, but tile by tile: each
     /// channel tile is fetched from the cache once - not once per object,
-    /// which on a whole slide read the same tiles from disk again and again -
-    /// and the objects in parallel. An object inside one tile is measured
-    /// while that tile is loaded; one over several keeps its sums (bounded:
-    /// gray values are counted) until its last tile. An object without a mask
-    /// gets no intensities (an empty map).
+    /// which on a whole slide read the same tiles from disk again and again.
+    /// An object inside one tile is measured while that tile is loaded; one
+    /// over several keeps its sums (bounded: gray values are counted) until
+    /// its last tile. An object without a mask gets no intensities (an empty
+    /// map).
     pub fn measure_intensities_of(objects: &mut [Object], cache: &GlobalPipelineCache) {
-        use rayon::prelude::*;
         let mut keys: Vec<(i32, ImageTile)> = cache.channel_keys().collect();
         keys.sort_by_key(|(channel, t)| (t.offset_y, t.offset_x, *channel));
         let tiles: Vec<ImageTile> = keys.chunk_by(|a, b| a.1 == b.1).map(|c| c[0].1).collect();
@@ -1257,7 +1256,7 @@ impl Object {
             .collect();
         // Each object's tiles (indices into `tiles`, in order).
         let object_tiles: Vec<Vec<usize>> = objects
-            .par_iter()
+            .iter()
             .map(|o| {
                 let mut found = Vec::new();
                 // In no tile: nothing to measure, its map stays empty.
@@ -1287,8 +1286,7 @@ impl Object {
         }
 
         let mut results: Vec<IndexMap<i32, Intensity>> = vec![IndexMap::new(); objects.len()];
-        // Objects over several tiles: one accumulator per channel, so a huge
-        // object's channels are added in parallel too.
+        // Objects over several tiles: one accumulator per channel.
         let mut channels: Vec<i32> = keys.iter().map(|(channel, _)| *channel).collect();
         channels.sort_unstable();
         channels.dedup();
@@ -1322,7 +1320,7 @@ impl Object {
                 })
                 .collect();
             let measured: Vec<(usize, IndexMap<i32, Intensity>)> = members
-                .par_iter()
+                .iter()
                 .filter(|&&i| object_tiles[i].len() == 1)
                 .map(|&i| {
                     let object = &objects_ref[i];
@@ -1354,7 +1352,7 @@ impl Object {
                 results[i] = intensities;
             }
             spanning
-                .par_iter_mut()
+                .iter_mut()
                 .filter(|(i, ..)| object_tiles[*i].contains(&t))
                 .for_each(|(i, channel, acc)| {
                     let own: Vec<intensities::ChannelTile<'_>> = channel_tiles
@@ -1370,7 +1368,7 @@ impl Object {
                 .partition(|(i, ..)| object_tiles[*i].last() == Some(&t));
             spanning = rest;
             let finished: Vec<(usize, IndexMap<i32, Intensity>)> = done
-                .into_par_iter()
+                .into_iter()
                 .map(|(i, _, acc)| {
                     let object = &objects_ref[i];
                     // Read again tile by tile, in the order they were added.

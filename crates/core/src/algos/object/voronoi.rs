@@ -29,7 +29,6 @@ use evanalyzer_cfg::core_types::{
     CitationMetadata, InternalErrors, ObjectClass, ObjectId, SegmentationClass, SizeUnits,
 };
 use macros::CommandsMeta;
-use rayon::prelude::*;
 
 /// Computes a Voronoi tessellation from segmented seed objects.
 ///
@@ -329,7 +328,7 @@ impl ImageAlgorithm for Voronoi {
         // uniform grid, its cost doesn't depend on centers being evenly distributed
         // (see `CenterKdTree`'s doc comment).
         //
-        // In bands of rows, in parallel: no pixel's assignment depends on any other's.
+        // In bands of rows: no pixel's assignment depends on any other's.
         // Each band keeps only the rows of pixels per region (`Run`s), not a label per
         // pixel of the image (4 bytes per pixel: 4 GB for a 1-gigapixel slide). The
         // mask is painted per band too, instead of asking every mask object for every
@@ -351,8 +350,8 @@ impl ImageAlgorithm for Voronoi {
             }
         }
         let runs: Vec<Run> = (0..bands)
-            .into_par_iter()
-            .flat_map_iter(|band| {
+            .into_iter()
+            .flat_map(|band| {
                 let (row0, row1) = (band * BAND_ROWS, ((band + 1) * BAND_ROWS).min(height));
                 // Skip pixels outside the mask when a mask is configured.
                 let covered = has_mask.then(|| {

@@ -34,7 +34,6 @@ use evanalyzer_cfg::core_types::{
     CitationMetadata, ImageChannelIdx, ImageTile, InternalErrors, ObjectClass, ObjectId,
 };
 use macros::CommandsMeta;
-use rayon::prelude::*;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 
@@ -221,8 +220,8 @@ const JONES_2005: CitationMetadata = CitationMetadata {
 // too, as adding a larger or equal number never gives a smaller sum.
 //
 // An image up to `ONE_PIECE_PIXELS` grows in one window over all of it, as
-// before the windows: for it, overlapping windows in parallel would cost
-// more RAM and time than they save.
+// before the windows: for it, overlapping windows would cost more RAM and
+// time than they save.
 
 /// The side of a block (pixels). Smaller in the library's tests: a test
 /// slide then has blocks inside it, not only at its border (see
@@ -231,11 +230,9 @@ const BLOCK: usize = if cfg!(test) { 256 } else { 1024 };
 /// How far a window reaches past its block.
 const HALO: usize = if cfg!(test) { 64 } else { 128 };
 /// Images up to this many pixels grow in one piece (~16 bytes per pixel,
-/// 270 MB at most): the windows only pay off above it - they overlap and
-/// run in parallel. Tiny in the library's tests, so their slides use windows.
+/// 270 MB at most): the windows only pay off above it - they overlap.
+/// Tiny in the library's tests, so their slides use windows.
 const ONE_PIECE_PIXELS: usize = if cfg!(test) { 64 * 64 } else { 4096 * 4096 };
-/// RAM per pixel of a window: values, label, cost, bound and the queues.
-const WINDOW_BYTES_PER_PIXEL: u64 = 40;
 /// RAM per pixel of a block with pixels left: values, label, queue.
 const LEFT_BYTES_PER_PIXEL: u64 = 12;
 
@@ -508,21 +505,11 @@ impl Growth<'_> {
     fn regions(&self, block: usize, halo: usize) -> Result<Vec<Option<RunRegion>>, InternalErrors> {
         let extent = self.channel.extent;
         let cores: Vec<Rect> = Self::grid(extent, block).collect();
-        let window_bytes = rect_area(Self::window(extent, [0, 0, block, block], halo)) as u64
-            * WINDOW_BYTES_PER_PIXEL;
-        let available = crate::memory::available_memory_bytes();
-        // As many windows at once as fit in a quarter of the free RAM.
-        let at_once =
-            ((available / 4 / window_bytes.max(1)) as usize).clamp(1, rayon::current_num_threads());
-        let mut grown: Vec<GrownBlock> = Vec::with_capacity(cores.len());
-        for batch in cores.chunks(at_once) {
-            grown.extend(
-                batch
-                    .par_iter()
-                    .map(|core| self.grow_block(*core, halo))
-                    .collect::<Result<Vec<_>, _>>()?,
-            );
-        }
+        // One window at a time: its RAM once.
+        let mut grown: Vec<GrownBlock> = cores
+            .iter()
+            .map(|core| self.grow_block(*core, halo))
+            .collect::<Result<_, _>>()?;
         let mut runs: Vec<Run> = grown
             .iter_mut()
             .flat_map(|b| std::mem::take(&mut b.runs))
