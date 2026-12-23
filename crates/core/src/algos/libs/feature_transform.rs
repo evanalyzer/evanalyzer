@@ -47,10 +47,19 @@ pub(crate) fn nearest_features(
     height: usize,
     is_feature: impl Fn(usize, usize) -> bool,
 ) -> NearestFeatures {
+    nearest_features_in_rows(width, height, 0..height, is_feature)
+}
+
+/// [`nearest_features`] for the pixels of `rows` only: the other rows hold
+/// their column's nearest feature, not the grid's - not to be read.
+pub(crate) fn nearest_features_in_rows(
+    width: usize,
+    height: usize,
+    rows: std::ops::Range<usize>,
+    is_feature: impl Fn(usize, usize) -> bool,
+) -> NearestFeatures {
     // (row, column) per pixel, row -1: no candidate (yet).
     let mut ft: Vec<[i32; 2]> = Vec::with_capacity(width * height);
-    let mut envelope: Vec<usize> = Vec::with_capacity(width);
-    let mut copy: Vec<[i32; 2]> = Vec::with_capacity(width);
 
     // Along the rows of each column (SciPy's d = 0): the column's features.
     // On a column all candidates lie on the line, so SciPy's pass there is
@@ -83,89 +92,134 @@ pub(crate) fn nearest_features(
             }
         }
     }
-    // Along each row (d = 1): the nearest of its columns' candidates.
-    for y in 0..height {
-        let row = &mut ft[y * width..(y + 1) * width];
-        voronoi_ft(row, [y as i32, 0], 1, &mut envelope, &mut copy);
+    // Along each row (d = 1): the nearest of its columns' candidates. In
+    // integers where they hold every product exactly - as f64 does then, so
+    // the same comparisons (ties included) - else in f64 as SciPy.
+    let rows = rows.start.min(height)..rows.end.min(height);
+    if width.max(height) <= EXACT_IN_I64 {
+        let mut envelope = Vec::with_capacity(width);
+        for y in rows {
+            voronoi_row::<i64>(&mut ft[y * width..(y + 1) * width], y as i32, &mut envelope);
+        }
+    } else {
+        let mut envelope = Vec::with_capacity(width);
+        for y in rows {
+            voronoi_row::<f64>(&mut ft[y * width..(y + 1) * width], y as i32, &mut envelope);
+        }
     }
     NearestFeatures { ft }
 }
+
+/// Grid sides up to which the row pass computes in `i64`: its terms are at
+/// most 4 · side³ (2^50 here), so f64 holds them exactly too - the same
+/// results either way.
+const EXACT_IN_I64: usize = 1 << 16;
 
 /// The row pass of [`nearest_features`] on its own: `line` holds row `y`'s
 /// candidates (each column's nearest feature in that column as (row,
 /// column), row -1: none); afterwards each position holds the nearest of
 /// them - the same as [`nearest_features`] gives for that row when the
-/// candidates are its column pass's. `g` and `f` are scratch space.
-pub(crate) fn nearest_in_row(
-    line: &mut [[i32; 2]],
-    y: usize,
-    g: &mut Vec<usize>,
-    f: &mut Vec<[i32; 2]>,
-) {
-    voronoi_ft(line, [y as i32, 0], 1, g, f);
+/// candidates are its column pass's. `envelope` is scratch space.
+pub(crate) fn nearest_in_row(line: &mut [[i32; 2]], y: usize, envelope: &mut RowEnvelope) {
+    voronoi_row::<f64>(line, y as i32, &mut envelope.0);
 }
 
-/// SciPy's `_VoronoiFT` along one line (`d`: the axis it runs along, 0 =
-/// down a column, 1 = along a row; `coor`: the line's coordinate on the
-/// other axis): each position gets the candidate (row -1: none) nearest to
-/// it. `g` and `f` are scratch space.
-fn voronoi_ft(
-    line: &mut [[i32; 2]],
-    coor: [i32; 2],
-    d: usize,
-    g: &mut Vec<usize>,
-    f: &mut Vec<[i32; 2]>,
-) {
-    let other = 1 - d;
-    f.clear();
-    f.extend_from_slice(line);
-    let f = &*f;
+/// Scratch space of [`nearest_in_row`].
+#[derive(Default)]
+pub(crate) struct RowEnvelope(Vec<Candidate<f64>>);
+
+impl RowEnvelope {
+    pub(crate) fn with_capacity(width: usize) -> Self {
+        Self(Vec::with_capacity(width))
+    }
+}
+
+/// The numbers the row pass computes in: `i64`, or `f64` as SciPy.
+trait Number:
+    Copy
+    + PartialOrd
+    + std::ops::Add<Output = Self>
+    + std::ops::Sub<Output = Self>
+    + std::ops::Mul<Output = Self>
+{
+    const ZERO: Self;
+    fn of(v: i64) -> Self;
+}
+
+impl Number for i64 {
+    const ZERO: Self = 0;
+    fn of(v: i64) -> Self {
+        v
+    }
+}
+
+impl Number for f64 {
+    const ZERO: Self = 0.0;
+    fn of(v: i64) -> Self {
+        v as f64
+    }
+}
+
+/// A candidate on a row's lower envelope: its column, its squared distance
+/// across (rows away from the line), and itself.
+#[derive(Clone, Copy)]
+pub(crate) struct Candidate<T> {
+    along: T,
+    across2: T,
+    at: [i32; 2],
+}
+
+/// SciPy's `_VoronoiFT` along row `y` (d = 1, the candidates' column the
+/// coordinate along it): each position gets the candidate (row -1: none)
+/// nearest to it. The same arithmetic and comparisons as SciPy's general
+/// loop; the envelope keeps what it needs of each candidate, so the row
+/// isn't copied first.
+fn voronoi_row<T: Number>(line: &mut [[i32; 2]], y: i32, g: &mut Vec<Candidate<T>>) {
     g.clear();
-    for (ii, fi) in f.iter().enumerate() {
+    for fi in line.iter() {
         if fi[0] < 0 {
             continue;
         }
-        let fd = fi[d] as f64;
-        let tw = (fi[other] - coor[other]) as f64;
+        let fd = T::of(i64::from(fi[1]));
+        let tw = T::of(i64::from(fi[0] - y));
         let w_r = tw * tw;
         while g.len() >= 2 {
-            let idx1 = g[g.len() - 1];
-            let idx2 = g[g.len() - 2];
-            let f1 = f[idx1][d] as f64;
-            let a = f1 - f[idx2][d] as f64;
-            let b = fd - f1;
-            let tu = (f[idx2][other] - coor[other]) as f64;
-            let tv = (f[idx1][other] - coor[other]) as f64;
-            let (u_r, v_r) = (tu * tu, tv * tv);
+            let (c1, c2) = (g[g.len() - 1], g[g.len() - 2]);
+            let a = c1.along - c2.along;
+            let b = fd - c1.along;
+            let (u_r, v_r) = (c2.across2, c1.across2);
             let c = a + b;
-            if c * v_r - b * u_r - a * w_r - a * b * c <= 0.0 {
+            if c * v_r - b * u_r - a * w_r - a * b * c <= T::ZERO {
                 break;
             }
             g.pop();
         }
-        g.push(ii);
+        g.push(Candidate {
+            along: fd,
+            across2: w_r,
+            at: *fi,
+        });
     }
     if g.is_empty() {
         return;
     }
-    // The squared distance from position `ii` to candidate `f[k]`.
-    let distance = |k: usize, ii: usize| -> f64 {
-        let along = (f[k][d] as i64 - ii as i64) as f64;
-        let across = (f[k][other] - coor[other]) as f64;
-        along * along + across * across
+    // The squared distance from position `ii` to candidate `k`.
+    let distance = |k: &Candidate<T>, ii: usize| -> T {
+        let along = k.along - T::of(ii as i64);
+        along * along + k.across2
     };
     let mut l = 0;
     for (ii, out) in line.iter_mut().enumerate() {
-        let mut delta1 = distance(g[l], ii);
+        let mut delta1 = distance(&g[l], ii);
         while l + 1 < g.len() {
-            let delta2 = distance(g[l + 1], ii);
+            let delta2 = distance(&g[l + 1], ii);
             if delta1 <= delta2 {
                 break;
             }
             delta1 = delta2;
             l += 1;
         }
-        *out = f[g[l]];
+        *out = g[l].at;
     }
 }
 
@@ -257,6 +311,119 @@ mod tests {
             }
             let ft = nearest_features(width, height, is_feature);
             assert_eq!(ft.ft, expected, "{width}x{height}");
+        }
+    }
+
+    /// SciPy's `_VoronoiFT` along one line - the reference: the general loop,
+    /// as ported (the row pass is it for d = 1).
+    /// (`d`: the axis it runs along, 0 =
+    /// down a column, 1 = along a row; `coor`: the line's coordinate on the
+    /// other axis): each position gets the candidate (row -1: none) nearest to
+    /// it. `g` and `f` are scratch space.
+    fn voronoi_ft(
+        line: &mut [[i32; 2]],
+        coor: [i32; 2],
+        d: usize,
+        g: &mut Vec<usize>,
+        f: &mut Vec<[i32; 2]>,
+    ) {
+        let other = 1 - d;
+        f.clear();
+        f.extend_from_slice(line);
+        let f = &*f;
+        g.clear();
+        for (ii, fi) in f.iter().enumerate() {
+            if fi[0] < 0 {
+                continue;
+            }
+            let fd = fi[d] as f64;
+            let tw = (fi[other] - coor[other]) as f64;
+            let w_r = tw * tw;
+            while g.len() >= 2 {
+                let idx1 = g[g.len() - 1];
+                let idx2 = g[g.len() - 2];
+                let f1 = f[idx1][d] as f64;
+                let a = f1 - f[idx2][d] as f64;
+                let b = fd - f1;
+                let tu = (f[idx2][other] - coor[other]) as f64;
+                let tv = (f[idx1][other] - coor[other]) as f64;
+                let (u_r, v_r) = (tu * tu, tv * tv);
+                let c = a + b;
+                if c * v_r - b * u_r - a * w_r - a * b * c <= 0.0 {
+                    break;
+                }
+                g.pop();
+            }
+            g.push(ii);
+        }
+        if g.is_empty() {
+            return;
+        }
+        // The squared distance from position `ii` to candidate `f[k]`.
+        let distance = |k: usize, ii: usize| -> f64 {
+            let along = (f[k][d] as i64 - ii as i64) as f64;
+            let across = (f[k][other] - coor[other]) as f64;
+            along * along + across * across
+        };
+        let mut l = 0;
+        for (ii, out) in line.iter_mut().enumerate() {
+            let mut delta1 = distance(g[l], ii);
+            while l + 1 < g.len() {
+                let delta2 = distance(g[l + 1], ii);
+                if delta1 <= delta2 {
+                    break;
+                }
+                delta1 = delta2;
+                l += 1;
+            }
+            *out = f[g[l]];
+        }
+    }
+
+    /// The row pass in `i64` and in `f64` and SciPy's general loop give the
+    /// same, ties included (many equally far candidates); the rows asked
+    /// for alone are the whole grid's.
+    #[test]
+    fn the_row_pass_is_scipys_in_both_number_types() {
+        let mut seed = 17u64;
+        let mut next = || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            seed >> 33
+        };
+        for (width, height, every) in [
+            (1, 3, 1),
+            (7, 7, 2),
+            (40, 33, 5),
+            (120, 90, 60),
+            (200, 9, 3),
+        ] {
+            let features: Vec<bool> = (0..width * height).map(|_| next() % every == 0).collect();
+            let is_feature = |x: usize, y: usize| features[y * width + x];
+            let whole = nearest_features(width, height, is_feature);
+            // The column pass alone (no row asked for), then each row three ways.
+            let columns = nearest_features_in_rows(width, height, 0..0, is_feature);
+            let (mut g, mut f) = (Vec::new(), Vec::new());
+            let (mut exact, mut wide) = (Vec::new(), Vec::new());
+            for y in 0..height {
+                let row = &columns.ft[y * width..(y + 1) * width];
+                let mut scipy = row.to_vec();
+                voronoi_ft(&mut scipy, [y as i32, 0], 1, &mut g, &mut f);
+                let mut in_i64 = row.to_vec();
+                voronoi_row::<i64>(&mut in_i64, y as i32, &mut exact);
+                let mut in_f64 = row.to_vec();
+                voronoi_row::<f64>(&mut in_f64, y as i32, &mut wide);
+                assert_eq!(in_i64, scipy, "{width}x{height} row {y}");
+                assert_eq!(in_f64, scipy, "{width}x{height} row {y}");
+                assert_eq!(&whole.ft[y * width..(y + 1) * width], &scipy[..]);
+            }
+            let (from, to) = (height / 3, height - height / 4);
+            let some = nearest_features_in_rows(width, height, from..to, is_feature);
+            assert_eq!(
+                some.ft[from * width..to * width],
+                whole.ft[from * width..to * width]
+            );
         }
     }
 

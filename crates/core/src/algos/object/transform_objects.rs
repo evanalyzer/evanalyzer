@@ -614,7 +614,7 @@ fn expand_block(
     [width, height]: [usize; 2],
     added: &mut [Vec<(u32, u32)>],
 ) {
-    use crate::algos::libs::feature_transform::nearest_features;
+    use crate::algos::libs::feature_transform::nearest_features_in_rows;
     let [bx0, by0, bx1, by1] = block;
     let (wx0, wy0) = (bx0.saturating_sub(halo), by0.saturating_sub(halo));
     let (wx1, wy1) = ((bx1 + halo).min(width), (by1 + halo).min(height));
@@ -644,7 +644,8 @@ fn expand_block(
     if !any {
         return;
     }
-    let ft = nearest_features(ww, wh, |x, y| labels[y * ww + x] != 0);
+    // Only the block's rows are read, not its border's.
+    let ft = nearest_features_in_rows(ww, wh, by0 - wy0..by1 - wy0, |x, y| labels[y * ww + x] != 0);
     for y in by0..by1 {
         for x in bx0..bx1 {
             let (lx, ly) = (x - wx0, y - wy0);
@@ -2085,6 +2086,58 @@ mod tests {
                         case.name
                     );
                     assert!(geometry.area >= object.area);
+                }
+            }
+        }
+    }
+
+    /// Random label images - touching objects (equally near pixels between
+    /// them), objects on the image's and the blocks' edges - grow the same
+    /// in small blocks (each pass over its rows only) as in one block of the
+    /// whole image: the same box, pixels, sums and edge flag.
+    #[test]
+    fn expanding_in_small_blocks_gives_the_whole_images_result() {
+        let mut seed = 21u64;
+        let mut next = move || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) as usize
+        };
+        for case in 0..12 {
+            let (width, height) = (20 + next() % 50, 15 + next() % 40);
+            let mut labels = vec![0u32; width * height];
+            for label in 1..=(3 + next() % 12) as u32 {
+                // Boxes and their corners anywhere, also on the edges: they
+                // touch and cover each other.
+                let (x0, y0) = (next() % width, next() % height);
+                let (w, h) = (1 + next() % 9, 1 + next() % 9);
+                for y in y0..(y0 + h).min(height) {
+                    for x in x0..(x0 + w).min(width) {
+                        if next() % 5 != 0 {
+                            labels[y * width + x] = label;
+                        }
+                    }
+                }
+            }
+            let objects = objects_from_labels(&labels, width);
+            let refs: Vec<&Object> = objects.iter().collect();
+            let size = ImageSize { width, height };
+            for margin in [1.0, 2.5, 6.0, 11.3] {
+                let whole = expand_without_overlap_in_blocks(&refs, margin, size, EXPAND_BLOCK);
+                for block in [4, 5, 8, 13] {
+                    let blocks = expand_without_overlap_in_blocks(&refs, margin, size, block);
+                    for (a, b) in whole.iter().zip(&blocks) {
+                        let what = format!("case {case} margin {margin} block {block}");
+                        assert_eq!(a.bbox, b.bbox, "{what}");
+                        assert_eq!(a.mask_data, b.mask_data, "{what}");
+                        assert_eq!(
+                            (a.area, a.sum_x, a.sum_y, a.sum_x2, a.sum_y2, a.sum_xy),
+                            (b.area, b.sum_x, b.sum_y, b.sum_x2, b.sum_y2, b.sum_xy),
+                            "{what}"
+                        );
+                        assert_eq!(a.touches_edge, b.touches_edge, "{what}");
+                    }
                 }
             }
         }

@@ -165,7 +165,7 @@ impl Spread {
         // each, the same numbers).
         if values.len() <= COMPARISON_SORT_UP_TO {
             values.sort_unstable_by(f32::total_cmp);
-        } else {
+        } else if !level_sort(values) {
             radix_sort(values);
         }
         let sorted = &*values;
@@ -173,14 +173,16 @@ impl Spread {
         let median = quantile(n, 0.5, |i| sorted[i] as f64);
         // NaN and infinities sort to the ends: with them the distances are
         // put in order as `total_cmp` orders them (as before, not walked).
-        let mad =
-            if values.len() > SORT_UP_TO && !(sorted[0].is_finite() && sorted[n - 1].is_finite()) {
-                let mut distances: Vec<f64> =
-                    sorted.iter().map(|v| (*v as f64 - median).abs()).collect();
-                selected_quantile(&mut distances, 0.5, f64::total_cmp, |v| *v)
-            } else {
-                median_distance(sorted, median)
-            };
+        let finite = sorted[0].is_finite() && sorted[n - 1].is_finite();
+        let mad = if finite {
+            median_distance_searched(sorted, median)
+        } else if values.len() > SORT_UP_TO {
+            let mut distances: Vec<f64> =
+                sorted.iter().map(|v| (*v as f64 - median).abs()).collect();
+            selected_quantile(&mut distances, 0.5, f64::total_cmp, |v| *v)
+        } else {
+            median_distance(sorted, median)
+        };
         Some(Self {
             std: variance.sqrt(),
             median,
@@ -193,6 +195,67 @@ impl Spread {
 
 /// Up to this many values a comparison sort is faster than [`radix_sort`].
 const COMPARISON_SORT_UP_TO: usize = 256;
+
+/// Sorts `values` in [`f32::total_cmp`] order if they are gray levels -
+/// 0..=65535, or 8/16-bit values scaled to 0..1 (65535 = 255 · 257) - by
+/// their 16-bit level: two radix passes instead of [`radix_sort`]'s four.
+/// `false` (`values` reordered, not sorted) when they aren't: a value
+/// outside the levels, or two values of one level (a float image, -0.0 and
+/// 0.0, NaN) - checked on the result, which is then in order exactly when
+/// it is the sorted one.
+fn level_sort(values: &mut [f32]) -> bool {
+    let (min, max) = values
+        .iter()
+        .fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+    if !(min >= 0.0 && max <= 65535.0) {
+        return false;
+    }
+    let levels: f32 = if max <= 1.0 { 65535.0 } else { 1.0 };
+    let n = values.len();
+    // Each value's level above its bits: the level computed once, the
+    // passes move both.
+    let mut packed: Vec<u64> = Vec::with_capacity(n);
+    let mut counts = [[0u32; 256]; 2];
+    for v in values.iter() {
+        let x = *v * levels;
+        // Rounded (no negative values here, NaN gives 0: the check finds it).
+        let k = (x + 0.5) as u32 & 0xffff;
+        // Far from a level: a float image - given up at once, not after
+        // sorting (the check at the end decides, this only saves time).
+        if (x - k as f32).abs() > 0.01 {
+            return false;
+        }
+        counts[0][(k & 0xff) as usize] += 1;
+        counts[1][(k >> 8) as usize] += 1;
+        packed.push(u64::from(k) << 32 | u64::from(v.to_bits()));
+    }
+    let mut scratch = vec![0u64; n];
+    let (mut from, mut to) = (&mut packed[..], &mut scratch[..]);
+    for (byte, count) in counts.iter().enumerate() {
+        if count.iter().any(|c| *c as usize == n) {
+            continue;
+        }
+        let mut next = [0u32; 256];
+        let mut start = 0;
+        for (next, c) in next.iter_mut().zip(count) {
+            *next = start;
+            start += c;
+        }
+        let shift = 32 + 8 * byte;
+        for p in from.iter() {
+            let bin = (*p >> shift & 0xff) as usize;
+            to[next[bin] as usize] = *p;
+            next[bin] += 1;
+        }
+        std::mem::swap(&mut from, &mut to);
+    }
+    for (v, p) in values.iter_mut().zip(from.iter()) {
+        *v = f32::from_bits(*p as u32);
+    }
+    values
+        .windows(2)
+        .all(|w| w[0].total_cmp(&w[1]) != std::cmp::Ordering::Greater)
+}
 
 /// Sorts `values` in [`f32::total_cmp`] order: least significant byte first,
 /// on keys that order as unsigned integers the way `total_cmp` orders the
@@ -312,16 +375,35 @@ impl Spread {
             .map(|(b, c)| *c as f64 * (value(b) - mean).powi(2))
             .sum::<f64>()
             / n as f64;
-        // The i-th value in order (0-based): its level by the counts.
-        let nth = |i: usize| -> f64 {
-            let mut seen = 0usize;
-            for (b, c) in count.iter().enumerate() {
-                seen += *c as usize;
-                if seen > i {
-                    return value(b);
-                }
+        // The values in order (0-based) the quartiles and the median read
+        // (see `quantile`), found in one walk over the levels.
+        let mut wanted: Vec<usize> = [0.25, 0.5, 0.75]
+            .iter()
+            .flat_map(|f| {
+                let i = (n as f64 * f).floor() as usize;
+                [i.min(n - 1), (i + 1).min(n - 1)]
+            })
+            .collect();
+        wanted.sort_unstable();
+        wanted.dedup();
+        let mut found = vec![value(bins - 1); wanted.len()];
+        let (mut seen, mut w) = (0usize, 0usize);
+        for (b, c) in count.iter().enumerate() {
+            seen += *c as usize;
+            while w < wanted.len() && seen > wanted[w] {
+                found[w] = value(b);
+                w += 1;
             }
-            value(bins - 1)
+            if w == wanted.len() {
+                break;
+            }
+        }
+        // The i-th value in order: one of the wanted ones.
+        let nth = |i: usize| -> f64 {
+            wanted
+                .iter()
+                .position(|&k| k == i)
+                .map_or(value(bins - 1), |k| found[k])
         };
         let median = quantile(n, 0.5, nth);
         let lower_quartile = quantile(n, 0.25, nth);
@@ -458,6 +540,41 @@ fn median_distance(sorted: &[f32], median: f64) -> f64 {
         (at_i, f64::NAN)
     };
     quantile(n, 0.5, |k| if k == i { at_i } else { at_next })
+}
+
+/// [`median_distance`] of finite `sorted` values, the distances it needs
+/// found by binary search: the distances on each side of the median grow
+/// away from it, so the k-th smallest of both sides together is where k + 1
+/// taken from the two sides first fit - O(log n), not a walk over half the
+/// values. The same numbers (the distances are computed the same way).
+fn median_distance_searched(sorted: &[f32], median: f64) -> f64 {
+    let split = sorted.partition_point(|v| (*v as f64) < median);
+    let (on_left, on_right) = (split, sorted.len() - split);
+    // The j-th nearest on each side (0-based).
+    let left = |j: usize| median - sorted[split - 1 - j] as f64;
+    let right = |j: usize| sorted[split + j] as f64 - median;
+    // The k-th smallest distance (0-based): `a` of the k + 1 smallest are
+    // on the left - the most for which the left's a-th isn't farther than
+    // the right's last one taken.
+    let kth = |k: usize| -> f64 {
+        let (mut lo, mut hi) = ((k + 1).saturating_sub(on_right), (k + 1).min(on_left));
+        while lo < hi {
+            let a = (lo + hi) / 2;
+            let b = k + 1 - a;
+            if b > 0 && left(a) <= right(b - 1) {
+                lo = a + 1;
+            } else {
+                hi = a;
+            }
+        }
+        let b = k + 1 - lo;
+        match (lo > 0, b > 0) {
+            (true, true) => left(lo - 1).max(right(b - 1)),
+            (true, false) => left(lo - 1),
+            (false, _) => right(b - 1),
+        }
+    };
+    quantile(sorted.len(), 0.5, kth)
 }
 
 /// One channel's sum, min, max and covered pixels' values.
@@ -1423,6 +1540,89 @@ pub(crate) mod tests {
         expected.sort_by(f32::total_cmp);
         radix_sort(&mut values);
         assert_eq!(bits(&values), bits(&expected));
+    }
+
+    /// The MAD found by binary search is the walk's, bit for bit: few and
+    /// many values, ties, all equal, the median on a value or between two.
+    #[test]
+    fn the_searched_mad_is_the_walked_one() {
+        let mut seed = 9u64;
+        let mut next = move || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) as u32
+        };
+        let mut cases: Vec<Vec<f32>> =
+            vec![vec![3.0], vec![1.0, 1.0], vec![5.0; 7], vec![0.0, 1.0]];
+        for n in (1..=40).chain([255, 256, 1000, 4001]) {
+            for spread in [2u32, 10, 1000] {
+                cases.push((0..n).map(|_| (next() % spread) as f32 / 7.0).collect());
+            }
+        }
+        for mut sorted in cases {
+            sorted.sort_by(f32::total_cmp);
+            let n = sorted.len();
+            let median = quantile(n, 0.5, |i| sorted[i] as f64);
+            assert_eq!(
+                median_distance_searched(&sorted, median).to_bits(),
+                median_distance(&sorted, median).to_bits(),
+                "{sorted:?}"
+            );
+        }
+    }
+
+    /// The sort by gray level gives exactly `total_cmp`'s order when it
+    /// says it sorted, and says so for 8/16-bit values (raw or scaled to
+    /// 0..1, with ties); other values (a float image, -0.0 beside 0.0, NaN,
+    /// a value next to a level) it leaves to the radix sort.
+    #[test]
+    fn the_level_sort_orders_as_total_cmp() {
+        let mut seed = 5u64;
+        let mut next = move || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) as u32
+        };
+        let bits = |v: &[f32]| v.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+        let sorts = |values: &[f32]| {
+            let mut sorted = values.to_vec();
+            let done = level_sort(&mut sorted);
+            let mut expected = values.to_vec();
+            expected.sort_by(f32::total_cmp);
+            if done {
+                assert_eq!(bits(&sorted), bits(&expected));
+            }
+            done
+        };
+        for n in [2usize, 257, 1000, 5000] {
+            let gray16: Vec<f32> = (0..n).map(|_| (next() % 65536) as f32 / 65535.0).collect();
+            let narrow: Vec<f32> = (0..n)
+                .map(|_| (next() % 300 + 1000) as f32 / 65535.0)
+                .collect();
+            let gray8: Vec<f32> = (0..n).map(|_| (next() % 256) as f32 / 255.0).collect();
+            let raw: Vec<f32> = (0..n).map(|_| (next() % 65536) as f32).collect();
+            let low_byte: Vec<f32> = (0..n).map(|_| (next() % 200) as f32).collect();
+            for values in [gray16, narrow, gray8, raw, low_byte] {
+                assert!(sorts(&values), "n {n}");
+            }
+            let float: Vec<f32> = (0..n).map(|_| (next() % 100_000) as f32 / 7919.0).collect();
+            assert!(!sorts(&float), "n {n}");
+        }
+        // One level, two values: never put in an order of their own.
+        let level = 1234.0f32 / 65535.0;
+        let mut beside: Vec<f32> = (0..600u32).map(|i| (i % 50) as f32 / 65535.0).collect();
+        beside.extend([level, f32::from_bits(level.to_bits() + 1), level]);
+        assert!(!sorts(&beside));
+        let mut zeros: Vec<f32> = (0..600u32).map(|i| (i % 7) as f32).collect();
+        zeros.extend([0.0, -0.0, 0.0, -0.0]);
+        sorts(&zeros);
+        let mut nan: Vec<f32> = (0..600u32).map(|i| (i % 7) as f32).collect();
+        nan.push(f32::NAN);
+        assert!(!sorts(&nan));
+        assert!(!sorts(&[-1.0, 2.0, 3.0]));
+        assert!(!sorts(&[70_000.0, 2.0, 3.0]));
     }
 
     /// The histogram (big objects of 8- or 16-bit images) gives the same as
