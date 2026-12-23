@@ -34,7 +34,6 @@ use evanalyzer_cfg::core_types::{
     CitationMetadata, InternalErrors, MeasurementInfo, MeasurementUnit, ObjectClass, ObjectId,
 };
 use macros::CommandsMeta;
-use rayon::prelude::*;
 
 /// For each skeleton (Skeletonize Objects): its total length, the longest
 /// path through it, its end points, branch points and segments (the lines
@@ -115,12 +114,12 @@ impl ImageAlgorithm for MeasureObjectSkeleton {
         parents.sort_unstable();
         parents.dedup();
         let outlines: HashMap<&ObjectId, RowRuns> = parents
-            .par_iter()
+            .iter()
             .filter_map(|&id| cache.object_cache.get(id).map(|p| (id, RowRuns::of(p))))
             .collect();
-        // Each skeleton on its own: in parallel.
+        // Each skeleton on its own.
         let rows: Vec<[f64; VALUES.len()]> = objects
-            .par_iter()
+            .iter()
             .map(|(_, object)| {
                 measure(
                     object,

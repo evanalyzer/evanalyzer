@@ -31,7 +31,6 @@ use evanalyzer_cfg::core_types::{
     CitationMetadata, ImageChannelIdx, InternalErrors, MeasurementInfo, MeasurementUnit,
 };
 use macros::CommandsMeta;
-use rayon::prelude::*;
 use std::cell::RefCell;
 use std::sync::Arc;
 
@@ -169,7 +168,7 @@ impl Texture {
 
     /// The features over the whole image (every pixel, zeros included -
     /// there is no mask to tell background from a dark pixel). The tiles are
-    /// counted in parallel; pairs across a tile border take the neighbour
+    /// counted one after the other; pairs across a tile border take the neighbour
     /// from the tile it lies in - from its border strips, read in a first
     /// pass, so no tile is held while another is counted (a whole slide's
     /// channel doesn't fit in the RAM).
@@ -216,7 +215,7 @@ impl Texture {
             )
         };
         let strips: Vec<BorderStrips> = tiles
-            .par_iter()
+            .iter()
             .filter_map(|t| Some(BorderStrips::of(*t, &grid_of(t)?, self.scale as usize)))
             .collect();
         // The level at an image pixel outside the tile counted.
@@ -229,7 +228,7 @@ impl Texture {
             })
         };
         Ok(tiles
-            .par_iter()
+            .iter()
             .filter_map(|t| Some((t, grid_of(t)?)))
             .map(|(t, grid)| {
                 let mut counts = Cooccurrences::new();
@@ -259,13 +258,10 @@ impl Texture {
                 let max = grid.iter().copied().max().unwrap_or(0);
                 (counts, max)
             })
-            .reduce(
-                || (Cooccurrences::new(), 0),
-                |(mut a, max_a), (b, max_b)| {
-                    a.merge(&b);
-                    (a, max_a.max(max_b))
-                },
-            ))
+            .fold((Cooccurrences::new(), 0), |(mut a, max_a), (b, max_b)| {
+                a.merge(&b);
+                (a, max_a.max(max_b))
+            }))
     }
 
     /// `object`'s features (the pixels of its bounding box, those outside

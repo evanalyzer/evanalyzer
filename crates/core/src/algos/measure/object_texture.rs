@@ -17,7 +17,6 @@ use evanalyzer_cfg::core_types::{
     CitationMetadata, ImageChannelIdx, InternalErrors, MeasurementInfo, ObjectClass, ObjectId,
 };
 use macros::CommandsMeta;
-use rayon::prelude::*;
 
 /// Measures the texture of a channel in each object of a class - Haralick's
 /// features of the gray-level co-occurrence matrix, per object.
@@ -87,7 +86,7 @@ impl ImageAlgorithm for MeasureObjectTexture {
             .filter(|(_, object)| object.is_of(&self.objects, ctx.scope))
             .collect();
         let per_object: Vec<(ObjectId, Vec<f64>)> = objects
-            .par_iter()
+            .iter()
             .map(|(id, object)| {
                 let features = texture.object_features(object, cache, &levels);
                 ((*id).clone(), texture.values(&features))

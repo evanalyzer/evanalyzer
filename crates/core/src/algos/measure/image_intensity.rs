@@ -17,7 +17,6 @@ use evanalyzer_cfg::core_types::{
     MeasurementUnit, max_gray_value,
 };
 use macros::CommandsMeta;
-use rayon::prelude::*;
 
 /// Measures the brightness of a channel across the whole image.
 ///
@@ -67,23 +66,19 @@ impl ImageAlgorithm for MeasureImageIntensity {
             )));
         }
         let stats = tiles
-            .par_iter()
-            .try_fold(
-                || IntensityStats::new(bins),
-                |mut stats, tile| {
-                    let pixels = cache
-                        .image_cache
-                        .get(&CacheAddress::Channel((channel, *tile)))
-                        .ok_or_else(|| {
-                            InternalErrors::InvalidArgument(format!(
-                                "Image intensity: the image has no channel {channel}"
-                            ))
-                        })?;
-                    stats.add_tile(&pixels);
-                    Ok::<_, InternalErrors>(stats)
-                },
-            )
-            .try_reduce(|| IntensityStats::new(bins), |a, b| Ok(a.merge(b)))?;
+            .iter()
+            .try_fold(IntensityStats::new(bins), |mut stats, tile| {
+                let pixels = cache
+                    .image_cache
+                    .get(&CacheAddress::Channel((channel, *tile)))
+                    .ok_or_else(|| {
+                        InternalErrors::InvalidArgument(format!(
+                            "Image intensity: the image has no channel {channel}"
+                        ))
+                    })?;
+                stats.add_tile(&pixels);
+                Ok::<_, InternalErrors>(stats)
+            })?;
 
         let values = [
             ("total", stats.total()),

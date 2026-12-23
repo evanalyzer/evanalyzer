@@ -19,7 +19,6 @@ use evanalyzer_cfg::core_types::{
     CitationMetadata, InternalErrors, MeasurementInfo, MeasurementUnit, ObjectClass,
 };
 use macros::CommandsMeta;
-use rayon::prelude::*;
 
 /// For each object: its convex area and solidity (the convex area counts
 /// the pixels whose centre lies in the convex hull, so a convex object has
@@ -69,9 +68,9 @@ impl ImageAlgorithm for MeasureObjectShape {
             .iter()
             .filter(|(_, object)| object.is_of(&self.objects, ctx.scope))
             .collect();
-        // Each object on its own: in parallel.
+        // Each object on its own.
         let rows: Vec<[f64; VALUES.len()]> = objects
-            .par_iter()
+            .iter()
             .map(|(_, object)| {
                 let shape = object.shape();
                 let radii = shape.radii;
