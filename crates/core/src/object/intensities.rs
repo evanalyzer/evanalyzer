@@ -1417,7 +1417,7 @@ pub(crate) mod tests {
         // All the same but the lowest byte (three of four passes skipped).
         let mut values: Vec<f32> = (0..300u32)
             .rev()
-            .map(|i| f32::from_bits(0x3f80_0000 | i % 256))
+            .map(|i| f32::from_bits(0x3f80_0000 | (i % 256)))
             .collect();
         let mut expected = values.clone();
         expected.sort_by(f32::total_cmp);

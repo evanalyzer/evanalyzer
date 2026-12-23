@@ -402,53 +402,6 @@ pub struct DuckDbExporter {
     /// The channels of the images since the last write to `image_channels` -
     /// see [`Self::keep_channels`].
     channels: Mutex<ChannelRows>,
-    /// Where the run's writes spent their time, summed (see [`WriteTimes`]).
-    write_times: Mutex<WriteTimes>,
-}
-
-/// The time the writes of a run spent in each part, summed over its images -
-/// logged once when the run ends. Updated once per export, not per row.
-#[derive(Default)]
-struct WriteTimes {
-    exports: u32,
-    /// Building the Arrow batches, before the connection lock (a huge
-    /// image's further batches are built under it: in `write`).
-    build: Duration,
-    /// Waiting for the connection lock.
-    lock_wait: Duration,
-    /// Under the lock: appending, and committing (its own transaction, or
-    /// a group's when this export filled it).
-    write: Duration,
-    /// Of `write`: the commits.
-    commit: Duration,
-    finalizes: u32,
-    finalize_lock_wait: Duration,
-    /// The `images` row under the lock (with a commit, see `commit`).
-    finalize_write: Duration,
-}
-
-impl WriteTimes {
-    fn summary(&self, groups: u32, group_commit: Duration) -> String {
-        let ms = |d: Duration| d.as_secs_f64() * 1e3;
-        let per = |d: Duration, n: u32| d.as_secs_f64() * 1e6 / f64::from(n.max(1));
-        let (n, f) = (self.exports, self.finalizes);
-        format!(
-            "{n} export(s), µs each: build {:.0}, lock wait {:.0}, write {:.0} (commit {:.0}); \
-             {f} image row(s), µs each: lock wait {:.0}, write {:.0}; \
-             {groups} group commit(s), µs each: {:.0} \
-             (total ms: build {:.0}, lock wait {:.0}, under lock {:.0})",
-            per(self.build, n),
-            per(self.lock_wait, n),
-            per(self.write, n),
-            per(self.commit, n),
-            per(self.finalize_lock_wait, f),
-            per(self.finalize_write, f),
-            per(group_commit, groups),
-            ms(self.build),
-            ms(self.lock_wait + self.finalize_lock_wait),
-            ms(self.write + self.finalize_write),
-        )
-    }
 }
 
 /// When a batch run's open group is committed: after this many images,
@@ -503,9 +456,6 @@ struct Writer {
     group: Option<Group>,
     /// The images written again on their own that failed even so.
     lost: Vec<String>,
-    /// Group commits, and the time they took.
-    groups: u32,
-    group_commit: Duration,
 }
 
 /// The open group of a [`Writer`]: its writes, not written yet.
@@ -614,20 +564,17 @@ impl Writer {
             conn,
             group: None,
             lost: Vec::new(),
-            groups: 0,
-            group_commit: Duration::ZERO,
         }
     }
 
     /// Keeps `write` in the open group (opening one if none is) and writes
-    /// the group once it is full. Returns the time that took (zero: not
-    /// full).
+    /// the group once it is full.
     fn write_in_group(
         &mut self,
         write: PendingWrite,
         limits: GroupLimits,
         described: &Mutex<HashSet<String>>,
-    ) -> Duration {
+    ) {
         let group = self.group.get_or_insert_with(|| Group {
             started: Instant::now(),
             writes: Vec::new(),
@@ -640,20 +587,17 @@ impl Writer {
         let full = group.images >= limits.images
             || group.bytes >= limits.bytes
             || group.started.elapsed() >= limits.time;
-        match full {
-            true => self.commit_group(described),
-            false => Duration::ZERO,
+        if full {
+            self.commit_group(described);
         }
     }
 
     /// Writes and commits the open group, if one is; a group that can't be
-    /// written is written again, each write on its own. Returns the time it
-    /// took.
-    fn commit_group(&mut self, described: &Mutex<HashSet<String>>) -> Duration {
+    /// written is written again, each write on its own.
+    fn commit_group(&mut self, described: &Mutex<HashSet<String>>) {
         let Some(group) = &self.group else {
-            return Duration::ZERO;
+            return;
         };
-        let start = Instant::now();
         let io = |e: duckdb::Error| InternalErrors::Io(e.to_string());
         // The group stays open while it is written: a panic halfway leaves it
         // to `replay_group` (see `DuckDbExporter::lock_writer`).
@@ -676,10 +620,6 @@ impl Writer {
                 self.write_one_by_one(group.writes, described);
             }
         }
-        let took = start.elapsed();
-        self.groups += 1;
-        self.group_commit += took;
-        took
     }
 
     /// Rolls the open group back - after a failed or an interrupted write -
@@ -1085,7 +1025,6 @@ impl DuckDbExporter {
             object_indices: Mutex::new(HashMap::new()),
             described: Mutex::default(),
             channels: Mutex::default(),
-            write_times: Mutex::default(),
         })
     }
 
@@ -1154,7 +1093,6 @@ impl DuckDbExporter {
             object_indices: Mutex::new(object_indices),
             described: Mutex::default(),
             channels: Mutex::default(),
-            write_times: Mutex::default(),
         })
     }
 
@@ -2428,41 +2366,6 @@ impl DuckDbExporter {
         writer
     }
 
-    /// Notes an export's times, in the run's sums and the log.
-    #[allow(clippy::too_many_arguments)]
-    fn note_export(
-        &self,
-        cache: &GlobalPipelineCache,
-        object_count: usize,
-        start: Instant,
-        build: Duration,
-        lock_wait: Duration,
-        write: Duration,
-        commit: Duration,
-    ) {
-        {
-            let mut times = self.write_times.lock().unwrap_or_else(|e| e.into_inner());
-            times.exports += 1;
-            times.build += build;
-            times.lock_wait += lock_wait;
-            times.write += write;
-            times.commit += commit;
-        }
-        log::debug!(
-            "Database: {} µs: build {}, lock wait {}, write {} (commit {})",
-            cache.image_rel_path.display(),
-            build.as_micros(),
-            lock_wait.as_micros(),
-            write.as_micros(),
-            commit.as_micros(),
-        );
-        log::debug!(
-            "Database: exported {object_count} object(s) for {} in {:?}",
-            cache.image_rel_path.display(),
-            start.elapsed()
-        );
-    }
-
     /// Each object's values of `cache`'s per-object measurements, as
     /// (`object_index`, value) - a measurement exported for the first time
     /// gets the next free index.
@@ -2698,13 +2601,6 @@ impl PipelineResultExporter for DuckDbExporter {
         self.write_channels();
         let mut conn = self.lock_conn();
         self.grouped.store(false, Ordering::Relaxed);
-        log::debug!(
-            "Database: {}",
-            self.write_times
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .summary(conn.groups, conn.group_commit)
-        );
         // Images of a group that couldn't be written (see `Writer`) since
         // `end_images`: the run failed, though they were reported done.
         let lost = std::mem::take(&mut conn.lost);
@@ -2776,22 +2672,13 @@ impl PipelineResultExporter for DuckDbExporter {
                 measurements,
                 describe,
             };
-            let build = start.elapsed();
-            let lock_start = Instant::now();
-            let mut writer = self.lock_writer();
-            let lock_wait = lock_start.elapsed();
-            let write_start = Instant::now();
-            let commit = writer.write_in_group(write, self.group_limits, &self.described);
-            let write = write_start.elapsed();
-            drop(writer);
-            self.note_export(cache, object_count, start, build, lock_wait, write, commit);
+            self.lock_writer()
+                .write_in_group(write, self.group_limits, &self.described);
+            log_export(cache, object_count, start);
             return Ok(());
         }
-        let build = start.elapsed();
 
-        let lock_start = Instant::now();
         let conn = self.lock_conn();
-        let lock_wait = lock_start.elapsed();
         // Objects and their colocalization stats must land together or not at
         // all - without a transaction, a failure partway through (disk full,
         // a DuckDB error) could leave one written with no matching rows in
@@ -2802,7 +2689,6 @@ impl PipelineResultExporter for DuckDbExporter {
         // concurrently (`lock_conn` committed an open group). Uncommitted
         // (the `?` early-returns below) rolls back on drop.
         let tx = conn.unchecked_transaction().map_err(io)?;
-        let write_start = Instant::now();
 
         // --- object rows via the Arrow appender ---
         // Rows are collected into Arrow columns and appended a batch at a
@@ -2833,18 +2719,15 @@ impl PipelineResultExporter for DuckDbExporter {
             app.flush().map_err(io)?;
         }
 
-        let commit_start = Instant::now();
         tx.commit().map_err(io)?;
-        let commit = commit_start.elapsed();
         if !describe.is_empty() {
             self.described
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .extend(describe.into_iter().map(|(info, _)| info.key));
         }
-        let write = write_start.elapsed();
         drop(conn);
-        self.note_export(cache, object_count, start, build, lock_wait, write, commit);
+        log_export(cache, object_count, start);
         Ok(())
     }
 
@@ -2863,33 +2746,27 @@ impl PipelineResultExporter for DuckDbExporter {
     ) -> Result<(), InternalErrors> {
         let row = ImageRow::new(image_rel_path, summary, error);
         let image_rel = row.image_rel.clone();
-        let lock_start = Instant::now();
-        let (lock_wait, write) = if self.grouped.load(Ordering::Relaxed) {
-            let mut writer = self.lock_writer();
-            let lock_wait = lock_start.elapsed();
-            let write_start = Instant::now();
-            writer.write_in_group(
+        if self.grouped.load(Ordering::Relaxed) {
+            self.lock_writer().write_in_group(
                 PendingWrite::ImageRow(row),
                 self.group_limits,
                 &self.described,
             );
-            (lock_wait, write_start.elapsed())
         } else {
-            let conn = self.lock_conn();
-            let lock_wait = lock_start.elapsed();
-            let write_start = Instant::now();
-            row.insert(&conn)?;
-            (lock_wait, write_start.elapsed())
-        };
-        {
-            let mut times = self.write_times.lock().unwrap_or_else(|e| e.into_inner());
-            times.finalizes += 1;
-            times.finalize_lock_wait += lock_wait;
-            times.finalize_write += write;
+            row.insert(&self.lock_conn())?;
         }
         self.keep_channels(&image_rel, summary.channels);
         Ok(())
     }
+}
+
+/// The debug line of an export.
+fn log_export(cache: &GlobalPipelineCache, object_count: usize, start: Instant) {
+    log::debug!(
+        "Database: exported {object_count} object(s) for {} in {:?}",
+        cache.image_rel_path.display(),
+        start.elapsed()
+    );
 }
 
 // ---------------------------------------------------------------------------
