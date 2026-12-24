@@ -69,7 +69,7 @@ Release builds per platform (aliases in `.cargo/config.toml`):
 | Linux x86-64 | `cargo build-linux` | |
 | Linux ARM64 | `cargo build-linux-arm` | cross-compiling needs an arm64 sysroot with fontconfig - release builds run on an ARM runner |
 | Windows x86-64 / ARM64 | `cargo build-win` / `cargo build-win-arm` | cross-compiled with [`cargo-xwin`](https://github.com/rust-cross/cargo-xwin) |
-| macOS Apple Silicon | `cargo build-mac` | native; set `DUCKDB_LIB_DIR`/`DUCKDB_INCLUDE_DIR` (see `libs/download.sh mac`) |
+| macOS Apple Silicon / Intel | `cargo build-mac` / `cargo build-mac-intel` | native; set `DUCKDB_LIB_DIR`/`DUCKDB_INCLUDE_DIR` (see `libs/download.sh mac`) |
 
 ### AI models
 

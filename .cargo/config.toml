@@ -4,6 +4,7 @@ build-win-arm   = ["xwin", "build", "--target", "aarch64-pc-windows-msvc",   "--
 build-linux     = ["build", "--target", "x86_64-unknown-linux-gnu",          "--release"]
 build-linux-arm = ["build", "--target", "aarch64-unknown-linux-gnu",         "--release"]
 build-mac       = ["build", "--target", "aarch64-apple-darwin",              "--release"]
+build-mac-intel = ["build", "--target", "x86_64-apple-darwin",               "--release"]
 # Without the desktop app (command line, server, worker): no font or display
 # libraries needed - for servers, compute clusters and the Docker image.
 build-linux-cli     = ["build", "--target", "x86_64-unknown-linux-gnu",  "--release", "-p", "evanalyzer_bin", "--no-default-features"]
@@ -43,6 +44,10 @@ rustflags = ["-C", "link-arg=-fuse-ld=mold", "-C", "link-arg=-Wl,-rpath,$ORIGIN"
 # @loader_path is macOS's equivalent of $ORIGIN: it lets the binary find the
 # libduckdb .dylib files shipped next to it (see release.yml packaging).
 [target.aarch64-apple-darwin]
+rustflags = ["-C", "link-arg=-Wl,-rpath,@loader_path"]
+
+# For macOS x86_64 (Intel) - as above
+[target.x86_64-apple-darwin]
 rustflags = ["-C", "link-arg=-Wl,-rpath,@loader_path"]
 
 [profile.dev]

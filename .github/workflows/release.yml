@@ -346,8 +346,24 @@ jobs:
           retention-days: 1
 
   build-macos:
+    # Each build runs natively on its own processor, so the finished program
+    # can be started once ("Check that it starts").
     needs: [templates]
-    runs-on: macos-15   # Apple Silicon (arm64); macos-14 retired 2026-11-02
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - build: arm64
+            runner: macos-15   # Apple Silicon; macos-14 retired 2026-11-02
+            alias: build-mac
+            target: aarch64-apple-darwin
+            name: Apple Silicon
+          - build: x86_64
+            runner: macos-15-intel   # GitHub's last Intel image, ends in 2027
+            alias: build-mac-intel
+            target: x86_64-apple-darwin
+            name: Intel
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: write   # adds its files to the GitHub release
     steps:
@@ -356,7 +372,7 @@ jobs:
       - name: Cache Cargo registry & build artifacts
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: macos-arm64
+          key: macos-${{ matrix.build }}
 
       - name: Install cargo-edit
         # Runs on the macOS runner, not in the toolchain image, so
@@ -384,10 +400,13 @@ jobs:
 
       - name: Build
         env:
+          # The oldest macOS the DuckDB library runs on. Rust's default for
+          # Intel is older (10.12).
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
           # DuckDB is not bundled on macOS; point libduckdb-sys at the prebuilt lib.
           DUCKDB_LIB_DIR: ${{ github.workspace }}/libs/libduckdb-osx-universal
           DUCKDB_INCLUDE_DIR: ${{ github.workspace }}/libs/libduckdb-osx-universal
-        run: cargo build-mac --locked
+        run: cargo ${{ matrix.alias }} --locked
 
       - name: Download templates
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -401,7 +420,7 @@ jobs:
           mkdir -p dist
           # Our license and every third-party license text.
           cp LICENSE THIRD-PARTY-NOTICES.txt dist/
-          cp target/aarch64-apple-darwin/release/evanalyzer       dist/
+          cp target/${{ matrix.target }}/release/evanalyzer dist/
           # DuckDB next to the binary.
           cp libs/libduckdb-osx-universal/*.dylib                  dist/ 2>/dev/null || true
 
@@ -439,7 +458,7 @@ jobs:
 
           # First-run instructions for end users (Gatekeeper quarantine).
           cat > dist/README.txt <<'EOF'
-          EVAnalyzer for macOS (Apple Silicon)
+          EVAnalyzer for macOS (${{ matrix.name }})
           ====================================
 
           This build is ad-hoc signed but NOT notarized, so after you download it
@@ -456,18 +475,22 @@ jobs:
           `evanalyzer` binary.
           EOF
 
-          tar -czf evanalyzer-macos-arm64.tar.gz -C dist .
+          tar -czf evanalyzer-macos-${{ matrix.build }}.tar.gz -C dist .
+
+      - name: Check that it starts
+        # Finds a wrong processor type or a library that doesn't load.
+        run: dist/evanalyzer --version
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: evanalyzer-macos-arm64
-          path: evanalyzer-macos-arm64.tar.gz
+          name: evanalyzer-macos-${{ matrix.build }}
+          path: evanalyzer-macos-${{ matrix.build }}.tar.gz
 
       - name: Add to the GitHub release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
-          files: evanalyzer-macos-arm64.tar.gz
+          files: evanalyzer-macos-${{ matrix.build }}.tar.gz
 
   build-linux-arm64:
     # Built natively on GitHub's ARM runner: cross-compiling needs an arm64
