@@ -16,7 +16,6 @@
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
 use evanalyzer_cfg::core_types::InternalErrors;
-use rayon::prelude::*;
 
 /// The size of an image in pixels.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -186,16 +185,6 @@ impl<T, const C: usize> Image<T, C> {
     pub fn rows_mut(&mut self) -> impl ExactSizeIterator<Item = &mut [T]> {
         let stride = self.stride().max(1);
         self.data.chunks_exact_mut(stride)
-    }
-
-    /// The rows for rayon, top to bottom (`.enumerate()` gives `y`). An
-    /// image without samples has no rows.
-    pub fn par_rows_mut(&mut self) -> impl IndexedParallelIterator<Item = &mut [T]>
-    where
-        T: Send,
-    {
-        let stride = self.stride().max(1);
-        self.data.par_chunks_exact_mut(stride)
     }
 
     /// Row `y`: its `width · C` samples.
@@ -442,17 +431,6 @@ mod tests {
             row[0] = y as u32;
         }
         assert_eq!(img.pixel(0, 1), &[1, 110, 210]);
-    }
-
-    #[test]
-    fn par_rows_mut_visits_every_row_once() {
-        let mut img = Image::<u32, 1>::zeros(size(5, 64));
-        img.par_rows_mut()
-            .enumerate()
-            .for_each(|(y, row)| row.fill(y as u32));
-        for y in 0..64 {
-            assert_eq!(img.pixel(4, y), &[y as u32]);
-        }
     }
 
     #[test]

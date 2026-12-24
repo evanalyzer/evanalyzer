@@ -30,7 +30,6 @@ use evanalyzer_cfg::core_types::{
     max_gray_value,
 };
 use macros::CommandsMeta;
-use rayon::prelude::*;
 use std::sync::Arc;
 
 /// How Costes' automatic thresholds are searched for - a trade-off between
@@ -492,22 +491,23 @@ impl TilePair<'_> {
     }
 }
 
-/// A pass over every pixel of `tiles`, tile by tile in parallel: each tile
-/// folds into a `T` of its own, then they are merged.
-fn pass<T: Send>(
+/// A pass over every pixel of `tiles`, tile by tile: each tile folds into a
+/// `T` of its own, merged into the others in tile order (the same order
+/// whatever the threads).
+fn pass<T>(
     tiles: &[TilePair],
-    init: impl Fn() -> T + Sync,
-    fold: impl Fn(&mut T, f64, f64) + Sync,
-    merge: impl Fn(T, T) -> T + Sync + Send,
+    init: impl Fn() -> T,
+    fold: impl Fn(&mut T, f64, f64),
+    merge: impl Fn(T, T) -> T,
 ) -> T {
     tiles
-        .par_iter()
+        .iter()
         .map(|tile| {
             let mut acc = init();
             tile.for_each(|x, y| fold(&mut acc, x, y));
             acc
         })
-        .reduce(&init, merge)
+        .fold(init(), merge)
 }
 
 /// The whole image's values and the Costes thresholds found (NaN: off).
@@ -773,13 +773,13 @@ impl DenseRanks {
             // per pixel of the image at once.
             None => Self::Sorted(
                 tiles
-                    .par_iter()
+                    .iter()
                     .map(|tile| {
                         let mut values = Vec::new();
                         tile.for_each(|x, y| values.push(pick(x, y) as f32));
                         Self::sorted_different(values)
                     })
-                    .reduce(Vec::new, |a, b| {
+                    .fold(Vec::new(), |a, b| {
                         let mut both = Vec::with_capacity(a.len() + b.len());
                         let (mut i, mut j) = (0, 0);
                         while i < a.len() || j < b.len() {
@@ -1223,15 +1223,14 @@ impl DistinctValues {
 /// (every one once) grouped by tile, in tile order - see
 /// [`Coloc::tile_groups`].
 ///
-/// One object's pixels at a time (per thread), not every object's at once
+/// One object's pixels at a time, not every object's at once
 /// - on a whole slide those are gigabytes. RWC ranks the values over the
 /// pixels of all the objects, so it needs a second pass: pass 1 gives each
 /// object's other values and the different values for the ranks, pass 2
 /// reads the pixels of the objects with pixels above both thresholds again
-/// for RWC. Both go group by group, the objects of a group in parallel: the
-/// threads read the same tiles - with the channel tiles spilled to disk,
-/// threads in different places of the slide made the cache load tiles
-/// again and again.
+/// for RWC. Both go group by group: the objects of a group read the same
+/// tiles - with the channel tiles spilled to disk, objects in different
+/// places of the slide made the cache load tiles again and again.
 pub(super) fn object_values<'p>(
     groups: &[Vec<usize>],
     pixels_of: impl Fn(usize) -> ObjectPixels<'p> + Sync,
@@ -1242,34 +1241,17 @@ pub(super) fn object_values<'p>(
     let mut sums: Vec<ObjectSums> = (0..count).map(|_| ObjectSums::default()).collect();
     let mut distinct = (DistinctValues::default(), DistinctValues::default());
     for group in groups {
-        let (group_sums, (xs, ys)) = group
-            .par_iter()
-            .fold(
-                || {
-                    (
-                        Vec::new(),
-                        (DistinctValues::default(), DistinctValues::default()),
-                    )
-                },
-                |(mut sums, mut distinct), &i| {
-                    let pixels = pixels_of(i);
-                    let object = ObjectSums::of(&pixels, threshold_percent, costes, &mut distinct);
-                    sums.push((i, object));
-                    (sums, distinct)
-                },
-            )
-            .reduce(
-                || {
-                    (
-                        Vec::new(),
-                        (DistinctValues::default(), DistinctValues::default()),
-                    )
-                },
-                |(mut a, (ax, ay)), (b, (bx, by))| {
-                    a.extend(b);
-                    (a, (ax.merge(bx), ay.merge(by)))
-                },
-            );
+        let mut group_distinct = (DistinctValues::default(), DistinctValues::default());
+        let group_sums: Vec<(usize, ObjectSums)> = group
+            .iter()
+            .map(|&i| {
+                let pixels = pixels_of(i);
+                let object =
+                    ObjectSums::of(&pixels, threshold_percent, costes, &mut group_distinct);
+                (i, object)
+            })
+            .collect();
+        let (xs, ys) = group_distinct;
         for (i, object) in group_sums {
             sums[i] = object;
         }
@@ -1290,7 +1272,7 @@ pub(super) fn object_values<'p>(
         let r = ranks.0.count().max(ranks.1.count()) as f64;
         for group in groups {
             let group_rwc: Vec<(f64, f64)> = group
-                .par_iter()
+                .iter()
                 .map(|&i| {
                     let s = &sums[i];
                     if s.comb.n == 0.0 {

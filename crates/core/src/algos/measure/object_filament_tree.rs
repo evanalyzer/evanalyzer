@@ -29,7 +29,6 @@ use evanalyzer_cfg::core_types::{
     CitationMetadata, InternalErrors, MeasurementInfo, MeasurementUnit, ObjectClass, ObjectId,
 };
 use macros::CommandsMeta;
-use rayon::prelude::*;
 
 /// Per traced segment (Trace Filaments) its branch level, Strahler order,
 /// path distance from the soma to its far end, length and straightness;
@@ -144,9 +143,9 @@ impl ImageAlgorithm for MeasureFilamentTree {
             .enumerate()
             .map(|(i, (id, _))| (*id, i))
             .collect();
-        // Lengths in parallel (each segment on its own).
+        // Lengths, each segment on its own.
         let shapes: Vec<(f64, f64)> = segments
-            .par_iter()
+            .iter()
             .map(|(_, o)| {
                 let (length, span) = line_length_and_span(o);
                 let straightness = match span {

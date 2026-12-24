@@ -28,7 +28,6 @@
 
 use crate::image::Image;
 use evanalyzer_cfg::core_types::InternalErrors;
-use rayon::prelude::*;
 
 #[cfg(test)]
 mod tests;
@@ -223,7 +222,7 @@ pub(crate) fn spatial_gradient<const C: usize>(
 }
 
 /// Resizes `src` into `dst`'s size, each output pixel the nearest source
-/// pixel on the half-pixel grid. Rows in parallel.
+/// pixel on the half-pixel grid.
 pub fn resize_nearest<const C: usize>(
     src: &Image<f32, C>,
     dst: &mut Image<f32, C>,
@@ -255,8 +254,8 @@ pub fn resize_nearest<const C: usize>(
     let ys = nearest(src_h, dst_h);
     let data = src.as_slice();
     dst.as_slice_mut()
-        .par_chunks_exact_mut(dst_w * C)
-        .zip(ys.par_iter())
+        .chunks_exact_mut(dst_w * C)
+        .zip(ys.iter())
         .for_each(|(out, &y)| {
             let row = &data[y * src_w * C..(y + 1) * src_w * C];
             for (o, &x) in out.as_chunks_mut::<C>().0.iter_mut().zip(&xs) {

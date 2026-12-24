@@ -12,7 +12,6 @@
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
 use bitvec::prelude::*;
-use rayon::prelude::*;
 
 /// A row of pixels of one region: label (> 0), row, `[x0, x1)`.
 pub(crate) type Run = (u32, u32, u32, u32);
@@ -65,7 +64,7 @@ pub(crate) fn push_row_runs(
 /// Per label `1..=count`, the region of its runs (`None`: no pixel). A
 /// pixel is in one run only.
 pub(crate) fn regions_from_runs(mut runs: Vec<Run>, count: usize) -> Vec<Option<RunRegion>> {
-    runs.par_sort_unstable();
+    runs.sort_unstable();
     let mut regions: Vec<Option<RunRegion>> = (0..count).map(|_| None).collect();
     for rows in runs.chunk_by(|a, b| a.0 == b.0) {
         let label = rows[0].0;

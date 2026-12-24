@@ -27,7 +27,6 @@
 use crate::utils::size_units::SizeUnitsExt;
 use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors, SizeUnits};
 use macros::CommandsMeta;
-use rayon::prelude::*;
 use std::sync::Arc;
 
 use crate::algos::{ExecutionScope, ImageAlgorithm, PipelineContext};
@@ -299,10 +298,10 @@ impl RowDerivatives {
         let r = k.radius;
         let taps = 2 * r + 1;
         self.smooth
-            .par_chunks_mut(width)
-            .zip(self.first.par_chunks_mut(width))
-            .zip(self.second.par_chunks_mut(width))
-            .zip(image.par_chunks(width))
+            .chunks_mut(width)
+            .zip(self.first.chunks_mut(width))
+            .zip(self.second.chunks_mut(width))
+            .zip(image.chunks(width))
             .for_each(|(((s, f), d), row)| {
                 for x in 0..width {
                     let (mut a, mut b, mut c) = (0.0, 0.0, 0.0);
@@ -386,9 +385,9 @@ fn vesselness_at_scale(
         params.noise
     } else {
         // Frangi: half the largest structure strength S.
+        let mut buf = buffers();
         let max_s = (0..height)
-            .into_par_iter()
-            .map_init(buffers, |buf, y| {
+            .map(|y| {
                 let (xx, rest) = buf.split_at_mut(width);
                 let (xy, yy) = rest.split_at_mut(width);
                 hessian_row(rows, width, height, k, y, scale, [xx, xy, yy]);
@@ -399,33 +398,32 @@ fn vesselness_at_scale(
                     })
                     .fold(0.0f32, f32::max)
             })
-            .reduce(|| 0.0, f32::max);
+            .fold(0.0, f32::max);
         max_s / 2.0
     };
     if c < MIN_STRUCTURE {
         return; // A flat image: no structure at this scale.
     }
     let (two_b2, two_c2) = (2.0 * params.beta * params.beta, 2.0 * c * c);
-    out.par_chunks_mut(width)
-        .enumerate()
-        .for_each_init(buffers, |buf, (y, row)| {
-            let (xx, rest) = buf.split_at_mut(width);
-            let (xy, yy) = rest.split_at_mut(width);
-            hessian_row(rows, width, height, k, y, scale, [xx, xy, yy]);
-            for (x, o) in row.iter_mut().enumerate() {
-                let (l1, l2) = eigen(xx[x], xy[x], yy[x]);
-                let wrong_sign = if params.bright { l2 >= 0.0 } else { l2 <= 0.0 };
-                if wrong_sign {
-                    continue;
-                }
-                let ratio = l1 / l2;
-                let strength = l1 * l1 + l2 * l2;
-                let v = (-ratio * ratio / two_b2).exp() * (1.0 - (-strength / two_c2).exp());
-                if v > *o {
-                    *o = v;
-                }
+    let mut buf = buffers();
+    out.chunks_mut(width).enumerate().for_each(|(y, row)| {
+        let (xx, rest) = buf.split_at_mut(width);
+        let (xy, yy) = rest.split_at_mut(width);
+        hessian_row(rows, width, height, k, y, scale, [xx, xy, yy]);
+        for (x, o) in row.iter_mut().enumerate() {
+            let (l1, l2) = eigen(xx[x], xy[x], yy[x]);
+            let wrong_sign = if params.bright { l2 >= 0.0 } else { l2 <= 0.0 };
+            if wrong_sign {
+                continue;
             }
-        });
+            let ratio = l1 / l2;
+            let strength = l1 * l1 + l2 * l2;
+            let v = (-ratio * ratio / two_b2).exp() * (1.0 - (-strength / two_c2).exp());
+            if v > *o {
+                *o = v;
+            }
+        }
+    });
 }
 
 #[cfg(test)]

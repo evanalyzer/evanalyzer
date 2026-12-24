@@ -54,7 +54,7 @@ See [Citation](/citation/) - it has the reference for this application, for the 
 <details>
 <summary>Which download do I need?</summary>
 
-Pick your operating system, then your processor - **x86-64** (Intel or AMD, most PCs) or **ARM64** (e.g. Snapdragon laptops, ARM servers; macOS is always Apple Silicon) - and the **Desktop app** (the **Command line only** package is for Linux servers and clusters). The [download picker](/getting-started/installation/#downloading) finds the matching file for you.
+Pick your operating system, then your processor - **x86-64** (Intel or AMD, most PCs, Macs with an Intel processor) or **ARM64** (e.g. Snapdragon laptops, ARM servers, Macs with Apple Silicon) - and the **Desktop app** (the **Command line only** package is for Linux servers and clusters). The [download picker](/getting-started/installation/#downloading) finds the matching file for you.
 
 </details>
 

@@ -80,7 +80,7 @@ Does the model predict individual object instances directly?
 
 ## Where AI models run
 
-AI models run on every **discrete GPU** EVAnalyzer finds - a graphics card with its own memory, from NVIDIA, AMD or Intel - and otherwise on the CPU. All they need is the normal graphics driver: on Windows and Linux it must support Vulkan (current drivers do), there is no CUDA or other extra download. Integrated GPUs (sharing the computer's RAM, e.g. Intel's in most laptops) and software renderers are never used. On a Mac this means the CPU: Apple Silicon's GPU shares the RAM and counts as integrated. See [System Requirements](/getting-started/system-requirements/#gpu-for-ai-models).
+AI models run on every **discrete GPU** EVAnalyzer finds - a graphics card with its own memory, from NVIDIA, AMD or Intel - and otherwise on the CPU. All they need is the normal graphics driver: on Windows and Linux it must support Vulkan (current drivers do), there is no CUDA or other extra download. Integrated GPUs (sharing the computer's RAM, e.g. Intel's in most laptops) and software renderers are never used. On a Mac with Apple Silicon this means the CPU: its GPU shares the RAM and counts as integrated. See [System Requirements](/getting-started/system-requirements/#gpu-for-ai-models).
 
 To see where AI runs on your computer, open **EVA › About › System**: the **GPU** row names the GPU AI runs on, or says why AI runs on the CPU - see [Checking the GPU](/getting-started/installation/#checking-the-gpu).
 

@@ -26,8 +26,6 @@ use crate::algos::{ExecutionScope, GlobalPipelineCache, ImageAlgorithm, Pipeline
 use crate::image::ImageContainer;
 use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors};
 use macros::CommandsMeta;
-use rayon::iter::{IndexedParallelIterator, IntoParallelRefMutIterator, ParallelIterator};
-use rayon::slice::ParallelSlice;
 
 /// The OD shown as 1.0 (255 in 8 bit): OD = value × 2.55, or the 8-bit
 /// value / 100. Real stains rarely go past OD 2.5 (nearly black).
@@ -237,8 +235,8 @@ impl ImageAlgorithm for ColorDeconvolution {
         };
         output
             .as_slice_mut()
-            .par_iter_mut()
-            .zip(input.as_slice().par_chunks_exact(3))
+            .iter_mut()
+            .zip(input.as_slice().as_chunks::<3>().0)
             .for_each(|(out, rgb)| {
                 let mut amount = 0.0;
                 for (k, &value) in rgb.iter().enumerate() {

@@ -19,7 +19,7 @@
 //! time. RAM: the runs (as the masks, per object) and a few rows.
 
 use super::{Indexed, paint};
-use crate::algos::libs::feature_transform::nearest_in_row;
+use crate::algos::libs::feature_transform::{RowEnvelope, nearest_in_row};
 
 /// Labels painted at a time (4 MB; tests: a few rows, to cross bands).
 #[cfg(not(test))]
@@ -190,8 +190,7 @@ struct Grower<'a> {
     line: Vec<[i32; 2]>,
     /// The candidates' labels, by column.
     labels: Vec<u32>,
-    g: Vec<usize>,
-    f: Vec<[i32; 2]>,
+    envelope: RowEnvelope,
 }
 
 impl<'a> Grower<'a> {
@@ -202,8 +201,7 @@ impl<'a> Grower<'a> {
             next: vec![0; width],
             line: vec![[-1, 0]; width],
             labels: vec![0; width],
-            g: Vec::with_capacity(width),
-            f: Vec::with_capacity(width),
+            envelope: RowEnvelope::with_capacity(width),
         }
     }
 
@@ -231,7 +229,7 @@ impl<'a> Grower<'a> {
                 None => ([-1, 0], 0),
             };
         }
-        nearest_in_row(&mut self.line, y, &mut self.g, &mut self.f);
+        nearest_in_row(&mut self.line, y, &mut self.envelope);
         for (out, nearest) in out.iter_mut().zip(&self.line) {
             *out = match nearest[0] >= 0 {
                 true => self.labels[nearest[1] as usize],

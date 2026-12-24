@@ -14,7 +14,6 @@
 use crate::classifier::{Classifier, Predictions, Samples, dense_matrix, row_count};
 use crate::errors::NnError;
 use crate::train::{TrainControl, TrainStats};
-use rayon::prelude::*;
 use smartcore::ensemble::random_forest_classifier::{
     RandomForestClassifier, RandomForestClassifierParameters,
 };
@@ -108,7 +107,8 @@ impl Classifier for RandomForest {
     ///
     /// Each tree runs once, in chunks of [`VOTE_CHUNK_ROWS`] rows: a chunk
     /// holds every tree's votes for its rows only, so the memory doesn't
-    /// grow with the image, and the chunks run in parallel.
+    /// grow with the image. The chunks run one after the other: a batch run
+    /// already uses every thread for its own image.
     fn predict(&self, rows: &[f32], n_features: usize) -> Result<Predictions, NnError> {
         let n_rows = row_count(rows, n_features)?;
         let trees = &self.trees;
@@ -128,7 +128,7 @@ impl Classifier for RandomForest {
             return Ok(Predictions::default());
         }
         let chunks = rows
-            .par_chunks(VOTE_CHUNK_ROWS * n_features)
+            .chunks(VOTE_CHUNK_ROWS * n_features)
             .map(|chunk| {
                 let x = dense_matrix(chunk, n_features)?;
                 let chunk_rows = chunk.len() / n_features;

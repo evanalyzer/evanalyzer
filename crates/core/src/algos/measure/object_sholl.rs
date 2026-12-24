@@ -34,7 +34,6 @@ use evanalyzer_cfg::core_types::{
     CitationMetadata, InternalErrors, MeasurementInfo, MeasurementUnit, ObjectClass, SizeUnits,
 };
 use macros::CommandsMeta;
-use rayon::prelude::*;
 
 /// Sholl analysis of skeletons: circles around a centre (the soma) at a
 /// fixed step, the skeleton's crossings per circle (a profile - the curve
@@ -139,11 +138,10 @@ impl ImageAlgorithm for MeasureObjectSholl {
             .filter(|(_, object)| object.is_of(&self.objects, ctx.scope))
             .collect();
         let centre_from = self.centre_from;
-        // Each skeleton on its own: in parallel.
-        // Each skeleton on its own: in parallel - with the parent its
+        // Each skeleton on its own - with the parent its
         // circles are around (`None`: its own centroid).
         let results: Vec<(Sholl, Option<_>)> = objects
-            .par_iter()
+            .iter()
             .map(|(_, object)| {
                 let parent = (centre_from != ObjectClass::Unset)
                     .then(|| object.parent(&centre_from))

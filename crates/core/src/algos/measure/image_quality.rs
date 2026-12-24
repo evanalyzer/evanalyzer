@@ -28,7 +28,6 @@ use evanalyzer_cfg::core_types::{
     MeasurementUnit, max_gray_value,
 };
 use macros::CommandsMeta;
-use rayon::prelude::*;
 use rustfft::{FftPlanner, num_complex::Complex};
 use std::borrow::Cow;
 
@@ -93,12 +92,11 @@ impl ImageAlgorithm for MeasureImageQuality {
                 .get(&CacheAddress::Channel((channel, *tile)))
                 .ok_or_else(no_channel)
         };
-        let stats = tiles
-            .par_iter()
-            .map(|tile| {
-                Ok::<_, InternalErrors>(TileStats::of(&Plane::of(&*pixels_of(tile)?, tile)))
-            })
-            .try_reduce(TileStats::default, |a, b| Ok(a.merge(b)))?;
+        let stats = tiles.iter().try_fold(TileStats::default(), |stats, tile| {
+            Ok::<_, InternalErrors>(
+                stats.merge(TileStats::of(&Plane::of(&*pixels_of(tile)?, tile))),
+            )
+        })?;
         let slope = power_log_log_slope(spectrum_window(&tiles, |t| pixels_of(t))?);
 
         let values = [

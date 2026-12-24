@@ -56,7 +56,6 @@ use evanalyzer_cfg::core_types::{
     SizeUnits,
 };
 use macros::CommandsMeta;
-use rayon::prelude::*;
 use std::collections::{BTreeMap, BinaryHeap, HashMap};
 
 /// Grows a region from each seed object through an image, like a magic
@@ -284,14 +283,6 @@ const ONE_PIECE_PIXELS: usize = if cfg!(test) { 48 * 48 } else { 1024 * 1024 };
 /// The side of a block (pixels) a large group of seeds is split into, by
 /// where the seeds lie.
 const BLOCK: usize = if cfg!(test) { 24 } else { 1024 };
-/// A unit up to this many window pixels runs beside any other; larger ones
-/// as many at once as fit in a quarter of the free RAM.
-const SMALL_UNIT_PIXELS: usize = 512 * 512;
-/// RAM per pixel of a unit's window: values, mask, score, distance, label.
-const UNIT_BYTES_PER_PIXEL: u64 = 17;
-/// Extra RAM per window pixel while smoothing: the raw values and the
-/// convolution's row pass (and, with NaNs, the weights' two).
-const SMOOTHING_BYTES_PER_PIXEL: u64 = 16;
 
 impl ImageAlgorithm for GrowRegions {
     fn execute(
@@ -873,34 +864,12 @@ impl<'a> Grower<'a> {
         one_piece: usize,
         block: usize,
     ) -> Result<Vec<Option<RunRegion>>, InternalErrors> {
-        let units = self.units(one_piece, block);
-        let (small, large): (Vec<&Unit>, Vec<&Unit>) = units
+        // One unit at a time: the RAM of the largest window, once.
+        let mut outputs: Vec<UnitOutput> = self
+            .units(one_piece, block)
             .iter()
-            .partition(|u| area(u.window) <= SMALL_UNIT_PIXELS);
-        let mut outputs: Vec<UnitOutput> = small
-            .par_iter()
             .map(|u| self.grow_unit(u))
             .collect::<Result<_, _>>()?;
-        if let Some(largest) = large.iter().map(|u| area(u.window)).max() {
-            let available = crate::memory::available_memory_bytes();
-            let per_pixel = UNIT_BYTES_PER_PIXEL
-                + if self.params.smoothing.is_some() {
-                    SMOOTHING_BYTES_PER_PIXEL
-                } else {
-                    0
-                };
-            let bytes = largest as u64 * per_pixel;
-            let at_once =
-                ((available / 4 / bytes.max(1)) as usize).clamp(1, rayon::current_num_threads());
-            for batch in large.chunks(at_once) {
-                outputs.extend(
-                    batch
-                        .par_iter()
-                        .map(|u| self.grow_unit(u))
-                        .collect::<Result<Vec<_>, _>>()?,
-                );
-            }
-        }
         let count = self.seeds.len();
         let mut runs: Vec<Run> = Vec::new();
         for output in &mut outputs {

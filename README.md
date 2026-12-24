@@ -57,7 +57,7 @@ Get the latest version from the
 | System | File |
 |---|---|
 | Windows | `evanalyzer-windows-x86_64.zip`, for ARM PCs `evanalyzer-windows-arm64.zip` |
-| macOS (Apple Silicon only) | `evanalyzer-macos-arm64.tar.gz` |
+| macOS 11 or later | Apple Silicon: `evanalyzer-macos-arm64.tar.gz`, Intel: `evanalyzer-macos-x86_64.tar.gz` |
 | Linux | `evanalyzer-linux-x86_64.tar.gz`, for ARM `evanalyzer-linux-arm64.tar.gz` |
 | Linux without a desktop (command line and server) | `evanalyzer-cli-linux-x86_64.tar.gz`, `evanalyzer-cli-linux-arm64.tar.gz` |
 | Docker, compute clusters | [`joda001/evanalyzer`](docker/README.md) (command line and server) |

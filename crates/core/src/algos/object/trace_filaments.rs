@@ -45,7 +45,6 @@ use evanalyzer_cfg::core_types::{
     CitationMetadata, ImageChannelIdx, ImageTile, InternalErrors, ObjectClass, ObjectId, SizeUnits,
 };
 use macros::CommandsMeta;
-use rayon::prelude::*;
 
 use crate::algos::filters::vesselness::{sigmas_for_widths, vesselness_into};
 use crate::algos::object::skeletonize_objects::object_from_pixels;
@@ -161,10 +160,9 @@ impl ImageAlgorithm for TraceFilaments {
             .collect();
         let full = ctx.full_image_size();
 
-        // Each soma in its own window: in parallel (the windows only read;
-        // the result doesn't depend on the order they finish in).
+        // Each soma in its own window.
         let traced: Vec<(usize, Vec<Segment>)> = (0..somata.len())
-            .into_par_iter()
+            .into_iter()
             .map(|index| {
                 trace_one(index, &somata, &tips, &channel, cache, &settings)
                     .map(|segments| (index, segments))
