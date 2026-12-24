@@ -47,36 +47,119 @@ pub(crate) fn nearest_features(
     height: usize,
     is_feature: impl Fn(usize, usize) -> bool,
 ) -> NearestFeatures {
-    nearest_features_in_rows(width, height, 0..height, is_feature)
+    // The column pass's candidates, each row then replaced by its nearest.
+    let mut ft: Vec<[i32; 2]> = column_pass(width, height, is_feature);
+    if width.max(height) <= EXACT_IN_I64 {
+        let mut envelope = Vec::with_capacity(width);
+        for y in 0..height {
+            voronoi_row::<i64>(&mut ft[y * width..(y + 1) * width], y as i32, &mut envelope);
+        }
+    } else {
+        let mut envelope = Vec::with_capacity(width);
+        for y in 0..height {
+            voronoi_row::<f64>(&mut ft[y * width..(y + 1) * width], y as i32, &mut envelope);
+        }
+    }
+    NearestFeatures { ft }
 }
 
-/// [`nearest_features`] for the pixels of `rows` only: the other rows hold
-/// their column's nearest feature, not the grid's - not to be read.
-pub(crate) fn nearest_features_in_rows(
+/// [`nearest_features`] for the pixels of `rows` only, a row at a time:
+/// `each_row(y, nearest)` with row `y`'s nearest features as (row,
+/// column), row -1: none - the same as [`nearest_features`] gives for it.
+/// Holds 4 bytes per pixel of the grid (the column pass), not 8.
+pub(crate) fn nearest_features_by_row(
     width: usize,
     height: usize,
     rows: std::ops::Range<usize>,
     is_feature: impl Fn(usize, usize) -> bool,
-) -> NearestFeatures {
-    // (row, column) per pixel, row -1: no candidate (yet).
-    let mut ft: Vec<[i32; 2]> = Vec::with_capacity(width * height);
+    mut each_row: impl FnMut(usize, &[[i32; 2]]),
+) {
+    // Each pixel's nearest feature in its column: the row, -1: none.
+    let columns: Vec<i32> = column_pass(width, height, is_feature);
+    let rows = rows.start.min(height)..rows.end.min(height);
+    let mut nearest: Vec<[i32; 2]> = vec![[-1, 0]; width];
+    if width.max(height) <= EXACT_IN_I64 {
+        let mut envelope = Vec::with_capacity(width);
+        for y in rows {
+            let line = &columns[y * width..(y + 1) * width];
+            row_envelope::<i64>(line.iter().copied(), y as i32, &mut envelope);
+            nearest_on_envelope(&envelope, &mut nearest, [-1, 0]);
+            each_row(y, &nearest);
+        }
+    } else {
+        let mut envelope = Vec::with_capacity(width);
+        for y in rows {
+            let line = &columns[y * width..(y + 1) * width];
+            row_envelope::<f64>(line.iter().copied(), y as i32, &mut envelope);
+            nearest_on_envelope(&envelope, &mut nearest, [-1, 0]);
+            each_row(y, &nearest);
+        }
+    }
+}
 
-    // Along the rows of each column (SciPy's d = 0): the column's features.
-    // On a column all candidates lie on the line, so SciPy's pass there is
-    // the nearest feature in the column, a tie to the upper one (each stays
-    // on the envelope; the earlier wins a tie) - here worked out row by row
-    // for all columns at once (the memory in order, not one column at a
-    // time across all rows): down, the nearest feature above (or on) each
-    // pixel, then up, the one below if it is nearer.
+/// A column pass candidate: the feature's row (-1: none), and where kept
+/// its column.
+trait ColumnCandidate: Copy {
+    const NONE: Self;
+    fn at(row: i32, column: i32) -> Self;
+    fn row(self) -> i32;
+}
+
+impl ColumnCandidate for i32 {
+    const NONE: Self = -1;
+    fn at(row: i32, _: i32) -> Self {
+        row
+    }
+    fn row(self) -> i32 {
+        self
+    }
+}
+
+impl ColumnCandidate for [i32; 2] {
+    const NONE: Self = [-1, 0];
+    fn at(row: i32, column: i32) -> Self {
+        [row, column]
+    }
+    fn row(self) -> i32 {
+        self[0]
+    }
+}
+
+/// Along the rows of each column (SciPy's d = 0): the column's features.
+/// On a column all candidates lie on the line, so SciPy's pass there is
+/// the nearest feature in the column, a tie to the upper one (each stays
+/// on the envelope; the earlier wins a tie) - here worked out row by row
+/// for all columns at once (the memory in order, not one column at a time
+/// across all rows): down, the nearest feature above (or on) each pixel,
+/// then up, the one below if it is nearer.
+fn column_pass<T: ColumnCandidate>(
+    width: usize,
+    height: usize,
+    is_feature: impl Fn(usize, usize) -> bool,
+) -> Vec<T> {
+    let mut ft: Vec<T> = vec![T::NONE; width * height];
     for y in 0..height {
-        let above = y.checked_sub(1).map(|a| a * width);
-        for x in 0..width {
-            let candidate = if is_feature(x, y) {
-                [y as i32, x as i32]
-            } else {
-                above.map_or([-1, 0], |a| ft[a + x])
-            };
-            ft.push(candidate);
+        let (done, rest) = ft.split_at_mut(y * width);
+        let row = &mut rest[..width];
+        let yi = y as i32;
+        match y.checked_sub(1) {
+            None => {
+                for (x, candidate) in row.iter_mut().enumerate() {
+                    if is_feature(x, y) {
+                        *candidate = T::at(yi, x as i32);
+                    }
+                }
+            }
+            Some(a) => {
+                let above = &done[a * width..];
+                for (x, (candidate, above)) in row.iter_mut().zip(above).enumerate() {
+                    *candidate = if is_feature(x, y) {
+                        T::at(yi, x as i32)
+                    } else {
+                        *above
+                    };
+                }
+            }
         }
     }
     let mut below: Vec<i32> = vec![-1; width];
@@ -84,30 +167,15 @@ pub(crate) fn nearest_features_in_rows(
         let row = &mut ft[y * width..(y + 1) * width];
         let y = y as i32;
         for (x, (candidate, below)) in row.iter_mut().zip(below.iter_mut()).enumerate() {
-            let up = candidate[0];
+            let up = candidate.row();
             if up == y {
                 *below = up;
             } else if *below >= 0 && (up < 0 || *below - y < y - up) {
-                *candidate = [*below, x as i32];
+                *candidate = T::at(*below, x as i32);
             }
         }
     }
-    // Along each row (d = 1): the nearest of its columns' candidates. In
-    // integers where they hold every product exactly - as f64 does then, so
-    // the same comparisons (ties included) - else in f64 as SciPy.
-    let rows = rows.start.min(height)..rows.end.min(height);
-    if width.max(height) <= EXACT_IN_I64 {
-        let mut envelope = Vec::with_capacity(width);
-        for y in rows {
-            voronoi_row::<i64>(&mut ft[y * width..(y + 1) * width], y as i32, &mut envelope);
-        }
-    } else {
-        let mut envelope = Vec::with_capacity(width);
-        for y in rows {
-            voronoi_row::<f64>(&mut ft[y * width..(y + 1) * width], y as i32, &mut envelope);
-        }
-    }
-    NearestFeatures { ft }
+    ft
 }
 
 /// Grid sides up to which the row pass computes in `i64`: its terms are at
@@ -117,7 +185,7 @@ const EXACT_IN_I64: usize = 1 << 16;
 
 /// The row pass of [`nearest_features`] on its own: `line` holds row `y`'s
 /// candidates (each column's nearest feature in that column as (row,
-/// column), row -1: none); afterwards each position holds the nearest of
+/// column) - the column its position -, row -1: none); afterwards each position holds the nearest of
 /// them - the same as [`nearest_features`] gives for that row when the
 /// candidates are its column pass's. `envelope` is scratch space.
 pub(crate) fn nearest_in_row(line: &mut [[i32; 2]], y: usize, envelope: &mut RowEnvelope) {
@@ -170,18 +238,27 @@ pub(crate) struct Candidate<T> {
 }
 
 /// SciPy's `_VoronoiFT` along row `y` (d = 1, the candidates' column the
-/// coordinate along it): each position gets the candidate (row -1: none)
-/// nearest to it. The same arithmetic and comparisons as SciPy's general
-/// loop; the envelope keeps what it needs of each candidate, so the row
-/// isn't copied first.
+/// coordinate along it), in place: `line` holds the column pass's
+/// candidates (row -1: none; the column their position), afterwards each
+/// position the candidate nearest to it.
 fn voronoi_row<T: Number>(line: &mut [[i32; 2]], y: i32, g: &mut Vec<Candidate<T>>) {
+    row_envelope::<T>(line.iter().map(|c| c[0]), y, g);
+    // Without candidates the line keeps its (none).
+    nearest_on_envelope(g, line, [-1, 0]);
+}
+
+/// The lower envelope `g` of row `y`'s candidates (`rows`: each column's
+/// candidate row in order, -1: none): the same arithmetic and comparisons
+/// as SciPy's general loop; it keeps what it needs of each candidate, so
+/// the row isn't copied first.
+fn row_envelope<T: Number>(rows: impl Iterator<Item = i32>, y: i32, g: &mut Vec<Candidate<T>>) {
     g.clear();
-    for fi in line.iter() {
-        if fi[0] < 0 {
+    for (x, row) in rows.enumerate() {
+        if row < 0 {
             continue;
         }
-        let fd = T::of(i64::from(fi[1]));
-        let tw = T::of(i64::from(fi[0] - y));
+        let fd = T::of(x as i64);
+        let tw = T::of(i64::from(row - y));
         let w_r = tw * tw;
         while g.len() >= 2 {
             let (c1, c2) = (g[g.len() - 1], g[g.len() - 2]);
@@ -197,10 +274,16 @@ fn voronoi_row<T: Number>(line: &mut [[i32; 2]], y: i32, g: &mut Vec<Candidate<T
         g.push(Candidate {
             along: fd,
             across2: w_r,
-            at: *fi,
+            at: [row, x as i32],
         });
     }
+}
+
+/// Each position of `out` the candidate of envelope `g` nearest to it (as
+/// SciPy walks it); all `none` without candidates.
+fn nearest_on_envelope<T: Number>(g: &[Candidate<T>], out: &mut [[i32; 2]], none: [i32; 2]) {
     if g.is_empty() {
+        out.fill(none);
         return;
     }
     // The squared distance from position `ii` to candidate `k`.
@@ -209,7 +292,7 @@ fn voronoi_row<T: Number>(line: &mut [[i32; 2]], y: i32, g: &mut Vec<Candidate<T
         along * along + k.across2
     };
     let mut l = 0;
-    for (ii, out) in line.iter_mut().enumerate() {
+    for (ii, out) in out.iter_mut().enumerate() {
         let mut delta1 = distance(&g[l], ii);
         while l + 1 < g.len() {
             let delta2 = distance(&g[l + 1], ii);
@@ -402,12 +485,12 @@ mod tests {
             let features: Vec<bool> = (0..width * height).map(|_| next() % every == 0).collect();
             let is_feature = |x: usize, y: usize| features[y * width + x];
             let whole = nearest_features(width, height, is_feature);
-            // The column pass alone (no row asked for), then each row three ways.
-            let columns = nearest_features_in_rows(width, height, 0..0, is_feature);
+            // The column pass alone, then each row three ways.
+            let columns: Vec<[i32; 2]> = column_pass(width, height, is_feature);
             let (mut g, mut f) = (Vec::new(), Vec::new());
             let (mut exact, mut wide) = (Vec::new(), Vec::new());
             for y in 0..height {
-                let row = &columns.ft[y * width..(y + 1) * width];
+                let row = &columns[y * width..(y + 1) * width];
                 let mut scipy = row.to_vec();
                 voronoi_ft(&mut scipy, [y as i32, 0], 1, &mut g, &mut f);
                 let mut in_i64 = row.to_vec();
@@ -418,12 +501,14 @@ mod tests {
                 assert_eq!(in_f64, scipy, "{width}x{height} row {y}");
                 assert_eq!(&whole.ft[y * width..(y + 1) * width], &scipy[..]);
             }
+            // Row by row (the 4-byte column pass), only the rows asked for.
             let (from, to) = (height / 3, height - height / 4);
-            let some = nearest_features_in_rows(width, height, from..to, is_feature);
-            assert_eq!(
-                some.ft[from * width..to * width],
-                whole.ft[from * width..to * width]
-            );
+            let mut seen = Vec::new();
+            nearest_features_by_row(width, height, from..to, is_feature, |y, nearest| {
+                assert_eq!(nearest, &whole.ft[y * width..(y + 1) * width], "row {y}");
+                seen.push(y);
+            });
+            assert_eq!(seen, (from..to).collect::<Vec<_>>());
         }
     }
 
@@ -431,5 +516,14 @@ mod tests {
     fn without_features_nothing_is_nearest() {
         let ft = nearest_features(4, 3, |_, _| false);
         assert!((0..ft.len()).all(|i| ft.get(i).is_none()));
+        nearest_features_by_row(
+            4,
+            3,
+            0..3,
+            |_, _| false,
+            |_, nearest| {
+                assert!(nearest.iter().all(|c| c[0] < 0));
+            },
+        );
     }
 }

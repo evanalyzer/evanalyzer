@@ -614,7 +614,7 @@ fn expand_block(
     [width, height]: [usize; 2],
     added: &mut [Vec<(u32, u32)>],
 ) {
-    use crate::algos::libs::feature_transform::nearest_features_in_rows;
+    use crate::algos::libs::feature_transform::nearest_features_by_row;
     let [bx0, by0, bx1, by1] = block;
     let (wx0, wy0) = (bx0.saturating_sub(halo), by0.saturating_sub(halo));
     let (wx1, wy1) = ((bx1 + halo).min(width), (by1 + halo).min(height));
@@ -644,24 +644,28 @@ fn expand_block(
     if !any {
         return;
     }
-    // Only the block's rows are read, not its border's.
-    let ft = nearest_features_in_rows(ww, wh, by0 - wy0..by1 - wy0, |x, y| labels[y * ww + x] != 0);
-    for y in by0..by1 {
+    // Only the block's rows are needed, not its border's: each as it is
+    // worked out (no grid of nearest features).
+    let is_feature = |x: usize, y: usize| labels[y * ww + x] != 0;
+    nearest_features_by_row(ww, wh, by0 - wy0..by1 - wy0, is_feature, |ly, nearest| {
+        let y = ly + wy0;
+        let row_labels = &labels[ly * ww..(ly + 1) * ww];
         for x in bx0..bx1 {
-            let (lx, ly) = (x - wx0, y - wy0);
-            if labels[ly * ww + lx] != 0 {
+            let lx = x - wx0;
+            if row_labels[lx] != 0 {
                 continue;
             }
-            let Some((r, c)) = ft.get(ly * ww + lx) else {
+            let [r, c] = nearest[lx];
+            if r < 0 {
                 continue;
-            };
-            let (dr, dc) = ((r - ly as i64) as f64, (c - lx as i64) as f64);
+            }
+            let (dr, dc) = ((r as i64 - ly as i64) as f64, (c as i64 - lx as i64) as f64);
             if (dr * dr + dc * dc).sqrt() <= margin {
                 let label = labels[r as usize * ww + c as usize];
                 added[label as usize - 1].push((x as u32, y as u32));
             }
         }
-    }
+    });
 }
 
 /// `object` with `added` pixels (outside it) set as well.
@@ -674,24 +678,14 @@ fn grown_geometry(
     for &(x, y) in added {
         (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
     }
+    use bitvec::field::BitField;
     let w = (x1 - x0 + 1) as usize;
     let mut mask =
         bitvec::vec::BitVec::<u64, bitvec::order::Lsb0>::repeat(false, w * (y1 - y0 + 1) as usize);
-    let [ox0, oy0, ox1, oy1] = object.bbox;
-    let ow = (ox1 - ox0 + 1) as usize;
-    let pixels = (oy0..=oy1)
-        .flat_map(|y| (ox0..=ox1).map(move |x| (x, y)))
-        .filter(|&(x, y)| {
-            object
-                .mask_data
-                .get((y - oy0) as usize * ow + (x - ox0) as usize)
-                .is_some_and(|b| *b)
-        })
-        .chain(added.iter().copied());
     let mut geometry = TransformedGeometry::default();
     let (max_x, max_y) = (image_size.width as u32 - 1, image_size.height as u32 - 1);
-    for (x, y) in pixels {
-        mask.set((y - y0) as usize * w + (x - x0) as usize, true);
+    // Whole numbers: the same sums in any order.
+    let add = |geometry: &mut TransformedGeometry, x: u32, y: u32| {
         let (xu, yu) = (x as u64, y as u64);
         geometry.area += 1;
         geometry.sum_x += xu;
@@ -700,6 +694,33 @@ fn grown_geometry(
         geometry.sum_y2 += yu * yu;
         geometry.sum_xy += xu * yu;
         geometry.touches_edge |= x == 0 || y == 0 || x == max_x || y == max_y;
+    };
+    // The object's own pixels a row at a time: copied, and read 64 bits at
+    // a time (a mask shorter than its box: the rest is not set).
+    let [ox0, oy0, ox1, oy1] = object.bbox;
+    let ow = (ox1 - ox0 + 1) as usize;
+    let own = &object.mask_data;
+    for row in 0..(oy1 - oy0 + 1) as usize {
+        let start = row * ow;
+        if start >= own.len() {
+            break;
+        }
+        let bits = &own[start..(start + ow).min(own.len())];
+        let y = oy0 + row as u32;
+        let to = (y - y0) as usize * w + (ox0 - x0) as usize;
+        mask[to..to + bits.len()].copy_from_bitslice(bits);
+        for (k, chunk) in bits.chunks(64).enumerate() {
+            let mut word: u64 = chunk.load_le();
+            while word != 0 {
+                let x = ox0 + (k * 64) as u32 + word.trailing_zeros();
+                word &= word - 1;
+                add(&mut geometry, x, y);
+            }
+        }
+    }
+    for &(x, y) in added {
+        mask.set((y - y0) as usize * w + (x - x0) as usize, true);
+        add(&mut geometry, x, y);
     }
     geometry.touches_edge |= object.touches_edge;
     geometry.bbox = [x0, y0, x1, y1];

@@ -22,6 +22,7 @@
 use super::{Intensity, Object};
 use crate::ImageContainer;
 use crate::pipeline::pipeline_cache::{channel_pixel_slice, sample_channel_pixel};
+use bitvec::field::BitField;
 use bitvec::prelude::{BitVec, Lsb0};
 use evanalyzer_cfg::core_types::ImageTile;
 use evanalyzer_cfg::settings::object_settings::{IntensitySettings, ObjectMetricSettings};
@@ -72,6 +73,12 @@ impl Intensity {
     /// order here) - spread, from its `avg_intensity`; NaN without values.
     pub fn set_spread(&mut self, values: &mut [f32]) {
         self.set_spread_to(Spread::of(values, self.avg_intensity));
+    }
+
+    /// [`Self::set_spread`] with the values' smallest and largest (as
+    /// `f32::min`/`f32::max` over them give) already known.
+    fn set_spread_in_range(&mut self, values: &mut [f32], min: f32, max: f32) {
+        self.set_spread_to(Spread::of_in_range(values, self.avg_intensity, min, max));
     }
 
     fn set_spread_to(&mut self, spread: Option<Spread>) {
@@ -143,6 +150,13 @@ impl Spread {
     /// value there alone at the top end - not numpy's (n-1)·f); the MAD the
     /// same way at n/2 of the distances from the median.
     pub fn of(values: &mut [f32], mean: f64) -> Option<Self> {
+        let (min, max) = range(values);
+        Self::of_in_range(values, mean, min, max)
+    }
+
+    /// [`Self::of`] with `min` and `max` of `values` known ([`range`]'s:
+    /// NaN skipped; which zero of ±0 doesn't matter, only compared).
+    pub(crate) fn of_in_range(values: &mut [f32], mean: f64, min: f32, max: f32) -> Option<Self> {
         if values.is_empty() {
             return None;
         }
@@ -155,19 +169,32 @@ impl Spread {
                 / n
         };
         if values.len() > SORT_UP_TO
-            && let Some(spread) = Self::from_histogram(values, mean)
+            && let Some(spread) = Self::from_histogram(values, mean, min, max)
         {
             return Some(spread);
         }
-        let variance = variance(values);
         // Sorted (in place), then read: a comparison sort for few values, a
         // radix sort for more (half the time of selecting the four values
-        // each, the same numbers).
-        if values.len() <= COMPARISON_SORT_UP_TO {
+        // each, the same numbers). The variance over the values as they
+        // came (the level sort adds it up while it reads them).
+        let variance = if values.len() <= COMPARISON_SORT_UP_TO {
+            let variance = variance(values);
             values.sort_unstable_by(f32::total_cmp);
-        } else if !level_sort(values) {
-            radix_sort(values);
-        }
+            variance
+        } else {
+            match level_sort(values, min, max, mean) {
+                LevelSort::Sorted(squares) => squares / n,
+                LevelSort::Unsorted(squares) => {
+                    radix_sort(values);
+                    squares / n
+                }
+                LevelSort::NotLevels => {
+                    let variance = variance(values);
+                    radix_sort(values);
+                    variance
+                }
+            }
+        };
         let sorted = &*values;
         let n = sorted.len();
         let median = quantile(n, 0.5, |i| sorted[i] as f64);
@@ -196,19 +223,35 @@ impl Spread {
 /// Up to this many values a comparison sort is faster than [`radix_sort`].
 const COMPARISON_SORT_UP_TO: usize = 256;
 
+/// The smallest and largest of `values` (NaN skipped; `f32::MAX`,
+/// `f32::MIN` without others).
+fn range(values: &[f32]) -> (f32, f32) {
+    values
+        .iter()
+        .fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)))
+}
+
+/// What [`level_sort`] did - with the sum of the squared distances from
+/// the mean, in the values' order as they came, when it read them all.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum LevelSort {
+    Sorted(f64),
+    /// Reordered, not sorted.
+    Unsorted(f64),
+    /// Not gray levels: `values` untouched.
+    NotLevels,
+}
+
 /// Sorts `values` in [`f32::total_cmp`] order if they are gray levels -
 /// 0..=65535, or 8/16-bit values scaled to 0..1 (65535 = 255 · 257) - by
 /// their 16-bit level: two radix passes instead of [`radix_sort`]'s four.
-/// `false` (`values` reordered, not sorted) when they aren't: a value
-/// outside the levels, or two values of one level (a float image, -0.0 and
-/// 0.0, NaN) - checked on the result, which is then in order exactly when
-/// it is the sorted one.
-fn level_sort(values: &mut [f32]) -> bool {
-    let (min, max) = values
-        .iter()
-        .fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+/// Not sorted when they aren't: a value outside the levels (`min`, `max`:
+/// [`range`]'s), or two values of one level (a float image, -0.0 and 0.0,
+/// NaN) - checked on the result, which is then in order exactly when it is
+/// the sorted one. Adds up the squared distances from `mean` on the way.
+fn level_sort(values: &mut [f32], min: f32, max: f32, mean: f64) -> LevelSort {
     if !(min >= 0.0 && max <= 65535.0) {
-        return false;
+        return LevelSort::NotLevels;
     }
     let levels: f32 = if max <= 1.0 { 65535.0 } else { 1.0 };
     let n = values.len();
@@ -216,6 +259,8 @@ fn level_sort(values: &mut [f32]) -> bool {
     // passes move both.
     let mut packed: Vec<u64> = Vec::with_capacity(n);
     let mut counts = [[0u32; 256]; 2];
+    // As `Iterator::sum` adds (from -0.0, in order).
+    let mut squares = -0.0f64;
     for v in values.iter() {
         let x = *v * levels;
         // Rounded (no negative values here, NaN gives 0: the check finds it).
@@ -223,8 +268,9 @@ fn level_sort(values: &mut [f32]) -> bool {
         // Far from a level: a float image - given up at once, not after
         // sorting (the check at the end decides, this only saves time).
         if (x - k as f32).abs() > 0.01 {
-            return false;
+            return LevelSort::NotLevels;
         }
+        squares += (*v as f64 - mean).powi(2);
         counts[0][(k & 0xff) as usize] += 1;
         counts[1][(k >> 8) as usize] += 1;
         packed.push(u64::from(k) << 32 | u64::from(v.to_bits()));
@@ -249,12 +295,23 @@ fn level_sort(values: &mut [f32]) -> bool {
         }
         std::mem::swap(&mut from, &mut to);
     }
+    // Back, checked on the way.
+    let mut sorted = true;
+    let Some(first) = from.first() else {
+        return LevelSort::Sorted(squares);
+    };
+    let mut previous = f32::from_bits(*first as u32);
     for (v, p) in values.iter_mut().zip(from.iter()) {
-        *v = f32::from_bits(*p as u32);
+        let value = f32::from_bits(*p as u32);
+        sorted &= previous.total_cmp(&value) != std::cmp::Ordering::Greater;
+        previous = value;
+        *v = value;
     }
-    values
-        .windows(2)
-        .all(|w| w[0].total_cmp(&w[1]) != std::cmp::Ordering::Greater)
+    if sorted {
+        LevelSort::Sorted(squares)
+    } else {
+        LevelSort::Unsorted(squares)
+    }
 }
 
 /// Sorts `values` in [`f32::total_cmp`] order: least significant byte first,
@@ -324,10 +381,8 @@ impl Spread {
     /// off, or two different values fall into one level (a float image):
     /// each level keeps the exact value it holds, so the numbers are the
     /// same as by sorting.
-    fn from_histogram(values: &[f32], mean: f64) -> Option<Self> {
-        let (min, max) = values
-            .iter()
-            .fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+    /// `min`, `max`: [`range`]'s of `values`.
+    fn from_histogram(values: &[f32], mean: f64, min: f32, max: f32) -> Option<Self> {
         if !(min.is_finite() && max.is_finite()) || min < 0.0 {
             return None;
         }
@@ -826,7 +881,7 @@ impl IntensityAccumulator {
                         };
                         intensity.set_spread_to(spread_of_stream(n, avg, c.min, c.max, &mut values))
                     }
-                    (None, None) => intensity.set_spread(&mut c.values),
+                    (None, None) => intensity.set_spread_in_range(&mut c.values, c.min, c.max),
                 }
                 (channel, intensity)
             })
@@ -850,7 +905,7 @@ pub fn tile_values(
     bbox: [u32; 4],
     tile: &ChannelTile<'_>,
     earlier: impl Iterator<Item = ImageTile>,
-    mut f: impl FnMut(f32),
+    f: impl FnMut(f32),
 ) {
     let [x_min, y_min, x_max, y_max] = bbox.map(|v| v as usize);
     let width = x_max - x_min + 1;
@@ -865,29 +920,69 @@ pub fn tile_values(
         return;
     }
     let earlier: Vec<ImageTile> = earlier.collect();
-    let covered = |x: usize, y: usize| {
-        earlier.iter().any(|e| {
-            x >= e.offset_x
-                && y >= e.offset_y
-                && x < e.offset_x + e.width
-                && y < e.offset_y + e.height
-        })
+    let rows = MaskRows {
+        mask,
+        width,
+        x_min,
+        y_min,
+        x: x0..x1,
+        y: y0..y1,
+        tile: t,
+        earlier: &earlier,
     };
-    for y in y0..y1 {
-        let mask_row = (y - y_min) * width;
-        let tile_row = (y - t.offset_y) * t.width;
-        for x in x0..x1 {
-            if !mask[mask_row + x - x_min] {
-                continue;
+    // RGB or not decided once (the same values as `sample_channel_pixel`).
+    let samples = tile.samples;
+    if tile.is_rgb {
+        rows.each(|i| sample_channel_pixel(true, samples, i), f);
+    } else {
+        rows.each(|i| samples[i], f);
+    }
+}
+
+/// The part of a mask one region covers (see [`tile_values`]).
+struct MaskRows<'a> {
+    mask: &'a BitVec<u64, Lsb0>,
+    /// The mask's row length and where it starts.
+    width: usize,
+    x_min: usize,
+    y_min: usize,
+    /// The covered part, in image coordinates.
+    x: std::ops::Range<usize>,
+    y: std::ops::Range<usize>,
+    tile: ImageTile,
+    earlier: &'a [ImageTile],
+}
+
+impl MaskRows<'_> {
+    /// `f` of `sample(i)` (`i`: the pixel's index in the region) of each
+    /// set pixel, row by row in order along the row - the mask read 64 bits
+    /// at a time.
+    fn each(&self, sample: impl Fn(usize) -> f32, mut f: impl FnMut(f32)) {
+        let covered = |x: usize, y: usize| {
+            self.earlier.iter().any(|e| {
+                x >= e.offset_x
+                    && y >= e.offset_y
+                    && x < e.offset_x + e.width
+                    && y < e.offset_y + e.height
+            })
+        };
+        let t = self.tile;
+        let (x0, x1) = (self.x.start, self.x.end);
+        for y in self.y.clone() {
+            let mask_row = (y - self.y_min) * self.width;
+            let tile_row = (y - t.offset_y) * t.width;
+            let bits = &self.mask[mask_row + x0 - self.x_min..mask_row + x1 - self.x_min];
+            for (k, chunk) in bits.chunks(64).enumerate() {
+                let mut word: u64 = chunk.load_le();
+                while word != 0 {
+                    let x = x0 + k * 64 + word.trailing_zeros() as usize;
+                    word &= word - 1;
+                    if !self.earlier.is_empty() && covered(x, y) {
+                        continue;
+                    }
+                    f(sample(tile_row + x - t.offset_x));
+                }
             }
-            if !earlier.is_empty() && covered(x, y) {
-                continue;
-            }
-            f(sample_channel_pixel(
-                tile.is_rgb,
-                tile.samples,
-                tile_row + x - t.offset_x,
-            ));
         }
     }
 }
@@ -1588,13 +1683,25 @@ pub(crate) mod tests {
         let bits = |v: &[f32]| v.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
         let sorts = |values: &[f32]| {
             let mut sorted = values.to_vec();
-            let done = level_sort(&mut sorted);
+            let (min, max) = range(values);
+            let mean = 0.37;
+            let result = level_sort(&mut sorted, min, max, mean);
             let mut expected = values.to_vec();
             expected.sort_by(f32::total_cmp);
-            if done {
-                assert_eq!(bits(&sorted), bits(&expected));
+            // The squares added up as the variance pass over the values did.
+            let squares = values
+                .iter()
+                .map(|v| (*v as f64 - mean).powi(2))
+                .sum::<f64>();
+            match result {
+                LevelSort::Sorted(got) => {
+                    assert_eq!(bits(&sorted), bits(&expected));
+                    assert_eq!(got.to_bits(), squares.to_bits());
+                }
+                LevelSort::Unsorted(got) => assert_eq!(got.to_bits(), squares.to_bits()),
+                LevelSort::NotLevels => assert_eq!(bits(&sorted), bits(values)),
             }
-            done
+            matches!(result, LevelSort::Sorted(_))
         };
         for n in [2usize, 257, 1000, 5000] {
             let gray16: Vec<f32> = (0..n).map(|_| (next() % 65536) as f32 / 65535.0).collect();
@@ -1757,7 +1864,11 @@ pub(crate) mod tests {
             .map(|i| (1000 + (i * 7919) % 3000) as f32)
             .collect();
         let mean = values.iter().map(|v| *v as f64).sum::<f64>() / values.len() as f64;
-        let histogram = Spread::from_histogram(&values, mean).expect("raw gray values: histogram");
+        let histogram = {
+            let (min, max) = range(&values);
+            Spread::from_histogram(&values, mean, min, max)
+        }
+        .expect("raw gray values: histogram");
         values.sort_unstable_by(f32::total_cmp);
         let n = values.len();
         let median = quantile(n, 0.5, |i| values[i] as f64);
@@ -1967,7 +2078,8 @@ pub(crate) mod tests {
         let mut values: Vec<f32> = [0.0; 20].into_iter().chain([10.0; 21]).collect();
         let n = values.len() as f64;
         let mean = 210.0 / n;
-        assert!(Spread::from_histogram(&values, mean).is_some());
+        let (min, max) = range(&values);
+        assert!(Spread::from_histogram(&values, mean, min, max).is_some());
         let d = Spread::of(&mut values, mean).unwrap();
         // Median at n/2 = 20.5: between the values at 20 and 21, both 10.
         assert_eq!(d.median, 10.0);
