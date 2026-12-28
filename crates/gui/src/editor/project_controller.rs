@@ -30,7 +30,7 @@ use crate::editor::start_page_controller as start_page;
 use crate::editor::template_controller::TemplateController;
 use evanalyzer_app::backend::Backend;
 use evanalyzer_app::project::SaveProjectActions;
-use evanalyzer_app::project::cite_project;
+use evanalyzer_app::project::{cite_project, export_project_script};
 use evanalyzer_app::templates::load_project_template_from_file;
 use evanalyzer_app::templates::load_project_templates;
 use evanalyzer_cfg::MODULE_TEMPLATE_EXTENSION;
@@ -445,6 +445,12 @@ impl ProjectController {
                     manager.export_project_cite();
                 });
 
+            let manager = Arc::clone(self);
+            ui.global::<ToolbarState>()
+                .on_export_script_clicked(move || {
+                    manager.export_project_script();
+                });
+
             // Unsaved-changes dialog: "Save" - save first, then only run the
             // pending action (if any) once the save actually succeeded. If
             // the user cancels the save-as file picker, or the save fails,
@@ -765,10 +771,42 @@ impl ProjectController {
                 match result {
                     Ok(_) => {
                         info!("Project cite saved as: {}", path.display());
-                        in_thread.app_state.clear_dirty();
                     }
                     Err(msg) => {
                         warn!("Project cite not saved: {}", msg);
+                    }
+                }
+            });
+        });
+    }
+
+    /// Writes all pipelines as one Python file; says so when something in
+    /// it is incomplete or it couldn't be written.
+    fn export_project_script(self: &Arc<Self>) {
+        let request = FileRequest::save_file("Export as Python script")
+            .filter("Python files", &["py"])
+            .file_name("pipelines.py");
+        let in_thread = self.clone();
+        self.app_state.file_browser.open(request, move |path| {
+            let Some(path) = path else {
+                return;
+            };
+            crate::helper::ui_thread::spawn(move || {
+                let result = export_project_script(
+                    in_thread.app_state.backend().files(),
+                    &in_thread.app_state.get_project().settings,
+                    &path,
+                );
+                match result {
+                    Ok(warnings) => {
+                        info!("Pipelines saved as: {}", path.display());
+                        if !warnings.is_empty() {
+                            in_thread
+                                .show_warning("The script is incomplete", &warnings.join("\n"));
+                        }
+                    }
+                    Err(e) => {
+                        in_thread.show_warning("Cannot write the script", &e.to_string());
                     }
                 }
             });
@@ -2560,10 +2598,24 @@ pub(crate) mod tests {
     #[test]
     fn citation_export_writes_the_chosen_markdown_file() {
         let w = with_window(project_with_pipeline("P"));
+        w.ui_state.mark_dirty();
         w.toolbar().invoke_cite_project_clicked();
         let path = w.dir.path().join("citation.md");
         choose_file(&w.ui, &path);
         assert!(path.exists());
+        assert!(w.ui_state.is_dirty(), "the project itself isn't saved");
+    }
+
+    #[test]
+    fn script_export_writes_the_chosen_python_file() {
+        let w = with_window(project_with_pipeline("P"));
+        w.ui_state.mark_dirty();
+        w.toolbar().invoke_export_script_clicked();
+        let path = w.dir.path().join("pipelines.py");
+        choose_file(&w.ui, &path);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("def pipeline_p():"), "{text}");
+        assert!(w.ui_state.is_dirty(), "the project itself isn't saved");
     }
 
     #[test]

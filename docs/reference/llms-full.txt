@@ -559,7 +559,7 @@ To improve a model later, mark more spots - especially where it was wrong - and 
 
 ## Citation
 
-SpotNet is EVAnalyzer's own network. If you use it in a publication, cite EVAnalyzer - see [Citation](/citation/). **EVA › Cite project** lists it with every other method a project's pipelines use.
+SpotNet is EVAnalyzer's own network. If you use it in a publication, cite EVAnalyzer - see [Citation](/citation/). **EVA › Export › Citations…** lists it with every other method a project's pipelines use.
 
 # Training a Network
 Source: /ai-analysis/training-networks/
@@ -1470,7 +1470,8 @@ The commands are grouped by what they work on:
 | [`project new`](#project-new) | Create a new empty project file |
 | [`project info`](#project-info) | Print a project's images, classes, and pipelines without running anything |
 | [`project validate`](#project-validate) | Check a project as a run would: its images on disk, its pipelines and modules, and the channels they read |
-| [`project cite`](#project-cite) | Write a project's methods paragraph and the citations of its steps (Markdown) |
+| [`project export cite`](#project-export-cite) | Write a project's methods paragraph and the citations of its steps (Markdown) |
+| [`project export script`](#project-export-script) | Write all pipelines of a project as one documented Python file |
 | [`results view`](#results-view) | Print a quick summary and a page of rows from a results database |
 | [`results columns`](#results-columns) | List the column ids available for grouping/chart axes in a results database |
 | [`results export`](#results-export) | Export a results database to CSV, XLSX, or Parquet |
@@ -1736,12 +1737,12 @@ A project file that doesn't load fails here too, with every problem at its place
 
 Given a template, a module or a folder of them, each is made into a project as the app does, checked as the editor checks it, and - with `--image` - previewed on that image. The command fails if one isn't usable.
 
-## project cite
+## project export cite
 
-Writes the same file as **EVA › Cite project** in the GUI: a ready-to-paste methods paragraph naming EVAnalyzer with its version, each pipeline's steps with their citations, and the full reference list - see [Citation](/citation/#citing-the-algorithms-you-used).
+Writes the same file as **EVA › Export › Citations…** in the GUI: a ready-to-paste methods paragraph naming EVAnalyzer with its version, each pipeline's steps with their citations, and the full reference list - see [Citation](/citation/#citing-the-algorithms-you-used).
 
 ```sh
-./evanalyzer cli project cite --project experiment.evaproj
+./evanalyzer cli project export cite --project experiment.evaproj
 ```
 
 | Argument           | Description                                                            |
@@ -1750,6 +1751,21 @@ Writes the same file as **EVA › Cite project** in the GUI: a ready-to-paste me
 | `--out <path>`     | Markdown file to write. Default: `citation.md` next to the project file |
 
 It prints _"Citation written to <path>"_.
+
+## project export script
+
+Writes the same file as **EVA › Export › Python script…** in the GUI: all pipelines as Python, to document an analysis or to archive it with a paper.
+
+```sh
+./evanalyzer cli project export script --project experiment.evaproj
+```
+
+| Argument           | Description                                                            |
+| ------------------ | ---------------------------------------------------------------------- |
+| `--project <path>` | Project file whose pipelines to write (required)                       |
+| `--out <path>`     | Python file to write. Default: `pipelines.py` next to the project file |
+
+It prints _"Script written to <path>"_, and a warning for everything the file doesn't show in full, e.g. a module the project doesn't have. What is in the file: [Pipelines as a document](/scripting/overview/#pipelines-as-a-document).
 
 ## Results Database
 
@@ -2607,7 +2623,7 @@ Like the other AI steps, SpotNet runs on a discrete GPU when there is one, other
 
 ## Background
 
-SpotNet is EVAnalyzer's own network: a fully convolutional spot-centre detector with dilated convolutions, trained on Gaussian targets with a spot-weighted cross-entropy. How it is built and trained is explained on the [SpotNet](/ai-analysis/spotnet/) page. **EVA › Cite project** lists EVAnalyzer as the citation for this step.
+SpotNet is EVAnalyzer's own network: a fully convolutional spot-centre detector with dilated convolutions, trained on Gaussian targets with a spot-weighted cross-entropy. How it is built and trained is explained on the [SpotNet](/ai-analysis/spotnet/) page. **EVA › Export › Citations…** lists EVAnalyzer as the citation for this step.
 
 # AI Stardist Segmentation
 Source: /commands/ai-segmentation/stardist/
@@ -8312,6 +8328,7 @@ An export can write:
 
 - **Data** - tables (CSV or XLSX) and heatmaps (XLSX): a row per object, image, group, folder, coloc pair, measurement value or track, a time course, a profile, the plate and its wells.
 - **Drawn images** - a PNG per image with the objects drawn on it.
+- **Label images** <span class="evx-new">NEW</span> - a TIFF per image in which every object has its own number (an instance map), for Fiji, QuPath, napari or Python.
 - **Scripts** - a Python script kept in the project and run by EVAnalyzer itself, or an R or Python file, run on the tables just written.
 
 The app, the [command line](#on-the-command-line) and a [server](#on-a-server) all write exports with the same code, so the same settings always give the same files.
@@ -8328,7 +8345,6 @@ Figure: The Exports tab: two exports on the left, one with the After analysis ch
 
 Each row of the list shows its place, the name, what it writes (_"2 tables · drawn images · script"_), how its last run went (_"✓ 09:14"_) and the **After analysis** chip. Its **⋯** (or a right-click) - the same as **⋯** next to **Run** - has **Run**, **Run on…**, **Duplicate**, **Move up**, **Move down** (the order they run in) and **Delete export…** (asked first).
 
-- **Label images** <span class="evx-new">NEW</span> - a TIFF per image in which every object has its own number (an instance map), for Fiji, QuPath, napari or Python.
 ### Making an export
 
 1. **New** adds an export named _"Export"_ with one **Data** entry that writes a row per image.
@@ -8402,6 +8418,20 @@ Channel colors and display settings are the project's when the export runs.
 
 Figure: A drawn-images entry: objects as outlines, brightness as in the viewer, 2048 px, and the classes to draw
 
+### Label images
+
+<span class="evx-new">NEW</span> A label image (instance map) per image, plane and class: a TIFF in the image's full size where 0 is the background and every object's pixels have its number, 1, 2, … from the top. It is made from the objects' masks in the results; the images themselves aren't needed.
+
+- **Files** - **One per class** (default), or **All classes in one**. One number fits a pixel, so where objects overlap in a file the smaller one is on top: with all classes in one file, a nucleus takes its pixels from its cell. Objects left without any pixel are counted in the run's report.
+- **Also a colour picture** - a PNG next to each TIFF with every object in its own colour, to look at - at most 4096 px on the longer side.
+- **Z-planes**, **Time points**, **Images of the run** and **CLASSES** - as for a data export. All classes means every class that has objects in the results; an image without objects of a class gets an empty label image.
+
+`label_images.csv` has a row per object and label image: `image`, `class`, `object_id` (the same as in the objects table), `t` and `z` where the results have several, `label` and `file`.
+
+The TIFFs are 16-bit, or 32-bit with more than 65 535 objects, and compressed. A whole slide is one file too: above 8192 px it is stored in tiles, so viewers read only the part shown (as BigTIFF where it could pass 4 GB). Fiji opens those with Bio-Formats. An object of a 3D analysis has the same number on each of its planes.
+
+The results have to hold the objects' masks (**Project settings**, on by default); without them this entry fails and says so.
+
 ### Script
 
 **Runs** says where the script runs:
@@ -8417,20 +8447,6 @@ Figure: A drawn-images entry: objects as outlines, brightness as in the viewer, 
 Switching between the three keeps both the code and the file.
 
 #### Scripts that run in the app
-
-### Label images
-
-<span class="evx-new">NEW</span> A label image (instance map) per image, plane and class: a TIFF in the image's full size where 0 is the background and every object's pixels have its number, 1, 2, … from the top. It is made from the objects' masks in the results; the images themselves aren't needed.
-
-- **Files** - **One per class** (default), or **All classes in one**. One number fits a pixel, so where objects overlap in a file the smaller one is on top: with all classes in one file, a nucleus takes its pixels from its cell. Objects left without any pixel are counted in the run's report.
-- **Also a colour picture** - a PNG next to each TIFF with every object in its own colour, to look at - at most 4096 px on the longer side.
-- **Z-planes**, **Time points**, **Images of the run** and **CLASSES** - as for a data export. All classes means every class that has objects in the results; an image without objects of a class gets an empty label image.
-
-`label_images.csv` has a row per object and label image: `image`, `class`, `object_id` (the same as in the objects table), `t` and `z` where the results have several, `label` and `file`.
-
-The TIFFs are 16-bit, or 32-bit with more than 65 535 objects, and compressed. A whole slide is one file too: above 8192 px it is stored in tiles, so viewers read only the part shown (as BigTIFF where it could pass 4 GB). Fiji opens those with Bio-Formats. An object of a 3D analysis has the same number on each of its planes.
-
-The results have to hold the objects' masks (**Project settings**, on by default); without them this entry fails and says so.
 
 Click the code to open the [script editor](/scripting/editor/). Its **Templates…** read a table, sum it up per image or draw a histogram:
 
@@ -9994,7 +10010,7 @@ Everything that used to be in the menu bar is in the **EVA** menu at the top lef
 
 | Section | Items |
 | --- | --- |
-| **Project** | **New**, **Open…** (`Ctrl+O`), **Open recent ›**, **New from template…**, **Select image folder…** (`Ctrl+Shift+O`), **Save** (`Ctrl+S`), **Save as…**, **Save as template…**, **Settings…**, **Cite project**, **View ›** |
+| **Project** | **New**, **Open…** (`Ctrl+O`), **Open recent ›**, **New from template…**, **Select image folder…** (`Ctrl+Shift+O`), **Save** (`Ctrl+S`), **Save as…**, **Save as template…**, **Settings…**, **Export ›** (**Citations…**, **Python script…**), **View ›** |
 | **Tools** | **AI training…**, **Debug mode**, **Connect to server…** (and **Disconnect** while connected) |
 | | **Help ›** (**Shortcuts** `F1`, **evanalyzer.org**), **About** |
 
@@ -10668,6 +10684,16 @@ Each conversion is one step for **Undo**.
 **To a script**, every setting is written out, section titles and notes become comments, and steps that are switched off are kept as comments. It is a quick way to learn how a step is written in Python.
 
 **To steps**, a plain list of commands comes back with its notes and sections. A script with loops, conditions or settings becomes the steps it gives with its current values: the loop is written out, and its `eva.param` settings and comments are gone.
+
+## Pipelines as a document
+
+**EVA › Export › Python script…** writes all pipelines of the project into one `.py` file, to read, compare or archive:
+
+- **The header** has the project's name, description and authors, its classes with their numbers, the modules it uses and the citations of the enabled pipelines.
+- **Each pipeline is a function** with every setting written out. Its first lines say which image it starts on and whether it is disabled.
+- **Each module the pipelines use is a function too**, with every setting of its steps at the module's default. A pipeline uses it with one `eva.use_module(...)` call; a comment above a step says which of its settings that call replaces.
+
+The file is documentation: it can't be run or imported. To use a pipeline as a script in the app, take **Copy as Python** or **Convert pipeline to script**. The same on the command line: [`project export script`](/cli/cli/#project-export-script).
 
 ## Scripts in exports
 

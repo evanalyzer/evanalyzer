@@ -131,4 +131,4 @@ To improve a model later, mark more spots - especially where it was wrong - and 
 
 ## Citation
 
-SpotNet is EVAnalyzer's own network. If you use it in a publication, cite EVAnalyzer - see [Citation](/citation/). **EVA › Cite project** lists it with every other method a project's pipelines use.
+SpotNet is EVAnalyzer's own network. If you use it in a publication, cite EVAnalyzer - see [Citation](/citation/). **EVA › Export › Citations…** lists it with every other method a project's pipelines use.

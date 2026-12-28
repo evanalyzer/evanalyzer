@@ -26,6 +26,7 @@ pub(crate) mod owner;
 pub(crate) mod pipelines;
 pub(crate) mod plate_layout;
 pub(crate) mod results_images;
+pub(crate) mod script_export;
 pub mod script_steps;
 pub mod sections;
 #[cfg(test)]
@@ -37,6 +38,7 @@ pub use frontend::Frontend;
 pub use owner::{
     AppHandle, FocusChannels, PipelineFocus, ProjectOwner, ProjectTmpSettings, ProjectWithRuntime,
 };
+pub use script_export::export_project_script;
 
 pub use crate::annotations::geojson::{
     ClassTarget, FileClass, ImportReport, PendingImport, PipelineObjects, apply_import,

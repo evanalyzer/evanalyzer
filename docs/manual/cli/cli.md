@@ -27,7 +27,8 @@ The commands are grouped by what they work on:
 | [`project new`](#project-new) | Create a new empty project file |
 | [`project info`](#project-info) | Print a project's images, classes, and pipelines without running anything |
 | [`project validate`](#project-validate) | Check a project as a run would: its images on disk, its pipelines and modules, and the channels they read |
-| [`project cite`](#project-cite) | Write a project's methods paragraph and the citations of its steps (Markdown) |
+| [`project export cite`](#project-export-cite) | Write a project's methods paragraph and the citations of its steps (Markdown) |
+| [`project export script`](#project-export-script) | Write all pipelines of a project as one documented Python file |
 | [`results view`](#results-view) | Print a quick summary and a page of rows from a results database |
 | [`results columns`](#results-columns) | List the column ids available for grouping/chart axes in a results database |
 | [`results export`](#results-export) | Export a results database to CSV, XLSX, or Parquet |
@@ -293,12 +294,12 @@ A project file that doesn't load fails here too, with every problem at its place
 
 Given a template, a module or a folder of them, each is made into a project as the app does, checked as the editor checks it, and - with `--image` - previewed on that image. The command fails if one isn't usable.
 
-## project cite
+## project export cite
 
-Writes the same file as **EVA › Cite project** in the GUI: a ready-to-paste methods paragraph naming EVAnalyzer with its version, each pipeline's steps with their citations, and the full reference list - see [Citation](/citation/#citing-the-algorithms-you-used).
+Writes the same file as **EVA › Export › Citations…** in the GUI: a ready-to-paste methods paragraph naming EVAnalyzer with its version, each pipeline's steps with their citations, and the full reference list - see [Citation](/citation/#citing-the-algorithms-you-used).
 
 ```sh
-./evanalyzer cli project cite --project experiment.evaproj
+./evanalyzer cli project export cite --project experiment.evaproj
 ```
 
 | Argument           | Description                                                            |
@@ -307,6 +308,21 @@ Writes the same file as **EVA › Cite project** in the GUI: a ready-to-paste me
 | `--out <path>`     | Markdown file to write. Default: `citation.md` next to the project file |
 
 It prints _"Citation written to <path>"_.
+
+## project export script
+
+Writes the same file as **EVA › Export › Python script…** in the GUI: all pipelines as Python, to document an analysis or to archive it with a paper.
+
+```sh
+./evanalyzer cli project export script --project experiment.evaproj
+```
+
+| Argument           | Description                                                            |
+| ------------------ | ---------------------------------------------------------------------- |
+| `--project <path>` | Project file whose pipelines to write (required)                       |
+| `--out <path>`     | Python file to write. Default: `pipelines.py` next to the project file |
+
+It prints _"Script written to <path>"_, and a warning for everything the file doesn't show in full, e.g. a module the project doesn't have. What is in the file: [Pipelines as a document](/scripting/overview/#pipelines-as-a-document).
 
 ## Results Database
 

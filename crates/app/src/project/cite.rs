@@ -12,8 +12,9 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use evanalyzer_cfg::core_types::{CitationMetadata, InternalErrors};
+use evanalyzer_cfg::settings::modules::ModuleDefinition;
 use evanalyzer_cfg::settings::pipeline_command::PipelineCommand;
-use evanalyzer_cfg::settings::pipeline_settings::StepContent;
+use evanalyzer_cfg::settings::pipeline_settings::{PipelineStepSettings, StepContent};
 use evanalyzer_cfg::settings::project_settings::ProjectSettings;
 use evanalyzer_core::{ExpandedCommand, ScopeCounter, expand_step, into_pipeline_step};
 
@@ -26,31 +27,74 @@ pub fn command_citations(
     let Ok(step) = into_pipeline_step(command.clone()) else {
         return Vec::new();
     };
-    step.cite()
-        .into_iter()
-        .map(|cite| {
-            let mut line = format!(
-                "{} ({}). {}.",
-                cite.authors.join(", "),
-                cite.year,
-                cite.title
-            );
-            let mut trailer = Vec::new();
-            if let Some(container) = cite.container {
-                trailer.push(container.to_string());
+    step.cite().into_iter().map(citation_line).collect()
+}
+
+/// "Authors (year). Title. Container, pp. x. doi:…"
+pub(crate) fn citation_line(cite: &CitationMetadata) -> String {
+    let mut line = format!(
+        "{} ({}). {}.",
+        cite.authors.join(", "),
+        cite.year,
+        cite.title
+    );
+    let mut trailer = Vec::new();
+    if let Some(container) = cite.container {
+        trailer.push(container.to_string());
+    }
+    if let Some(pages) = cite.pages {
+        trailer.push(format!("pp. {pages}"));
+    }
+    if !trailer.is_empty() {
+        line.push_str(&format!(" {}.", trailer.join(", ")));
+    }
+    if let Some(doi) = cite.doi {
+        line.push_str(&format!(" doi:{doi}"));
+    }
+    line
+}
+
+/// What `step` is called and the publications of the methods it uses, each
+/// once: a module's and a script's are those of every command they run.
+///
+/// # Errors
+/// A module or script that can't be used, or a command that can't be built.
+pub(crate) fn step_methods(
+    step: &PipelineStepSettings,
+    modules: &[ModuleDefinition],
+) -> Result<(String, Vec<&'static CitationMetadata>), InternalErrors> {
+    if let StepContent::Command(command) = &step.content
+        && !matches!(command, PipelineCommand::Script(_))
+    {
+        // Image and dataset steps alike.
+        let algo = into_pipeline_step(command.clone())?;
+        return Ok((algo.name().to_string(), algo.cite()));
+    }
+    let mut names: Vec<&'static str> = Vec::new();
+    let mut cites: Vec<&'static CitationMetadata> = Vec::new();
+    for ExpandedCommand { command, .. } in expand_step(step, modules, &mut ScopeCounter::default())?
+    {
+        let algo = into_pipeline_step(command)?;
+        if !names.contains(&algo.name()) {
+            names.push(algo.name());
+        }
+        for cite in algo.cite() {
+            if !cites.iter().any(|c| c.cite_key == cite.cite_key) {
+                cites.push(cite);
             }
-            if let Some(pages) = cite.pages {
-                trailer.push(format!("pp. {pages}"));
-            }
-            if !trailer.is_empty() {
-                line.push_str(&format!(" {}.", trailer.join(", ")));
-            }
-            if let Some(doi) = cite.doi {
-                line.push_str(&format!(" doi:{doi}"));
-            }
-            line
-        })
-        .collect()
+        }
+    }
+    let name = match &step.content {
+        StepContent::Command(_) => format!("Script ({})", names.join(", ")),
+        StepContent::Module(module) => {
+            let name = modules
+                .iter()
+                .find(|d| d.key == module.key)
+                .map_or(&module.key, |d| &d.meta.name);
+            format!("Module: {name}")
+        }
+    };
+    Ok((name, cites))
 }
 
 /// Renders every enabled pipeline as an ASCII/Unicode flow diagram followed
@@ -95,51 +139,7 @@ pub fn cite_project(
         let mut rows = Vec::with_capacity(steps.len());
         let mut method_steps = Vec::with_capacity(steps.len());
         for (i, step) in steps.iter().enumerate() {
-            // A module is cited with every method its commands use.
-            let (name, cites) = match &step.content {
-                // A script with the commands it runs.
-                StepContent::Command(PipelineCommand::Script(_)) => {
-                    let mut names: Vec<&'static str> = Vec::new();
-                    let mut cites: Vec<&'static CitationMetadata> = Vec::new();
-                    for ExpandedCommand { command, .. } in
-                        expand_step(step, &config.modules, &mut ScopeCounter::default())?
-                    {
-                        let algo = into_pipeline_step(command)?;
-                        if !names.contains(&algo.name()) {
-                            names.push(algo.name());
-                        }
-                        for cite in algo.cite() {
-                            if !cites.iter().any(|c| c.cite_key == cite.cite_key) {
-                                cites.push(cite);
-                            }
-                        }
-                    }
-                    (format!("Script ({})", names.join(", ")), cites)
-                }
-                StepContent::Command(command) => {
-                    // Image and dataset steps alike.
-                    let algo = into_pipeline_step(command.clone())?;
-                    (algo.name().to_string(), algo.cite())
-                }
-                StepContent::Module(module) => {
-                    let mut cites: Vec<&'static CitationMetadata> = Vec::new();
-                    for ExpandedCommand { command, .. } in
-                        expand_step(step, &config.modules, &mut ScopeCounter::default())?
-                    {
-                        for cite in into_pipeline_step(command)?.cite() {
-                            if !cites.iter().any(|c| c.cite_key == cite.cite_key) {
-                                cites.push(cite);
-                            }
-                        }
-                    }
-                    let name = config
-                        .modules
-                        .iter()
-                        .find(|d| d.key == module.key)
-                        .map_or_else(|| module.key.clone(), |d| d.meta.name.clone());
-                    (format!("Module: {name}"), cites)
-                }
-            };
+            let (name, cites) = step_methods(step, &config.modules)?;
             method_steps.push((
                 name.clone(),
                 cites.iter().map(|cite| cite.cite_key).collect(),
@@ -288,7 +288,7 @@ mod tests {
         BlurSettings, GaussianBlurSettings, RollingBallSettings,
         SegmentationThresholdThresholdMethodSettings, ThresholdEntrySettings, ThresholdSettings,
     };
-    use evanalyzer_cfg::settings::pipeline_settings::{PipelineSettings, PipelineStepSettings};
+    use evanalyzer_cfg::settings::pipeline_settings::PipelineSettings;
 
     #[test]
     fn a_module_step_is_cited_with_the_methods_of_its_commands() {

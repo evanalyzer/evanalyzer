@@ -41,8 +41,11 @@ pub fn run(command: CliCommand, backend: &dyn Backend) -> Result<(), InternalErr
             args::ProjectSubCommand::Validate(validate_args) => {
                 commands::project::run_validate(validate_args, backend)
             }
-            args::ProjectSubCommand::Cite(cite_args) => {
+            args::ProjectSubCommand::Export(args::ProjectExportSubCommand::Cite(cite_args)) => {
                 commands::project::run_cite(cite_args, backend)
+            }
+            args::ProjectSubCommand::Export(args::ProjectExportSubCommand::Script(script_args)) => {
+                commands::project::run_script(script_args, backend)
             }
         },
         CliCommand::Results(results_sub_command) => match results_sub_command {
@@ -131,7 +134,8 @@ mod tests {
             vec!["analyze", "--project", missing],
             vec!["project", "info", "--project", missing],
             vec!["project", "validate", "--project", missing],
-            vec!["project", "cite", "--project", missing],
+            vec!["project", "export", "cite", "--project", missing],
+            vec!["project", "export", "script", "--project", missing],
             vec!["results", "view", "--db", db],
             vec!["results", "columns", "--db", db],
             vec!["results", "export", "csv", "--db", db, "--out", out],

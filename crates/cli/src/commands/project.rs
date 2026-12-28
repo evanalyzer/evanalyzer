@@ -7,13 +7,13 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
-use crate::args::{CiteArgs, ProjectInfoArgs, ProjectNewArgs, ValidateArgs};
+use crate::args::{CiteArgs, ProjectInfoArgs, ProjectNewArgs, ProjectScriptArgs, ValidateArgs};
 use evanalyzer_app::backend::Backend;
 use evanalyzer_app::jobs::check_pipeline_channels;
 use evanalyzer_app::modules::{ModuleProblem, Severity, check_project};
-use evanalyzer_app::project::cite_project;
 use evanalyzer_app::project::load_project;
 use evanalyzer_app::project::{ImageListExt, ProjectWithRuntime};
+use evanalyzer_app::project::{cite_project, export_project_script};
 use evanalyzer_cfg::PROJECT_FILE_EXTENSIONS;
 use evanalyzer_cfg::core_types::{InternalErrors, StepId};
 use evanalyzer_cfg::settings::meta_data::AuthorInformation;
@@ -260,7 +260,7 @@ fn problem_place(settings: &ProjectSettings, problem: &ModuleProblem) -> String 
     }
 }
 
-/// Writes the same file as the GUI's "Cite project": a methods paragraph,
+/// Writes the same file as the GUI's "Export › Citations…": a methods paragraph,
 /// the pipelines' steps and the full references.
 pub fn run_cite(args: CiteArgs, backend: &dyn Backend) -> Result<(), InternalErrors> {
     let project = load_project(backend.files(), &args.project)?;
@@ -272,6 +272,20 @@ pub fn run_cite(args: CiteArgs, backend: &dyn Backend) -> Result<(), InternalErr
     });
     cite_project(backend.files(), &project.settings, &out)?;
     println!("Citation written to {}", out.display());
+    Ok(())
+}
+
+/// Writes the same file as the GUI's "Export › Python script…": every
+/// pipeline as a function. What it can't show in full goes to stderr.
+pub fn run_script(args: ProjectScriptArgs, backend: &dyn Backend) -> Result<(), InternalErrors> {
+    let project = load_project(backend.files(), &args.project)?;
+    let out = args
+        .out
+        .unwrap_or_else(|| args.project.with_file_name("pipelines.py"));
+    for warning in export_project_script(backend.files(), &project.settings, &out)? {
+        eprintln!("  warning: {warning}");
+    }
+    println!("Script written to {}", out.display());
     Ok(())
 }
 
@@ -380,6 +394,22 @@ mod tests {
         let content = std::fs::read_to_string(written).unwrap();
         assert!(content.contains("Images were analysed with EVAnalyzer"));
         assert!(content.contains("[@danmayr2026]"));
+    }
+
+    #[test]
+    fn script_is_written_next_to_the_project_by_default() {
+        let file = TempProjectFile::new(&ProjectSettings::default());
+        super::run_script(
+            ProjectScriptArgs {
+                project: file.path.clone(),
+                out: None,
+            },
+            &LocalBackend::default(),
+        )
+        .unwrap();
+        let written = file.path.with_file_name("pipelines.py");
+        let content = std::fs::read_to_string(written).unwrap();
+        assert!(content.contains("import evanalyzer as eva"), "{content}");
     }
 
     #[test]

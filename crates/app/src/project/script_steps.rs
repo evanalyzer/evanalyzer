@@ -64,6 +64,15 @@ pub fn pipeline_python(project: &ProjectSettings, pipeline_id: PipelineId) -> Op
     Some(blocks_to_python(&blocks, &project.modules))
 }
 
+/// `steps` as Python, without sections - e.g. a module's.
+pub(crate) fn steps_python(
+    steps: &[PipelineStepSettings],
+    modules: &[ModuleDefinition],
+) -> PythonText {
+    let blocks: Vec<PyBlock> = steps.iter().map(step_block).collect();
+    blocks_to_python(&blocks, modules)
+}
+
 /// `step` as a piece of a script.
 fn step_block(step: &PipelineStepSettings) -> PyBlock {
     match &step.content {

@@ -127,6 +127,20 @@ impl Program {
     }
 }
 
+/// The 1-based lines of `source` that start inside a string: indenting one
+/// would change the string. None if `source` can't be read.
+pub fn lines_inside_strings(source: &str) -> std::collections::BTreeSet<usize> {
+    let mut lines = std::collections::BTreeSet::new();
+    for token in lexer::tokenize(source).unwrap_or_default() {
+        if matches!(token.tok, lexer::Tok::Str(_) | lexer::Tok::FStr(_)) {
+            let text = &source[token.span.start as usize..token.span.end as usize];
+            let first = token.span.line as usize;
+            lines.extend(first + 1..=first + text.matches('\n').count());
+        }
+    }
+    lines
+}
+
 /// Parses and statically checks `source`: all problems found, or the
 /// program.
 pub fn compile(source: &str, modules: &Modules) -> Result<Program, Vec<Diagnostic>> {

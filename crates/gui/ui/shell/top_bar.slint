@@ -48,7 +48,8 @@ import { PipelineRunningState } from "../api/pipeline_running.slint";
 import { ExportsState } from "../api/exports.slint";
 import { CodeEditorState, CodeEditorUse } from "../api/code_editor.slint";
 
-// The EVA menu's open submenu: 0 none, 1 Open recent, 2 View, 3 Help.
+// The EVA menu's open submenu: 0 none, 1 Open recent, 2 View, 3 Help,
+// 4 Export.
 global EvaMenu {
     in-out property <int> sub: 0;
 }
@@ -1164,7 +1165,7 @@ export component TopBar inherits Rectangle {
     }
 
     // The EVA menu. Rarely used groups one level down (▸, on hover or a
-    // click): Open recent, View, Help - the menu stays shorter than a
+    // click): Open recent, Export, View, Help - the menu stays shorter than a
     // laptop screen. The submenus are panels inside this one popup, not
     // popups of their own: Slint gives the mouse only to the topmost popup,
     // so the menu under a nested one would stop reacting.
@@ -1179,6 +1180,7 @@ export component TopBar inherits Rectangle {
             // 300: the View menu's Size row (five presets) needs ~290.
             property <length> sub-width: 300px;
             property <length> recent-y: recent-item.y - 5px;
+            property <length> export-y: export-item.y - 5px;
             property <length> view-y: view-item.y - 5px;
             property <length> help-y: help-item.y - 5px;
             // Inside the menu or the open submenu: a click there isn't "outside".
@@ -1198,12 +1200,15 @@ export component TopBar inherits Rectangle {
                 if EvaMenu.sub == 3 {
                     return y >= box.help-y && y < box.help-y + help-menu.height;
                 }
+                if EvaMenu.sub == 4 {
+                    return y >= box.export-y && y < box.export-y + export-menu.height;
+                }
                 false
             }
 
             min-width: box.sub-x + box.sub-width;
             max-width: box.sub-x + box.sub-width;
-            min-height: max(main.height, box.recent-y + recent-menu.height, box.view-y + view-menu.height, box.help-y + help-menu.height);
+            min-height: max(main.height, box.recent-y + recent-menu.height, box.export-y + export-menu.height, box.view-y + view-menu.height, box.help-y + help-menu.height);
             max-height: self.min-height;
 
             // The free room beside the menu: a click there closes it, as
@@ -1304,12 +1309,10 @@ export component TopBar inherits Rectangle {
                     }
                 }
 
-                EvaMenuItem {
-                    icon: InkIcons.link;
-                    text: "Cite project";
-                    clicked => {
-                        ToolbarState.cite_project_clicked();
-                    }
+                export-item := EvaMenuItem {
+                    icon: InkIcons.export;
+                    text: "Export";
+                    opens: 4;
                 }
 
                 InkMenuSeparator { }
@@ -1401,6 +1404,33 @@ export component TopBar inherits Rectangle {
                     clicked => {
                         eva-menu.close();
                         StartState.clear-recent();
+                    }
+                }
+            }
+
+            // The project as a document (the results have their own exports).
+            export-menu := InkMenuFrame {
+                x: box.sub-x;
+                y: box.export-y;
+                width: self.menu-width;
+                height: self.min-height;
+                menu-width: box.sub-width;
+                visible: EvaMenu.sub == 4;
+                InkMenuItem {
+                    icon: InkIcons.link;
+                    text: "Citations…";
+                    clicked => {
+                        eva-menu.close();
+                        ToolbarState.cite_project_clicked();
+                    }
+                }
+
+                InkMenuItem {
+                    icon: InkIcons.code;
+                    text: "Python script…";
+                    clicked => {
+                        eva-menu.close();
+                        ToolbarState.export_script_clicked();
                     }
                 }
             }

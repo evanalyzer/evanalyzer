@@ -166,8 +166,20 @@ pub enum ProjectSubCommand {
     /// checked as the editor checks it, its run's job made - and with
     /// --image a preview run on that image. Fails if one isn't usable.
     Validate(ValidateArgs),
+    /// Write a project as a document: its citations or its pipelines
+    #[command(subcommand)]
+    Export(ProjectExportSubCommand),
+}
+
+#[derive(Subcommand)]
+pub enum ProjectExportSubCommand {
     /// Write a project's methods paragraph and citations (Markdown)
     Cite(CiteArgs),
+    /// Write all pipelines as Python, one function each, for documentation
+    ///
+    /// Every setting is written out; the header has the project's details,
+    /// its classes and the citations. The file can't be imported or run.
+    Script(ProjectScriptArgs),
 }
 
 #[derive(Subcommand)]
@@ -481,6 +493,17 @@ pub struct CiteArgs {
     pub project: PathBuf,
 
     /// Markdown file to write (default: `citation.md` next to the project)
+    #[arg(long)]
+    pub out: Option<PathBuf>,
+}
+
+#[derive(Args)]
+pub struct ProjectScriptArgs {
+    /// Project file (.evaproj) whose pipelines to write
+    #[arg(long)]
+    pub project: PathBuf,
+
+    /// Python file to write (default: `pipelines.py` next to the project)
     #[arg(long)]
     pub out: Option<PathBuf>,
 }

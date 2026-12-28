@@ -61,4 +61,4 @@ Like the other AI steps, SpotNet runs on a discrete GPU when there is one, other
 
 ## Background
 
-SpotNet is EVAnalyzer's own network: a fully convolutional spot-centre detector with dilated convolutions, trained on Gaussian targets with a spot-weighted cross-entropy. How it is built and trained is explained on the [SpotNet](/ai-analysis/spotnet/) page. **EVA › Cite project** lists EVAnalyzer as the citation for this step.
+SpotNet is EVAnalyzer's own network: a fully convolutional spot-centre detector with dilated convolutions, trained on Gaussian targets with a spot-weighted cross-entropy. How it is built and trained is explained on the [SpotNet](/ai-analysis/spotnet/) page. **EVA › Export › Citations…** lists EVAnalyzer as the citation for this step.

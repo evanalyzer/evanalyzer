@@ -74,6 +74,16 @@ Each conversion is one step for **Undo**.
 
 **To steps**, a plain list of commands comes back with its notes and sections. A script with loops, conditions or settings becomes the steps it gives with its current values: the loop is written out, and its `eva.param` settings and comments are gone.
 
+## Pipelines as a document
+
+**EVA › Export › Python script…** writes all pipelines of the project into one `.py` file, to read, compare or archive:
+
+- **The header** has the project's name, description and authors, its classes with their numbers, the modules it uses and the citations of the enabled pipelines.
+- **Each pipeline is a function** with every setting written out. Its first lines say which image it starts on and whether it is disabled.
+- **Each module the pipelines use is a function too**, with every setting of its steps at the module's default. A pipeline uses it with one `eva.use_module(...)` call; a comment above a step says which of its settings that call replaces.
+
+The file is documentation: it can't be run or imported. To use a pipeline as a script in the app, take **Copy as Python** or **Convert pipeline to script**. The same on the command line: [`project export script`](/cli/cli/#project-export-script).
+
 ## Scripts in exports
 
 [Exports](/guide/exports/#script) can run Python in the app too, to make tables and plots from the results. It is the same language with other modules: `pandas`, `matplotlib.pyplot`, `scipy.stats` and parts of the standard library instead of `evanalyzer`. See [Scripts that run in the app](/guide/exports/#scripts-that-run-in-the-app).

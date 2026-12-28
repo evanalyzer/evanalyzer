@@ -45,7 +45,7 @@ Everything that used to be in the menu bar is in the **EVA** menu at the top lef
 
 | Section | Items |
 | --- | --- |
-| **Project** | **New**, **Open…** (`Ctrl+O`), **Open recent ›**, **New from template…**, **Select image folder…** (`Ctrl+Shift+O`), **Save** (`Ctrl+S`), **Save as…**, **Save as template…**, **Settings…**, **Cite project**, **View ›** |
+| **Project** | **New**, **Open…** (`Ctrl+O`), **Open recent ›**, **New from template…**, **Select image folder…** (`Ctrl+Shift+O`), **Save** (`Ctrl+S`), **Save as…**, **Save as template…**, **Settings…**, **Export ›** (**Citations…**, **Python script…**), **View ›** |
 | **Tools** | **AI training…**, **Debug mode**, **Connect to server…** (and **Disconnect** while connected) |
 | | **Help ›** (**Shortcuts** `F1`, **evanalyzer.org**), **About** |
 

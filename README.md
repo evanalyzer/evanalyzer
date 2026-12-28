@@ -150,8 +150,8 @@ is in your home folder on the server. What a server itself stores is described i
 If you use EVAnalyzer in your research, please cite the software and the
 methods of the steps you used:
 
-1. **Write the methods text:** *Cite project* in the top bar (or
-   `evanalyzer cli project cite --project my.evaproj`) writes a Markdown file with a
+1. **Write the methods text:** *EVA › Export › Citations…* in the top bar (or
+   `evanalyzer cli project export cite --project my.evaproj`) writes a Markdown file with a
    ready-to-paste methods paragraph - EVAnalyzer with its version, then each
    pipeline's steps with their citations - and the full reference list.
 2. **Cite EVAnalyzer itself:**
