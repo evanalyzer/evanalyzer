@@ -166,6 +166,35 @@ A PNG per image (and plane) with the objects drawn on it.
 
 Channel colours and display settings are the project's when the export runs.
 
+#### `labelImages`
+
+A label image (instance map) per image, plane and class: a TIFF in the
+image's full size, 0 the background, each object's pixels its label - and
+one table, `<name>.csv`, of which label is which object. Made from the
+objects' stored masks; results without them fail the entry.
+
+| Key | Type | Default | Meaning and rules |
+|---|---|---|---|
+| `name` | text | none | Replaces `label_images`. |
+| `classes` | list of class ids | every class with objects in the results | |
+| `files` | `"PER_CLASS"` \| `"TOGETHER"` | `"PER_CLASS"` | A file per class, or all classes in one. |
+| `colorPicture` | bool | `false` | Also a PNG per label image, each object in its own colour, at most 4096 px. |
+| `images` | as in `data` | `"INCLUDED"` | |
+| `planes` | as in `data` | all | |
+
+- Labels count from 1 per file, by the objects' boxes: from the top, then
+  from the left. Results with volumes count over all z-planes of an image
+  and time point: an object has the same label on each of its planes, and
+  a plane's labels can have gaps.
+- Where objects overlap the smaller one (its pixels on that plane) is on
+  top. Objects left without a pixel are counted in the report.
+- 16-bit unsigned, 32-bit above 65 535 objects; deflate. Up to 8192 px a
+  side in strips, above in 512 px tiles; BigTIFF above 3.9 GB of
+  uncompressed pixels. Always one file, never one per tile.
+- The table (UTF-8 CSV as in §3.1): `image`, `class` (all in one file: the
+  object's first class of those written), `object_id`, `t` and `z` where
+  the results have several, `label`, `file`.
+
 #### `script`
 
 | Key | Type | Default | Meaning and rules |
@@ -378,6 +407,7 @@ else becomes `_`.
 |---|---|
 | `data` | per output: `objects`, `images`, `groups`, `folders`, `coloc_pairs`, `measurements`, `tracks`, `time_course`, `profile`, `plate`, `well`, `well_list`, `heatmap_<image>` |
 | `drawnImages` | `drawn_images` |
+| `labelImages` | `label_images` (the table), `label_images_<image>_<class>` |
 | `script` | (its `output` folder) |
 
 With a `prefix`: `{prefix}_{name}`. A `data` entry's `name` goes in front
@@ -406,7 +436,8 @@ Flat, in the output folder: `{name}_{part}.{ext}`, e.g.
   `_z0002` and `_t0013` (4 digits, counted from 0) are added.
 
 `drawnImages` always writes one file per image (and plane), named the same
-way: `{name}_{image}.png`.
+way: `{name}_{image}.png`. `labelImages` likewise: `{name}_{image}_{class}.tif`,
+without the class where all are in one file.
 
 With `splitInto: "SHEETS"` the workbook is `{name}.xlsx` and the sheets are
 named by the same parts, shortened and made unique to Excel's limits.

@@ -52,6 +52,27 @@ pub fn decode_mask(bytes: &[u8], len: usize) -> Option<BitVec<u64, Lsb0>> {
     Some(mask)
 }
 
+/// Hands each run of set pixels of `bytes` (first pixel to one past the
+/// last) to `each`, in order, without unpacking the mask - until `each`
+/// returns `false`. `None` if the bytes aren't a mask, else where it stopped.
+pub fn for_each_mask_run(
+    bytes: &[u8],
+    mut each: impl FnMut(std::ops::Range<usize>) -> bool,
+) -> Option<usize> {
+    let (mut pos, mut set, mut i) = (0usize, false, 0usize);
+    while i < bytes.len() {
+        let (run, used) = read_varint(&bytes[i..])?;
+        i += used;
+        let end = pos.checked_add(usize::try_from(run).ok()?)?;
+        if set && end > pos && !each(pos..end) {
+            return Some(end);
+        }
+        pos = end;
+        set = !set;
+    }
+    Some(pos)
+}
+
 fn push_varint(out: &mut Vec<u8>, mut value: u64) {
     loop {
         let byte = (value & 0x7f) as u8;
@@ -81,6 +102,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_runs_stop_when_told_and_refuse_a_cut_off_mask() {
+        // 2 unset, 3 set, 1 unset, 4 set.
+        let bytes = [2, 3, 1, 4];
+        let mut runs = Vec::new();
+        let end = for_each_mask_run(&bytes, |run| {
+            runs.push(run);
+            false
+        });
+        assert_eq!((runs, end), (vec![2..5], Some(5)));
+        assert_eq!(for_each_mask_run(&bytes, |_| true), Some(10));
+        assert_eq!(for_each_mask_run(&[2, 0x80], |_| true), None);
+    }
+
+    #[test]
     fn masks_survive_a_round_trip() {
         let mut state = 0x2545_F491_u32;
         let mut next = move |n: u32| {
@@ -108,6 +143,13 @@ mod tests {
             }
             let bytes = encode_mask(&mask);
             assert_eq!(decode_mask(&bytes, len).as_ref(), Some(&mask), "len {len}");
+            let mut from_runs = BitVec::<u64, Lsb0>::repeat(false, len);
+            for_each_mask_run(&bytes, |run| {
+                from_runs[run].fill(true);
+                true
+            })
+            .expect("a mask");
+            assert_eq!(from_runs, mask, "runs, len {len}");
         }
     }
 

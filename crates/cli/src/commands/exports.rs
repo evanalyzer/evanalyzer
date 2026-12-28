@@ -17,7 +17,7 @@ use evanalyzer_app::exports::naming;
 use evanalyzer_app::project::load_project;
 use evanalyzer_cfg::core_types::InternalErrors;
 use evanalyzer_cfg::settings::export_settings::{
-    ExportEntry, ExportSettings, IfExists, LengthUnit, OutputLocation, ScriptRunner,
+    ExportEntry, ExportSettings, IfExists, LabelFiles, LengthUnit, OutputLocation, ScriptRunner,
 };
 
 pub fn run_list(args: ExportListArgs, backend: &dyn Backend) -> Result<(), InternalErrors> {
@@ -279,6 +279,14 @@ fn entry_text(export: &ExportSettings, index: usize, entry: &ExportEntry) -> Str
             format!("data: {} ({:?}{split})", names.join(", "), data.format)
         }
         ExportEntry::DrawnImages(_) => format!("{} (PNG per image)", names.join(", ")),
+        ExportEntry::LabelImages(labels) => format!(
+            "{} (TIFF per image{})",
+            names.join(", "),
+            match labels.files {
+                LabelFiles::PerClass => " and class",
+                LabelFiles::Together => "",
+            }
+        ),
         ExportEntry::Script(script) => format!(
             "script {}→ {}",
             if script.runner == ScriptRunner::Internal || script.file.is_empty() {
@@ -409,6 +417,21 @@ fn entry_details(entry: &ExportEntry) -> String {
                 drawn.style, drawn.brightness
             ),
             format!("max side: {} px", drawn.max_side),
+        ],
+        ExportEntry::LabelImages(labels) => vec![
+            format!(
+                "classes: {}, {}",
+                classes(&labels.classes),
+                match labels.files {
+                    LabelFiles::PerClass => "a file per class",
+                    LabelFiles::Together => "all in one file",
+                }
+            ),
+            format!("images: {:?}", labels.images),
+            format!(
+                "colour picture: {}",
+                if labels.color_picture { "yes" } else { "no" }
+            ),
         ],
         ExportEntry::Script(script) => vec![format!(
             "runner: {}",

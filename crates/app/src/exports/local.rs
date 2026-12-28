@@ -13,6 +13,8 @@
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
 mod drawn_images;
+mod label_images;
+mod label_tiff;
 mod measurements;
 mod plate;
 mod reused;
@@ -120,6 +122,9 @@ pub(crate) fn run_export(
                     Ok(())
                 }
             },
+            ExportEntry::LabelImages(labels) => {
+                label_images::write(results, export, labels, &output, &mut report, cancel)
+            }
             ExportEntry::Script(script) => {
                 script::run(run, script, i, &output, &mut report, cancel)
             }

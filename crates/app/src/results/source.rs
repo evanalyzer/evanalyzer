@@ -217,6 +217,30 @@ pub trait ResultsSource: Send + Sync {
         Err(only_where_the_results_are())
     }
 
+    /// The classes (ids) that have objects, and whether the objects' masks
+    /// are stored (also true without any object) - for label images.
+    fn label_classes(&self) -> Result<(Vec<u32>, bool), InternalErrors> {
+        Err(only_where_the_results_are())
+    }
+    /// An image's width and height in pixels, as analysed.
+    fn image_size(&self, _rel_path: &str) -> Result<Option<(u32, u32)>, InternalErrors> {
+        Err(only_where_the_results_are())
+    }
+    /// The highest label `scope` needs.
+    fn count_label_objects(&self, _scope: super::LabelScope) -> Result<u64, InternalErrors> {
+        Err(only_where_the_results_are())
+    }
+    /// Each object of `scope` whose box starts in the rows `from..to`, in
+    /// the order the labels count: from the top, then from the left.
+    fn for_each_label_object(
+        &self,
+        _scope: super::LabelScope,
+        _rows: (u32, u32),
+        _each: &mut dyn FnMut(super::LabelObject) -> Result<(), InternalErrors>,
+    ) -> Result<(), InternalErrors> {
+        Err(only_where_the_results_are())
+    }
+
     /// Runs a project's export on these results (on the backend's
     /// machine, next to them - see `crate::exports`). Blocks; stops early
     /// with `Cancelled` once `cancel` is set.

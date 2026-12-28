@@ -2790,6 +2790,7 @@ graphics driver).
 | Grouped-by-image export, 100,000 images (2.2M rows), CSV / XLSX | 556-612 MB (query process; was 4.6 / 5.2 GB) | 2026-11-18 | Exports of 100,000 images |
 | Per well / folder / image, classes side by side (1776 images; 2 images × 1.5M objects) | 344-370 / 258-270 MB (query process) | 2026-11-24 | Classes side by side per well and per folder |
 | Project export (`export run`), 100,000 images: per image / objects, CSV | 402-652 MB / 362-500 MB (was 1.5 GB / 720 MB) | 2026-11-25 | Project exports of 100,000 images |
+| Label images export: 300 images 2048² (52,000 objects); one image 40,000² with 1M objects | 88 MB (as the CSV of the same objects); 181 MB (query process) | 2026-12-28 | Label images export |
 | Tracks: one image's tracks (1500 tracks) | ~60 MB (query process), ~1 MB kept | 2026-10-21 | Results › Tracks |
 | Track export, a row per track (144,000 tracks) | ~410 MB (query process) | 2026-10-21 | Results › Tracks |
 | Tracks, Full: every track's row (144,000 tracks) | ~300 MB (query process) | 2026-10-21 | Results › Tracks |
@@ -3612,3 +3613,18 @@ alternated), best of 8, old → new: clumped discs 200 / 1,000 / 4,000 / 12,000 
 Tried first: a zeroed `u32` list of every pixel - 3-8 % slower (glibc serves 16 MB from its
 heap, so `calloc` clears all of it; the old 32 MB list came fresh from the system, untouched
 pages free); a list growing with the flood - a single image's peak +11 MB.
+
+### Label images export (2026-12-28)
+
+A new export entry; nothing else changed, so there is no "before". `bench_export` (new
+`--image-side`) made the results, `bench_results_export --mode labels_together` wrote one label
+image per image, release build, 40 px round objects:
+
+| | time | CPU | peak RAM | files |
+|---|---|---|---|---|
+| 300 images 2048², 52,000 objects in the table | 1.3-1.4 s (~4.5 ms per image) | 1.9 s | 87-88 MB | 29 MB |
+| the same objects as a CSV table (for comparison) | 0.1 s | 0.15 s | 87 MB | 9 MB |
+| one image 40,000² (6.4 GB as raw 32-bit pixels), 1M objects | 7.3 s (one run) | 7.6 s | 181 MB | 443 MB |
+
+The slide is one tiled BigTIFF, written band by band (2048 rows): only the objects of a band are
+in RAM. Every file was read back with a separate parser: its labels are those of the table.

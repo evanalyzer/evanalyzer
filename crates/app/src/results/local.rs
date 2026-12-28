@@ -146,6 +146,30 @@ impl ResultsSource for LocalResults {
         self.with(|db| db.for_each_drawn_object(rel_path, plane, wanted, each))
     }
 
+    fn label_classes(&self) -> Result<(Vec<u32>, bool), InternalErrors> {
+        self.with(|db| db.label_classes())
+    }
+
+    fn image_size(&self, rel_path: &str) -> Result<Option<(u32, u32)>, InternalErrors> {
+        self.with(|db| db.image_size(rel_path))
+    }
+
+    fn count_label_objects(
+        &self,
+        scope: crate::results::LabelScope,
+    ) -> Result<u64, InternalErrors> {
+        self.with(|db| db.count_label_objects(scope))
+    }
+
+    fn for_each_label_object(
+        &self,
+        scope: crate::results::LabelScope,
+        rows: (u32, u32),
+        each: &mut dyn FnMut(crate::results::LabelObject) -> Result<(), InternalErrors>,
+    ) -> Result<(), InternalErrors> {
+        self.with(|db| db.for_each_label_object(scope, rows, each))
+    }
+
     fn get_images(&self) -> Result<Vec<ImageEntry>, InternalErrors> {
         self.with(|db| db.get_images())
     }

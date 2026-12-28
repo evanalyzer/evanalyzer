@@ -132,6 +132,7 @@ pub enum IfExists {
 pub enum ExportEntry {
     Data(DataExport),
     DrawnImages(DrawnImagesExport),
+    LabelImages(LabelImagesExport),
     Script(ScriptExport),
     /// An entry this version can't read - a kind or a value a newer
     /// version added: kept exactly as it is in the file (and written back
@@ -516,6 +517,42 @@ fn default_max_side() -> u32 {
     2048
 }
 
+/// A label image (instance map) per image and plane: a TIFF in the image's
+/// full size, 0 the background, each object's pixels its label (1, 2, …) -
+/// and a table of which label is which object.
+#[derive(Serialize, Deserialize, Debug, JsonSchema, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LabelImagesExport {
+    /// Replaces the automatic file name (`label_images`); `""`: the automatic one.
+    #[serde(default)]
+    pub name: String,
+    /// The classes written (class ids); `None`: every class with objects.
+    #[serde(default)]
+    pub classes: Option<Vec<u32>>,
+    #[serde(default)]
+    pub files: LabelFiles,
+    /// Also a PNG per label image, each object in its own colour - to look
+    /// at (at most 4096 px).
+    #[serde(default)]
+    pub color_picture: bool,
+    #[serde(default)]
+    pub images: ImageScope,
+    #[serde(default)]
+    pub planes: Planes,
+}
+
+/// What shares a label image.
+#[derive(Serialize, Deserialize, Debug, Default, JsonSchema, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum LabelFiles {
+    /// A file per class: an object inside one of another class (a nucleus
+    /// in its cell) takes no pixels from it.
+    #[default]
+    PerClass,
+    /// The objects of all classes in one file.
+    Together,
+}
+
 /// How an object is drawn.
 #[derive(Serialize, Deserialize, Debug, Default, JsonSchema, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -719,6 +756,14 @@ mod tests {
                         t: None,
                     },
                 }),
+                ExportEntry::LabelImages(LabelImagesExport {
+                    name: "masks".into(),
+                    classes: Some(vec![1]),
+                    files: LabelFiles::Together,
+                    color_picture: true,
+                    images: ImageScope::All,
+                    planes: Planes::default(),
+                }),
                 ExportEntry::Script(ScriptExport {
                     runner: ScriptRunner::Python,
                     code: String::new(),
@@ -740,6 +785,8 @@ mod tests {
         assert_eq!(json["entries"][0]["children"][0]["parent"], 1);
         assert_eq!(json["entries"][1]["kind"], "DRAWN_IMAGES");
         assert_eq!(json["entries"][1]["planes"]["z"]["to"], 2);
+        assert_eq!(json["entries"][2]["kind"], "LABEL_IMAGES");
+        assert_eq!(json["entries"][2]["files"], "TOGETHER");
         assert_eq!(json["output"]["location"], "FIXED_FOLDER");
         let back: ExportSettings = serde_json::from_value(json).unwrap();
         assert_eq!(back, export);

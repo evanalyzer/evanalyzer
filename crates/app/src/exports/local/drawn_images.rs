@@ -172,7 +172,7 @@ fn picture_path(dir: &Path, rel_path: &str, (z, t): (u32, u32), planes: &DrawnPl
 /// The planes `(z, t)` of image `rel_path` its analysis ran on, within
 /// `planes`, by t then z. None: the first exported plane (the image
 /// without objects).
-fn image_planes(
+pub(super) fn image_planes(
     database: &dyn ResultsSource,
     rel_path: &str,
     planes: &DrawnPlanes,

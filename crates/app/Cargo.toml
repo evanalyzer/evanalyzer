@@ -9,6 +9,7 @@ publish = { workspace = true }
 [dependencies]
 resvg = { workspace = true }
 png = { workspace = true }
+tiff = { workspace = true }
 evanalyzer_core = { workspace = true }
 evanalyzer_cfg = { workspace = true }
 evanalyzer_script = { workspace = true }

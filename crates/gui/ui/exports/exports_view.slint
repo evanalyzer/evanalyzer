@@ -208,7 +208,7 @@ component EntryCard inherits Rectangle {
                 background: root.entry.kind == "SCRIPT" ? Ink.warn-tint : Ink.info-tint;
                 Text {
                     text: root.entry.kind == "SCRIPT" ? (root.entry.format == "R" ? "R" : "Py")
-                        : root.entry.kind == "DRAWN_IMAGES" ? "◫" : "▤";
+                        : root.entry.kind == "DRAWN_IMAGES" ? "◫" : root.entry.kind == "LABEL_IMAGES" ? "▦" : "▤";
                     font-size: Ink.fs-body;
                     font-weight: 600;
                     color: root.entry.kind == "SCRIPT" ? Ink.warn : Ink.info;
@@ -804,6 +804,49 @@ component EntrySettings inherits VerticalLayout {
         Classes { }
     }
 
+    if ExportsState.entry-kind == "LABEL_IMAGES": VerticalLayout {
+        spacing: 14px;
+        InkHint {
+            text: "A TIFF in the image's full size: 0 is the background, every object has its own number. label_images.csv says which number is which object.";
+            wrap: word-wrap;
+        }
+        Setting {
+            label: "Files";
+            InkSegmented {
+                label: "Files";
+                model: ["One per class", "All classes in one"];
+                selected: ExportsState.label-files;
+                picked(i) => {
+                    ExportsState.set-entry-field("label-files", i);
+                }
+            }
+            InkHint {
+                text: ExportsState.label-files == 0 ? "Where objects of a class overlap, the smaller one is on top." : "Where objects overlap, the smaller one is on top - a nucleus takes its pixels from its cell.";
+                wrap: word-wrap;
+            }
+        }
+        InkSwitch {
+            text: "Also a colour picture (PNG, up to 4096 px)";
+            checked: ExportsState.label-picture;
+            toggled(on) => {
+                ExportsState.set-entry-field("label-picture", on ? "1" : "0");
+            }
+        }
+        Planes { }
+        Setting {
+            label: "Images of the run";
+            InkSegmented {
+                label: "Images of the run";
+                model: ["All", "Included", "Left out"];
+                selected: ExportsState.images;
+                picked(i) => {
+                    ExportsState.set-entry-field("images", i);
+                }
+            }
+        }
+        Classes { }
+    }
+
     // An entry a newer version wrote: kept as it is, nothing to set.
     if ExportsState.entry-kind == "UNKNOWN": InkHint {
         text: "This entry was made with a newer version of EVAnalyzer. It is kept as it is and saved with the project - update EVAnalyzer to change or run it.";
@@ -1322,6 +1365,13 @@ export component ExportsView inherits Rectangle {
                                 text: "Drawn images";
                                 clicked => {
                                     ExportsState.add-entry("DRAWN_IMAGES");
+                                }
+                            }
+                            InkButton {
+                                small: true;
+                                text: "Label images";
+                                clicked => {
+                                    ExportsState.add-entry("LABEL_IMAGES");
                                 }
                             }
                             InkButton {

@@ -217,6 +217,18 @@ fn check_entry(
             }
             Some(&drawn.name)
         }
+        ExportEntry::LabelImages(labels) => {
+            check_classes(project, labels.classes.as_deref(), at);
+            if project.is_some_and(|p| !p.results_storage.store_object_masks) {
+                at(
+                    Severity::Warning,
+                    "label images need the objects' masks - the project doesn't store them \
+                     (Project settings), so new analyses have none"
+                        .into(),
+                );
+            }
+            Some(&labels.name)
+        }
         // A newer version's entry: the export can't run here - never
         // half of it, a script after it may need its files.
         ExportEntry::Unknown(_) => {
@@ -841,6 +853,22 @@ mod tests {
         assert_eq!(
             errors(&project),
             ["the images can't be smaller than 16 px (max side 8)"]
+        );
+    }
+
+    /// Label images need stored masks: warned about where the project has
+    /// them off.
+    #[test]
+    fn label_images_without_stored_masks_are_warned_about() {
+        let mut project = project(json!([{ "id": 1, "name": "a", "entries": [
+            { "kind": "LABEL_IMAGES" }
+        ]}]));
+        assert!(messages(&project).is_empty(), "{:?}", messages(&project));
+        project.results_storage.store_object_masks = false;
+        let found = messages(&project);
+        assert!(
+            matches!(found.as_slice(), [(Severity::Warning, m)] if m.contains("masks")),
+            "{found:?}"
         );
     }
 

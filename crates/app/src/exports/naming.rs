@@ -35,7 +35,7 @@ pub fn sanitize(part: &str) -> String {
 
 /// The names an entry writes without the export's prefix: a data export's
 /// per output (`objects`, `images`, `plate`, ... - its `name` in front),
-/// drawn images' own name or `drawn_images`. None for a script, which writes
+/// drawn and label images' own name, `drawn_images` or `label_images`. None for a script, which writes
 /// into its `output` folder instead.
 pub fn entry_names(entry: &ExportEntry) -> Vec<String> {
     match entry {
@@ -44,6 +44,7 @@ pub fn entry_names(entry: &ExportEntry) -> Vec<String> {
             .map(|(_, job)| job_name(job))
             .collect(),
         ExportEntry::DrawnImages(drawn) => vec![own_or(&drawn.name, "drawn_images")],
+        ExportEntry::LabelImages(labels) => vec![own_or(&labels.name, "label_images")],
         ExportEntry::Script(_) | ExportEntry::Unknown(_) => Vec::new(),
     }
 }

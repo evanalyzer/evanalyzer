@@ -1464,6 +1464,19 @@
           "properties": {
             "kind": {
               "type": "string",
+              "const": "LABEL_IMAGES"
+            }
+          },
+          "$ref": "#/$defs/LabelImagesExport",
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
               "const": "SCRIPT"
             }
           },
@@ -2890,6 +2903,65 @@
         "contrast",
         "brightness"
       ]
+    },
+    "LabelFiles": {
+      "description": "What shares a label image.",
+      "oneOf": [
+        {
+          "description": "A file per class: an object inside one of another class (a nucleus\nin its cell) takes no pixels from it.",
+          "type": "string",
+          "const": "PER_CLASS"
+        },
+        {
+          "description": "The objects of all classes in one file.",
+          "type": "string",
+          "const": "TOGETHER"
+        }
+      ]
+    },
+    "LabelImagesExport": {
+      "description": "A label image (instance map) per image and plane: a TIFF in the image's\nfull size, 0 the background, each object's pixels its label (1, 2, …) -\nand a table of which label is which object.",
+      "type": "object",
+      "properties": {
+        "classes": {
+          "description": "The classes written (class ids); `None`: every class with objects.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "colorPicture": {
+          "description": "Also a PNG per label image, each object in its own colour - to look\nat (at most 4096 px).",
+          "type": "boolean",
+          "default": false
+        },
+        "files": {
+          "$ref": "#/$defs/LabelFiles",
+          "default": "PER_CLASS"
+        },
+        "images": {
+          "$ref": "#/$defs/ImageScope",
+          "default": "INCLUDED"
+        },
+        "name": {
+          "description": "Replaces the automatic file name (`label_images`); `\"\"`: the automatic one.",
+          "type": "string",
+          "default": ""
+        },
+        "planes": {
+          "$ref": "#/$defs/Planes",
+          "default": {
+            "t": null,
+            "z": null
+          }
+        }
+      }
     },
     "LaplacianOfGaussianSettings": {
       "description": "Enhances spots of one size: keeps the details of a spot's size and\nremoves finer noise and coarser background and structures.\n\n[Laplacian of Gaussian] -> [Find Maxima] -> [Extract Objects]\n\nBright spots become positive peaks, dark spots negative ones, flat and\nevenly sloped background 0. Measure intensities on the original channel,\nnot on this image.",

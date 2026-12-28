@@ -36,9 +36,9 @@ use evanalyzer_cfg::settings::classification_settings::Class;
 use evanalyzer_cfg::settings::export_settings::TimeCourseOptions;
 use evanalyzer_cfg::settings::export_settings::{
     ChildLink, DataExport, DataOutput, DrawnBrightness, DrawnStyle, ExportAggregation, ExportEntry,
-    ExportSettings, HeatmapColors, IfExists, ImageScope, LengthUnit, OutputLocation, PlaneRange,
-    Planes, ProfileContent, ProfileLineKind, ScriptExport, ScriptRunner, SpeedUnit, SplitInto,
-    TableFileFormat, TableSplit, TimeCourseLineKind, TimeCourseTableLayout,
+    ExportSettings, HeatmapColors, IfExists, ImageScope, LabelFiles, LengthUnit, OutputLocation,
+    PlaneRange, Planes, ProfileContent, ProfileLineKind, ScriptExport, ScriptRunner, SpeedUnit,
+    SplitInto, TableFileFormat, TableSplit, TimeCourseLineKind, TimeCourseTableLayout,
 };
 use evanalyzer_cfg::settings::project_settings::ResultsView;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
@@ -162,6 +162,7 @@ const SPLITS: [TableSplit; 5] = [
 ];
 const SCOPES: [ImageScope; 3] = [ImageScope::All, ImageScope::Included, ImageScope::LeftOut];
 const STYLES: [DrawnStyle; 3] = [DrawnStyle::Outline, DrawnStyle::Filled, DrawnStyle::Box];
+const LABEL_FILES: [LabelFiles; 2] = [LabelFiles::PerClass, LabelFiles::Together];
 const MAX_SIDES: [u32; 4] = [1024, 2048, 4096, 8192];
 const AGGREGATIONS: [(ExportAggregation, &str, &str); 7] = [
     (ExportAggregation::Avg, "avg", "Mean"),
@@ -2501,6 +2502,13 @@ impl ExportsController {
                 );
                 set_classes(&drawn.classes);
             }
+            ExportEntry::LabelImages(labels) => {
+                push_planes(&state, &labels.planes);
+                state.set_images(index_of(&SCOPES, &labels.images));
+                state.set_label_files(index_of(&LABEL_FILES, &labels.files));
+                state.set_label_picture(labels.color_picture);
+                set_classes(&labels.classes);
+            }
             ExportEntry::Unknown(_) => {}
             ExportEntry::Script(script) => {
                 state.set_script_file(script.file.as_str().into());
@@ -3013,6 +3021,7 @@ fn new_export(id: u32, name: String) -> ExportSettings {
 fn new_entry(kind: &str) -> ExportEntry {
     let value = match kind {
         "DRAWN_IMAGES" => serde_json::json!({ "kind": "DRAWN_IMAGES" }),
+        "LABEL_IMAGES" => serde_json::json!({ "kind": "LABEL_IMAGES" }),
         "SCRIPT" => {
             serde_json::json!({ "kind": "SCRIPT", "runner": "INTERNAL", "code": SCRIPT_TEMPLATE })
         }
@@ -3102,6 +3111,7 @@ fn set_entry_field(entry: &mut ExportEntry, key: &str, value: &str, pickable: &P
     let classes = match entry {
         ExportEntry::Data(d) => Some(&mut d.classes),
         ExportEntry::DrawnImages(d) => Some(&mut d.classes),
+        ExportEntry::LabelImages(l) => Some(&mut l.classes),
         ExportEntry::Script(_) | ExportEntry::Unknown(_) => None,
     };
     if let Some(classes) = classes {
@@ -3125,6 +3135,7 @@ fn set_entry_field(entry: &mut ExportEntry, key: &str, value: &str, pickable: &P
         match entry {
             ExportEntry::Data(d) => set_planes(&mut d.planes, key, value),
             ExportEntry::DrawnImages(d) => set_planes(&mut d.planes, key, value),
+            ExportEntry::LabelImages(l) => set_planes(&mut l.planes, key, value),
             ExportEntry::Script(_) | ExportEntry::Unknown(_) => {}
         }
         return;
@@ -3134,6 +3145,7 @@ fn set_entry_field(entry: &mut ExportEntry, key: &str, value: &str, pickable: &P
         match entry {
             ExportEntry::Data(d) => d.name = name,
             ExportEntry::DrawnImages(d) => d.name = name,
+            ExportEntry::LabelImages(l) => l.name = name,
             ExportEntry::Script(_) | ExportEntry::Unknown(_) => {}
         }
         return;
@@ -3163,6 +3175,20 @@ fn set_entry_field(entry: &mut ExportEntry, key: &str, value: &str, pickable: &P
             "images" => {
                 if let Some(scope) = pick(&SCOPES, value) {
                     drawn.images = scope;
+                }
+            }
+            _ => {}
+        },
+        ExportEntry::LabelImages(labels) => match key {
+            "label-files" => {
+                if let Some(files) = pick(&LABEL_FILES, value) {
+                    labels.files = files;
+                }
+            }
+            "label-picture" => labels.color_picture = on,
+            "images" => {
+                if let Some(scope) = pick(&SCOPES, value) {
+                    labels.images = scope;
                 }
             }
             _ => {}
@@ -3465,6 +3491,7 @@ fn kind_name(entry: &ExportEntry) -> &'static str {
     match entry {
         ExportEntry::Data(_) => "DATA",
         ExportEntry::DrawnImages(_) => "DRAWN_IMAGES",
+        ExportEntry::LabelImages(_) => "LABEL_IMAGES",
         ExportEntry::Script(_) => "SCRIPT",
         ExportEntry::Unknown(_) => "UNKNOWN",
     }
@@ -3487,6 +3514,7 @@ pub(crate) fn summary(export: &ExportSettings) -> String {
     let parts: Vec<String> = [
         part(count("DATA"), "a data export", "data exports"),
         part(count("DRAWN_IMAGES"), "drawn images", "drawn images"),
+        part(count("LABEL_IMAGES"), "label images", "label images"),
         part(count("SCRIPT"), "script", "scripts"),
     ]
     .into_iter()
@@ -3590,6 +3618,24 @@ fn entry_row(export: &ExportSettings, entry: &ExportEntry) -> ExportEntryRow {
                 drawn.max_side
             ),
             "PNG".to_string(),
+        ),
+        ExportEntry::LabelImages(labels) => (
+            format!(
+                "Label images · {file}_<image>{}.tif",
+                match labels.files {
+                    LabelFiles::PerClass => "_<class>",
+                    LabelFiles::Together => "",
+                }
+            ),
+            format!(
+                "Each object its own number{}",
+                if labels.color_picture {
+                    " · with a colour picture"
+                } else {
+                    ""
+                }
+            ),
+            "TIFF".to_string(),
         ),
         ExportEntry::Script(script) => (
             match script.runner {

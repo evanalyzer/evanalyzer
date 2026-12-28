@@ -9,6 +9,7 @@ An export can write:
 
 - **Data** - tables (CSV or XLSX) and heatmaps (XLSX): a row per object, image, group, folder, coloc pair, measurement value or track, a time course, a profile, the plate and its wells.
 - **Drawn images** - a PNG per image with the objects drawn on it.
+- **Label images** <span class="evx-new">NEW</span> - a TIFF per image in which every object has its own number (an instance map), for Fiji, QuPath, napari or Python.
 - **Scripts** - a Python script kept in the project and run by EVAnalyzer itself, or an R or Python file, run on the tables just written.
 
 The app, the [command line](#on-the-command-line) and a [server](#on-a-server) all write exports with the same code, so the same settings always give the same files.
@@ -29,7 +30,7 @@ Each row of the list shows its place, the name, what it writes (_"2 tables · dr
 
 1. **New** adds an export named _"Export"_ with one **Data** entry that writes a row per image.
 2. Give it a **Name**. It must be unique (ignoring case); the command line finds the export by it.
-3. Under **What it writes**, **Add** **Data export**, **Drawn images** or **Script** adds an entry. The entries run top to bottom - a script sees everything the entries above it wrote. Hover an entry for **Earlier**, **Later** and **Remove this entry**.
+3. Under **What it writes**, **Add** **Data export**, **Drawn images**, **Label images** or **Script** adds an entry. The entries run top to bottom - a script sees everything the entries above it wrote. Hover an entry for **Earlier**, **Later** and **Remove this entry**.
 4. Click an entry to set it up on the right.
 5. Set where the files go (see [Where the files go](#where-the-files-go)).
 
@@ -97,6 +98,20 @@ A PNG per image (and plane) with the objects drawn on it, the channels in their 
 Channel colors and display settings are the project's when the export runs.
 
 ![A drawn-images entry: objects as outlines, brightness as in the viewer, 2048 px, and the classes to draw](../assets/screenshots/screenshot-exports-drawn-images.webp)
+
+### Label images
+
+<span class="evx-new">NEW</span> A label image (instance map) per image, plane and class: a TIFF in the image's full size where 0 is the background and every object's pixels have its number, 1, 2, … from the top. It is made from the objects' masks in the results; the images themselves aren't needed.
+
+- **Files** - **One per class** (default), or **All classes in one**. One number fits a pixel, so where objects overlap in a file the smaller one is on top: with all classes in one file, a nucleus takes its pixels from its cell. Objects left without any pixel are counted in the run's report.
+- **Also a colour picture** - a PNG next to each TIFF with every object in its own colour, to look at - at most 4096 px on the longer side.
+- **Z-planes**, **Time points**, **Images of the run** and **CLASSES** - as for a data export. All classes means every class that has objects in the results; an image without objects of a class gets an empty label image.
+
+`label_images.csv` has a row per object and label image: `image`, `class`, `object_id` (the same as in the objects table), `t` and `z` where the results have several, `label` and `file`.
+
+The TIFFs are 16-bit, or 32-bit with more than 65 535 objects, and compressed. A whole slide is one file too: above 8192 px it is stored in tiles, so viewers read only the part shown (as BigTIFF where it could pass 4 GB). Fiji opens those with Bio-Formats. An object of a 3D analysis has the same number on each of its planes.
+
+The results have to hold the objects' masks (**Project settings**, on by default); without them this entry fails and says so.
 
 ### Script
 
@@ -172,7 +187,7 @@ Under the entries:
 - **Channel names in column headers** <span class="evx-new">NEW</span> - intensity columns end with their channel's name: `intensity_mean_gray_ch0.dapi` instead of `intensity_mean_gray_ch0`, in every table of the export (see [Table format 2](#table-format-2)).
 - **Run after analysis** - the same as the chip in the list.
 
-The files are named for what they hold: `objects.csv`, `images.csv`, `groups.csv`, `folders.csv`, `coloc_pairs.csv`, `measurements.csv`, `tracks.csv`, `time_course.csv`, `profile.csv`, `plate.xlsx`, `well.xlsx`, `well_list.xlsx`, `heatmap_<image>.xlsx`, and `drawn_images_<image>.png`. With **One file per**, the part is added: `images_A01.csv`, `objects_img_03.csv`. An image is named by its file name without the extension - with its folders added where two images share a name (`A1_img`, `B1_img`). With several Z planes or time points, `_z0002` and `_t0013` are added. In every name, characters other than letters, digits, `-` and `_` become `_`.
+The files are named for what they hold: `objects.csv`, `images.csv`, `groups.csv`, `folders.csv`, `coloc_pairs.csv`, `measurements.csv`, `tracks.csv`, `time_course.csv`, `profile.csv`, `plate.xlsx`, `well.xlsx`, `well_list.xlsx`, `heatmap_<image>.xlsx`, `drawn_images_<image>.png`, and `label_images_<image>_<class>.tif` with `label_images.csv`. With **One file per**, the part is added: `images_A01.csv`, `objects_img_03.csv`. An image is named by its file name without the extension - with its folders added where two images share a name (`A1_img`, `B1_img`). With several Z planes or time points, `_z0002` and `_t0013` are added. In every name, characters other than letters, digits, `-` and `_` become `_`.
 
 ## Running an export
 

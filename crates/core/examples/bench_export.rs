@@ -26,6 +26,7 @@
 // a ragged edge in an N × N box, like a real cell or nucleus - what object
 // masks cost depends on their shape. `BENCH_MASKS=0` doesn't store masks.
 // `--channels N` (default 3): the images' channels (`image_channels`).
+// `--image-side N` (default 4096): the images' width and height as stored.
 // `--spread 0`: objects without intensity distributions (std, median, ...;
 // default 1: with, as a pipeline's objects have them).
 
@@ -162,6 +163,7 @@ fn main() {
     let per_image = arg_value("--objects-per-image", 2150);
     let size = arg_value("--object-size", 4) as u32;
     let channel_count = arg_value("--channels", 3);
+    let side = arg_value("--image-side", 4096) as u32;
     let spread = arg_value("--spread", 1) != 0;
     let _ = std::fs::remove_file(&out);
     let _ = std::fs::remove_file(format!("{}.wal", out.display()));
@@ -219,8 +221,8 @@ fn main() {
                 Path::new(&cache.image_rel_path),
                 &evanalyzer_core::ImageSummary {
                     review: None,
-                    width: 4096,
-                    height: 4096,
+                    width: side,
+                    height: side,
                     nr_c_stacks: channels.len() as u32,
                     channels: &channels,
                     nr_z_stacks: 1,

@@ -160,7 +160,7 @@ Project files of older versions are migrated when opened. See [Schema version](#
 | `output` | results folder | `location` `"RESULTS_FOLDER"` (the analysis' folder; `folder` a subfolder in it, `""` the folder itself) or `"FIXED_FOLDER"` (`folder` relative to the project's folder, never `..`); `ifExists` `"OVERWRITE"` or `"RENAME"` (`name_2.csv`, …). |
 | `runAfterAnalysis` | `false` | Run as the last step of every analysis. |
 | `tableFormat` | `2` | The [table format](/guide/exports/#table-format-2) the files are written in. Kept as it is by newer versions. |
-| `entries` | `[]` | What to write, in this order: `DATA` (tables and heatmaps), `DRAWN_IMAGES` (PNGs with the objects drawn) or `SCRIPT` (`runner` `"INTERNAL"`: the Python `code` in the entry, run by the app; `"PYTHON"` or `"R"`: a `file` inside `scripts/`). |
+| `entries` | `[]` | What to write, in this order: `DATA` (tables and heatmaps), `DRAWN_IMAGES` (PNGs with the objects drawn), `LABEL_IMAGES` (TIFFs with a number per object) or `SCRIPT` (`runner` `"INTERNAL"`: the Python `code` in the entry, run by the app; `"PYTHON"` or `"R"`: a `file` inside `scripts/`). |
 
 A `DATA` entry's `columns` are the column keys the Results views use (`count`, `area_nm2`, `intensity_mean_gray_ch1`, `measurement:<key>`, `coloc:…`); the unit in the written file follows `lengthUnit`. Its other keys - `outputs`, `aggregations`, `images`, `planes`, `split`, `splitInto`, `transposed`, `emptyClasses`, `children`, `parents`, `tracks`, `timeCourse`, `profile`, `heatmap`, … - are listed in the [schema](#versioning) under `ExportEntry`.
 

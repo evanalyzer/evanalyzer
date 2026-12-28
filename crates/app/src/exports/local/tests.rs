@@ -2760,6 +2760,230 @@ fn drawn_images_in_each_style() {
     }
 }
 
+/// Seeds `objects` with a box and a mask each (its runs, see `mask_codec`).
+fn results_with_masks(dir: &Path, objects: &[(ObjectSpec, [u32; 4], &[u8])]) -> LocalResults {
+    let path = dir.join("results.evadb");
+    let specs: Vec<ObjectSpec> = objects.iter().map(|(spec, ..)| spec.clone()).collect();
+    seed_db(&path, &specs);
+    let conn = duckdb::Connection::open(&path).unwrap();
+    conn.execute_batch("ALTER TABLE objects ADD COLUMN mask BLOB")
+        .unwrap();
+    for (i, (_, [x0, y0, x1, y1], mask)) in objects.iter().enumerate() {
+        conn.execute(
+            "UPDATE objects SET bbox_xmin_px = ?, bbox_ymin_px = ?, bbox_xmax_px = ?, \
+             bbox_ymax_px = ?, mask = ? WHERE object_id = CAST(? AS UUID)",
+            duckdb::params![
+                x0,
+                y0,
+                x1,
+                y1,
+                mask,
+                format!("00000000-0000-0000-0000-{i:012}")
+            ],
+        )
+        .unwrap();
+    }
+    drop(conn);
+    LocalResults::open(path, LocalFileSystem::default()).unwrap()
+}
+
+/// A label image's width and labels.
+fn labels_of(path: &Path) -> (usize, Vec<u32>) {
+    use tiff::decoder::{Decoder, DecodingResult, Limits};
+    let file = std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let mut decoder = Decoder::new(file).unwrap().with_limits(Limits::unlimited());
+    let width = decoder.dimensions().unwrap().0 as usize;
+    match decoder.read_image().unwrap() {
+        DecodingResult::U16(labels) => (width, labels.into_iter().map(u32::from).collect()),
+        DecodingResult::U32(labels) => (width, labels),
+        _ => panic!("another pixel type"),
+    }
+}
+
+/// A file per class, numbered from the top, and the table that names each
+/// label's object; a nucleus takes nothing from its cell. All in one file:
+/// the smaller one is on top.
+#[test]
+fn label_images_have_a_label_per_object_and_a_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let results = results_with_masks(
+        dir.path(),
+        &[
+            // The lower cell first: the labels count from the top.
+            (
+                ObjectSpec::new("a.tif", "Cell", 1, 4),
+                [50, 60, 51, 61],
+                &[0, 4],
+            ),
+            (
+                ObjectSpec::new("a.tif", "Cell", 1, 100),
+                [10, 10, 19, 19],
+                &[0, 100],
+            ),
+            (
+                ObjectSpec::new("a.tif", "Nucleus", 2, 3),
+                [12, 12, 13, 13],
+                &[1, 3],
+            ),
+        ],
+    );
+    let report = run(
+        &results,
+        &run_of(
+            dir.path(),
+            json!({ "id": 1, "name": "L", "entries": [
+                { "kind": "LABEL_IMAGES" },
+                { "kind": "LABEL_IMAGES", "name": "all", "files": "TOGETHER", "colorPicture": true }
+            ] }),
+        ),
+    );
+    assert!(report.all_written(), "{report:?}");
+    let files = |i: usize| -> Vec<String> {
+        let files = report.entries[i].files.iter();
+        files.map(|f| f.to_string_lossy().into_owned()).collect()
+    };
+    assert_eq!(
+        files(0),
+        [
+            "label_images.csv",
+            "label_images_a_Cell.tif",
+            "label_images_a_Nucleus.tif"
+        ]
+    );
+    assert_eq!(files(1), ["all.csv", "all_a.png", "all_a.tif"]);
+
+    let (width, cells) = labels_of(&dir.path().join("label_images_a_Cell.tif"));
+    assert_eq!((width, cells.len()), (100, 100 * 100));
+    let count = |labels: &[u32], label: u32| labels.iter().filter(|l| **l == label).count();
+    assert_eq!((count(&cells, 1), count(&cells, 2)), (100, 4));
+    assert_eq!((cells[12 * 100 + 13], cells[61 * 100 + 51]), (1, 2));
+    let (_, nuclei) = labels_of(&dir.path().join("label_images_a_Nucleus.tif"));
+    assert_eq!((count(&nuclei, 1), nuclei[12 * 100 + 12]), (3, 0));
+    let (_, all) = labels_of(&dir.path().join("all_a.tif"));
+    assert_eq!((count(&all, 1), count(&all, 2), count(&all, 3)), (97, 3, 4));
+
+    assert_eq!(
+        lines(&dir.path().join("label_images.csv")),
+        [
+            "image,class,object_id,label,file",
+            "a.tif,Cell,00000000-0000-0000-0000-000000000001,1,label_images_a_Cell.tif",
+            "a.tif,Cell,00000000-0000-0000-0000-000000000000,2,label_images_a_Cell.tif",
+            "a.tif,Nucleus,00000000-0000-0000-0000-000000000002,1,label_images_a_Nucleus.tif",
+        ]
+    );
+}
+
+/// An object over several bands and tiles of a large image is whole; one a
+/// smaller object covers completely is said in the report.
+#[test]
+fn label_images_of_a_large_image_are_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let large = |class_id| {
+        let mut spec = ObjectSpec::new("slide.tif", "Tissue", class_id, 1);
+        (spec.image_width, spec.image_height) = (9000, 5000);
+        spec
+    };
+    // 1500 x 4600 = 6 900 000 pixels: the varint of its only run.
+    let whole = [0, 0xa0, 0x92, 0xa5, 0x03];
+    let results = results_with_masks(
+        dir.path(),
+        &[
+            (large(1), [400, 100, 1899, 4699], &whole),
+            (large(1), [8999, 4999, 8999, 4999], &[0, 1]),
+            (large(1), [8998, 4999, 8999, 4999], &[1, 1]),
+            // Below the image: no pixel in it either.
+            (large(1), [0, 5000, 0, 5000], &[0, 1]),
+        ],
+    );
+    let report = run(
+        &results,
+        &run_of(
+            dir.path(),
+            json!({ "id": 1, "name": "L", "entries": [{ "kind": "LABEL_IMAGES" }] }),
+        ),
+    );
+    assert!(report.all_written(), "{report:?}");
+    assert!(
+        matches!(report.entries[0].notes.as_slice(), [note] if note.starts_with("2 objects")),
+        "{report:?}"
+    );
+    let (width, labels) = labels_of(&dir.path().join("label_images_slide_Tissue.tif"));
+    assert_eq!((width, labels.len()), (9000, 9000 * 5000));
+    for (i, label) in labels.iter().enumerate() {
+        let (x, y) = (i % 9000, i / 9000);
+        let inside = (400..=1899).contains(&x) && (100..=4699).contains(&y);
+        let corner = (x, y) == (8999, 4999);
+        assert_eq!(*label > 0, inside || corner, "at {x}, {y}");
+        assert!(!inside || *label == 1);
+    }
+}
+
+/// A volume's object has the same label on each of its planes.
+#[test]
+fn a_volumes_object_keeps_its_label_over_the_planes() {
+    let dir = tempfile::tempdir().unwrap();
+    let results = results_with_masks(
+        dir.path(),
+        &[
+            (
+                ObjectSpec::new("v.tif", "Cell", 1, 1).in_volume(1, 1),
+                [0, 0, 0, 0],
+                &[0, 1],
+            ),
+            (
+                ObjectSpec::new("v.tif", "Cell", 1, 1).in_volume(0, 1),
+                [5, 5, 5, 5],
+                &[0, 2],
+            ),
+        ],
+    );
+    drop(results);
+    // As a run on a volume records its planes.
+    let path = dir.path().join("results.evadb");
+    let conn = duckdb::Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "ALTER TABLE images ADD COLUMN t_stacks_analyzed INTEGER[];
+         ALTER TABLE images ADD COLUMN z_stacks_analyzed INTEGER[];
+         UPDATE images SET t_stacks_analyzed = [0], z_stacks_analyzed = [0, 1]",
+    )
+    .unwrap();
+    drop(conn);
+    let results = LocalResults::open(path, LocalFileSystem::default()).unwrap();
+    let report = run(
+        &results,
+        &run_of(
+            dir.path(),
+            json!({ "id": 1, "name": "L", "entries": [{ "kind": "LABEL_IMAGES" }] }),
+        ),
+    );
+    assert!(report.all_written(), "{report:?}");
+    let plane = |z: u32| labels_of(&dir.path().join(format!("label_images_v_Cell_z000{z}.tif"))).1;
+    assert_eq!((plane(0)[0], plane(0)[505]), (0, 1));
+    assert_eq!((plane(1)[0], plane(1)[505]), (2, 1));
+    let table = lines(&dir.path().join("label_images.csv"));
+    assert_eq!(table[0], "image,class,object_id,z,label,file");
+    assert_eq!(table.len(), 4, "a row per object and plane: {table:?}");
+}
+
+/// Results without the objects' masks can't make label images: said so.
+#[test]
+fn label_images_need_the_masks() {
+    let dir = tempfile::tempdir().unwrap();
+    let results = results(dir.path());
+    let report = run(
+        &results,
+        &run_of(
+            dir.path(),
+            json!({ "id": 1, "name": "L", "entries": [{ "kind": "LABEL_IMAGES" }] }),
+        ),
+    );
+    assert!(
+        matches!(&report.entries[0].status, EntryStatus::Failed(why) if why.contains("masks")),
+        "{report:?}"
+    );
+    assert!(report.entries[0].files.is_empty());
+}
+
 /// The raw tables as Parquet: the objects, and the measurements where
 /// the results have some; cancelled before: nothing written.
 #[test]

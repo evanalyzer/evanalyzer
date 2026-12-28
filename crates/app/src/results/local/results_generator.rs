@@ -325,7 +325,7 @@ impl ResultsGenerator {
 
     /// Whether these results hold a volume's objects (3D) - none in results
     /// from before the z columns. Cached: the objects don't change.
-    fn has_volumes(&self) -> Result<bool, InternalErrors> {
+    pub(super) fn has_volumes(&self) -> Result<bool, InternalErrors> {
         if let Some(cached) = *self.volumes_cache.borrow() {
             return Ok(cached);
         }

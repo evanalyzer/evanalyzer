@@ -414,6 +414,27 @@ pub struct DrawnObject {
     pub volume: (Option<u32>, Option<u32>),
 }
 
+/// An object as a label image holds it (see
+/// `ResultsSource::for_each_label_object`).
+#[derive(Clone, Debug)]
+pub struct LabelObject {
+    /// `objects.object_id`, as text.
+    pub id: String,
+    /// Its number where the source counts over all z-planes (results with
+    /// volumes: the same on each plane); else the caller counts along.
+    pub label: Option<u64>,
+    pub object: DrawnObject,
+}
+
+/// Which objects a label image holds: those of `classes` on plane `(z, t)`
+/// of image `rel_path`.
+#[derive(Clone, Copy, Debug)]
+pub struct LabelScope<'a> {
+    pub rel_path: &'a str,
+    pub plane: (u32, u32),
+    pub classes: &'a [u32],
+}
+
 /// Which images a list or a per-image table is of. Part of the filter, so
 /// every caller - the Results views, an export, on this computer or a
 /// server - picks them the same way; an export of all images never sends

@@ -14,7 +14,7 @@
 // wall time and peak RSS - one export per process, so the peak is its own.
 //
 // Usage: cargo run --release -p evanalyzer_app --example bench_results_export -- \
-//     <path.evadb> <out dir> --mode list_csv|list_xlsx|grouped_xlsx|grouped_csv|plate|parquet
+//     <path.evadb> <out dir> --mode list_csv|list_xlsx|grouped_xlsx|grouped_csv|plate|parquet|labels|labels_together
 
 use evanalyzer_app::backend::Backend;
 use evanalyzer_app::backend::local::LocalBackend;
@@ -61,6 +61,8 @@ fn main() {
         "grouped_xlsx" => ("IMAGES", "XLSX"),
         "plate" => ("PLATE", "XLSX"),
         "parquet" => ("", ""),
+        // A label image per class, or one with all.
+        "labels" | "labels_together" => ("LABEL_IMAGES", ""),
         other => panic!("unknown mode {other}"),
     };
     let cancel = AtomicBool::new(false);
@@ -70,11 +72,16 @@ fn main() {
         // The whole objects table as Parquet (DuckDB's parquet extension).
         results.export_parquet(&out, &cancel, &mut |_, _, _| steps += 1)
     } else {
-        let export = serde_json::from_value(serde_json::json!({
-            "id": 1, "name": "bench", "entries": [{ "kind": "DATA", "outputs": [output],
+        let entry = match mode.as_str() {
+            "labels" => serde_json::json!({ "kind": output }),
+            "labels_together" => serde_json::json!({ "kind": output, "files": "TOGETHER" }),
+            _ => serde_json::json!({ "kind": "DATA", "outputs": [output],
                 "format": format, "images": "INCLUDED",
                 "columns": ["count", "area_px", "intensity_mean_gray_ch0", "circularity"],
-                "aggregations": ["AVG", "MEDIAN"] }]
+                "aggregations": ["AVG", "MEDIAN"] }),
+        };
+        let export = serde_json::from_value(serde_json::json!({
+            "id": 1, "name": "bench", "entries": [entry]
         }))
         .expect("an export");
         results

@@ -1877,6 +1877,41 @@ fn a_drawn_images_entry_is_set_by_key() {
 }
 
 #[test]
+fn a_label_images_entry_is_set_by_key() {
+    let p = pickable();
+    let mut entry = new_entry("LABEL_IMAGES");
+    let export = new_export(1, "Labels".into());
+    assert_eq!(
+        entry_row(&export, &entry).title,
+        "Label images · label_images_<image>_<class>.tif"
+    );
+    for (key, value) in [
+        ("label-files", "1"),
+        ("label-files", "9"),
+        ("label-picture", "1"),
+        ("images", "0"),
+        ("name", " masks "),
+        ("class:2", "0"),
+        ("z-planes", "1-3"),
+        ("style", "1"),
+    ] {
+        set_entry_field(&mut entry, key, value, &p);
+    }
+    let ExportEntry::LabelImages(labels) = &entry else {
+        panic!("{entry:?}");
+    };
+    assert_eq!(labels.files, LabelFiles::Together);
+    assert!(labels.color_picture);
+    assert_eq!(labels.images, ImageScope::All);
+    assert_eq!(labels.name, "masks");
+    assert_eq!(labels.classes, Some(vec![1, 3]));
+    assert!(labels.planes.z.is_some_and(|z| (z.from, z.to) == (1, 3)));
+    let row = entry_row(&export, &entry);
+    assert_eq!(row.title, "Label images · masks_<image>.tif");
+    assert_eq!(row.kind, "LABEL_IMAGES");
+}
+
+#[test]
 fn a_script_entrys_output_and_code_are_set_by_key() {
     let p = pickable();
     let mut entry: ExportEntry =

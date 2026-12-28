@@ -285,12 +285,12 @@ fn files_below(dir: &Path) -> Result<Vec<PathBuf>, InternalErrors> {
 
 /// A scratch folder inside the output folder (so files only move, never
 /// copy across disks), removed when done.
-struct Scratch {
-    dir: PathBuf,
+pub(super) struct Scratch {
+    pub(super) dir: PathBuf,
 }
 
 impl Scratch {
-    fn new(output: &Output) -> Result<Self, InternalErrors> {
+    pub(super) fn new(output: &Output) -> Result<Self, InternalErrors> {
         let dir = output.path(Path::new(&format!(
             ".evanalyzer-export-{}-{}",
             std::process::id(),
@@ -304,7 +304,7 @@ impl Scratch {
     }
 
     /// Moves the scratch file `relative` to `to`.
-    fn take(&self, relative: &Path, to: &Path) -> Result<(), InternalErrors> {
+    pub(super) fn take(&self, relative: &Path, to: &Path) -> Result<(), InternalErrors> {
         let from = self.dir.join(relative);
         std::fs::rename(&from, to).map_err(|e| {
             InternalErrors::Io(format!(

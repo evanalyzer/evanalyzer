@@ -184,6 +184,7 @@ fn create_schema(conn: &Connection) {
 /// UBIGINT SQL column `area_px`) is the deliberate go-to numeric measurement
 /// for chart/aggregate tests, since it needs no JSON parsing to control or
 /// verify.
+#[derive(Clone)]
 pub(crate) struct ObjectSpec {
     pub(crate) image: &'static str,
     pub(crate) class_name: &'static str,

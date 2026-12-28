@@ -26,13 +26,13 @@ export struct ExportRow {
 
 // One entry of the export being edited.
 export struct ExportEntryRow {
-    // "TABLE", "PLATE_LAYOUT", "DRAWN_IMAGES", "SCRIPT".
+    // "DATA", "DRAWN_IMAGES", "LABEL_IMAGES", "SCRIPT", "UNKNOWN".
     kind: string,
     // "Table · objects.csv".
     title: string,
     // "A row per image · 3 columns · avg".
     subtitle: string,
-    // "CSV", "XLSX", "PNG", "R".
+    // "CSV", "XLSX", "PNG", "TIFF", "R".
     format: string,
 }
 
@@ -186,6 +186,9 @@ export global ExportsState {
     in property <int> style;
     in property <int> brightness;
     in property <int> max-side;
+    // Label images: 0 a file per class, 1 all classes in one.
+    in property <int> label-files;
+    in property <bool> label-picture;
     // Script.
     in property <string> script-file;
     // 0 internal (code in the project), 1 Python file, 2 R file.
