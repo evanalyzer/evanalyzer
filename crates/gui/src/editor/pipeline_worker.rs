@@ -1123,6 +1123,7 @@ mod tests {
                 note: String::new(),
             }],
             sections: Vec::new(),
+            runs_on: Default::default(),
         };
         f.worker
             .app_state
@@ -1262,6 +1263,7 @@ mod tests {
                 enabled: true,
                 steps: vec![],
                 sections: Vec::new(),
+                runs_on: Default::default(),
             },
         );
         f.worker.run_task(task);

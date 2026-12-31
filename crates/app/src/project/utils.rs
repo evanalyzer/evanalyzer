@@ -555,6 +555,7 @@ mod tests {
             enabled: true,
             steps: vec![pearson(""), pearson("coloc_01")],
             sections: Vec::new(),
+            runs_on: Default::default(),
         });
         project.modules.push(ModuleDefinition {
             key: "COLOC".into(),
@@ -767,6 +768,7 @@ mod tests {
             ],
             description: None,
             sections: Vec::new(),
+            runs_on: Default::default(),
         }
     }
 

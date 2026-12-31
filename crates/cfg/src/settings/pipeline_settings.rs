@@ -13,6 +13,8 @@ use crate::{
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 #[derive(Serialize, Deserialize, Debug, Clone, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -87,6 +89,33 @@ pub struct PipelineSettings {
     /// over steps 5-10. A run doesn't see them. Not written when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sections: Vec<PipelineSection>,
+
+    /// The images the pipeline runs on. Not written for every image.
+    #[serde(default, skip_serializing_if = "RunsOn::is_every_image")]
+    pub runs_on: RunsOn,
+}
+
+/// The images a pipeline runs on - all, or those of some groups or folders
+/// of the images list. An image none of them takes is skipped by the
+/// pipeline, the others still run on it.
+#[derive(Serialize, Deserialize, Debug, Clone, JsonSchema, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum RunsOn {
+    #[default]
+    EveryImage,
+    /// The images of these groups of the project's grouping
+    /// (`ProjectSettings::grouping`), by name ("control", "C3"); an empty
+    /// name: the images in no group.
+    Groups(BTreeSet<String>),
+    /// The images right in these folders, relative to the image folder; an
+    /// empty path: the image folder itself.
+    Folders(BTreeSet<PathBuf>),
+}
+
+impl RunsOn {
+    pub fn is_every_image(&self) -> bool {
+        *self == RunsOn::EveryImage
+    }
 }
 
 /// A titled run of a pipeline's steps (see `PipelineSettings::sections`).

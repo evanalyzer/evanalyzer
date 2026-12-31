@@ -5519,6 +5519,10 @@
           "description": "Display name of the pipeline",
           "type": "string"
         },
+        "runsOn": {
+          "description": "The images the pipeline runs on. Not written for every image.",
+          "$ref": "#/$defs/RunsOn"
+        },
         "sections": {
           "description": "Titled runs of the steps, for reading the pipeline: \"Ladder image\"\nover steps 5-10. A run doesn't see them. Not written when empty.",
           "type": "array",
@@ -5778,6 +5782,51 @@
           "minimum": 1
         }
       }
+    },
+    "RunsOn": {
+      "description": "The images a pipeline runs on - all, or those of some groups or folders\nof the images list. An image none of them takes is skipped by the\npipeline, the others still run on it.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "everyImage"
+          ]
+        },
+        {
+          "description": "The images of these groups of the project's grouping\n(`ProjectSettings::grouping`), by name (\"control\", \"C3\"); an empty\nname: the images in no group.",
+          "type": "object",
+          "properties": {
+            "groups": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "uniqueItems": true
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "groups"
+          ]
+        },
+        {
+          "description": "The images right in these folders, relative to the image folder; an\nempty path: the image folder itself.",
+          "type": "object",
+          "properties": {
+            "folders": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "uniqueItems": true
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "folders"
+          ]
+        }
+      ]
     },
     "SaveImageSettings": {
       "description": "A command that exports the current image to a persistent file on disk.\n\nThis is a **transparent command**: it does not modify the image data in the\npipeline context, nor does it perform a buffer swap. It acts as a tap\nto view the state of the image at a specific point in the pipeline.",

@@ -108,6 +108,7 @@ const ALLOWED: &[&str] = &[
     "fn default_max_side",
     "fn is_zero",
     "fn is_one_plane",
+    "RunsOn::is_every_image",
 ];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {

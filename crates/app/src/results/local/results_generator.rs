@@ -7,7 +7,6 @@
 //! Copyright 2026 Joachim Danmayr.
 //! Licensed under the **PolyForm Noncommercial License 1.0.0**.
 
-use crate::results::plate_grouping::*;
 use crate::results::value_to_color;
 use crate::results::*;
 use duckdb::Connection;
@@ -16,6 +15,7 @@ use evanalyzer_cfg::{
     core_types::{InternalErrors, ObjectClass},
     settings::{classification_settings::Class, images_settings::ImageMarker},
 };
+use evanalyzer_core::image_groups::plate_grouping::*;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;

@@ -99,6 +99,7 @@ pub fn check_module_template(
         enabled: true,
         steps: vec![uses(1, &key), uses(2, &key), uses(3, &wrapper)],
         sections: Vec::new(),
+        runs_on: Default::default(),
     });
     check_usable(project.settings, image, backend)
 }
@@ -286,6 +287,11 @@ fn check_usable(
         return check;
     }
     settings.images.root = Some(images);
+    // One image, whatever its name: also through the pipelines for some
+    // groups of images.
+    for pipeline in &mut settings.pipelines {
+        pipeline.runs_on = Default::default();
+    }
     let mut project = ProjectWithRuntime {
         settings,
         ..Default::default()
@@ -460,6 +466,7 @@ mod tests {
                 enabled: true,
                 steps: serde_json::from_value(steps).unwrap(),
                 sections: Vec::new(),
+                runs_on: Default::default(),
             }],
             ..Default::default()
         }

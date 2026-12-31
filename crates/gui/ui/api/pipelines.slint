@@ -268,6 +268,17 @@ export struct Pipeline {
     // "module", "scratchpad" or "none", and the channel or slot number.
     source-kind: string,
     source-index: int,
+    // The images it runs on: "Only control", "Every image" - all empty
+    // while every pipeline runs on every image (no headings then).
+    band: string,
+    // The first of the pipelines with the same images: the heading is above.
+    band-starts: bool,
+    // "12 images".
+    band-images: string,
+    // It doesn't run on the open image.
+    not-this-image: bool,
+    // The headings up to this pipeline, its own included.
+    headings: int,
 }
 
 // A command the AI assistant added (`add-command`).
@@ -396,6 +407,13 @@ export global PipelinesPanelState {
         in-out property <string> active-pipeline-name;
         in-out property <string> active-pipeline-image-source;
         in property <int> enabled-pipeline-count;
+    // Those of them that run on the open image (-1: none open).
+    in property <int> run-here-count;
+    // The images or their groups changed (true: only the open image).
+    callback images-regrouped(bool);
+    // By how many rows a pipeline's row moves: its index, how far it is
+    // dragged, the height of a row and of a heading (px).
+    pure callback rows-dragged(int, float, float, float) -> int;
         in property <int> total-enabled-steps;
         in property <string> eta-seconds-per-image: "0.00";
         in property <int> cat-count-preprocess;

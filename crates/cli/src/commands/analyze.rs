@@ -44,10 +44,18 @@ pub fn run(args: AnalyzeArgs, backend: &dyn Backend) -> Result<(), InternalError
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
 
+    evanalyzer_app::project::check_runs_on(&project)?;
+
     let enabled_pipelines = project.pipelines.iter().filter(|p| p.enabled).count();
     println!("Project:   {}", args.project.display());
     println!("Images:    {image_count}");
     println!("Pipelines: {enabled_pipelines} enabled");
+    for pipeline in project.pipelines.iter().filter(|p| p.enabled) {
+        let on = evanalyzer_app::project::runs_on_labels(&pipeline.runs_on);
+        if !on.is_empty() {
+            println!("           {} only on {}", pipeline.name, on.join(", "));
+        }
+    }
 
     let start = SystemTime::now();
     let job = backend.start_analysis(AnalysisRequest {
@@ -506,6 +514,7 @@ mod tests {
                 },
             ],
             sections: Vec::new(),
+            runs_on: Default::default(),
         }];
         // Runs after the analysis, into its results folder.
         settings.exports = serde_json::from_value(serde_json::json!([
@@ -814,6 +823,7 @@ mod tests {
                     ),
                 ],
                 sections: Vec::new(),
+                runs_on: Default::default(),
             }],
             ..Default::default()
         };
@@ -945,6 +955,7 @@ mod tests {
                 enabled: true,
                 steps,
                 sections: Vec::new(),
+                runs_on: Default::default(),
             }
         };
         let mut settings = ProjectSettings::default();

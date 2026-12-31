@@ -4,6 +4,17 @@
 // api/pipeline_edit.slint — the Rust interface of dialogs/pipeline_edit_dialog.slint: the state Rust
 // sets, the callbacks it answers.
 
+// A group or folder of images a pipeline can run on.
+export struct RunsOnRow {
+    key: string,
+    label: string,
+    // Its images.
+    count: int,
+    // Ticked, but the project has no such group or folder (any more).
+    missing: bool,
+    on: bool,
+}
+
 export global PipelineEditState {
     in property <int> pipeline-id: 0;
     // >= 0: a new pipeline, made at this place in the order only on Save
@@ -14,6 +25,19 @@ export global PipelineEditState {
     in-out property <int> source-type: 0;
     in-out property <int> source-slot: 1;
     in-out property <int> source-channel: 0;
+    // Runs on: 0 = every image · 1 = some folders · 2 = some groups (of the
+    // project's grouping, as the Images panel's tabs)
+    in property <int> runs-on: 0;
+    in property <[RunsOnRow]> runs-on-rows: [];
+    in property <bool> runs-on-searchable;
+    in-out property <string> runs-on-query;
+    // "Runs on 36 of 48 images".
+    in property <string> runs-on-summary;
+    // False: some, but none ticked.
+    in property <bool> runs-on-valid: true;
+    callback runs-on-picked(int);
+    callback runs-on-ticked(string, bool);
+    callback runs-on-searched(string);
     callback confirm();
     callback cancel();
 }

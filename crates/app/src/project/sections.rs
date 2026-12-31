@@ -353,6 +353,7 @@ mod tests {
                 })
                 .collect(),
             sections: Vec::new(),
+            runs_on: Default::default(),
         }
     }
 

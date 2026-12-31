@@ -129,7 +129,9 @@ use std::sync::Arc;
 // 87: `ExportSettings::channel_names`.
 // 88: `ResultsQuery::ObjectColumns`; `CellValue::Integer` holds an `i64`.
 // 89: `ResultsQuery::CountObjects`.
-pub const PROTOCOL_VERSION: u32 = 89;
+// 90: `PipelineSettings::runs_on` (project schema 8) - an older server would
+// run the pipeline on every image.
+pub const PROTOCOL_VERSION: u32 = 90;
 
 pub(crate) const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 

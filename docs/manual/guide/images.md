@@ -64,7 +64,7 @@ The tab that is open decides which ticks count: in **Groups** only the group tic
 
 For a regex of your own, **START FROM** offers patterns with the number of images each one groups. The regex is checked while you type, and **PREVIEW** shows the groups it gives. **All grouping settings…** opens the [plate settings](/guide/settings/#plate--grouping). For images without a group, **Set grouping…** in the **⋯** of **No group** opens the same settings.
 
-The whole project uses this one grouping: the images list, the [results](/guide/results/#grouping-images-into-wells) and the [exports](/guide/exports/).
+The whole project uses this one grouping: the images list, the pipelines that [run on some groups only](/guide/pipelines/#runs-on), the [results](/guide/results/#grouping-images-into-wells) and the [exports](/guide/exports/).
 
 ![Images panel: images list](../assets/screenshots/screenshot-images-list.webp)
 

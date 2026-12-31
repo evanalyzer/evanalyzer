@@ -226,6 +226,7 @@ pub fn pipeline_for_model(
         enabled: true,
         steps,
         sections: Vec::new(),
+        runs_on: Default::default(),
     }
 }
 
@@ -289,6 +290,7 @@ pub fn pipeline_for_network(
             )),
         ],
         sections: Vec::new(),
+        runs_on: Default::default(),
     }
 }
 
@@ -469,6 +471,7 @@ mod tests {
             enabled,
             steps,
             sections: Vec::new(),
+            runs_on: Default::default(),
         };
         let extract = |class_mapping| {
             PipelineCommand::ExtractObjects(ExtractObjectsSettings {
@@ -571,6 +574,7 @@ mod tests {
             image_source: evanalyzer_cfg::core_types::ImageAddress::Channel(0),
             enabled: true,
             sections: Vec::new(),
+            runs_on: Default::default(),
         });
         assert!(model_is_used(&project, model));
         assert!(!model_is_used(

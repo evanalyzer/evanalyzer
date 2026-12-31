@@ -4011,6 +4011,7 @@ dependencies = [
  "petname",
  "postcard",
  "rayon",
+ "regex",
  "rustfft",
  "scopeio",
  "serde",

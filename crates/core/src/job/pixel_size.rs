@@ -71,10 +71,15 @@ impl NeedsPixelSize {
     }
 }
 
-/// An error if a step needs the pixel size and the image has none (0).
-pub(crate) fn check(steps: &[NeedsPixelSize], sizes: &PixelSizes) -> Result<(), InternalErrors> {
+/// An error if a step of `pipelines` (those that run on the image) needs the
+/// pixel size and the image has none (0).
+pub(crate) fn check(
+    steps: &[NeedsPixelSize],
+    pipelines: &[PipelineId],
+    sizes: &PixelSizes,
+) -> Result<(), InternalErrors> {
     let known = sizes.px_size_x > 0.0 && sizes.px_size_y > 0.0;
-    match steps.first() {
+    match steps.iter().find(|s| pipelines.contains(&s.pipeline)) {
         Some(step) if !known => Err(step.error()),
         _ => Ok(()),
     }

@@ -163,6 +163,13 @@ fn indented(code: &str, star_imports: &mut Vec<String>) -> String {
 fn pipeline_doc(pipeline: &PipelineSettings) -> Vec<String> {
     let mut lines = vec![pipeline.name.clone(), String::new()];
     lines.push(format!("Start image: {}", start_image(pipeline)));
+    let runs_on = crate::project::runs_on_labels(&pipeline.runs_on);
+    if !runs_on.is_empty() {
+        lines.push(format!(
+            "Runs only on the images of: {}",
+            runs_on.join(", ")
+        ));
+    }
     if !pipeline.enabled {
         lines.push("Disabled: not run by an analysis.".into());
     }
@@ -480,6 +487,7 @@ mod tests {
                 })
                 .collect(),
             sections: Vec::new(),
+            runs_on: Default::default(),
         }
     }
 

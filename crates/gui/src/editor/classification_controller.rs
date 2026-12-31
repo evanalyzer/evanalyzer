@@ -747,6 +747,7 @@ mod tests {
                     note: String::new(),
                 }],
                 sections: Vec::new(),
+                runs_on: Default::default(),
             });
             project.set_selected_object_class(ObjectClass::Global(1));
             project.toggle_class_visibility(ObjectClass::Global(1));

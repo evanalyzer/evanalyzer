@@ -325,6 +325,7 @@ mod tests {
                 enabled: true,
                 steps: vec![script("a = 1\n"), script("x = 1\nmask = 2\n")],
                 sections: Vec::new(),
+                runs_on: Default::default(),
             });
         }
         controller.attach_callbacks();

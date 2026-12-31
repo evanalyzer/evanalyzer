@@ -79,6 +79,37 @@ export component RunAnalysisDialog inherits InkDialog {
             }
         }
 
+        // Which images get which pipelines, when they differ.
+        if RunAnalysisState.parts.length > 0 && !RunAnalysisState.dataset_only: VerticalLayout {
+            spacing: 6px;
+            Rectangle {
+                height: 1px;
+                background: Ink.border;
+            }
+            Text {
+                text: "What runs where";
+                font-size: Ink.fs-body;
+                font-weight: 600;
+                color: Ink.text;
+            }
+            for part in RunAnalysisState.parts: HorizontalLayout {
+                spacing: 10px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: part.name;
+                    font-size: Ink.fs-body;
+                    color: part.none ? Ink.text-dim : Ink.text;
+                    overflow: elide;
+                }
+                Text {
+                    text: part.images + " · " + part.pipelines;
+                    font-size: Ink.fs-secondary;
+                    color: part.none ? Ink.warn : Ink.text-dim;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
         // Afterwards: the exports set to run after analysis - switched
         // off here for this run only.
         if RunAnalysisState.exports.length > 0: VerticalLayout {

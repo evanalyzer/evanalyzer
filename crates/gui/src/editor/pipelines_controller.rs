@@ -77,6 +77,7 @@ use std::sync::{Condvar, Mutex};
 mod ai_workspace;
 mod breakpoints;
 mod insert_cursor;
+mod runs_on;
 mod script_draft;
 use breakpoints::set_breakpoint_marks;
 
@@ -142,6 +143,9 @@ pub struct PipelinesController {
 
     /// Where new steps go in each pipeline's shown steps (see `insert_cursor`).
     cursors: Mutex<insert_cursor::Cursors>,
+
+    /// "Runs on" of the edit dialog, while it is open.
+    runs_on_draft: Mutex<Option<runs_on::RunsOnDraft>>,
 
     /// A setting waiting for "Expose setting": (pipeline id, step index,
     /// setting path, the parameters it could be added to).
@@ -224,6 +228,7 @@ impl PipelinesController {
             auto_preview_enabled: Mutex::new(false),
             focus_controller,
             open_module: Mutex::new(None),
+            runs_on_draft: Mutex::new(None),
             pending_expose: Mutex::new(None),
             model_notes: Mutex::default(),
             pending_in_place: Mutex::new(None),
@@ -716,10 +721,10 @@ impl PipelinesController {
                                     ImageAddress::Channel(c) => (2, 1, c),
                                     ImageAddress::None => (3, 1, 0),
                                 };
-                                (p.name.clone(), stype, slot, ch)
+                                (p.name.clone(), stype, slot, ch, p.runs_on.clone())
                             })
                     };
-                    let Some((name, stype, slot, ch)) = state else {
+                    let Some((name, stype, slot, ch, runs_on)) = state else {
                         return;
                     };
                     let Some(ui) = manager.ui.upgrade() else {
@@ -732,6 +737,7 @@ impl PipelinesController {
                     edit.set_source_type(stype);
                     edit.set_source_slot(slot);
                     edit.set_source_channel(ch);
+                    manager.open_runs_on(&edit, &runs_on);
                     ui.global::<GlobalAppState>()
                         .set_active_dialog(DialogType::PipelineEdit);
                 });
@@ -883,13 +889,14 @@ impl PipelinesController {
                     3 => ImageAddress::None,
                     _ => ImageAddress::default(),
                 };
+                let runs_on = manager.take_runs_on().unwrap_or_default();
                 // A new pipeline: made now, at its place.
                 let new_at = edit.get_new_at();
                 if new_at >= 0 {
                     edit.set_new_at(-1);
                     ui.global::<GlobalAppState>()
                         .set_active_dialog(DialogType::None);
-                    manager.add_new_pipeline(new_at as usize, display_name, image_source);
+                    manager.add_new_pipeline(new_at as usize, display_name, image_source, runs_on);
                     return;
                 }
                 {
@@ -897,6 +904,7 @@ impl PipelinesController {
                     if let Some(p) = project.pipelines.iter_mut().find(|p| p.id.0 == pipeline_id) {
                         p.name = name;
                         p.image_source = image_source;
+                        p.runs_on = runs_on;
                     }
                 }
                 ui.global::<GlobalAppState>()
@@ -925,6 +933,7 @@ impl PipelinesController {
             // Edit dialog: cancel
             let manager = self.clone();
             ui.global::<PipelineEditState>().on_cancel(move || {
+                manager.take_runs_on();
                 if let Some(ui) = manager.ui.upgrade() {
                     // A new pipeline not added: none is made.
                     ui.global::<PipelineEditState>().set_new_at(-1);
@@ -2321,6 +2330,7 @@ impl PipelinesController {
             });
 
             self.register_section_callbacks(&ui);
+            self.register_runs_on(&ui);
 
             // Picker: "Remove from project" on an unused module.
             let manager = self.clone();
@@ -3078,9 +3088,10 @@ impl PipelinesController {
         // stored object results) just to discard them.
         let mut project_tmp = Self::build_preview_project_settings(
             &project.settings,
-            current_image_path,
+            current_image_path.clone(),
             current_image_settings.clone(),
         );
+        runs_on::resolve_for_image(&mut project_tmp, &project.settings, &current_image_path);
         // The code editor's script, not yet applied.
         let draft = self.apply_script_draft(&mut project_tmp);
 
@@ -3401,6 +3412,17 @@ impl PipelinesController {
             })
             .collect();
         state.set_exports(ModelRc::new(VecModel::from(exports)));
+        let parts = {
+            let project = self.app_state.get_project();
+            let mut run = project.settings.clone();
+            crate::editor::images_list_controller::apply_group_ticks(
+                &mut run,
+                ui.global::<crate::ImagesListState>().get_by_groups(),
+                &project.tmp_settings.skipped_groups,
+            );
+            runs_on::run_part_rows(&project, &run)
+        };
+        state.set_parts(ModelRc::new(VecModel::from(parts)));
         ui.global::<GlobalAppState>()
             .set_active_dialog(DialogType::RunAnalysisConfirm);
     }
@@ -3460,6 +3482,10 @@ impl PipelinesController {
             return;
         };
 
+        if let Err(e) = evanalyzer_app::project::check_runs_on(&project.settings) {
+            self.show_warning(&e.to_string());
+            return;
+        }
         let mut project_settings = project.settings.clone();
         Self::force_all_t_stacks(&mut project_settings);
         // Listed by groups: only the ticked groups' images (not a dataset
@@ -3474,6 +3500,11 @@ impl PipelinesController {
                 by_groups,
                 &project.tmp_settings.skipped_groups,
             );
+            let part = evanalyzer_app::project::check_part_groups(&project, &project_settings);
+            if let Err(e) = part {
+                self.show_warning(&e.to_string());
+                return;
+            }
         }
 
         // User settings from app settings if available
@@ -5201,17 +5232,17 @@ impl PipelinesController {
     /// (`None`: the end). It is made only on Add (`add_new_pipeline`);
     /// Cancel / Esc make none - a slip on an insert line costs nothing.
     fn new_pipeline_at(self: &Arc<Self>, index: Option<usize>) {
-        let (next_id, at) = {
+        let (next_id, at, runs_on) = {
             let project = self.app_state.get_project();
             let next_id = project.pipelines.iter().map(|p| p.id.0).max().unwrap_or(0) + 1;
             let at = index
                 .unwrap_or(project.pipelines.len())
                 .min(project.pipelines.len());
-            (next_id, at)
+            (next_id, at, Self::runs_on_at(&project, at))
         };
-        let ui_weak = self.ui.clone();
+        let manager = self.clone();
         crate::helper::ui_thread::invoke_from_event_loop(move || {
-            if let Some(ui) = ui_weak.upgrade() {
+            if let Some(ui) = manager.ui.upgrade() {
                 let edit = ui.global::<PipelineEditState>();
                 edit.set_pipeline_id(next_id as i32);
                 edit.set_new_at(at as i32);
@@ -5219,6 +5250,7 @@ impl PipelinesController {
                 edit.set_source_type(2); // Channel
                 edit.set_source_slot(1);
                 edit.set_source_channel(0);
+                manager.open_runs_on(&edit, &runs_on);
                 ui.global::<GlobalAppState>()
                     .set_active_dialog(DialogType::PipelineEdit);
             }
@@ -5228,7 +5260,13 @@ impl PipelinesController {
 
     /// Makes the new pipeline of the edit dialog at `at` in the order and
     /// shows it.
-    fn add_new_pipeline(self: &Arc<Self>, at: usize, name: String, image_source: ImageAddress) {
+    fn add_new_pipeline(
+        self: &Arc<Self>,
+        at: usize,
+        name: String,
+        image_source: ImageAddress,
+        runs_on: evanalyzer_cfg::settings::pipeline_settings::RunsOn,
+    ) {
         let new_id = {
             let mut project = self.app_state.get_project_write();
             let new_id = project.pipelines.iter().map(|p| p.id.0).max().unwrap_or(0) + 1;
@@ -5240,6 +5278,7 @@ impl PipelinesController {
                 steps: vec![],
                 description: None,
                 sections: Vec::new(),
+                runs_on,
             });
             move_pipeline_to(&mut project.pipelines, PipelineId(new_id), at);
             new_id
@@ -5263,12 +5302,14 @@ impl PipelinesController {
         self.focus_controller.refresh();
         let ui_weak = self.ui.clone();
 
-        let slint_pipelines: Vec<Pipeline> = {
+        let (slint_pipelines, image_open): (Vec<Pipeline>, bool) = {
             let project = self.app_state.get_project();
-            project
+            let open = project.get_current_rel_image_path_cloned();
+            let pipelines = project
                 .pipelines
                 .iter()
-                .map(|p| {
+                .zip(runs_on::bands(&project, open.as_deref()))
+                .map(|(p, band)| {
                     let total = p.steps.len() as i32;
                     let enabled_steps = p.steps.iter().filter(|s| s.enabled).count() as i32;
                     Pipeline {
@@ -5292,12 +5333,26 @@ impl PipelinesController {
                         enabled_step_count: enabled_steps,
                         source_kind: source_kind(&p.image_source).into(),
                         source_index: source_index(&p.image_source),
+                        band: band.title.into(),
+                        band_starts: band.starts,
+                        band_images: band.images.into(),
+                        not_this_image: band.not_this_image,
+                        headings: band.headings as i32,
                     }
                 })
-                .collect()
+                .collect();
+            (pipelines, open.is_some())
         };
 
         let enabled_count = slint_pipelines.iter().filter(|p| p.enabled).count() as i32;
+        // With pipelines for some images: those that run on the open one.
+        let here = match image_open {
+            true => slint_pipelines
+                .iter()
+                .filter(|p| p.enabled && !p.not_this_image)
+                .count() as i32,
+            false => -1,
+        };
 
         if let Err(e) = crate::helper::ui_thread::invoke_from_event_loop(move || {
             if let Some(ui) = ui_weak.upgrade() {
@@ -5313,6 +5368,7 @@ impl PipelinesController {
                 }
                 state.set_pipelines(ModelRc::new(VecModel::from(slint_pipelines)));
                 state.set_enabled_pipeline_count(enabled_count);
+                state.set_run_here_count(here);
             }
         }) {
             warn!("Failed to sync pipelines to Slint: {}", e);
@@ -8551,6 +8607,7 @@ mod pipeline_list_tests {
             steps: vec![],
             description: None,
             sections: Vec::new(),
+            runs_on: Default::default(),
         }
     }
 
@@ -9172,6 +9229,7 @@ pub(crate) mod tests {
                     note: String::new(),
                 }],
                 sections: Vec::new(),
+                runs_on: Default::default(),
             });
         }
 
@@ -9225,6 +9283,7 @@ pub(crate) mod tests {
                     note: String::new(),
                 }],
                 sections: Vec::new(),
+                runs_on: Default::default(),
             });
         }
 
@@ -9571,6 +9630,7 @@ pub(crate) mod tests {
             enabled: true,
             steps: vec![],
             sections: Vec::new(),
+            runs_on: Default::default(),
         });
     }
 
@@ -9726,6 +9786,7 @@ pub(crate) mod tests {
             enabled: true,
             steps,
             sections: Vec::new(),
+            runs_on: Default::default(),
         });
     }
 
@@ -10305,6 +10366,67 @@ pub(crate) mod tests {
         assert_eq!(project.pipelines.len(), 2);
         assert_eq!(project.pipelines[0].name, "Nuclei");
         assert_eq!(project.pipelines[0].image_source, ImageAddress::None);
+    }
+
+    fn add_images(ui_state: &UiState, names: &[&str]) {
+        let mut project = ui_state.get_project_write();
+        for name in names {
+            let entry = ImageEntry {
+                rel_path: PathBuf::from(name),
+                ..Default::default()
+            };
+            Arc::make_mut(&mut project.images.list.0).insert(name.into(), Arc::new(entry));
+        }
+    }
+
+    /// The edit dialog's "Runs on": the groups of the images list to tick,
+    /// kept with Save, then a heading over the pipeline.
+    #[test]
+    fn a_pipeline_is_set_to_run_on_some_groups_in_the_edit_dialog() {
+        use evanalyzer_cfg::settings::pipeline_settings::RunsOn;
+        let (ui, ui_state, _controller) = selected(vec![]);
+        add_images(
+            &ui_state,
+            &["control_01.tif", "control_02.tif", "sample_01.tif"],
+        );
+        let panel = ui.global::<PipelinesPanelState>();
+        let edit = ui.global::<PipelineEditState>();
+        panel.invoke_pipeline_more(1);
+        assert_eq!(edit.get_runs_on(), 0);
+        assert!(edit.get_runs_on_valid());
+
+        edit.invoke_runs_on_picked(2);
+        assert!(!edit.get_runs_on_valid(), "none ticked yet");
+        let labels: Vec<_> = edit.get_runs_on_rows().iter().map(|r| r.label).collect();
+        assert_eq!(labels, ["control", "sample"]);
+        edit.invoke_runs_on_searched("SAM".into());
+        assert_eq!(edit.get_runs_on_rows().row_count(), 1);
+        edit.invoke_runs_on_picked(2);
+        assert_eq!(edit.get_runs_on_query(), "");
+        edit.invoke_runs_on_ticked("control".into(), true);
+        assert_eq!(edit.get_runs_on_summary(), "Runs on 2 of 3 images");
+        edit.invoke_confirm();
+        drain_ui_queue();
+        assert_eq!(
+            ui_state.get_project().pipelines[0].runs_on,
+            RunsOn::Groups(["control".to_string()].into())
+        );
+        let row = panel.get_pipelines().row_data(0).unwrap();
+        assert_eq!((row.band.as_str(), row.band_starts), ("Only control", true));
+
+        // The images lost the group: a problem, found without an edit.
+        ui_state.get_project_write().images.list = Default::default();
+        add_images(&ui_state, &["sample_01.tif"]);
+        panel.invoke_images_regrouped(false);
+        drain_ui_queue();
+        assert_eq!(panel.get_project_problem_errors(), 1);
+
+        panel.invoke_pipeline_more(1);
+        edit.invoke_runs_on_picked(0);
+        edit.invoke_confirm();
+        drain_ui_queue();
+        assert!(ui_state.get_project().pipelines[0].runs_on.is_every_image());
+        assert_eq!(panel.get_pipelines().row_data(0).unwrap().band, "");
     }
 
     #[test]
@@ -14426,6 +14548,7 @@ pub(crate) mod tests {
                 steps: vec![],
                 description: None,
                 sections: Vec::new(),
+                runs_on: Default::default(),
             });
             id
         };

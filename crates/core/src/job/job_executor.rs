@@ -210,6 +210,10 @@ pub struct JobExecutor {
     /// storage (a copy of an earlier analysis's) - no image is analysed.
     pub skip_image_phase: bool,
 
+    /// The pipelines that run on some of the images only: whether on each,
+    /// by its index in `images`. A pipeline not in here runs on every image.
+    pub(crate) only_on: HashMap<PipelineId, Vec<bool>>,
+
     pub image_base_path: PathBuf,
     pub images: IndexMap<PathBuf, ImageEntry>,
     pub global_image_settings: GlobalImageSettings,
@@ -251,6 +255,7 @@ impl JobExecutor {
             pipelines_pre_process: IndexMap::new(),
             pipelines_post_process: IndexMap::new(),
             dataset_steps: Vec::new(),
+            only_on: HashMap::new(),
             needs_pixel_size: Vec::new(),
             skip_image_phase: false,
             project_path,
@@ -663,6 +668,23 @@ impl JobExecutor {
         let start_image = Instant::now();
         const RES_IDX: i32 = 0;
 
+        // Only the pipelines that run on this image.
+        let own_order: Vec<PipelineId>;
+        let order = if self.only_on.is_empty() {
+            order
+        } else {
+            let index = self.images.get_index_of(image_rel_path);
+            own_order = order
+                .iter()
+                .filter(|id| match (self.only_on.get(*id), index) {
+                    (Some(takes), Some(index)) => takes[index],
+                    _ => true,
+                })
+                .copied()
+                .collect();
+            &own_order
+        };
+
         // One reader for the whole image: it is thread-safe, every tile
         // below reads through it in parallel.
         let start = Instant::now();
@@ -745,7 +767,7 @@ impl JobExecutor {
             )
         };
 
-        pixel_size::check(&self.needs_pixel_size, &pixel_sizes)?;
+        pixel_size::check(&self.needs_pixel_size, order, &pixel_sizes)?;
 
         let tile_size = match &progress {
             Some(_) => self.preview_tile_size(full_size.width, full_size.height),
@@ -759,7 +781,7 @@ impl JobExecutor {
         // Load Image Channel steps with their own projection or z-plane: read
         // beside the channels (`add_channel_variants`), their z-plane checked
         // before any tile is read.
-        let channel_variants = self.channel_variants();
+        let channel_variants = self.channel_variants(order);
         check_channel_variant_planes(&channel_variants, nr_z_stacks)?;
         if !channel_variants.is_empty() && z_stacks.len() > 1 {
             warn!(
@@ -853,15 +875,16 @@ impl JobExecutor {
         // Also a tile step (Subtract Reference Channel): its measurements
         // are exported for an image without objects too.
         let measures = self
-            .pipelines_pre_process
-            .values()
-            .chain(self.pipelines_post_process.values())
+            .phases_of(order)
             .any(|p| p.commands.iter().any(|(_, _, c)| c.measures()));
-        let loads_annotations = self.pipelines_post_process.values().any(|p| {
-            p.commands
-                .iter()
-                .any(|(_, _, c)| c.uses_annotated_objects())
-        });
+        let loads_annotations = order
+            .iter()
+            .filter_map(|id| self.pipelines_post_process.get(id))
+            .any(|p| {
+                p.commands
+                    .iter()
+                    .any(|(_, _, c)| c.uses_annotated_objects())
+            });
         // All of them: Load Annotated Objects picks the ones of each plane.
         let series_annotations: Arc<Vec<ObjectMetricSettings>> = match loads_annotations {
             true => Arc::new(
@@ -1567,20 +1590,28 @@ impl JobExecutor {
         Ok(global_cache)
     }
 
-    /// The channels the pipelines read with their own projection or z-plane
-    /// (Load Image Channel steps not on Auto), each once.
-    fn channel_variants(&self) -> Vec<ChannelVariant> {
+    /// The tile and the whole-image commands of the pipelines `order` names.
+    fn phases_of<'a>(&'a self, order: &'a [PipelineId]) -> impl Iterator<Item = &'a Pipeline> {
+        let tile = order
+            .iter()
+            .filter_map(|id| self.pipelines_pre_process.get(id));
+        tile.chain(
+            order
+                .iter()
+                .filter_map(|id| self.pipelines_post_process.get(id)),
+        )
+    }
+
+    /// The channels the pipelines `order` names read with their own
+    /// projection or z-plane (Load Image Channel steps not on Auto), each
+    /// once.
+    fn channel_variants(&self, order: &[PipelineId]) -> Vec<ChannelVariant> {
         let mut variants: Vec<ChannelVariant> = Vec::new();
-        for variant in self
-            .pipelines_pre_process
-            .values()
-            .chain(self.pipelines_post_process.values())
-            .flat_map(|p| {
-                p.commands
-                    .iter()
-                    .filter_map(|(_, _, c)| c.channel_variant())
-            })
-        {
+        for variant in self.phases_of(order).flat_map(|p| {
+            p.commands
+                .iter()
+                .filter_map(|(_, _, c)| c.channel_variant())
+        }) {
             if !variants.contains(&variant) {
                 variants.push(variant);
             }
@@ -1918,7 +1949,7 @@ impl JobExecutor {
     /// cheap to call before starting a run.
     pub fn estimate_ram_budget(&self) -> crate::memory::analysis::RamBudget {
         // A channel read with its own projection is one more channel image.
-        let variants = self.channel_variants();
+        let variants = self.channel_variants(&self.get_execution_order());
         // What the hungriest command takes per tile pixel beyond the
         // worker's buffers (they run one after another).
         let per_pixel = self.command_bytes_per_tile_pixel();
@@ -4654,6 +4685,28 @@ mod full_run_integration_tests {
                 .any(|e| matches!(e, ProgressEvent::ImageFailed { .. }))
         );
         assert!(!out_objects.lock().unwrap().is_empty());
+    }
+
+    /// An image the pipeline doesn't run on completes without objects.
+    #[test]
+    fn a_pipeline_for_some_images_skips_the_others() {
+        let a = PathBuf::from("multi-channel-4D-series.ome.tif");
+        let b = PathBuf::from("slice_Z0_C0_T0.tif");
+        let objects_with = |only_on: Option<Vec<bool>>| {
+            let out_objects = Arc::new(Mutex::new(Vec::new()));
+            let mut job = make_multi_image_job(out_objects.clone(), vec![a.clone(), b.clone()]);
+            job.only_on
+                .extend(only_on.map(|takes| (PipelineId(1), takes)));
+            let (tx, _rx) = std::sync::mpsc::channel();
+            job.run(2, tx, Arc::new(AtomicBool::new(false))).unwrap();
+            let count = out_objects.lock().unwrap().len();
+            count
+        };
+        let first = objects_with(Some(vec![true, false]));
+        let second = objects_with(Some(vec![false, true]));
+        assert!(first > 0 && second > 0);
+        assert_eq!(first + second, objects_with(None));
+        assert_eq!(objects_with(Some(vec![false, false])), 0);
     }
 
     // -- Breakpoint handling through the batch (multi-image, `analyze_image`'s

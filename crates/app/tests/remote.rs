@@ -325,6 +325,7 @@ fn remote_preview_returns_its_measurements_too() {
             note: String::new(),
         }],
         sections: Vec::new(),
+        runs_on: Default::default(),
     });
     let job = remote
         .start_preview(PreviewRequest {

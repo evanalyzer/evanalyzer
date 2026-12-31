@@ -8698,7 +8698,7 @@ Figure: List settings › Grouping: Auto, Custom regex or Folder, patterns to st
 
 For a regex of your own, **START FROM** offers patterns with the number of images each one groups. The regex is checked while you type, and **PREVIEW** shows the groups it gives. **All grouping settings…** opens the [plate settings](/guide/settings/#plate--grouping). For images without a group, **Set grouping…** in the **⋯** of **No group** opens the same settings.
 
-The whole project uses this one grouping: the images list, the [results](/guide/results/#grouping-images-into-wells) and the [exports](/guide/exports/).
+The whole project uses this one grouping: the images list, the pipelines that [run on some groups only](/guide/pipelines/#runs-on), the [results](/guide/results/#grouping-images-into-wells) and the [exports](/guide/exports/).
 
 Figure: Images panel: images list
 
@@ -9113,6 +9113,28 @@ A new pipeline - from **+**, an insert line or **New pipeline above** / **below*
 
 Figure: Pipeline name and Image source, next to the steps panel
 
+### Runs on
+
+A pipeline runs on every image, or only on some <span class="evx-new">NEW</span> - for example three pipelines for the control images, two for the samples and two for all of them. Choose it under **Runs on** in the **Edit pipeline** dialog:
+
+| Runs on          | The pipeline runs on                                                                                                           |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| **Every image**  | All images - the default.                                                                                                      |
+| **Some folders** | The images right in the folders you tick.                                                                                      |
+| **Some groups**  | The images of the groups you tick - the same groups as in the [images list](/guide/images/#folders-or-groups), from the project's [grouping](/guide/images/#grouping). **No group** stands for the images no group was found for. |
+
+You can tick several. The line below the list says how many images that makes (_"Runs on 36 of 48 images"_).
+
+Once a pipeline runs on some images only, the pipelines area gets headings: **Only control**, **Only sample**, **Every image**, each with its number of images. Pipelines that follow each other and run on the same images share one. Those that don't run on the open image are dimmed, and their heading says _"not this image"_; the live preview leaves them out. The head of the panel counts the pipelines that run on the open image (_"4 of 7 run on this image"_).
+
+Good to know:
+
+- The pipelines still run from top to bottom for each image. A pipeline for every image, placed below, works on the objects that the pipelines above found **in the same image** - so pipelines for the controls and for the samples can fill the same class, and one pipeline measures them all.
+- [Measurement IDs](#measurement-steps) stay unique in the project. Put a measurement you want to compare between groups into a pipeline that runs on every image: it is then one column for all images.
+- [Dataset steps](#dataset-steps) work on the results of all images, so they need a pipeline that runs on every image.
+- If a ticked group or folder is no longer in the project - after the grouping or the images changed - the pipeline shows an error, and an analysis doesn't start until you change **Runs on**.
+- Images no pipeline runs on are not analysed and not in the results. The **Run analysis** dialog lists under **What runs where** which images get how many pipelines.
+
 ## Steps
 
 Steps run top to bottom. Each step is one line, like a line of code:
@@ -9361,7 +9383,7 @@ Use project templates to standardize analysis configurations across your lab - s
 
 ## Running the Analysis
 
-Once all pipelines are configured, click **Run** at the top right. The **Run analysis** dialog opens below it, shows how many pipelines and images will run, and asks for an optional **Job name** - left blank, the generated name shown in the field is used (_Leave blank to use "brave_otter"._).
+Once all pipelines are configured, click **Run** at the top right. The **Run analysis** dialog opens below it, shows how many pipelines and images will run, and lists which images get which pipelines if some don't run on [every image](#runs-on), and asks for an optional **Job name** - left blank, the generated name shown in the field is used (_Leave blank to use "brave_otter"._).
 
 If the pipelines have dataset steps, the dialog offers **Only run the dataset steps**: no image is analysed again - the dataset steps run on a copy of an earlier analysis (chosen from the list), saved under the new job name. Use it to try other tracking settings without re-analysing every image.
 

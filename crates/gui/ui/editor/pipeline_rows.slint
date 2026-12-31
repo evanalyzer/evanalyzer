@@ -7,7 +7,7 @@
 
 import { Ink, InkIcons, InkIconButton } from "../ink/ink.slint";
 import { ChannelState } from "../api/state.slint";
-import { Pipeline } from "../api/pipelines.slint";
+import { Pipeline, PipelinesPanelState } from "../api/pipelines.slint";
 
 // A pipeline's image source: a swatch and its name. A channel's swatch is
 // its display colour from the Image panel (grey with no image open);
@@ -64,6 +64,41 @@ export component SourcePill inherits Rectangle {
     }
 }
 
+// The heading over the pipelines that run on the same images: which, how
+// many, and that the open one isn't among them.
+export component PipelineBandHead inherits HorizontalLayout {
+    in property <Pipeline> pipeline;
+
+    padding-left: 8px;
+    padding-right: 8px;
+    spacing: 6px;
+    accessible-role: text;
+    accessible-label: root.pipeline.band + ", " + root.pipeline.band-images + (root.pipeline.not-this-image ? ", not this image" : "");
+    // Elides; the images follow it.
+    Text {
+        text: root.pipeline.band;
+        font-size: Ink.fs-caption;
+        font-weight: 600;
+        color: Ink.text-dim;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+    Text {
+        horizontal-stretch: 1;
+        min-width: self.preferred-width;
+        text: "· " + root.pipeline.band-images;
+        font-size: Ink.fs-caption;
+        color: Ink.text-mute;
+        vertical-alignment: center;
+    }
+    if root.pipeline.not-this-image: Text {
+        text: "not this image";
+        font-size: Ink.fs-caption;
+        color: Ink.text-mute;
+        vertical-alignment: center;
+    }
+}
+
 // A pipeline's row: its place, source, name, steps on/total and the eye
 // (in the run or not) at the far right. Hovered: the number turns into the
 // drag grip and ⋯ takes the count's place - fixed columns, nothing moves.
@@ -86,21 +121,28 @@ export component PipelineRow inherits Rectangle {
     property <bool> dragging: root.drag-dy != 0px;
     // Dragged by the grip: how far, while the mouse is down.
     property <length> drag-dy: 0px;
-    property <int> drag-rows: round(root.drag-dy / root.height);
-    // Not in the run: every list's rule, the content at 50 %, the buttons
-    // (the crossed eye) in full.
-    property <float> dim: root.pipeline.enabled ? 1.0 : 0.5;
+    // The height of a heading between the rows.
+    in property <length> heading-h: 0px;
+    property <int> drag-rows: root.drag-dy == 0px ? 0
+        : root.pipeline.headings == 0 ? round(root.drag-dy / root.height)
+        : PipelinesPanelState.rows-dragged(root.number - 1, root.drag-dy / 1px, root.height / 1px, root.heading-h / 1px);
+    // The headings passed on the way to that row.
+    property <int> drag-headings: root.pipeline.headings == 0 || root.drag-rows == 0 ? 0
+        : PipelinesPanelState.pipelines[root.number - 1 + root.drag-rows].headings - root.pipeline.headings;
+    // Not in the run, or not on the open image: every list's rule, the
+    // content at 50 %, the buttons (the crossed eye) in full.
+    property <float> dim: root.pipeline.enabled && !root.pipeline.not-this-image ? 1.0 : 0.5;
 
     height: 30px;
     accessible-role: list-item;
-    accessible-label: "\{root.number} \{root.pipeline.name}" + (root.pipeline.enabled ? "" : ", not in the run");
+    accessible-label: "\{root.number} \{root.pipeline.name}" + (!root.pipeline.enabled ? ", not in the run" : root.pipeline.not-this-image ? ", not on this image" : "");
     accessible-item-selected: root.active;
 
     // Where a dragged row lands.
     if root.dragging && root.drag-rows != 0: Rectangle {
         x: 2px;
         width: parent.width - 4px;
-        y: (root.drag-rows > 0 ? (root.drag-rows + 1) : root.drag-rows) * root.height - 1px;
+        y: (root.drag-rows > 0 ? (root.drag-rows + 1) : root.drag-rows) * root.height + root.drag-headings * root.heading-h - 1px;
         height: 2px;
         border-radius: 1px;
         background: Ink.focus;

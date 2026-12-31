@@ -30,6 +30,7 @@ use crate::migration::migration_v3_to_v4::migrate_from_v3_to_v4;
 use crate::migration::migration_v4_to_v5::migrate_from_v4_to_v5;
 use crate::migration::migration_v5_to_v6::migrate_from_v5_to_v6;
 use crate::migration::migration_v6_to_v7::migrate_from_v6_to_v7;
+use crate::migration::migration_v7_to_v8::migrate_from_v7_to_v8;
 use crate::settings::ai_learning_settings::AiLearningSettings;
 use crate::settings::deep_learning_settings::{
     CURRENT_DEEP_LEARNING_SETTINGS_SCHEMA_VERSION, DeepLearningSettings,
@@ -52,6 +53,7 @@ const PROJECT_MIGRATIONS: &[MigrationStep] = &[
     migrate_from_v4_to_v5,
     migrate_from_v5_to_v6,
     migrate_from_v6_to_v7,
+    migrate_from_v7_to_v8,
 ];
 
 /// Loads a [`ProjectSettings`] from its raw on-disk JSON, migrating it
@@ -305,6 +307,7 @@ mod tests {
                 note: String::new(),
             }],
             sections: Vec::new(),
+            runs_on: Default::default(),
         });
         let mut raw = serde_json::to_value(&project).unwrap();
         raw["schemaVersion"] = serde_json::json!(3);

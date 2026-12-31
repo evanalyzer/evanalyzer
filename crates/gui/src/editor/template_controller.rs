@@ -367,6 +367,7 @@ mod tests {
             enabled: true,
             steps: vec![],
             sections: Vec::new(),
+            runs_on: Default::default(),
         });
         let ui_state = ui_state_with_window(&ui, project);
         let controller = Arc::new(TemplateController::new(ui.as_weak(), ui_state.clone()));

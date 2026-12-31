@@ -14,6 +14,7 @@ pub mod ai_learning;
 mod algos;
 mod dataset;
 mod image;
+pub mod image_groups;
 mod job;
 pub mod memory;
 mod object;
@@ -124,6 +125,7 @@ pub fn measurement_outputs(
 pub use crate::job::job_executor::JobExecutor;
 pub use crate::job::job_executor::PreviewTileSettings;
 pub use crate::job::job_executor::ProgressEvent;
+pub use crate::job::job_generator::DATASET_STEP_RESTRICTED;
 pub use crate::job::job_generator::active_series;
 pub use crate::job::job_generator::check_pipeline_channels;
 pub use crate::job::job_generator::generate_analyze_job_from_project_settings;

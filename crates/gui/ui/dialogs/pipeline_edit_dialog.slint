@@ -2,7 +2,8 @@
 // Licensed under the PolyForm Noncommercial License 1.0.0.
 
 import { Places } from "../api/layout.slint";
-import { InkButton, InkButtonKind, InkDialog, InkDialogFooter, InkOptionCard } from "../ink/ink.slint";
+import { InkButton, InkButtonKind, InkCheckbox, InkDialog, InkDialogFooter, InkHint, InkOptionCard, InkSearchField, InkSegmented } from "../ink/ink.slint";
+import { ListView } from "std-widgets.slint";
 import { DialogType, GlobalAppState } from "../api/state.slint";
 import { ImageMetaData } from "../api/image_meta.slint";
 import { PipelineDeleteConfirmState, PipelineEditState } from "../api/pipeline_edit.slint";
@@ -46,6 +47,12 @@ export component PipelineEditDialog inherits InkDialog {
     title: PipelineEditState.new-at >= 0 ? "New pipeline" : "Edit pipeline";
     card-width: 420px;
     close-on-backdrop: true;
+
+    // The buttons must stay in view with the list of groups on a small
+    // window: fewer rows then, and the sources without their explanations.
+    property <bool> tight: PipelineEditState.runs-on != 0 && root.height < 800px;
+    property <length> list-room: root.height - (root.tight ? 620px : 696px) + (PipelineEditState.runs-on-searchable ? 0px : 32px);
+    property <int> list-rows: min(clamp(PipelineEditState.runs-on-rows.length, 1, 5), max(2, floor(root.list-room / 26px)));
     close => {
         PipelineEditState.cancel();
     }
@@ -74,7 +81,7 @@ export component PipelineEditDialog inherits InkDialog {
 
             InkOptionCard {
                 title: ImageMetaData.is-rgb == false ? "Channel" : "Image";
-                description: ImageMetaData.is-rgb == false ? "Read directly from an image channel (0-based)" : "Read directly from the RGB image";
+                description: root.tight ? "" : (ImageMetaData.is-rgb == false ? "Read directly from an image channel (0-based)" : "Read directly from the RGB image");
                 checked: PipelineEditState.source-type == 2;
                 picked => {
                     // For RGB images only source 0 is setup
@@ -110,7 +117,7 @@ export component PipelineEditDialog inherits InkDialog {
 
             InkOptionCard {
                 title: "None";
-                description: "No image - the first step loads one (Load Image Channel)";
+                description: root.tight ? "" : "No image - the first step loads one (Load Image Channel)";
                 checked: PipelineEditState.source-type == 3;
                 picked => {
                     PipelineEditState.source-type = 3;
@@ -119,7 +126,7 @@ export component PipelineEditDialog inherits InkDialog {
 
             InkOptionCard {
                 title: "Scratchpad";
-                description: "Start with an empty image";
+                description: root.tight ? "" : "Start with an empty image";
                 checked: PipelineEditState.source-type == 0;
                 picked => {
                     PipelineEditState.source-type = 0;
@@ -128,7 +135,7 @@ export component PipelineEditDialog inherits InkDialog {
 
             InkOptionCard {
                 title: "Shared memory slot";
-                description: "The image an earlier pipeline stored (Image Cache → Shared)";
+                description: root.tight ? "" : "The image an earlier pipeline stored (Image Cache → Shared)";
                 checked: PipelineEditState.source-type == 1;
                 picked => {
                     PipelineEditState.source-type = 1;
@@ -161,6 +168,73 @@ export component PipelineEditDialog inherits InkDialog {
         }
     }
 
+    // -- Runs on: every image, or some folders or groups - the Images
+    // panel's two tabs --
+    VerticalLayout {
+        spacing: 6px;
+        Text {
+            text: "Runs on";
+            font-size: Ink.fs-secondary;
+            color: Ink.text-dim;
+        }
+
+        InkSegmented {
+            label: "Runs on";
+            equal: true;
+            model: ["Every image", "Some folders", "Some groups"];
+            selected: PipelineEditState.runs-on;
+            picked(i) => {
+                PipelineEditState.runs-on-picked(i);
+            }
+        }
+
+        if PipelineEditState.runs-on != 0 && PipelineEditState.runs-on-searchable: InkSearchField {
+            placeholder: PipelineEditState.runs-on == 1 ? "Search folders" : "Search groups";
+            text <=> PipelineEditState.runs-on-query;
+            edited(text) => {
+                PipelineEditState.runs-on-searched(text);
+            }
+        }
+
+        if PipelineEditState.runs-on != 0: Rectangle {
+            height: root.list-rows * 26px + 8px;
+            border-radius: Ink.radius-md;
+            background: Ink.tray;
+            ListView {
+                x: 8px;
+                y: 4px;
+                width: parent.width - 12px;
+                height: parent.height - 8px;
+                for row in PipelineEditState.runs-on-rows: HorizontalLayout {
+                    height: 26px;
+                    padding-right: 10px;
+                    spacing: 8px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        InkCheckbox {
+                            text: row.label;
+                            checked: row.on;
+                            toggled(on) => {
+                                PipelineEditState.runs-on-ticked(row.key, on);
+                            }
+                        }
+                    }
+                    Text {
+                        text: row.missing ? "not in the project" : row.count;
+                        font-size: Ink.fs-secondary;
+                        color: row.missing ? Ink.err : Ink.text-dim;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        if PipelineEditState.runs-on != 0: InkHint {
+            text: PipelineEditState.runs-on-summary + (PipelineEditState.runs-on == 2 ? ". The groups are those of the Images panel." : ".");
+        }
+    }
+
     InkDialogFooter {
         InkButton {
             text: "Cancel";
@@ -172,6 +246,8 @@ export component PipelineEditDialog inherits InkDialog {
         InkButton {
             kind: InkButtonKind.primary;
             text: PipelineEditState.new-at >= 0 ? "Add" : "Save";
+            enabled: PipelineEditState.runs-on-valid;
+            disabled-reason: PipelineEditState.runs-on == 1 ? "Tick a folder, or let it run on every image" : "Tick a group, or let it run on every image";
             clicked => {
                 PipelineEditState.confirm();
             }

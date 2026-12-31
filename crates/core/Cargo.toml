@@ -21,6 +21,7 @@ log = { workspace = true }
 scopeio = { workspace = true }
 ndarray = { workspace = true }
 rayon = { workspace = true }
+regex = { workspace = true }
 rustfft = { workspace = true }
 serde = { workspace = true, features = ["derive", "rc"] }
 indexmap = { workspace = true, features = ["serde", "rayon"] }

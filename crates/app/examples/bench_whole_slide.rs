@@ -307,6 +307,7 @@ fn main() {
         }))
         .collect(),
         sections: Vec::new(),
+        runs_on: Default::default(),
     });
     // `--grow-source memory`: the image Grow Regions reads stored in memory
     // slot 1 right before it (the last step but the measurements after it).

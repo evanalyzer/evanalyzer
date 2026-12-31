@@ -397,6 +397,7 @@ mod tests {
                 note: String::new(),
                 steps: vec![StepId(2), StepId(3)],
             }],
+            runs_on: Default::default(),
         });
         project
     }

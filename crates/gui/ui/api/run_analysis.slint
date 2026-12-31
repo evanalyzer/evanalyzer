@@ -14,6 +14,18 @@ export struct RunExportRow {
     on: bool,
 }
 
+// Images of the run that the same pipelines run on.
+export struct RunPartRow {
+    // "control", "Other images".
+    name: string,
+    // "12 images".
+    images: string,
+    // "4 pipelines", "not analysed".
+    pipelines: string,
+    // No pipeline runs on them.
+    none: bool,
+}
+
 export global RunAnalysisState {
     in-out property <string> job_name: "";
     // The name the run gets when the field stays empty - drawn when the
@@ -27,6 +39,9 @@ export global RunAnalysisState {
     in property <[string]> base_names: [];
     in property <[string]> base_paths: [];
     in-out property <int> base_index: 0;
+
+    /// What runs where - only with pipelines for some of the images.
+    in property <[RunPartRow]> parts: [];
 
     /// Afterwards: the exports set to run after analysis.
     in-out property <[RunExportRow]> exports: [];

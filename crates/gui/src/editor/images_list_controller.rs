@@ -23,7 +23,8 @@ use evanalyzer_app::project::ImageListExt;
 use evanalyzer_app::project::ImageSettingsExt;
 use evanalyzer_app::project::SelectNewProjectRootAction;
 use evanalyzer_app::project::{
-    FolderScan, PLAIN_IMAGE_FORMATS, find_formats, scan_folder, skipped_formats,
+    FolderScan, NO_GROUP, PLAIN_IMAGE_FORMATS, find_formats, image_groups, scan_folder,
+    skipped_formats,
 };
 use evanalyzer_cfg::settings::grouping_settings::GroupingMode;
 use log::{debug, info, warn};
@@ -180,6 +181,9 @@ impl ImagesListController {
                     if ai.get_only_this_image() {
                         ai.invoke_project_changed();
                     }
+                    // Which pipelines run on the new one.
+                    ui.global::<crate::PipelinesPanelState>()
+                        .invoke_images_regrouped(true);
                 }
             });
 
@@ -1237,6 +1241,10 @@ impl ImagesListController {
                     if let Some(grouping) = grouping {
                         set_grouping_summary(&images_state, grouping);
                     }
+                    // Pipelines for some groups: which images are theirs.
+                    ui_ready
+                        .global::<crate::PipelinesPanelState>()
+                        .invoke_images_regrouped(false);
                 }else{
                     warn!("Failed to upgrade UI handle in sync_image_list_to_slint, cannot update image list!");
                 }
@@ -1500,8 +1508,6 @@ fn is_listed(
 /// A group head's row path: the prefix, then the group's name - told
 /// apart from a folder's when it is clicked.
 const GROUP_HEAD_PREFIX: &str = "group:";
-/// The group of the images no well was found for.
-const NO_GROUP: &str = "No group";
 
 /// The grouping popover's content: the project's grouping, the groups it
 /// gives over all the images (not only those a search finds), the images
@@ -1676,67 +1682,6 @@ fn build_group_rows(
         }
     }
     (rows, matching.len())
-}
-
-/// Groups `paths` (relative to the image folder) by the project's
-/// "Grouping": each group's name and its images (indices into `paths`) -
-/// first the wells ("C3") in plate order, then the groups without a well
-/// position (the regex's group 1, "sample") by name, then "No group" for
-/// the images the regex finds no group for. Auto finds the name pattern per
-/// folder: folders named differently each get theirs. The same well or
-/// group from several folders is one group.
-fn image_groups(
-    paths: &[&std::path::Path],
-    grouping: &evanalyzer_cfg::settings::grouping_settings::GroupingSettings,
-    plate: &evanalyzer_cfg::settings::plate_settings::PlateSettings,
-) -> Vec<(String, Vec<usize>)> {
-    let folder_of = |i: usize| paths[i].parent().unwrap_or(std::path::Path::new(""));
-    let parts: Vec<Vec<usize>> =
-        if grouping.mode == evanalyzer_cfg::settings::grouping_settings::GroupingMode::Auto {
-            let mut by_folder: Vec<(&std::path::Path, Vec<usize>)> = Vec::new();
-            for i in 0..paths.len() {
-                match by_folder.iter_mut().find(|(f, _)| *f == folder_of(i)) {
-                    Some((_, members)) => members.push(i),
-                    None => by_folder.push((folder_of(i), vec![i])),
-                }
-            }
-            by_folder.into_iter().map(|(_, members)| members).collect()
-        } else {
-            vec![(0..paths.len()).collect()]
-        };
-    // (row, col) -> (name, images)
-    let mut wells: std::collections::BTreeMap<(usize, usize), (String, Vec<usize>)> =
-        Default::default();
-    // name -> images
-    let mut named: std::collections::BTreeMap<String, Vec<usize>> = Default::default();
-    let mut placed = vec![false; paths.len()];
-    for part in parts {
-        let part_paths: Vec<&std::path::Path> = part.iter().map(|&i| paths[i]).collect();
-        let layout = evanalyzer_app::project::plate_layout(&part_paths, grouping, plate);
-        for well in layout.wells {
-            let entry = wells
-                .entry((well.row, well.col))
-                .or_insert_with(|| (well.name.clone(), Vec::new()));
-            for k in well.images {
-                placed[part[k]] = true;
-                entry.1.push(part[k]);
-            }
-        }
-        for group in layout.named {
-            let entry = named.entry(group.name).or_default();
-            for k in group.images {
-                placed[part[k]] = true;
-                entry.push(part[k]);
-            }
-        }
-    }
-    let mut groups: Vec<(String, Vec<usize>)> = wells.into_values().collect();
-    groups.extend(named);
-    let unplaced: Vec<usize> = (0..paths.len()).filter(|&i| !placed[i]).collect();
-    if !unplaced.is_empty() {
-        groups.push((NO_GROUP.to_string(), unplaced));
-    }
-    groups
 }
 
 /// The images (relative paths) of `images` that lie in one of the

@@ -315,6 +315,7 @@ mod tests {
                 note: String::new(),
             }],
             sections: Vec::new(),
+            runs_on: Default::default(),
         });
         (ui, controller)
     }

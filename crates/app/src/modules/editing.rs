@@ -2419,6 +2419,7 @@ mod tests {
             enabled: true,
             steps,
             sections: Vec::new(),
+            runs_on: Default::default(),
         }
     }
 

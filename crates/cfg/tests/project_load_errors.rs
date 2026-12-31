@@ -39,6 +39,7 @@ fn pipeline(id: u32, name: &str, steps: Vec<PipelineStepSettings>) -> PipelineSe
         enabled: true,
         steps,
         sections: Vec::new(),
+        runs_on: Default::default(),
     }
 }
 

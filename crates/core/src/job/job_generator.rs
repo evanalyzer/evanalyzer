@@ -16,6 +16,7 @@ use crate::{
     },
     dataset::DatasetAlgorithm,
     image::PixelSizes,
+    image_groups::restricted_pipelines,
     job::{
         algos_from_config::into_pipeline_step,
         job_executor::{JobExecutor, TILE_MERGE_PIPELINE_ID},
@@ -149,6 +150,7 @@ pub fn generate_analyze_job_from_project_settings(
     // Before anything is created on disk: a refused start leaves no empty
     // results folder behind.
     check_series(&config)?;
+    check_dataset_steps_run_on_every_image(&config)?;
     check_pipeline_channels(&config)?;
     // The intermediate classes aren't results: neither in the file's
     // classes nor in its objects (see `DuckDbExporter::with_intermediate_classes`).
@@ -214,6 +216,7 @@ pub fn generate_dataset_job_from_project_settings(
     base_results_db: &Path,
 ) -> Result<JobExecutor, InternalErrors> {
     // Before anything is created on disk.
+    check_dataset_steps_run_on_every_image(&config)?;
     if dataset_steps_from_project_settings(&config)?.is_empty() {
         return Err(InternalErrors::InvalidArgument(
             "The project has no enabled dataset steps to run".into(),
@@ -345,14 +348,19 @@ fn copy_results_folder(
 pub fn check_pipeline_channels(config: &ProjectSettings) -> Result<(), InternalErrors> {
     const LISTED: usize = 5;
     let mut problems = Vec::new();
+    let restricted = restricted_pipelines(config);
     for pipeline in config.pipelines.iter().filter(|p| p.enabled) {
+        // Only the images it runs on need its channels.
+        let takes = restricted.get(&pipeline.id);
         for channel in pipeline_channels(pipeline, &config.modules) {
             let missing: Vec<String> = config
                 .images
                 .list
                 .0
                 .values()
-                .filter_map(|image| {
+                .enumerate()
+                .filter(|(i, _)| takes.is_none_or(|takes| takes[*i]))
+                .filter_map(|(_, image)| {
                     let active = active_series(image, config.images.settings.selected_series);
                     let series = image.series.get(&active)?;
                     if series.channels.is_empty() || series.channels.contains_key(&channel) {
@@ -602,6 +610,38 @@ fn sanitize_job_name(name: &str) -> String {
     }
 }
 
+/// Why a dataset step isn't allowed in a pipeline for some images only.
+pub const DATASET_STEP_RESTRICTED: &str = "works on the results of all images, but its pipeline \
+     only runs on some - move it to a pipeline that runs on every image";
+
+/// Refuses an analysis with a dataset step in an enabled pipeline that runs
+/// on some of the images only: it would work on the results of all of them.
+fn check_dataset_steps_run_on_every_image(config: &ProjectSettings) -> Result<(), InternalErrors> {
+    let restricted = |p: &&PipelineSettings| p.enabled && !p.runs_on.is_every_image();
+    for pipeline in config.pipelines.iter().filter(restricted) {
+        for step in pipeline.steps.iter().filter(|s| s.enabled) {
+            let expanded = step_commands(
+                pipeline,
+                step,
+                &config.modules,
+                &mut ScopeCounter::default(),
+            )?;
+            let dataset = expanded
+                .iter()
+                .find(|e| matches!(e.command.category(), CommandCategory::Dataset));
+            if let Some(dataset) = dataset {
+                return Err(InternalErrors::InvalidArgument(format!(
+                    "Pipeline \"{}\": {} {DATASET_STEP_RESTRICTED}",
+                    pipeline.name,
+                    dataset.command.name()
+                ))
+                .in_step(pipeline.id, step.id));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn generate_job_from_project_settings_intenal(
     config: ProjectSettings,
     project_path: PathBuf,
@@ -610,6 +650,31 @@ fn generate_job_from_project_settings_intenal(
     breakpoints: &[Breakpoint],
 ) -> Result<JobExecutor, InternalErrors> {
     check_image_paths(&config)?;
+    // The images of skipped folders stay out of the run, and those no
+    // pipeline runs on: they would show up in the results as empty.
+    let skipped = &config.images.skipped_folders;
+    let mut only_on = restricted_pipelines(&config);
+    let on_every_image = only_on.is_empty()
+        || config
+            .pipelines
+            .iter()
+            .any(|p| p.enabled && p.runs_on.is_every_image());
+    let analyzed: Vec<bool> = config
+        .images
+        .list
+        .0
+        .keys()
+        .enumerate()
+        .map(|(i, path)| {
+            let is_skipped =
+                !skipped.is_empty() && skipped.contains(path.parent().unwrap_or(Path::new("")));
+            !is_skipped && (on_every_image || only_on.values().any(|takes| takes[i]))
+        })
+        .collect();
+    for takes in only_on.values_mut() {
+        let mut analyzed = analyzed.iter();
+        takes.retain(|_| analyzed.next() == Some(&true));
+    }
     let Some(image_base_path) = config.images.root else {
         return Err(InternalErrors::InvalidArgument(
             "No image base path set".into(),
@@ -638,18 +703,14 @@ fn generate_job_from_project_settings_intenal(
     // Names the measurements made inside module uses.
     let mut namer = MeasurementNamer::new(config.classification.classes());
 
-    // The images of skipped folders stay out of the run.
-    let skipped = config.images.skipped_folders.clone();
-    let is_skipped = |path: &Path| {
-        !skipped.is_empty() && skipped.contains(path.parent().unwrap_or(Path::new("")))
-    };
     let mut job = JobExecutor::new(
         project_path,
         output_path,
         std::sync::Arc::unwrap_or_clone(config.images.list.0)
             .into_iter()
-            .filter(|(path, _)| !is_skipped(path))
-            .map(|(path, entry)| (path, std::sync::Arc::unwrap_or_clone(entry)))
+            .zip(analyzed)
+            .filter(|(_, analyzed)| *analyzed)
+            .map(|((path, entry), _)| (path, std::sync::Arc::unwrap_or_clone(entry)))
             .collect(),
         image_base_path,
         config.images.settings,
@@ -657,6 +718,7 @@ fn generate_job_from_project_settings_intenal(
         pixel_sizes,
         Arc::new(class_colors),
     );
+    job.only_on = only_on;
 
     // If tile merged is enabled, add this command as first post process pipeline.
     // This command must run before any other object command
@@ -1222,6 +1284,7 @@ mod tests {
             enabled,
             steps,
             sections: Vec::new(),
+            runs_on: Default::default(),
         }
     }
 
@@ -2393,6 +2456,93 @@ mod tests {
         let (preview, _) =
             generate_preview_job_from_project_settings(project, dir.path().to_path_buf()).unwrap();
         assert_eq!(preview.images.len(), 4);
+    }
+
+    fn only_on(groups: &[&str]) -> evanalyzer_cfg::settings::pipeline_settings::RunsOn {
+        evanalyzer_cfg::settings::pipeline_settings::RunsOn::Groups(
+            groups.iter().map(|g| g.to_string()).collect(),
+        )
+    }
+
+    /// Images no pipeline runs on stay out; the rest keep which pipelines
+    /// are theirs. A skipped folder shifts the indices.
+    #[test]
+    fn pipelines_for_some_groups_get_their_images_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut project = project_with_images(
+            vec![
+                pipeline(1, true, vec![blur_step(true)]),
+                pipeline(2, true, vec![blur_step(true)]),
+            ],
+            [
+                "A/control_00.tif",
+                "x.tif",
+                "control_01.tif",
+                "sample_01.tif",
+                "control_02.tif",
+            ]
+            .map(|name| image(name, &[0]))
+            .to_vec(),
+        );
+        project.images.root = Some(dir.path().to_path_buf());
+        project.images.skipped_folders = [PathBuf::from("A")].into_iter().collect();
+        project.pipelines[0].runs_on = only_on(&["control"]);
+        project.pipelines[1].runs_on = only_on(&["sample"]);
+        let job = |project: &ProjectSettings| {
+            generate_job_from_project_settings_intenal(
+                project.clone(),
+                dir.path().to_path_buf(),
+                dir.path().to_path_buf(),
+                Arc::new(MemoryExporter::default()),
+                &[],
+            )
+            .unwrap()
+        };
+        let two_groups = job(&project);
+        let images: Vec<_> = two_groups.images.keys().collect();
+        assert_eq!(
+            images,
+            ["control_01.tif", "sample_01.tif", "control_02.tif"]
+                .map(PathBuf::from)
+                .iter()
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(two_groups.only_on[&PipelineId(1)], [true, false, true]);
+        assert_eq!(two_groups.only_on[&PipelineId(2)], [false, true, false]);
+
+        project.pipelines[1].runs_on = Default::default();
+        let with_every_image = job(&project);
+        assert_eq!(with_every_image.images.len(), 4);
+        assert_eq!(with_every_image.only_on.len(), 1);
+    }
+
+    #[test]
+    fn a_pipelines_channels_are_checked_on_its_images_only() {
+        let mut project = project_with_images(
+            vec![named(1, "Spots", ImageAddress::Channel(1), true)],
+            vec![
+                image("control_01.tif", &[0]),
+                image("sample_01.tif", &[0, 1]),
+            ],
+        );
+        assert!(check_pipeline_channels(&project).is_err());
+        project.pipelines[0].runs_on = only_on(&["sample"]);
+        assert!(check_pipeline_channels(&project).is_ok());
+    }
+
+    #[test]
+    fn a_dataset_step_in_a_pipeline_for_some_images_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut project = project_with_dataset_steps(dir.path().to_path_buf());
+        project.pipelines[0].runs_on = only_on(&["control"]);
+        let result = generate_analyze_job_from_project_settings(
+            project,
+            dir.path().to_path_buf(),
+            Some("run".into()),
+        );
+        let error = result.err().expect("refused").to_string();
+        assert!(error.contains(DATASET_STEP_RESTRICTED), "{error}");
+        assert!(!dir.path().join("results").exists(), "nothing left behind");
     }
 
     #[test]

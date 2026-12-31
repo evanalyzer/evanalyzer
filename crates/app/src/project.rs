@@ -24,7 +24,6 @@ pub(crate) mod load_save;
 pub mod objects;
 pub(crate) mod owner;
 pub(crate) mod pipelines;
-pub(crate) mod plate_layout;
 pub(crate) mod results_images;
 pub(crate) mod script_export;
 pub mod script_steps;
@@ -52,14 +51,18 @@ pub use annotations::AnnotationScope;
 pub use class_ids::{ClassIdChange, change_class_id, free_class_ids, next_class_id};
 pub use classes::ClassificationExt;
 pub use current_image::{ConfigValueSource, DEFAULT_FRAME_INTERVAL_S};
+pub use evanalyzer_core::image_groups::plate_layout::{
+    GroupingStart, NamedGroup, PlateLayout, PlateSettingsExt, WellImages, auto_grouping_pattern,
+    grouping_regex_error, grouping_starts, plate_layout, texts_in_group,
+};
+pub use evanalyzer_core::image_groups::{
+    ImageGroups, NO_GROUP, RunPart, check_part_groups, check_runs_on, folder_label, group_label,
+    image_groups, run_parts, runs_on_labels, runs_on_problem,
+};
 pub use image_folder::{
     FolderScan, ImageSettingsExt, PLAIN_IMAGE_FORMATS, ProjectAction, SelectNewProjectRootAction,
     collect_images_at_root, find_formats, scan_folder, skipped_formats,
 };
 pub use load_save::{SaveProjectActions, load_project};
 pub use objects::{ObjectExt, ShownPlane};
-pub use plate_layout::{
-    GroupingStart, NamedGroup, PlateLayout, PlateSettingsExt, WellImages, auto_grouping_pattern,
-    grouping_regex_error, grouping_starts, plate_layout, texts_in_group,
-};
 pub use results_images::{ResultsImageFinder, find_results_image, run_image_root};

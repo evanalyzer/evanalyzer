@@ -374,6 +374,7 @@ mod tests {
                 step(3, classify(3, 1)),
             ],
             sections: Vec::new(),
+            runs_on: Default::default(),
         }];
         project
     }

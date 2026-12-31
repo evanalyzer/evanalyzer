@@ -496,11 +496,22 @@ const RGB_CHANNEL_NAME: &str = "Image (RGB)";
 /// The channels of `project`'s images - of the series a run reads - or
 /// `None` without images whose channels are known.
 pub fn image_channels(project: &ProjectSettings) -> Option<ImageChannels> {
+    image_channels_among(project, None)
+}
+
+/// [`image_channels`] of the images a pipeline runs on (`takes`: whether on
+/// each, by its index in the list; `None`: on every image).
+pub(crate) fn image_channels_among(
+    project: &ProjectSettings,
+    takes: Option<&[bool]>,
+) -> Option<ImageChannels> {
     let counts: Vec<(usize, Vec<String>)> = project
         .images
         .list
         .values()
-        .filter_map(|entry| {
+        .enumerate()
+        .filter(|(i, _)| takes.is_none_or(|takes| takes[*i]))
+        .filter_map(|(_, entry)| {
             let series = project
                 .images
                 .settings
@@ -694,6 +705,7 @@ mod tests {
                 }),
             )],
             sections: Vec::new(),
+            runs_on: Default::default(),
         };
         let project = ProjectSettings {
             pipelines: vec![
@@ -843,6 +855,7 @@ mod tests {
             enabled: true,
             steps: vec![uses(1, "TWO", &[("b", ParamValue::Int(5))])],
             sections: Vec::new(),
+            runs_on: Default::default(),
         });
         project
     }

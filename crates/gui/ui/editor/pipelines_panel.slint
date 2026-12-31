@@ -55,7 +55,7 @@ import {
 import { InkPopupSurface } from "../ink/ink.slint";
 
 import { FocusModeButton } from "pipeline_focus.slint";
-import { PipelineRow, InsertGap } from "pipeline_rows.slint";
+import { PipelineBandHead, PipelineRow, InsertGap } from "pipeline_rows.slint";
 import { StepNoteField } from "step_note.slint";
 import { CommandPaletteState } from "../api/command_palette.slint";
 import {
@@ -3228,7 +3228,11 @@ export component PipelinesPanel inherits Rectangle {
     property <length> pipeline-row-h: 30px;
     // The pipelines area shows this many rows; more scroll.
     property <int> list-rows-max: 6;
-    property <string> run-count: "\{PipelinesPanelState.enabled-pipeline-count} of \{PipelinesPanelState.pipelines.length} run";
+    // The headings over the pipelines for some images; three of them are in
+    // view with the rows.
+    property <length> heading-h: 24px;
+    property <int> headings: root.has-pipeline ? PipelinesPanelState.pipelines[PipelinesPanelState.pipelines.length - 1].headings : 0;
+    property <string> run-count: root.headings > 0 && PipelinesPanelState.run-here-count >= 0 ? "\{PipelinesPanelState.run-here-count} of \{PipelinesPanelState.pipelines.length} run on this image" : "\{PipelinesPanelState.enabled-pipeline-count} of \{PipelinesPanelState.pipelines.length} run";
 
     // A step the AI assistant just added stays ringed this long.
     Timer {
@@ -3348,7 +3352,7 @@ export component PipelinesPanel inherits Rectangle {
                   padding-left: 8px;
                   padding-right: 8px;
                   Rectangle {
-                    height: min(PipelinesPanelState.pipelines.length, root.list-rows-max) * root.pipeline-row-h + 10px;
+                    height: min(PipelinesPanelState.pipelines.length, root.list-rows-max) * root.pipeline-row-h + min(root.headings, 3) * root.heading-h + 10px;
                     border-radius: Ink.radius-md + 2px;
                     background: Ink.tray;
                   ScrollView {
@@ -3358,32 +3362,39 @@ export component PipelinesPanel inherits Rectangle {
                         padding-left: 4px;
                         padding-right: 4px;
                         Rectangle {
-                            height: PipelinesPanelState.pipelines.length * root.pipeline-row-h + 10px;
+                            height: PipelinesPanelState.pipelines.length * root.pipeline-row-h + root.headings * root.heading-h + 10px;
                             VerticalLayout {
                                 y: 5px;
                                 height: parent.height - 10px;
-                                for p[i] in PipelinesPanelState.pipelines: PipelineRow {
-                                    height: root.pipeline-row-h;
-                                    pipeline: p;
-                                    number: i + 1;
-                                    active: p.id == PipelinesPanelState.active-pipeline-id;
-                                    selected => {
-                                        root.row-clicked(p.id);
+                                for p[i] in PipelinesPanelState.pipelines: VerticalLayout {
+                                    if p.band-starts: PipelineBandHead {
+                                        height: root.heading-h;
+                                        pipeline: p;
                                     }
-                                    double-clicked => {
-                                        PipelinesPanelState.pipeline-more(p.id);
-                                    }
-                                    alt-clicked => {
-                                        PipelineFocusState.toggle-pipeline-focus(p.id);
-                                    }
-                                    toggled => {
-                                        PipelinesPanelState.toggle-pipeline(p.id);
-                                    }
-                                    move-by(rows) => {
-                                        PipelinesPanelState.move-pipeline-by(p.id, rows);
-                                    }
-                                    more-clicked => {
-                                        root.open-pipeline-menu(p.id, p.name, i, self.absolute-position.y - root.absolute-position.y + self.height);
+                                    PipelineRow {
+                                        height: root.pipeline-row-h;
+                                        heading-h: root.heading-h;
+                                        pipeline: p;
+                                        number: i + 1;
+                                        active: p.id == PipelinesPanelState.active-pipeline-id;
+                                        selected => {
+                                            root.row-clicked(p.id);
+                                        }
+                                        double-clicked => {
+                                            PipelinesPanelState.pipeline-more(p.id);
+                                        }
+                                        alt-clicked => {
+                                            PipelineFocusState.toggle-pipeline-focus(p.id);
+                                        }
+                                        toggled => {
+                                            PipelinesPanelState.toggle-pipeline(p.id);
+                                        }
+                                        move-by(rows) => {
+                                            PipelinesPanelState.move-pipeline-by(p.id, rows);
+                                        }
+                                        more-clicked => {
+                                            root.open-pipeline-menu(p.id, p.name, i, self.absolute-position.y - root.absolute-position.y + self.height);
+                                        }
                                     }
                                 }
                             }
@@ -3393,7 +3404,8 @@ export component PipelinesPanel inherits Rectangle {
                             // would cover them.
                             // No cursor here: only the pill adds.
                             for p[i] in PipelinesPanelState.pipelines: InsertGap {
-                                y: 5px + i * root.pipeline-row-h;
+                                // Above a heading: the end of the pipelines before it.
+                                y: 5px + i * root.pipeline-row-h + (p.headings - (p.band-starts ? 1 : 0)) * root.heading-h;
                                 height: 0px;
                                 reach: 2px;
                                 dot-x: 12px;
@@ -3408,7 +3420,7 @@ export component PipelinesPanel inherits Rectangle {
                                 }
                             }
                             if PipelinesPanelState.pipelines.length > 0: InsertGap {
-                                y: 5px + PipelinesPanelState.pipelines.length * root.pipeline-row-h;
+                                y: 5px + PipelinesPanelState.pipelines.length * root.pipeline-row-h + root.headings * root.heading-h;
                                 height: 0px;
                                 reach: 2px;
                                 dot-x: 12px;
@@ -3440,13 +3452,17 @@ export component PipelinesPanel inherits Rectangle {
             padding-right: 8px;
             padding-bottom: 2px;
             Rectangle {
-                height: root.pipeline-row-h + 8px;
+                height: root.pipeline-row-h + (root.headings > 0 ? root.heading-h : 0px) + 8px;
                 border-radius: Ink.radius-md + 2px;
                 background: Ink.tray;
                 for p[i] in PipelinesPanelState.pipelines: HorizontalLayout {
-                    if p.id == PipelinesPanelState.active-pipeline-id: HorizontalLayout {
+                    if p.id == PipelinesPanelState.active-pipeline-id: VerticalLayout {
                         padding: 4px;
                         padding-right: 2px;
+                        if root.headings > 0: PipelineBandHead {
+                            height: root.heading-h;
+                            pipeline: p;
+                        }
                         PipelineRow {
                             height: root.pipeline-row-h;
                             pipeline: p;
@@ -3723,7 +3739,7 @@ export component PipelinesPanel inherits Rectangle {
                     }
 
                     InkHint {
-                        text: root.has-pipeline ? "Its steps run on every image, top to bottom." : "A pipeline is a list of steps run on every image.";
+                        text: root.has-pipeline ? "Its steps run from top to bottom." : "A pipeline is a list of steps run on every image.";
                         horizontal-alignment: center;
                     }
 

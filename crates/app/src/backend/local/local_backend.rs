@@ -395,6 +395,7 @@ mod home_tests {
                 steps: steps(model),
                 description: None,
                 sections: Vec::new(),
+                runs_on: Default::default(),
             });
             project
         };

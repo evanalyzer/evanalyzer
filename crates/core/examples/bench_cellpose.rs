@@ -194,6 +194,7 @@ fn main() {
             })),
         ],
         sections: Vec::new(),
+        runs_on: Default::default(),
     });
     if flag("--save") {
         let source = if flag("--unet") {

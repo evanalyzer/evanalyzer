@@ -86,6 +86,7 @@ pub(super) fn project(steps: Vec<PipelineStepSettings>) -> ProjectSettings {
         enabled: true,
         steps,
         sections: Vec::new(),
+        runs_on: Default::default(),
     });
     project
 }

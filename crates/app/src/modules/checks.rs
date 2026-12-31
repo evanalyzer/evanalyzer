@@ -22,7 +22,7 @@ use crate::images::image_list::ImageListExt;
 use crate::modules::editing::{remove_binding, same_kind, setting_at};
 use crate::modules::insights::{
     ResolvedCommand, assigned_classes, channels_read, classes_in, created_classes, creates_objects,
-    image_channels, own_commands, parameters_setting, read_classes, resolved_commands,
+    image_channels_among, own_commands, parameters_setting, read_classes, resolved_commands,
 };
 use crate::project::classes::ClassificationExt;
 use evanalyzer_cfg::{
@@ -39,7 +39,8 @@ use evanalyzer_cfg::{
         project_settings::ProjectSettings,
     },
 };
-use evanalyzer_core::{ScopeCounter, expand_step};
+use evanalyzer_core::image_groups::{ImageGroups, restricted_pipelines, runs_on_problem};
+use evanalyzer_core::{DATASET_STEP_RESTRICTED, ScopeCounter, expand_step};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Severity {
@@ -288,6 +289,42 @@ pub fn check_project(project: &ProjectSettings) -> Vec<ModuleProblem> {
     problems.extend(check_steps(project));
     problems.extend(check_measurement_ids(project));
     problems.extend(check_dataset_classes(project));
+    problems.extend(check_runs_on(project));
+    problems
+}
+
+/// The enabled pipelines that run on some of the images only: set to groups
+/// or folders the project doesn't have, or with a dataset step - which works
+/// on the results of all images.
+fn check_runs_on(project: &ProjectSettings) -> Vec<ModuleProblem> {
+    let restricted: Vec<_> = project
+        .pipelines
+        .iter()
+        .filter(|p| p.enabled && !p.runs_on.is_every_image())
+        .collect();
+    if restricted.is_empty() {
+        return Vec::new();
+    }
+    let groups = ImageGroups::of_project(project);
+    let mut problems = Vec::new();
+    for pipeline in restricted {
+        if let Some(message) = runs_on_problem(pipeline, &groups) {
+            let at = Some((pipeline.id, StepId::UNASSIGNED));
+            problems.push(ModuleProblem::error(None, at, message));
+        }
+        for step in pipeline.steps.iter().filter(|s| s.enabled) {
+            let dataset = resolved_commands(step, &project.modules)
+                .into_iter()
+                .find(|c| matches!(c.command.category(), CommandCategory::Dataset));
+            if let Some(dataset) = dataset {
+                problems.push(ModuleProblem::error(
+                    None,
+                    Some((pipeline.id, step.id)),
+                    format!("{} {DATASET_STEP_RESTRICTED}", dataset.command.name()),
+                ));
+            }
+        }
+    }
     problems
 }
 
@@ -583,7 +620,8 @@ impl Subject {
 /// pipelines, the ones a run runs.
 fn check_steps(project: &ProjectSettings) -> Vec<ModuleProblem> {
     let mut problems = Vec::new();
-    let channels = image_channels(project);
+    let restricted = restricted_pipelines(project);
+    let all_channels = image_channels_among(project, None);
     let planes_one_by_one = analyzes_planes_one_by_one(project);
     let volumes = analyzes_volumes(project);
     // Each project class created: by which step (pipeline, step), a label
@@ -611,6 +649,11 @@ fn check_steps(project: &ProjectSettings) -> Vec<ModuleProblem> {
 
     // A disabled pipeline doesn't run: nothing it does can go wrong.
     for pipeline in project.pipelines.iter().filter(|p| p.enabled) {
+        // Of the images it runs on.
+        let channels = match restricted.get(&pipeline.id) {
+            Some(takes) => image_channels_among(project, Some(takes)),
+            None => all_channels.clone(),
+        };
         if let (Some(channels), ImageAddress::Channel(channel)) = (&channels, pipeline.image_source)
             && channel as usize >= channels.fewest
         {
@@ -963,11 +1006,18 @@ fn check_steps(project: &ProjectSettings) -> Vec<ModuleProblem> {
         }
     }
 
+    // Two pipelines that share no image (one for the control images, one
+    // for the others) never give objects of one image the same class.
+    let share_an_image =
+        |a: PipelineId, b: PipelineId| match (restricted.get(&a), restricted.get(&b)) {
+            (Some(a), Some(b)) => a.iter().zip(b).any(|(a, b)| *a && *b),
+            _ => true,
+        };
     // The same class created by different steps.
     for (n, at, _, named) in &creators {
         let others: Vec<String> = creators
             .iter()
-            .filter(|(m, other, _, _)| m == n && other != at)
+            .filter(|(m, other, _, _)| m == n && other != at && share_an_image(at.0, other.0))
             .map(|(_, _, label, _)| label.clone())
             .collect();
         if others.is_empty() {
@@ -1255,6 +1305,67 @@ mod tests {
     };
     use evanalyzer_cfg::settings::pipeline_settings::PipelineSettings;
 
+    #[test]
+    fn a_pipeline_for_some_images_needs_its_groups_and_no_dataset_step() {
+        use evanalyzer_cfg::settings::pipeline_command_settings::TrackLapSettings;
+        use evanalyzer_cfg::settings::pipeline_settings::RunsOn;
+        let mut project = ProjectSettings::default();
+        project.images.list = evanalyzer_cfg::settings::images_settings::ImageList(
+            std::sync::Arc::new([("control_01.tif".into(), Default::default())].into()),
+        );
+        let track = PipelineCommand::TrackLap(TrackLapSettings::default());
+        project.pipelines = vec![nuclei(vec![step(1, track)])];
+        assert!(super::check_runs_on(&project).is_empty());
+
+        let on = |name: &str| RunsOn::Groups([name.to_string()].into());
+        project.pipelines[0].runs_on = on("control");
+        let problems = super::check_runs_on(&project);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert_eq!(problems[0].step, Some((PipelineId(1), StepId(1))));
+
+        project.pipelines[0].runs_on = on("sample");
+        let problems = super::check_runs_on(&project);
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        assert_eq!(problems[0].step, Some((PipelineId(1), StepId::UNASSIGNED)));
+        assert!(problems.iter().all(|p| p.severity == Severity::Error));
+    }
+
+    /// One pipeline for the control images, one for the samples, both into
+    /// one class: no image gets objects of both, so nothing to warn about.
+    #[test]
+    fn pipelines_that_share_no_image_may_create_the_same_class() {
+        use evanalyzer_cfg::settings::pipeline_settings::RunsOn;
+        let mut project = ProjectSettings::default();
+        project.images.list =
+            evanalyzer_cfg::settings::images_settings::ImageList(std::sync::Arc::new(
+                ["control_01.tif", "sample_01.tif"]
+                    .map(|n| (n.into(), Default::default()))
+                    .into(),
+            ));
+        let extract = PipelineCommand::ExtractObjects(ExtractObjectsSettings {
+            class_mapping: vec![ExtractClassMappingSettings {
+                segmentation_class: SegmentationClass(1),
+                object_class: ObjectClass::Global(1),
+            }],
+            ..Default::default()
+        });
+        let mut second = nuclei(vec![step(1, extract.clone())]);
+        second.id = PipelineId(2);
+        project.pipelines = vec![nuclei(vec![step(1, extract)]), second];
+        let warned = |project: &ProjectSettings| {
+            check_project(project)
+                .iter()
+                .filter(|p| p.message.contains("can't be told apart"))
+                .count()
+        };
+        assert_eq!(warned(&project), 2);
+        let on = |name: &str| RunsOn::Groups([name.to_string()].into());
+        project.pipelines[0].runs_on = on("control");
+        assert_eq!(warned(&project), 2, "the other runs on every image");
+        project.pipelines[1].runs_on = on("sample");
+        assert_eq!(warned(&project), 0);
+    }
+
     /// A dataset step (here tracking) on an intermediate class: a warning
     /// at the step - it reads the results, which have none of its objects -
     /// that "Store class" fixes. Not for a stored class or a disabled step.
@@ -1356,6 +1467,7 @@ mod tests {
             enabled: true,
             steps,
             sections: Vec::new(),
+            runs_on: Default::default(),
         }
     }
 
@@ -1466,6 +1578,7 @@ mod tests {
             enabled: true,
             steps: vec![uses(1, "SMOOTH", &[])],
             sections: Vec::new(),
+            runs_on: Default::default(),
         });
         project
     }
@@ -1626,6 +1739,7 @@ mod tests {
             enabled: true,
             steps: vec![step(1, blur()), step(2, blur())],
             sections: Vec::new(),
+            runs_on: Default::default(),
         });
         let plan = plan_module(&project, PipelineId(1), 0..=1).unwrap();
         let roles: Vec<(ObjectClass, ClassRole)> = plan
@@ -1825,6 +1939,7 @@ mod tests {
             enabled: true,
             steps: vec![uses(1, "SPOTS", &[])],
             sections: Vec::new(),
+            runs_on: Default::default(),
         });
         project
     }
@@ -1948,6 +2063,7 @@ mod tests {
                 }),
             )],
             sections: Vec::new(),
+            runs_on: Default::default(),
         });
         let warnings = |project: &ProjectSettings| -> Vec<ModuleProblem> {
             check_project(project)
@@ -2222,6 +2338,7 @@ mod tests {
             enabled: false,
             steps: vec![step(1, classify(1, ObjectClass::Global(9)))],
             sections: Vec::new(),
+            runs_on: Default::default(),
         });
         assert_eq!(unmade(&project).len(), 1);
         // Enabled: spots are classified as class 9.

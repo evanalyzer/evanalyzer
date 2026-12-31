@@ -484,6 +484,7 @@ mod tests {
             enabled: true,
             steps: vec![uses(1, "SMOOTH")],
             sections: Vec::new(),
+            runs_on: Default::default(),
         });
         project
     }

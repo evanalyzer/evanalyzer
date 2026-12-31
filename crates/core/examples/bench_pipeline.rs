@@ -298,6 +298,7 @@ fn main() {
             }))
             .collect(),
         sections: Vec::new(),
+        runs_on: Default::default(),
     });
     if let Some(file) = arg_text("--script-only") {
         project.pipelines[0].steps = script_pipeline(&file, arg("--as-steps", 0) > 0)
@@ -333,8 +334,7 @@ fn main() {
                         address: ImageAddress::Memory(evanalyzer_cfg::core_types::MemoryId::ProjectCache(1)),
                     },
                 ))],
-                sections: Vec::new(),
-            },
+                sections: Vec::new(), runs_on: Default::default(), },
         );
     }
 

@@ -161,6 +161,7 @@ mod tests {
                 note: String::new(),
             }],
             sections: Vec::new(),
+            runs_on: Default::default(),
         });
 
         let job = start_preview(PreviewRequest {

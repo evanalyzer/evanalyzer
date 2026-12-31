@@ -338,6 +338,7 @@ mod tests {
             }],
             description: None,
             sections: Vec::new(),
+            runs_on: Default::default(),
         });
 
         let dir = tempfile::tempdir().unwrap();
@@ -382,6 +383,7 @@ mod tests {
             }],
             description: None,
             sections: Vec::new(),
+            runs_on: Default::default(),
         });
 
         let dir = tempfile::tempdir().unwrap();
@@ -464,6 +466,7 @@ mod tests {
             ],
             description: None,
             sections: Vec::new(),
+            runs_on: Default::default(),
         });
 
         let dir = tempfile::tempdir().unwrap();
